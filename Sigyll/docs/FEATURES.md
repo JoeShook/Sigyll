@@ -282,7 +282,8 @@
     On Windows, if that library is not in `C:\Program Files\OpenSC Project`, Sigyll points `OPENSC_CONF` at the
     `profiles` folder shipped beside it so OpenSC can create keys. `tools/opensc/run-hardware-tests.ps1` runs the
     opt-in tests against a token that already has a user PIN; with `-Replug` it runs the one test that needs the
-    token removed and put back while it runs.
+    token removed and put back while it runs (`run-hardware-tests.sh` does the same on macOS and Linux).
+    `docs/HSM-TESTING.md` lists every HSM test step and its guide; `tools/luna/README.md` covers a Luna Cloud HSM.
 - **`Sigyll.Gcp.Kms`** — Google Cloud KMS
   - Private keys never leave Cloud KMS; new keys are Cloud HSM keys unless `GcpKms:ProtectionLevel` is `SOFTWARE`
   - Records each key's protection level as Cloud KMS reports it (`CloudHsm` or `CloudKms`)
