@@ -284,6 +284,10 @@
     opt-in tests against a token that already has a user PIN; with `-Replug` it runs the one test that needs the
     token removed and put back while it runs (`run-hardware-tests.sh` does the same on macOS and Linux).
     `docs/HSM-TESTING.md` lists every HSM test step and its guide; `tools/luna/README.md` covers a Luna Cloud HSM.
+  - **PKCS #11 Terminal** (Admin, `/admin/pkcs11`): a command line onto the configured libraries (`Pkcs11:LibraryPath`
+    and `Pkcs11:TerminalLibraries`) to list slots, tokens, mechanisms and objects, log in with a typed PIN, and run a
+    self-test that signs with a temporary key and destroys it. It never initializes a token or sets a PIN; logins
+    and self-tests are audited. See `docs/PKCS11-TERMINAL.md`.
 - **`Sigyll.Gcp.Kms`** — Google Cloud KMS
   - Private keys never leave Cloud KMS; new keys are Cloud HSM keys unless `GcpKms:ProtectionLevel` is `SOFTWARE`
   - Records each key's protection level as Cloud KMS reports it (`CloudHsm` or `CloudKms`)
