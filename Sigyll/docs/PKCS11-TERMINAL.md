@@ -152,3 +152,25 @@ SoftHSM has no Windows build, so use it through the relay (see `tools/pkcs11-rel
    step 1), restart Sigyll, open **PKCS #11 Terminal**, and run `use relay`, `slots`, `login demo`, `selftest all`.
 
 4. When you're done: `docker rm -f sigyll-pkcs11-demo`.
+
+## Watching it in a browser
+
+`tools/walkthroughs/run-pkcs11-terminal.ps1` runs the whole thing in a real browser, as a regression test and as a
+demonstration. It starts its own Sigyll (its own PostgreSQL in Docker, a free local HTTPS port), its own Admin,
+and its own throwaway SoftHSM token behind the relay. It signs in, opens the terminal from the menu, and types
+`help`, `libraries`, `use`, `slots`, `token`, `mechanisms`, `objects`, `login` (with the PIN), `selftest all`,
+`objects`, `status` and `logout`, with a caption explaining each step. Nothing touches a running Sigyll or a real
+token.
+
+```powershell
+./tools/walkthroughs/run-pkcs11-terminal.ps1                                   # visible, at a pace you can follow
+./tools/walkthroughs/run-pkcs11-terminal.ps1 -Speed Slower                     # slower still
+./tools/walkthroughs/run-pkcs11-terminal.ps1 -Pause 8000 -Typing 200           # or set the pace yourself (ms)
+./tools/walkthroughs/run-pkcs11-terminal.ps1 -Video "$env:USERPROFILE\Videos\Sigyll"   # record a .webm
+./tools/walkthroughs/run-pkcs11-terminal.ps1 -Speed Fast -Headless             # as a quick regression test
+```
+
+`-Pause` is the wait after each command's output, `-Typing` the delay between keys and `-SlowMo` the delay added to
+every browser action. It needs Docker and Playwright's Chromium; if Chromium is missing, run
+`pwsh _tests/Sigyll.Integration.Tests/bin/Debug/net10.0/playwright.ps1 install chromium` once. The test behind it
+is `Pkcs11TerminalWalkthrough` in `_tests/Sigyll.Integration.Tests`; it is skipped unless `SIGYLL_WALKTHROUGH=1`.
