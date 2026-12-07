@@ -165,6 +165,7 @@
             <AuthorizeView Roles="Admin">
                 <FluentNavLink Href="/admin/operators" Icon="@(new Icons.Regular.Size20.PeopleSettings())">Operators</FluentNavLink>
                 <FluentNavLink Href="/admin/settings" Icon="@(new Icons.Regular.Size20.Settings())" Tooltip="Sigyll-wide settings, such as export and backup to Vault">Settings</FluentNavLink>
+                <FluentNavLink Href="/admin/pkcs11" Icon="@(new Icons.Regular.Size20.WindowConsole())" Tooltip="See what an HSM or token offers and check that it signs">PKCS #11 Terminal</FluentNavLink>
             </AuthorizeView>
         </FluentNavMenu>
         <main style="flex: 1; overflow-y: auto;">
