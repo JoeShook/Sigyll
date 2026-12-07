@@ -34,4 +34,10 @@ public class Pkcs11Options
     /// whatever this says.
     /// </summary>
     public bool HardwareProtected { get; set; }
+
+    /// <summary>
+    /// Further libraries the Admin PKCS #11 terminal may load besides <see cref="LibraryPath"/>, each with a short
+    /// name. The terminal loads nothing else: loading a library runs its code inside Sigyll.
+    /// </summary>
+    public List<Terminal.Pkcs11LibraryEntry> TerminalLibraries { get; set; } = [];
 }

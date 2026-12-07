@@ -134,6 +134,8 @@ try
     builder.Services.AddSingleton<VaultTransitSigningProvider>();
     builder.Services.AddSingleton<GcpKmsSigningProvider>();
     builder.Services.AddSingleton<Sigyll.Pkcs11.Pkcs11SigningProvider>();
+    // The Admin PKCS #11 terminal: one per circuit, so each operator's session and login are their own.
+    builder.Services.AddScoped<Sigyll.Pkcs11.Terminal.Pkcs11Terminal>();
     builder.Services.AddSingleton<ISigningProvider>(sp =>
     {
         var options = sp.GetRequiredService<IOptions<SigningProviderOptions>>().Value;
@@ -526,6 +528,7 @@ static SanEntry MapSan(ApiSanEntry s) => new(
         "dns" => SanType.Dns,
         "email" => SanType.Email,
         "ipaddress" or "ip" => SanType.IpAddress,
+        "npi" => SanType.Npi,
         _ => SanType.Dns
     },
     s.Value);

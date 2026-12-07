@@ -49,6 +49,8 @@ public static class AuditActions
     public const string OperatorSignedOut = "operator.signed-out";
     public const string OperatorSecurityChanged = "operator.security-changed";
     public const string CertificatesRevokedByExchangePurpose = "certificate.bulk-revoked";
+    public const string Pkcs11TerminalLogin = "pkcs11.terminal-login";
+    public const string Pkcs11SelfTest = "pkcs11.self-test";
 
     public static readonly string[] All =
     [
@@ -57,6 +59,7 @@ public static class AuditActions
         VaultSecretsRemoved, RequestCreated, RequestFulfilled, RequestDeleted, TrustDomainDeleted, TrustDomainKeyPolicyChanged, OperatorCreated,
         OperatorDeleted, OperatorRolesChanged, OperatorPasswordSet, OperatorUnlocked, OperatorSecondFactorReset,
         OperatorSignedIn, OperatorSignInFailed, OperatorLockedOut, OperatorSignedOut, OperatorSecurityChanged,
+        Pkcs11TerminalLogin, Pkcs11SelfTest,
     ];
 }
 

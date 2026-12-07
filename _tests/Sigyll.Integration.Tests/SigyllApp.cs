@@ -76,13 +76,13 @@ public sealed class SigyllApp : IAsyncLifetime
     });
 
     /// <summary>A new operator with a role and, if asked, the authenticator app; returns its authenticator key.</summary>
-    public async Task<string?> CreateOperatorAsync(string email, bool authenticator = true)
+    public async Task<string?> CreateOperatorAsync(string email, bool authenticator = true, string role = SigyllRoles.Auditor)
     {
         using var scope = _factory.Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SigyllUser>>();
         var user = new SigyllUser { UserName = email, Email = email, EmailConfirmed = true };
         (await users.CreateAsync(user, Password)).Succeeded.ShouldBeTrue();
-        (await users.AddToRoleAsync(user, SigyllRoles.Auditor)).Succeeded.ShouldBeTrue();
+        (await users.AddToRoleAsync(user, role)).Succeeded.ShouldBeTrue();
         if (!authenticator)
             return null;
         await users.ResetAuthenticatorKeyAsync(user);
