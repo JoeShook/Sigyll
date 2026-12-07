@@ -1,0 +1,89 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@page "/admin/pkcs11"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = SigyllRoles.Admin)]
+@using Sigyll.Pkcs11.Terminal
+
+<PageTitle>Sigyll - PKCS #11 Terminal</PageTitle>
+
+<FluentLabel Typo="Typography.PageTitle">PKCS #11 Terminal</FluentLabel>
+<p class="pk-intro">
+    See what an HSM or token offers and check that it signs. It only looks: nothing here initializes a token, sets a
+    PIN, or keeps a key. Only the libraries in configuration can be loaded. Type <code>help</code> for the commands.
+</p>
+
+@if (libraries is { Count: 0 })
+{
+    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 0.75rem;">
+        No PKCS #11 libraries are configured. Set <code>Pkcs11:LibraryPath</code>, or add entries to
+        <code>Pkcs11:TerminalLibraries</code> with a <code>Name</code> and a <code>Path</code>.
+    </FluentMessageBar>
+}
+
+<div class="pk-quick">
+    @foreach (var library in libraries ?? [])
+    {
+        <FluentButton Appearance="Appearance.Outline" Disabled="@(busy || pinPrompt != null)" OnClick="@(() => RunAsync($"use {library.Name}"))"
+                      Title="@library.Path">use @library.Name</FluentButton>
+    }
+    @foreach (var command in QuickCommands)
+    {
+        <FluentButton Appearance="Appearance.Stealth" Disabled="@(busy || pinPrompt != null)" OnClick="@(() => RunAsync(command))">@command</FluentButton>
+    }
+</div>
+
+<div class="pk-terminal" @onclick="FocusAsync">
+    <div class="pk-scroll">
+        <div>
+            @foreach (var line in lines)
+            {
+                <div class="pk-line pk-@line.Kind.ToString().ToLowerInvariant()">@line.Text</div>
+            }
+            @if (busy)
+            {
+                <div class="pk-line pk-warning">working... (a hardware token can take a while to make an RSA key)</div>
+            }
+        </div>
+    </div>
+
+    @if (pinPrompt != null)
+    {
+        <form class="pk-entry" @onsubmit="SubmitPinAsync">
+            <span class="pk-prompt">@pinPrompt:</span>
+            <input class="pk-input" type="password" autocomplete="off" @bind="pin" @bind:event="oninput" @ref="pinInput"
+                   disabled="@busy" aria-label="Token PIN" />
+            <button class="pk-button" type="submit" disabled="@busy">Log in</button>
+            <button class="pk-button" type="button" @onclick="CancelPin" disabled="@busy">Cancel</button>
+        </form>
+    }
+    else
+    {
+        <form class="pk-entry" @onsubmit="SubmitAsync">
+            <span class="pk-prompt">@Terminal.Prompt</span>
+            <input class="pk-input" autocomplete="off" spellcheck="false" @bind="input" @bind:event="oninput"
+                   @onkeydown="OnKeyDown" @ref="commandInput" disabled="@busy" aria-label="PKCS #11 command" />
+        </form>
+    }
+</div>
+
+<style>
+    .pk-intro { margin: 0.5rem 0 0.75rem; max-width: 60rem; }
+    .pk-quick { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.6rem; }
+    .pk-terminal { background: #0c0c0c; color: #d4d4d4; border-radius: 6px; padding: 0.6rem 0.8rem;
+                   font-family: "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace; font-size: 0.85rem;
+                   display: flex; flex-direction: column; height: calc(100vh - 16rem); min-height: 22rem; cursor: text; }
+    /* column-reverse keeps the view pinned to the newest line without any script */
+    .pk-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column-reverse; }
+    .pk-line { white-space: pre-wrap; word-break: break-all; line-height: 1.35; }
+    .pk-command { color: #9cdcfe; margin-top: 0.5rem; }
+    .pk-success { color: #4ec9b0; }
+    .pk-warning { color: #dcdcaa; }
+    .pk-error { color: #f48771; }
+    .pk-entry { display: flex; align-items: center; gap: 0.4rem; border-top: 1px solid #333; padding-top: 0.4rem; margin: 0; }
+    .pk-prompt { color: #9cdcfe; white-space: pre; }
+    .pk-input { flex: 1; background: transparent; border: none; outline: none; color: #d4d4d4; font: inherit; }
+    .pk-button { background: #2d2d2d; color: #d4d4d4; border: 1px solid #555; border-radius: 4px; font: inherit; padding: 0.1rem 0.6rem; cursor: pointer; }
+</style>
