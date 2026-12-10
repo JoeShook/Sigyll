@@ -141,6 +141,8 @@ and Vault. *Changes how operators sign in — design to be agreed with Joe befor
 - [ ] Subordinate CA provisioning (issue sub-CA certs for external CAs)
 - [ ] Multi-algorithm support (RSA, ECDSA, Ed25519, Ed448)
 - [x] Post-quantum certificates (local keys, .NET 10): ML-DSA-44/65/87, all 12 SLH-DSA parameter sets, composite ML-DSA (draft-ietf-lamps-pq-composite-sigs), and ML-KEM-512/768/1024 subject keys. Covers issuance, CSR proof-of-possession, CRL signing, chain checks, and PFX import. Requires OpenSSL 3.5+ or Windows CNG with PQC. Vault Transit and GCP KMS cannot sign these keys.
+- [x] Post-quantum chain policy per trust domain (Allow / Warn / Refuse) for a post-quantum certificate under a classical CA anywhere up to the root, applied to profile, CSR and re-sign issuance; key algorithm and a mixed-chain warning in chain validation. See [PQC-CHAINS.md](Sigyll/docs/PQC-CHAINS.md).
+- [ ] Post-quantum CA keys in hardware: ML-DSA through PKCS #11 3.2 (`CKM_ML_DSA_KEY_PAIR_GEN`, `CKM_ML_DSA`; Luna firmware 7.9+, SoftHSMv2 after 2.7.0).
 
 ## Phase 12: Certificate Request Portal & ACME Automation
 **Sequencing**: Build the authenticated request portal first (manual / RA-driven issuance), then layer ACME automation on top once the issuance + approval flows are proven. The portal establishes the vetted trust relationship that ACME (via EAB) automates.

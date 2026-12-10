@@ -2638,6 +2638,7 @@ public partial class CertificateExplorer : IDisposable
 
                 issuanceDialogHidden = true;
                 ToastService.ShowCopyableSuccess($"Certificate issued: {result.Thumbprint}");
+                ReportIssuanceWarnings(result.Warnings);
                 ReportTefcaConformance(result.ConformanceResults);
                 await LoadTrustDomainTreeAsync(TrustDomainId);
             }
@@ -2655,6 +2656,16 @@ public partial class CertificateExplorer : IDisposable
             isIssuing = false;
             StateHasChanged();
         }
+    }
+
+    /// <summary>
+    /// Shows warnings about a certificate that was issued anyway, such as a post-quantum certificate under a classical
+    /// CA. They stay on screen longer than a success message, and the text can be copied.
+    /// </summary>
+    private void ReportIssuanceWarnings(IReadOnlyList<string> warnings)
+    {
+        foreach (var warning in warnings)
+            ToastService.ShowCopyableWarning(warning, timeoutMs: 30000);
     }
 
     private Task<List<(string Url, string Error)>> ValidateEndpointUrlsAsync(List<string> cdpUrls, List<string> aiaUrls)
@@ -3066,6 +3077,7 @@ public partial class CertificateExplorer : IDisposable
             {
                 resignDialogHidden = true;
                 ToastService.ShowCopyableSuccess($"Certificate re-signed (same key): {result.Thumbprint}");
+                ReportIssuanceWarnings(result.Warnings);
                 await LoadTrustDomainTreeAsync(TrustDomainId);
             }
             else

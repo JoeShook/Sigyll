@@ -120,6 +120,7 @@ public class DirectPqcPairService
             Success = true,
             SigningCertificateId = signingResult.EntityId,
             EncryptionCertificateId = encryptionResult.EntityId,
+            Warnings = signingResult.Warnings.Concat(encryptionResult.Warnings).Distinct().ToList(),
         };
 
         CertificateIssuanceRequest Request(int profileId, string name, int? relatedId, int? renewalOfId) => new()
@@ -443,6 +444,9 @@ public class DirectPairResult
     public string? Error { get; set; }
     public int? SigningCertificateId { get; set; }
     public int? EncryptionCertificateId { get; set; }
+
+    /// <summary>Warnings from issuing either certificate, such as a post-quantum chain policy warning.</summary>
+    public List<string> Warnings { get; set; } = [];
 
     public static DirectPairResult Failure(string error) => new() { Success = false, Error = error };
 }

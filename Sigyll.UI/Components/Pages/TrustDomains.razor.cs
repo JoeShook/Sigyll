@@ -10,6 +10,7 @@
 
 using Microsoft.AspNetCore.Components;
 using Microsoft.FluentUI.AspNetCore.Components;
+using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Services;
 using Sigyll.Common.ViewModels;
 using Sigyll.UI.Security;
@@ -43,6 +44,19 @@ public partial class TrustDomains
     private bool editRequireHardwareKeys;
     private bool editOriginalRequireHardwareKeys;
     private int editNonHardwareCaKeyCount;
+    private PqcChainPolicy editPqcChainPolicy;
+    private PqcChainPolicy editOriginalPqcChainPolicy;
+
+    private static readonly PqcChainPolicy[] PqcChainPolicies = [PqcChainPolicy.Off, PqcChainPolicy.Warn, PqcChainPolicy.Require];
+
+    private bool PqcHardwareConflict => editRequireHardwareKeys && editPqcChainPolicy == PqcChainPolicy.Require;
+
+    private static string DescribePqcChainPolicy(PqcChainPolicy policy) => policy switch
+    {
+        PqcChainPolicy.Warn => "Warn: issue it, warn the operator and record it in the audit trail",
+        PqcChainPolicy.Require => "Refuse: the whole chain must be post-quantum",
+        _ => "Allow (no check)",
+    };
 
     // Folder browser
     private bool folderBrowserHidden = true;
@@ -165,6 +179,7 @@ public partial class TrustDomains
             .ToList();
         editRequireHardwareKeys = editOriginalRequireHardwareKeys = trustDomain.RequireHardwareKeys;
         editNonHardwareCaKeyCount = trustDomain.NonHardwareCaKeyCount;
+        editPqcChainPolicy = editOriginalPqcChainPolicy = trustDomain.PqcChainPolicy;
         editDialogHidden = false;
     }
 
@@ -178,8 +193,16 @@ public partial class TrustDomains
             .ToList();
 
         await TrustDomainService.UpdateAsync(editTrustDomainId, editTrustDomainName, editTrustDomainDescription, baseUrls, editTrustDomainExpiry);
-        if (editRequireHardwareKeys != editOriginalRequireHardwareKeys)
-            await TrustDomainService.SetRequireHardwareKeysAsync(editTrustDomainId, editRequireHardwareKeys);
+        if (PqcHardwareConflict) return;
+
+        // The HSM rule and a required post-quantum chain can't both be on, so relax one before tightening the other.
+        var hardwareChanged = editRequireHardwareKeys != editOriginalRequireHardwareKeys;
+        if (hardwareChanged && !editRequireHardwareKeys)
+            await TrustDomainService.SetRequireHardwareKeysAsync(editTrustDomainId, false);
+        if (editPqcChainPolicy != editOriginalPqcChainPolicy)
+            await TrustDomainService.SetPqcChainPolicyAsync(editTrustDomainId, editPqcChainPolicy);
+        if (hardwareChanged && editRequireHardwareKeys)
+            await TrustDomainService.SetRequireHardwareKeysAsync(editTrustDomainId, true);
 
         editDialogHidden = true;
         await LoadTrustDomainsAsync();

@@ -178,6 +178,13 @@ public class CertificateIssuanceResult
     /// </summary>
     public IReadOnlyList<Services.Tefca.ConformanceCheckResult>? ConformanceResults { get; set; }
 
+    /// <summary>
+    /// Things the operator should know about a certificate that was issued anyway, such as a post-quantum certificate
+    /// under a classical CA in a trust domain whose policy is <see cref="Data.Entities.PqcChainPolicy.Warn"/>. They
+    /// are also written to the audit trail.
+    /// </summary>
+    public List<string> Warnings { get; set; } = [];
+
     public static CertificateIssuanceResult Failure(string error) =>
         new() { Success = false, Error = error };
 }

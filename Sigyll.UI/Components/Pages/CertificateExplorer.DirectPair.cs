@@ -168,6 +168,7 @@ public partial class CertificateExplorer
             {
                 ToastService.ShowSuccess(
                     $"Direct PQC pair {(directPairRekey != null ? "re-keyed" : "issued")} for {directPairIdentifier.Trim()}");
+                ReportIssuanceWarnings(directPairResult.Warnings);
                 await LoadTrustDomainTreeAsync(TrustDomainId);
             }
             else
