@@ -75,14 +75,17 @@ var certServer = builder.AddDotnetProject("certificate-server", "../Sigyll.Certi
 // overridden in user secrets to share a Postgres other projects already run (dist/AlloyDB/README.md).
 // The password parameter (Parameters:postgres-password) is generated on first run and kept in user secrets;
 // to share an existing container, set it to that container's password.
+// The volume is named for the major version; after a major version change, the first start copies the data over
+// from the earlier version's volume (PostgresMajorUpgrade.cs).
 var pg = builder.Configuration.GetSection("Postgres");
 var pgContainer = pg["ContainerName"] ?? "sigyll-postgres";
 var postgres = builder.AddPostgres("postgres")
-    .WithImageTag(pg["ImageTag"] ?? "17.11")
+    .WithImageTag(pg["ImageTag"] ?? "18.7")
     .WithContainerName(pgContainer)
-    .WithDataVolume(pg["DataVolume"] ?? "sigyll-postgres-data")
+    .WithDataVolume(pg["DataVolume"] ?? "sigyll-postgres-data-18")
     .WithLifetime(ContainerLifetime.Persistent)
-    .WithSharedAspireVersion(pgContainer, pg["AspireVersionVariable"]);
+    .WithSharedAspireVersion(pgContainer, pg["AspireVersionVariable"])
+    .WithMajorVersionUpgrade();
 
 var sigilDb = postgres.AddDatabase("sigil-db", databaseName: "sigil");
 var portalDb = postgres.AddDatabase("portal-db", databaseName: "portal");
