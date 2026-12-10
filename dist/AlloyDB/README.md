@@ -46,9 +46,23 @@ DML (`INSERT`, `UPDATE`, ...), string literals and `DO $$ ... $$` bodies are not
 
 ## Under the Aspire AppHost
 
-`Sigyll.AppHost` runs PostgreSQL as a persistent container (`sigyll-postgres`, volume `sigyll-postgres-data`,
-image `postgres:17.11`), creates the `sigil` and `portal` databases, runs `sigil-flyway` and `portal-flyway`,
+`Sigyll.AppHost` runs PostgreSQL as a persistent container (`sigyll-postgres`, volume `sigyll-postgres-data-18`,
+image `postgres:18.7`), creates the `sigil` and `portal` databases, runs `sigil-flyway` and `portal-flyway`,
 and only then starts the apps, handing them their connection strings. Nothing to install or configure.
+
+### Postgres major versions
+
+Each major version has its own volume, named for it, because a major version cannot read another's data files.
+When the tag moves to a new major version, the first start copies the data over without anyone's help: it
+finds the earlier version's volume (`sigyll-postgres-data` or `sigyll-postgres-data-<major>`), starts both
+versions side by side, pipes `pg_dumpall` into `psql`, and then starts the container on the new volume
+([`PostgresMajorUpgrade.cs`](../../Sigyll.AppHost/PostgresMajorUpgrade.cs)). It runs once and takes seconds
+once the images are pulled. The old volume is left as it was: to roll back, set `Postgres:ImageTag` and
+`Postgres:DataVolume` back to it; once you no longer need it, `docker volume rm` it. If the copy fails, the
+AppHost stops with the log, and the next start tries again.
+
+The AppHost also stops, rather than recreate a container, when the volume or the running container is on a
+different major version than its tag.
 
 ### Sharing a Postgres you already run
 
@@ -61,7 +75,7 @@ which stay out of source control:
 cd Sigyll.AppHost
 dotnet user-secrets set Parameters:postgres-password "<that container's postgres password>"
 dotnet user-secrets set Postgres:ContainerName "<its container name>"
-dotnet user-secrets set Postgres:DataVolume "<its data volume>"
+dotnet user-secrets set Postgres:DataVolume "<its data volume, named for the major version, e.g. -18>"
 dotnet user-secrets set Postgres:ImageTag "<its postgres image tag>"
 # Only if those AppHosts stamp the container with their Aspire version in an environment variable:
 dotnet user-secrets set Postgres:AspireVersionVariable "<that variable's name>"
