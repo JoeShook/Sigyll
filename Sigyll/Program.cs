@@ -91,6 +91,11 @@ try
     builder.Services.AddScoped<Asn1ParsingService>();
     builder.Services.AddScoped<CrlImportService>();
     builder.Services.AddScoped<ChainValidationService>();
+    builder.Services.AddSingleton<Sigyll.Common.Services.Tefca.IUrlReachabilityProbe>(sp =>
+        new Sigyll.Common.Services.Tefca.HttpUrlReachabilityProbe(sp.GetRequiredService<IHttpClientFactory>()));
+    builder.Services.Configure<Sigyll.Common.Services.Tefca.TefcaConformanceSettings>(
+        builder.Configuration.GetSection(Sigyll.Common.Services.Tefca.TefcaConformanceSettings.SectionName));
+    builder.Services.AddScoped<Sigyll.Common.Services.Tefca.TefcaConformanceService>();
     builder.Services.AddScoped<CertificateExportService>();
     builder.Services.AddScoped<DashboardService>();
     builder.Services.AddScoped<CertificateProfileService>();
@@ -721,6 +726,10 @@ static IEnumerable<CertificateProfile> PresetProfiles()
         IsPreset = true,
         AllowAutoIssue = true,
     };
+
+    // TEFCA FHIR (RCE UDAP): intermediate, plus production and validation client/server leaves.
+    foreach (var tefca in TefcaCertificateProfiles.All())
+        yield return tefca;
 
     // Post-quantum presets. Pure ML-DSA / SLH-DSA do not use the profile hash.
     // ML-DSA-87 and ML-KEM-1024 are the CNSA 2.0 parameter sets.

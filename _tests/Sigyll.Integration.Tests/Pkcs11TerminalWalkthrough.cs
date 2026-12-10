@@ -77,7 +77,7 @@ public class Pkcs11TerminalWalkthrough
 
         using var token = DemoToken.Create(library);
 
-        await using var postgres = new PostgreSqlBuilder("postgres:17.11").WithDatabase("sigil").Build();
+        await using var postgres = new PostgreSqlBuilder("postgres:18.7").WithDatabase("sigil").Build();
         await postgres.StartAsync();
         await FlywaySchema.ApplyAsync(postgres.GetConnectionString(), "sigil");
 
