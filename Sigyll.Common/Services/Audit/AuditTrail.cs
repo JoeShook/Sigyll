@@ -37,6 +37,7 @@ public static class AuditActions
     public const string RequestDeleted = "request.deleted";
     public const string TrustDomainDeleted = "trust-domain.deleted";
     public const string TrustDomainKeyPolicyChanged = "trust-domain.key-policy-changed";
+    public const string TrustDomainPqcPolicyChanged = "trust-domain.pqc-policy-changed";
     public const string OperatorCreated = "operator.created";
     public const string OperatorDeleted = "operator.deleted";
     public const string OperatorRolesChanged = "operator.roles-changed";
@@ -56,7 +57,7 @@ public static class AuditActions
     [
         CertificateIssued, CertificateImported, CertificateRevoked, CertificatesRevokedByExchangePurpose, CertificateDeleted, CertificateArchived,
         CertificateMoved, CrlGenerated, CrlImported, CrlDeleted, KeyExported, VaultExported, VaultBackedUp, VaultUpdated,
-        VaultSecretsRemoved, RequestCreated, RequestFulfilled, RequestDeleted, TrustDomainDeleted, TrustDomainKeyPolicyChanged, OperatorCreated,
+        VaultSecretsRemoved, RequestCreated, RequestFulfilled, RequestDeleted, TrustDomainDeleted, TrustDomainKeyPolicyChanged, TrustDomainPqcPolicyChanged, OperatorCreated,
         OperatorDeleted, OperatorRolesChanged, OperatorPasswordSet, OperatorUnlocked, OperatorSecondFactorReset,
         OperatorSignedIn, OperatorSignInFailed, OperatorLockedOut, OperatorSignedOut, OperatorSecurityChanged,
         Pkcs11TerminalLogin, Pkcs11SelfTest,

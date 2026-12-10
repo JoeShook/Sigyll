@@ -1450,12 +1450,27 @@ else if (treeNodes.Count > 0)
                                 {
                                     <FluentMessageBar Intent="MessageIntent.Error">@chainValidation.Error</FluentMessageBar>
                                 }
+                                @foreach (var warning in chainValidation.Warnings)
+                                {
+                                    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Class="chain-warning"
+                                                      Style="margin-bottom: 0.5rem;">@warning</FluentMessageBar>
+                                }
 
                                 @foreach (var link in chainValidation.ChainLinks)
                                 {
                                     <div style="border-left: 3px solid @(link.HasProblems ? "#e94560" : "#4caf50"); padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; font-size: 0.85rem;">
                                         <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: center;">
                                             <strong>@link.Name</strong>
+                                            @if (link.PublicKeyAlgorithm != null)
+                                            {
+                                                <FluentBadge BackgroundColor="@(PqcAlgorithms.IsPqc(link.KeyAlgorithm) ? "#6a1b9a" : "#455a64")" Color="white"
+                                                             Style="font-size: 0.7rem;" title="Key algorithm">@link.PublicKeyAlgorithm</FluentBadge>
+                                            }
+                                            @if (link.ClassicalAbovePostQuantum)
+                                            {
+                                                <FluentBadge BackgroundColor="#ff9800" Color="white" Style="font-size: 0.7rem;"
+                                                             title="A classical CA above a post-quantum certificate: forging its signature forges the chain">Mixed chain: classical CA</FluentBadge>
+                                            }
                                             @if (link.IsTrustAnchor)
                                             {
                                                 <FluentBadge BackgroundColor="#2d6a4f" Color="white" Style="font-size: 0.7rem;">Root</FluentBadge>

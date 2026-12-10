@@ -37,10 +37,11 @@ public class TefcaConformanceTests
         var results = await TefcaConformanceChecker.CheckAsync(leaf, chain.Issuers);
 
         results.Where(r => r.Outcome != ConformanceOutcome.Pass)
-            .ShouldAllBe(r => r.Name == "CDP/AIA reachable" && r.Outcome == ConformanceOutcome.Skipped);
+            .ShouldAllBe(r => (r.Name == "CDP/AIA reachable" || r.Name == TefcaConformanceChecker.PqcChainCheckName)
+                && r.Outcome == ConformanceOutcome.Skipped);
         TefcaConformanceChecker.HasFailures(results).ShouldBeFalse();
         results.Select(r => r.Name).ShouldBeUnique();
-        results.Count.ShouldBe(15);
+        results.Count.ShouldBe(16);
     }
 
     [Fact]
@@ -391,7 +392,7 @@ public class TefcaConformanceTests
         results.ShouldNotContain(r => r.Name == "custom rule");
         Result(results, "CN ≤ 64 characters and equal to a SAN URI").Outcome.ShouldBe(ConformanceOutcome.Pass);
         results.Where(r => r.Outcome != ConformanceOutcome.Pass).Select(r => r.Name)
-            .ShouldBe([TefcaSanFormatRule.CheckName, "CDP/AIA reachable"], ignoreOrder: true);
+            .ShouldBe([TefcaSanFormatRule.CheckName, "CDP/AIA reachable", TefcaConformanceChecker.PqcChainCheckName], ignoreOrder: true);
     }
 
     [Fact]

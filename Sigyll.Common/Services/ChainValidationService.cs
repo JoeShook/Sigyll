@@ -265,6 +265,7 @@ public class ChainValidationService
                 Subject = current.SubjectDN.ToString(),
                 Issuer = current.IssuerDN.ToString()
             };
+            DescribeKey(link, current);
 
             // Check time validity
             var now = DateTime.UtcNow;
@@ -378,13 +379,15 @@ public class ChainValidationService
             currentName = issuerName ?? issuerBc.SubjectDN.ToString();
         }
 
+        // A mixed post-quantum chain is still cryptographically valid, so it is a warning, not a problem.
         var isValid = reachedRoot && chainLinks.All(l => l.Problems.Count == 0);
 
         return new ChainValidationResult
         {
             IsValid = isValid,
             ReachedTrustAnchor = reachedRoot,
-            ChainLinks = chainLinks
+            ChainLinks = chainLinks,
+            Warnings = MarkMixedPqcChain(chainLinks),
         };
     }
 
@@ -504,6 +507,7 @@ public class ChainValidationService
                 Subject = current.SubjectDN.ToString(),
                 Issuer = current.IssuerDN.ToString()
             };
+            DescribeKey(link, current);
 
             // Check time validity
             var now = DateTime.UtcNow;
@@ -612,13 +616,15 @@ public class ChainValidationService
             currentName = issuerEntity?.Name ?? issuerBc.SubjectDN.ToString();
         }
 
+        // A mixed post-quantum chain is still cryptographically valid, so it is a warning, not a problem.
         var isValid = reachedRoot && chainLinks.All(l => l.Problems.Count == 0);
 
         return new ChainValidationResult
         {
             IsValid = isValid,
             ReachedTrustAnchor = reachedRoot,
-            ChainLinks = chainLinks
+            ChainLinks = chainLinks,
+            Warnings = MarkMixedPqcChain(chainLinks),
         };
     }
 
@@ -1125,6 +1131,43 @@ public class ChainValidationService
         }
     }
 
+    /// <summary>Records the algorithm of a chain certificate's key on its link, for display and the post-quantum chain rule.</summary>
+    private static void DescribeKey(ChainLink link, BcX509Certificate cert)
+    {
+        try
+        {
+            using var dotNetCert = X509CertificateLoader.LoadCertificate(cert.GetEncoded());
+            (link.KeyAlgorithm, link.KeySize) = PqcAlgorithms.DescribeCertificate(dotNetCert);
+            link.PublicKeyAlgorithm = PqcAlgorithms.FormatPublicKey(dotNetCert);
+        }
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or ArgumentException)
+        {
+            // An unreadable key leaves the algorithm blank; the chain checks report what is wrong with the certificate.
+        }
+    }
+
+    /// <summary>
+    /// Applies the post-quantum chain rule (<see cref="PqcChainRule"/>) to a walked chain, leaf first: when the leaf
+    /// is post-quantum and a CA above it is classical, marks those CAs and returns a warning. Links whose algorithm
+    /// couldn't be read are skipped.
+    /// </summary>
+    internal static List<string> MarkMixedPqcChain(IReadOnlyList<ChainLink> chainLinks)
+    {
+        if (chainLinks.Count < 2)
+            return [];
+
+        var subject = chainLinks[0];
+        var issuers = chainLinks.Skip(1).Where(l => l.KeyAlgorithm != null).ToList();
+        var classical = PqcChainRule.FindClassicalIssuer(subject.KeyAlgorithm,
+            issuers.Select(l => new PqcChainMember(l.Name, l.KeyAlgorithm, l.KeySize)), subject.KeySize);
+        if (classical == null)
+            return [];
+
+        foreach (var link in issuers.Where(l => !PqcAlgorithms.IsQuantumResistantSigner(l.KeyAlgorithm, l.KeySize)))
+            link.ClassicalAbovePostQuantum = true;
+        return [PqcChainRule.Describe(subject.KeyAlgorithm, classical)];
+    }
+
     /// <summary>
     /// A download that failed because the server couldn't be reached (an unknown host, a refused connection, a
     /// timeout). Common for CRLs and issuer certificates published on networks this machine can't see, so it is
@@ -1140,6 +1183,12 @@ public class ChainValidationResult
     public bool ReachedTrustAnchor { get; init; }
     public string? Error { get; init; }
     public List<ChainLink> ChainLinks { get; init; } = new();
+
+    /// <summary>
+    /// Things worth knowing that don't make the chain invalid, such as a post-quantum certificate under a classical
+    /// CA (see <see cref="PqcChainRule"/>).
+    /// </summary>
+    public List<string> Warnings { get; init; } = new();
 
     public static ChainValidationResult Failed(string error) => new()
     {
@@ -1162,6 +1211,16 @@ public class ChainLink
     public bool AiaResolved { get; set; }
     public string? AiaResolvedUrl { get; set; }
     public List<string> Problems { get; set; } = new();
+
+    /// <summary>The certificate's key algorithm as stored on certificates ("RSA", "ML-DSA-87"), or null if unreadable.</summary>
+    public string? KeyAlgorithm { get; set; }
+    public int KeySize { get; set; }
+
+    /// <summary>The key for display, such as "RSA 2048-bit" or "ML-DSA-87".</summary>
+    public string? PublicKeyAlgorithm { get; set; }
+
+    /// <summary>A classical (RSA or ECDSA) CA above a post-quantum certificate: the weak link in a mixed chain.</summary>
+    public bool ClassicalAbovePostQuantum { get; set; }
 
     public bool HasProblems => Problems.Count > 0;
 

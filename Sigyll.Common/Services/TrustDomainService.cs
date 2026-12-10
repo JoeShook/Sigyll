@@ -14,6 +14,7 @@ using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Pqc;
 using Sigyll.Common.ViewModels;
 
 namespace Sigyll.Common.Services;
@@ -60,6 +61,7 @@ public class TrustDomainService
                 TotalCertCount = c.CaCertificates.Count()
                     + c.CaCertificates.SelectMany(ca => ca.IssuedCertificates).Count(),
                 RequireHardwareKeys = c.RequireHardwareKeys,
+                PqcChainPolicy = c.PqcChainPolicy,
                 NonHardwareCaKeyCount = c.CaCertificates.Count(ca =>
                     (ca.EncryptedPfxBytes != null || ca.StoreProviderHint != null)
                     && ca.CertSecurityLevel != CertSecurityLevel.Fips1403
@@ -159,11 +161,36 @@ public class TrustDomainService
         var entity = await db.TrustDomains.FindAsync([id], ct)
             ?? throw new ArgumentException("Trust domain not found.");
         if (entity.RequireHardwareKeys == required) return;
+        if (required && entity.PqcChainPolicy == PqcChainPolicy.Require)
+            throw new InvalidOperationException(PqcChainRule.HardwareConflict);
 
         entity.RequireHardwareKeys = required;
         await db.SaveChangesAsync(ct);
         await _audit.RecordAsync(identity, AuditActions.TrustDomainKeyPolicyChanged, AuditTarget.Of(entity),
             required ? "CA keys must now be held in an HSM." : "CA keys no longer need to be held in an HSM.", ct: ct);
+    }
+
+    /// <summary>
+    /// Sets what happens when a post-quantum certificate would be issued under a classical CA in this trust domain
+    /// (<see cref="PqcChainPolicy"/>). <see cref="PqcChainPolicy.Require"/> is refused while the trust domain requires
+    /// CA keys in an HSM, because no HSM provider makes post-quantum keys yet.
+    /// </summary>
+    public async Task SetPqcChainPolicyAsync(int id, PqcChainPolicy policy, CancellationToken ct = default)
+    {
+        var identity = await _operator.DemandAsync(Permission.Administer);
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var entity = await db.TrustDomains.FindAsync([id], ct)
+            ?? throw new ArgumentException("Trust domain not found.");
+        if (entity.PqcChainPolicy == policy) return;
+        if (policy == PqcChainPolicy.Require && entity.RequireHardwareKeys)
+            throw new InvalidOperationException(PqcChainRule.HardwareConflict);
+
+        var previous = entity.PqcChainPolicy;
+        entity.PqcChainPolicy = policy;
+        await db.SaveChangesAsync(ct);
+        await _audit.RecordAsync(identity, AuditActions.TrustDomainPqcPolicyChanged, AuditTarget.Of(entity),
+            $"Post-quantum chain policy changed from {previous} to {policy}.", ct: ct);
     }
 
     public async Task DeleteAsync(int id, CancellationToken ct = default)

@@ -41,6 +41,13 @@ public class TrustDomain
     /// </summary>
     public bool RequireHardwareKeys { get; set; }
 
+    /// <summary>
+    /// Whether a post-quantum certificate may be issued under a classical CA anywhere up to the root (see
+    /// <see cref="Entities.PqcChainPolicy"/>). Can't be <see cref="PqcChainPolicy.Require"/> while
+    /// <see cref="RequireHardwareKeys"/> is set: no HSM provider makes post-quantum keys yet. Only an Admin changes it.
+    /// </summary>
+    public PqcChainPolicy PqcChainPolicy { get; set; }
+
     public ICollection<TrustDomainBaseUrl> BaseUrls { get; set; } = new List<TrustDomainBaseUrl>();
     public ICollection<CaCertificate> CaCertificates { get; set; } = new List<CaCertificate>();
     public ICollection<DidDocument> DidDocuments { get; set; } = new List<DidDocument>();

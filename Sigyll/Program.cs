@@ -750,6 +750,9 @@ static IEnumerable<CertificateProfile> PresetProfiles()
     yield return PqcCa("Root CA (ML-DSA-87 + P-384)",
         "Hybrid root: composite ML-DSA-87 and ECDSA P-384. Both signatures must verify.",
         CertificateType.RootCa, "MLDSA87-ECDSA-P384-SHA512", 87, 3650, pathLength: null, intermediate: false);
+    yield return PqcCa("Intermediate CA (ML-DSA-87 + P-384)",
+        "Hybrid intermediate: composite ML-DSA-87 and ECDSA P-384, signed by a post-quantum root. Local key only.",
+        CertificateType.IntermediateCa, "MLDSA87-ECDSA-P384-SHA512", 87, 1825, pathLength: 0, intermediate: true);
     yield return PqcCa("Root CA (SLH-DSA-SHA2-128s)",
         "Hash-based SLH-DSA root (FIPS 205, small signature). Signatures are much larger than ML-DSA.",
         CertificateType.RootCa, "SLH-DSA-SHA2-128s", 128, 3650, pathLength: null, intermediate: false);

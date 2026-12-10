@@ -12,6 +12,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Org.BouncyCastle.Asn1;
 using Org.BouncyCastle.Asn1.X509;
+using Sigyll.Common.Services.Pqc;
 
 namespace Sigyll.Common.Services.Tefca;
 
@@ -228,6 +229,7 @@ public static class TefcaConformanceChecker
             await CheckReachabilityAsync(cdpUrls.Concat(aiaUrls).ToList(), options.ReachabilityProbe, cancellationToken),
             CheckKey(leaf),
             CheckSignatureAlgorithm(leaf),
+            CheckPqcChain(leaf, issuers),
             CheckValidity(leaf),
             CheckSanFormat(sanUris, options),
         };
@@ -475,6 +477,32 @@ public static class TefcaConformanceChecker
             ? ConformanceCheckResult.Pass(name, "sha256WithRSAEncryption.")
             : ConformanceCheckResult.Fail(name,
                 $"Signed with {leaf.SignatureAlgorithm.FriendlyName ?? leaf.SignatureAlgorithm.Value}; expected sha256WithRSAEncryption.");
+    }
+
+    public const string PqcChainCheckName = "Post-quantum chain";
+
+    /// <summary>
+    /// Sigyll's post-quantum chain rule (<see cref="PqcChainRule"/>), not a TEFCA requirement: a post-quantum
+    /// certificate under a classical CA gets no quantum protection. Reported as a warning; skipped for a classical key.
+    /// </summary>
+    private static ConformanceCheckResult CheckPqcChain(X509Certificate2 leaf, IReadOnlyList<X509Certificate2> issuers)
+    {
+        var (algorithm, keySize) = PqcAlgorithms.DescribeCertificate(leaf);
+        if (!PqcAlgorithms.IsPqc(algorithm))
+            return ConformanceCheckResult.Skipped(PqcChainCheckName, "The key is classical, so the post-quantum chain rule does not apply.");
+        if (issuers.Count == 0)
+            return ConformanceCheckResult.Skipped(PqcChainCheckName, "No issuing chain was available to check.");
+
+        var chain = issuers.Select(ca =>
+        {
+            var (caAlgorithm, caKeySize) = PqcAlgorithms.DescribeCertificate(ca);
+            return new PqcChainMember(ca.GetNameInfo(X509NameType.SimpleName, false) is { Length: > 0 } cn ? cn : ca.Subject,
+                caAlgorithm, caKeySize);
+        });
+        var classical = PqcChainRule.FindClassicalIssuer(algorithm, chain, keySize);
+        return classical == null
+            ? ConformanceCheckResult.Pass(PqcChainCheckName, $"{algorithm}, and every CA up to the root signs with a post-quantum algorithm.")
+            : ConformanceCheckResult.Warning(PqcChainCheckName, PqcChainRule.Describe(algorithm, classical));
     }
 
     private static ConformanceCheckResult CheckValidity(X509Certificate2 leaf)

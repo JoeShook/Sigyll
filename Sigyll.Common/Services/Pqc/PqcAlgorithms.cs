@@ -89,6 +89,17 @@ public static class PqcAlgorithms
             || algorithm.StartsWith("ML-KEM", StringComparison.OrdinalIgnoreCase)
             || algorithm.StartsWith("MLDSA", StringComparison.OrdinalIgnoreCase)));
 
+    /// <summary>
+    /// Whether a CA with this key makes signatures a quantum computer can't forge: ML-DSA, SLH-DSA and composite
+    /// ML-DSA (whose ML-DSA half still has to verify). RSA, ECDSA and anything unrecognised are classical. ML-KEM
+    /// can't sign at all, so it is never a post-quantum issuer.
+    /// </summary>
+    public static bool IsQuantumResistantSigner(string? algorithm, int keySize = 0)
+    {
+        if (!IsPqc(algorithm) || IsKem(algorithm, keySize)) return false;
+        return !algorithm!.StartsWith("ML-KEM", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static bool IsKem(string? algorithm, int keySize = 0)
     {
         var id = Canonicalize(algorithm, keySize);

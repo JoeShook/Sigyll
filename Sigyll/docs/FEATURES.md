@@ -71,6 +71,8 @@
   - CRL check runs after issuer resolution (CRL signature verified against issuer's public key)
 - CRL status indicators: CRL OK, Revoked, No CRL, CRL Expired, CRL Fetch Failed
 - Downloaded CRL source URL display
+- Key algorithm on each certificate in the chain, and a warning when a post-quantum certificate sits under a classical
+  CA ([PQC-CHAINS.md](PQC-CHAINS.md)); the chain stays valid
 
 ### Download Endpoints
 - `GET /api/ca/{id}/download/cer` — PEM-encoded CA certificate

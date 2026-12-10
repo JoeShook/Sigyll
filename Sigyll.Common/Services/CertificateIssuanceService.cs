@@ -82,7 +82,7 @@ public class CertificateIssuanceService
         var result = await IssueAsync(request);
         await RecordIssuanceAsync(identity, result.Success, result.EntityType, result.EntityId, result.SerialNumber,
             request.IssuingCaCertificateId is int issuer ? $"Issued by CA #{issuer}" : "Self-signed", request.SubjectDn,
-            result.Error);
+            result.Error, result.Warnings);
         await AttachTefcaConformanceAsync(result, request.ProfileId);
         return result;
     }
@@ -118,10 +118,11 @@ public class CertificateIssuanceService
     }
 
     private async Task RecordIssuanceAsync(OperatorIdentity identity, bool success, string? entityType, int? entityId,
-        string? serialNumber, string how, string? requestedSubject, string? error)
+        string? serialNumber, string how, string? requestedSubject, string? error, IReadOnlyList<string>? warnings = null)
     {
+        var warned = warnings is { Count: > 0 } ? " Warning: " + string.Join(" ", warnings) : "";
         if (success && entityType != null && entityId is int id)
-            await _audit.RecordAsync(identity, AuditActions.CertificateIssued, entityType, id, $"{how}; serial {serialNumber}.");
+            await _audit.RecordAsync(identity, AuditActions.CertificateIssued, entityType, id, $"{how}; serial {serialNumber}.{warned}");
         else
             await _audit.RecordAsync(identity, AuditActions.CertificateIssued,
                 detail: $"{how}; subject {requestedSubject}. Failed: {error}", succeeded: false);
@@ -252,6 +253,11 @@ public class CertificateIssuanceService
         if (keyPolicyError != null)
             return CertificateIssuanceResult.Failure(keyPolicyError);
 
+        var (pqcChainError, pqcChainWarning) = await CheckPqcChainPolicyAsync(db, trustDomain, issuingCaEntity,
+            PqcAlgorithms.Canonicalize(profile.KeyAlgorithm, profile.KeySize) ?? profile.KeyAlgorithm, profile.KeySize);
+        if (pqcChainError != null)
+            return CertificateIssuanceResult.Failure(pqcChainError);
+
         // Route to appropriate signing path:
         // 1. Full remote: new cert key AND signing both in remote provider
         // 2. Hybrid: new cert key is LOCAL (PFX), but issuer signs via remote provider (Vault Transit)
@@ -294,7 +300,7 @@ public class CertificateIssuanceService
             using var keyHolder = GenerateKeyPair(profile);
 
             // Build CertificateRequest
-            var certRequest = CreateCertificateRequest(profile, request.SubjectDn, keyHolder);
+            var certRequest = CreateCertificateRequest(profile, request.SubjectDn, keyHolder, isSelfSigned);
 
             // Add extensions
             AddExtensions(certRequest, profile, request, issuingCert);
@@ -397,7 +403,8 @@ public class CertificateIssuanceService
                         EntityId = caEntity.Id,
                         EntityType = "CaCertificate",
                         Thumbprint = cert.Thumbprint,
-                        SerialNumber = cert.SerialNumber
+                        SerialNumber = cert.SerialNumber,
+                        Warnings = WarningsOf(pqcChainWarning),
                     };
                 }
                 else
@@ -435,7 +442,8 @@ public class CertificateIssuanceService
                         EntityId = issuedEntity.Id,
                         EntityType = "IssuedCertificate",
                         Thumbprint = cert.Thumbprint,
-                        SerialNumber = cert.SerialNumber
+                        SerialNumber = cert.SerialNumber,
+                        Warnings = WarningsOf(pqcChainWarning),
                     };
                 }
             }
@@ -494,6 +502,62 @@ public class CertificateIssuanceService
         }
 
         return (true, null);
+    }
+
+    /// <summary>
+    /// Applies the post-quantum chain rule (<see cref="PqcChainRule"/>) under the stricter of the request's trust
+    /// domain policy and the issuing CA's. Returns an error when the policy is <see cref="PqcChainPolicy.Require"/>
+    /// and the chain is mixed, a warning when it is <see cref="PqcChainPolicy.Warn"/>, and neither otherwise.
+    /// </summary>
+    private static async Task<(string? Error, string? Warning)> CheckPqcChainPolicyAsync(
+        SigyllDbContext db, TrustDomain trustDomain, CaCertificate? issuingCa, string? subjectAlgorithm, int subjectKeySize = 0)
+    {
+        if (issuingCa == null || !PqcAlgorithms.IsPqc(subjectAlgorithm))
+            return (null, null);
+
+        var policy = trustDomain.PqcChainPolicy;
+        if (issuingCa.TrustDomainId != trustDomain.Id)
+            policy = PqcChainRule.Strictest(policy,
+                (await db.TrustDomains.FindAsync(issuingCa.TrustDomainId))?.PqcChainPolicy ?? PqcChainPolicy.Off);
+        if (policy == PqcChainPolicy.Off)
+            return (null, null);
+
+        var chain = new List<PqcChainMember>();
+        var seen = new HashSet<int>();
+        for (var ca = issuingCa; ca != null && seen.Add(ca.Id);
+             ca = ca.ParentId is int parentId ? await db.CaCertificates.FindAsync(parentId) : null)
+        {
+            chain.Add(new PqcChainMember(ca.Name, ca.KeyAlgorithm, ca.KeySize));
+        }
+
+        var classical = PqcChainRule.FindClassicalIssuer(subjectAlgorithm, chain, subjectKeySize);
+        if (classical == null)
+            return (null, null);
+        return policy == PqcChainPolicy.Require
+            ? (PqcChainRule.Refusal(subjectAlgorithm, classical), null)
+            : (null, PqcChainRule.Describe(subjectAlgorithm, classical));
+    }
+
+    private static List<string> WarningsOf(string? warning) => warning == null ? [] : [warning];
+
+    /// <summary>The algorithm of a CSR's public key, named as <see cref="PqcAlgorithms.DescribeCertificate"/> names it.</summary>
+    private static string DescribeRequestKey(CertificateRequest csr)
+    {
+        switch (csr.PublicKey.Oid.Value)
+        {
+            case "1.2.840.113549.1.1.1": return "RSA";
+            case "1.2.840.10045.2.1": return "ECDSA";
+        }
+
+        using (var ml = csr.PublicKey.GetMLDsaPublicKey())
+            if (ml != null) return ml.Algorithm.Name;
+        using (var slh = csr.PublicKey.GetSlhDsaPublicKey())
+            if (slh != null) return slh.Algorithm.Name;
+        using (var kem = csr.PublicKey.GetMLKemPublicKey())
+            if (kem != null) return kem.Algorithm.Name;
+        using (var composite = csr.PublicKey.GetCompositeMLDsaPublicKey())
+            if (composite != null) return composite.Algorithm.Name;
+        return csr.PublicKey.Oid.FriendlyName ?? csr.PublicKey.Oid.Value ?? "unknown";
     }
 
     private static string DescribeKeyLocation(CertSecurityLevel level) => level switch
@@ -564,7 +628,7 @@ public class CertificateIssuanceService
         var identity = await _operator.DemandAsync(Permission.Operate, Permission.IssueFromRa);
         var result = await IssueFromCsrAsync(request);
         await RecordIssuanceAsync(identity, result.Success, result.EntityType, result.EntityId, result.SerialNumber,
-            $"Issued from a CSR by CA #{request.IssuingCaCertificateId}", request.CertificateName, result.Error);
+            $"Issued from a CSR by CA #{request.IssuingCaCertificateId}", request.CertificateName, result.Error, result.Warnings);
         await AttachTefcaConformanceAsync(result, request.ProfileId);
         return result;
     }
@@ -632,6 +696,11 @@ public class CertificateIssuanceService
             issuesCaKey: false, useRemoteSigning: false);
         if (keyPolicyError != null)
             return CsrIssuanceResult.Failure(keyPolicyError);
+
+        var (pqcChainError, pqcChainWarning) = await CheckPqcChainPolicyAsync(db, trustDomain, issuingCaEntity,
+            DescribeRequestKey(csr));
+        if (pqcChainError != null)
+            return CsrIssuanceResult.Failure(pqcChainError);
 
         X509Certificate2? issuingCert = null;
         SigningKeyReference? issuerKeyRef = null;
@@ -775,6 +844,7 @@ public class CertificateIssuanceService
                     SerialNumber = cert.SerialNumber,
                     CertificatePem = pem,
                     ChainPem = chainPem,
+                    Warnings = WarningsOf(pqcChainWarning),
                 };
             }
         }
@@ -816,7 +886,7 @@ public class CertificateIssuanceService
         var result = await ResignAsync(request);
         await RecordIssuanceAsync(identity, result.Success, result.EntityType, result.EntityId, result.SerialNumber,
             $"Re-signed {request.EntityType} #{request.ExistingCertificateId} with its existing key",
-            $"{request.EntityType} #{request.ExistingCertificateId}", result.Error);
+            $"{request.EntityType} #{request.ExistingCertificateId}", result.Error, result.Warnings);
         return result;
     }
 
@@ -840,9 +910,20 @@ public class CertificateIssuanceService
             return CertificateIssuanceResult.Failure("Certificate does not have a private key.");
 
         // Re-signing works only with keys in P12 files, which a trust domain requiring HSM keys does not allow.
-        if ((await db.TrustDomains.FindAsync(caEntity.TrustDomainId))?.RequireHardwareKeys == true)
+        var caTrustDomain = await db.TrustDomains.FindAsync(caEntity.TrustDomainId);
+        if (caTrustDomain?.RequireHardwareKeys == true)
             return CertificateIssuanceResult.Failure(
                 $"{HardwareKeysRequired} Re-signing uses keys held in P12 files, so it is not available here.");
+
+        string? pqcChainWarning = null;
+        if (caTrustDomain != null && caEntity.ParentId is int policyParentId
+            && await db.CaCertificates.FindAsync(policyParentId) is { } policyParent)
+        {
+            (var pqcChainError, pqcChainWarning) = await CheckPqcChainPolicyAsync(db, caTrustDomain, policyParent,
+                caEntity.KeyAlgorithm, caEntity.KeySize);
+            if (pqcChainError != null)
+                return CertificateIssuanceResult.Failure(pqcChainError);
+        }
 
         // Load existing cert with private key
         X509Certificate2 existingCert;
@@ -895,7 +976,13 @@ public class CertificateIssuanceService
             CertificateRequest certRequest;
             if (pqcKey != null)
             {
-                certRequest = pqcKey.CreateCertificateRequest(existingCert.SubjectName);
+                // Re-signed by a parent: the request carries the public key and a hash for the parent's signature,
+                // which an RSA or ECDSA parent needs and a post-quantum parent ignores.
+                certRequest = isSelfSigned
+                    ? pqcKey.CreateCertificateRequest(existingCert.SubjectName)
+                    : new CertificateRequest(existingCert.SubjectName,
+                        PublicKey.CreateFromSubjectPublicKeyInfo(pqcKey.ExportSubjectPublicKeyInfo(), out _),
+                        HashAlgorithmName.SHA256);
             }
             else if (ecdsaKey != null)
             {
@@ -1007,7 +1094,8 @@ public class CertificateIssuanceService
                     EntityId = caEntity.Id,
                     EntityType = "CaCertificate",
                     Thumbprint = newCert.Thumbprint,
-                    SerialNumber = newCert.SerialNumber
+                    SerialNumber = newCert.SerialNumber,
+                    Warnings = WarningsOf(pqcChainWarning),
                 };
             }
         }
@@ -1517,11 +1605,10 @@ public class CertificateIssuanceService
     private static CertificateRequest CreateCertificateRequest(
         CertificateProfile profile,
         string subjectDn,
-        KeyHolder keyHolder)
+        KeyHolder keyHolder,
+        bool selfSigned)
     {
         subjectDn = DistinguishedNameText.Normalize(subjectDn);
-        if (keyHolder.Pqc != null)
-            return keyHolder.Pqc.CreateCertificateRequest(subjectDn);
 
         var hashAlg = profile.HashAlgorithm?.ToUpperInvariant() switch
         {
@@ -1529,6 +1616,17 @@ public class CertificateIssuanceService
             "SHA512" => HashAlgorithmName.SHA512,
             _ => HashAlgorithmName.SHA256
         };
+
+        if (keyHolder.Pqc != null)
+        {
+            // A self-signed post-quantum certificate signs with its own key. One another CA signs carries only the
+            // public key, as from a CSR, with a hash for the issuer: an RSA or ECDSA issuer needs it, a post-quantum
+            // issuer ignores it.
+            if (selfSigned)
+                return keyHolder.Pqc.CreateCertificateRequest(subjectDn);
+            var publicKey = PublicKey.CreateFromSubjectPublicKeyInfo(keyHolder.Pqc.ExportSubjectPublicKeyInfo(), out _);
+            return new CertificateRequest(new X500DistinguishedName(subjectDn), publicKey, hashAlg);
+        }
 
         if (keyHolder.Ecdsa != null)
         {

@@ -26,6 +26,9 @@ public class TrustDomainViewModel
     /// <summary>Whether CA keys in this trust domain must be held in an HSM.</summary>
     public bool RequireHardwareKeys { get; set; }
 
+    /// <summary>What happens when a post-quantum certificate would be issued under a classical CA.</summary>
+    public Sigyll.Common.Data.Entities.PqcChainPolicy PqcChainPolicy { get; set; }
+
     /// <summary>CAs in this trust domain that hold a private key outside an HSM.</summary>
     public int NonHardwareCaKeyCount { get; set; }
 }

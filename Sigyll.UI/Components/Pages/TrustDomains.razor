@@ -51,6 +51,22 @@
                 <FluentBadge BackgroundColor="#666" Color="white">Any</FluentBadge>
             }
         </TemplateColumn>
+        <TemplateColumn Title="PQC chains">
+            @switch (context.PqcChainPolicy)
+            {
+                case PqcChainPolicy.Require:
+                    <FluentBadge BackgroundColor="#6a1b9a" Color="white"
+                                 title="A post-quantum certificate can't be issued under a classical (RSA or ECDSA) CA">Required</FluentBadge>
+                    break;
+                case PqcChainPolicy.Warn:
+                    <FluentBadge BackgroundColor="#b26a00" Color="white"
+                                 title="A post-quantum certificate under a classical CA is issued with a warning">Warn</FluentBadge>
+                    break;
+                default:
+                    <FluentBadge BackgroundColor="#666" Color="white">Off</FluentBadge>
+                    break;
+            }
+        </TemplateColumn>
         <PropertyColumn Property="@(c => c.RootCaCount)" Title="Root CAs" />
         <PropertyColumn Property="@(c => c.TotalCertCount)" Title="Total Certs" />
         <TemplateColumn Title="Actions">
@@ -149,6 +165,19 @@
                 outside an HSM and will stop issuing.
             </FluentMessageBar>
         }
+        <FluentSelect TOption="PqcChainPolicy" Items="@PqcChainPolicies" Label="Post-quantum certificates under a classical CA"
+                      OptionText="@DescribePqcChainPolicy" @bind-SelectedOption="editPqcChainPolicy"
+                      Disabled="@(!Access.CanAdminister)" Style="width: 100%; margin-top: 0.75rem;" />
+        <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
+            A post-quantum certificate (ML-DSA, SLH-DSA, composite ML-DSA or ML-KEM) gets no quantum protection when any
+            CA above it, up to the root, signs with RSA or ECDSA. Applies to new issuance and re-signing.
+        </div>
+        @if (PqcHardwareConflict)
+        {
+            <FluentMessageBar Id="pqc-hardware-conflict" Intent="@MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">
+                @PqcChainRule.HardwareConflict
+            </FluentMessageBar>
+        }
         <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.5rem;">Certificate Server Base URLs</FluentLabel>
         @foreach (var url in editTrustDomainBaseUrls)
         {
@@ -180,7 +209,7 @@
     </FluentDialogBody>
     <FluentDialogFooter>
         <FluentButton Appearance="Appearance.Accent" OnClick="SaveEditAsync"
-                      Disabled="@(string.IsNullOrWhiteSpace(editTrustDomainName) || !Access.CanAdminister)">
+                      Disabled="@(string.IsNullOrWhiteSpace(editTrustDomainName) || !Access.CanAdminister || PqcHardwareConflict)">
             Save
         </FluentButton>
         <FluentButton Appearance="Appearance.Outline" OnClick="@(() => editDialogHidden = true)">
