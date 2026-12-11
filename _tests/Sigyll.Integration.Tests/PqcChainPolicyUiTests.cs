@@ -161,6 +161,11 @@ public class PqcChainPolicyUiTests
             await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
             var leafNode = page.Locator($"#tree-{leafThumbprint}");
             await leafNode.WaitForAsync();
+
+            // The tree row is flagged too, with the reason in its tooltip; the RSA root itself is not.
+            (await leafNode.Locator(".pqc-mixed-chain").GetAttributeAsync("title")).ShouldNotBeNull().ShouldContain("'PQC UI Warn RSA Root'");
+            (await page.Locator("fluent-tree-item", new() { HasText = "PQC UI Warn RSA Root" }).First
+                .Locator(":scope > .pqc-mixed-chain").CountAsync()).ShouldBe(0);
             await page.WaitForTimeoutAsync(1000);
             // The tree is prerendered; click until the live circuit selects the certificate.
             var warning = page.Locator(".chain-warning");

@@ -942,6 +942,7 @@ else if (treeNodes.Count > 0)
                             </span>
                             <CrlFreshnessIndicator Freshness="@root.LatestCrlFreshness" />
                             <VaultTransitBadge Node="@root" />
+                            <PqcChainIndicator Node="@root" />
                             @foreach (var intermediate in root.Children.Where(c => c.CertificateRole == "IntermediateCA" && IsNodeVisible(c)))
                             {
                                 <FluentTreeItem Text="@intermediate.Name"
@@ -958,6 +959,7 @@ else if (treeNodes.Count > 0)
                                     </span>
                                     <CrlFreshnessIndicator Freshness="@intermediate.LatestCrlFreshness" />
                                     <VaultTransitBadge Node="@intermediate" />
+                                    <PqcChainIndicator Node="@intermediate" />
                                     @foreach (var subCa in intermediate.Children.Where(c => c.CertificateRole == "IntermediateCA" && IsNodeVisible(c)))
                                     {
                                         @RenderCaTreeItem(subCa)
@@ -976,6 +978,7 @@ else if (treeNodes.Count > 0)
                                                 <CertBadge Status="@child.Status" />
                                             </span>
                                             <VaultTransitBadge Node="@child" />
+                                            <PqcChainIndicator Node="@child" />
                                         </FluentTreeItem>
                                     }
                                     @foreach (var crl in intermediate.Children.Where(c => c.CertificateRole == "CRL" && IsNodeVisible(c)))
@@ -1009,6 +1012,7 @@ else if (treeNodes.Count > 0)
                                         <CertBadge Status="@issued.Status" />
                                     </span>
                                     <VaultTransitBadge Node="@issued" />
+                                    <PqcChainIndicator Node="@issued" />
                                 </FluentTreeItem>
                             }
                             @foreach (var crl in root.Children.Where(c => c.CertificateRole == "CRL" && IsNodeVisible(c)))
@@ -1768,6 +1772,7 @@ else if (TrustDomainId > 0 && !showDropZone)
             </span>
             <CrlFreshnessIndicator Freshness="@caNode.LatestCrlFreshness" />
             <VaultTransitBadge Node="@caNode" />
+            <PqcChainIndicator Node="@caNode" />
             @* Recursive: sub-CA nodes *@
             @foreach (var subCa in caNode.Children.Where(c => c.CertificateRole is "IntermediateCA" or "RootCA" && IsNodeVisible(c)))
             {
@@ -1788,6 +1793,7 @@ else if (TrustDomainId > 0 && !showDropZone)
                         <CertBadge Status="@issued.Status" />
                     </span>
                     <VaultTransitBadge Node="@issued" />
+                    <PqcChainIndicator Node="@issued" />
                 </FluentTreeItem>
             }
             @* CRL nodes *@

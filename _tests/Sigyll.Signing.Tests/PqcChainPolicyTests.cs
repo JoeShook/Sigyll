@@ -18,6 +18,8 @@ using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Jobs;
+using Sigyll.Common.Services.Signing;
 using Sigyll.Common.Services.Pqc;
 using Sigyll.Common.ViewModels;
 using Xunit;
@@ -372,6 +374,29 @@ public class PqcChainPolicyTests
 
         result.Warnings.ShouldBeEmpty();
         result.ChainLinks.ShouldAllBe(l => !l.ClassicalAbovePostQuantum);
+    }
+
+    [Fact]
+    public async Task ExplorerTree_FlagsAPostQuantumLeafUnderAClassicalRoot_AndNothingElse()
+    {
+        if (!PqcAvailable) return;
+        var seed = await SeedAsync(PqcChainPolicy.Off);
+        var rsaRoot = await RootAsync(seed, seed.RsaRootProfileId, "RSA Root");
+        (await IssueAsync(seed, seed.MlDsaLeafProfileId, rsaRoot, "pqc-leaf")).Success.ShouldBeTrue();
+        (await IssueAsync(seed, seed.RsaLeafProfileId, rsaRoot, "rsa-leaf")).Success.ShouldBeTrue();
+
+        var httpFactory = Substitute.For<IHttpClientFactory>();
+        httpFactory.CreateClient(Arg.Any<string>()).Returns(new HttpClient());
+        var management = new CertificateManagementService(_dbFactory, TestOperators.Full,
+            NullLogger<CertificateManagementService>.Instance,
+            new ChainValidationService(_dbFactory, TestOperators.Full, httpFactory, NullLogger<ChainValidationService>.Instance),
+            new CrlGenerationService(_dbFactory, TestOperators.Full, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider()));
+
+        var root = (await management.GetTrustDomainTreeAsync(seed.TrustDomainId)).TreeNodes.ShouldHaveSingleItem();
+
+        root.MixedPqcChainWarning.ShouldBeNull();
+        root.Children.Single(c => c.Name == "rsa-leaf").MixedPqcChainWarning.ShouldBeNull();
+        root.Children.Single(c => c.Name == "pqc-leaf").MixedPqcChainWarning.ShouldNotBeNull().ShouldContain("'RSA Root' (RSA 2048-bit)");
     }
 
     [Fact]
