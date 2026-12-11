@@ -61,6 +61,12 @@ public class CertificateChainNodeViewModel
     /// </summary>
     public bool IsLatestCrl { get; set; }
 
+    /// <summary>
+    /// For certificate nodes: set when the key is post-quantum but a CA above it, up to the root, is classical
+    /// (RSA or ECDSA), so the chain gives no quantum protection. Says which CA; null otherwise.
+    /// </summary>
+    public string? MixedPqcChainWarning { get; set; }
+
     public List<CertificateChainNodeViewModel> Children { get; set; } = new();
 }
 

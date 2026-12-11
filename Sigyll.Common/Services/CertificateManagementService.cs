@@ -19,6 +19,7 @@ using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
 using Sigyll.Common.Services.Jobs;
+using Sigyll.Common.Services.Pqc;
 using Sigyll.Common.Services.Signing;
 using Sigyll.Common.Validators;
 using Sigyll.Common.ViewModels;
@@ -664,8 +665,13 @@ public class CertificateManagementService
         CaCertificate ca,
         List<CaCertificate> allCas,
         Dictionary<string, ChainValidationResult> validationResults,
-        HashSet<int>? supersededCaIds = null)
+        HashSet<int>? supersededCaIds = null,
+        IReadOnlyList<PqcChainMember>? issuers = null)
     {
+        // The CAs above this one, nearest first; for its children, this CA comes first.
+        issuers ??= [];
+        IReadOnlyList<PqcChainMember> childIssuers = [new PqcChainMember(ca.Name, ca.KeyAlgorithm, ca.KeySize), .. issuers];
+
         var caStatus = DeriveStatus(ca.Thumbprint, ca.NotAfter, ca.IsRevoked, validationResults);
         var isSuperseded = supersededCaIds?.Contains(ca.Id) == true;
 
@@ -686,12 +692,13 @@ public class CertificateManagementService
                 : null,
             KeyIdentifier = !string.IsNullOrEmpty(ca.StoreProviderHint) && ca.StoreProviderHint.Contains(':')
                 ? ca.StoreProviderHint[(ca.StoreProviderHint.IndexOf(':') + 1)..]
-                : null
+                : null,
+            MixedPqcChainWarning = MixedPqcChainWarning(ca.KeyAlgorithm, ca.KeySize, issuers)
         };
 
         foreach (var child in ca.Children.OrderBy(c => c.Name))
         {
-            node.Children.Add(BuildTreeNode(child, allCas, validationResults, supersededCaIds));
+            node.Children.Add(BuildTreeNode(child, allCas, validationResults, supersededCaIds, childIssuers));
         }
 
         foreach (var issued in ca.IssuedCertificates.OrderBy(i => i.Name))
@@ -716,7 +723,8 @@ public class CertificateManagementService
                     : null,
                 KeyIdentifier = !string.IsNullOrEmpty(issued.StoreProviderHint) && issued.StoreProviderHint.Contains(':')
                     ? issued.StoreProviderHint[(issued.StoreProviderHint.IndexOf(':') + 1)..]
-                    : null
+                    : null,
+                MixedPqcChainWarning = MixedPqcChainWarning(issued.KeyAlgorithm, issued.KeySize, childIssuers)
             });
         }
 
@@ -761,6 +769,11 @@ public class CertificateManagementService
 
         return node;
     }
+
+    private static string? MixedPqcChainWarning(string? keyAlgorithm, int keySize, IReadOnlyList<PqcChainMember> issuers) =>
+        PqcChainRule.FindClassicalIssuer(keyAlgorithm, issuers, keySize) is { } classical
+            ? PqcChainRule.DescribeExisting(keyAlgorithm, classical)
+            : null;
 
     public static CertificateStatus DeriveStatus(
         string thumbprint, DateTime notAfter, bool isRevoked,

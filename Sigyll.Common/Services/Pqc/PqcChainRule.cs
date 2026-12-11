@@ -44,6 +44,11 @@ public static class PqcChainRule
         + $"({DescribeKey(classicalCa)}). Anyone who can forge that CA's signature with a quantum computer could forge "
         + "this certificate too, so the chain gives no quantum protection.";
 
+    /// <summary>Explains an existing certificate in a mixed chain, naming the classical CA.</summary>
+    public static string DescribeExisting(string? subjectAlgorithm, PqcChainMember classicalCa) =>
+        $"Mixed chain: a post-quantum key ({subjectAlgorithm}) under the classical CA '{classicalCa.Name}' "
+        + $"({DescribeKey(classicalCa)}), so the chain gives no quantum protection.";
+
     /// <summary>The message when a <see cref="PqcChainPolicy.Require"/> trust domain refuses a mixed chain.</summary>
     public static string Refusal(string? subjectAlgorithm, PqcChainMember classicalCa) =>
         Describe(subjectAlgorithm, classicalCa)
