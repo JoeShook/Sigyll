@@ -33,6 +33,10 @@ public sealed class OperatorSignInManager(
     AuditTrail audit)
     : AuditedSignInManager<SigyllUser>(userManager, contextAccessor, claimsFactory, optionsAccessor, logger, schemes, confirmation)
 {
+    /// <summary>A retired setup account never signs in again, whatever its password or lockout.</summary>
+    public override async Task<bool> CanSignInAsync(SigyllUser user) =>
+        await BootstrapSetup.StateAsync(UserManager, user) != BootstrapSetup.Retired && await base.CanSignInAsync(user);
+
     protected override Task RecordAsync(SignInEvent signInEvent, string? account, string detail, bool succeeded) =>
         audit.RecordAsync(Actor(account ?? "(unknown account)"), Action(signInEvent),
             account is null ? null : AuditTarget.Operator(account), detail, succeeded);

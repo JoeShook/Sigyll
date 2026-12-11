@@ -87,6 +87,12 @@ Operators sign in with ASP.NET Core Identity: a password plus an authenticator a
 any authenticator app), or a passkey (WebAuthn/FIDO2). The CA has no self-registration; an Admin creates operator
 accounts.
 
+- **First sign-in on a new install.** When the database has no operators, start-up creates a *setup account* from
+  `Auth:BootstrapAdmin:Email`/`Password`, like an HSM's default credential. It holds no roles and can reach one page,
+  `/Account/Setup`, where it creates the first operator (Admin and KeyCustodian: nobody grants roles to themselves).
+  The setup account is then retired for good: its password no longer signs in, whatever its lockout, so it can stay
+  in the deployment's secrets. Both steps are in the audit trail (`BootstrapSetup.cs`). Installs whose first admin
+  was created before this keep that account as it is.
 - **A second factor is required.** Until an operator has an authenticator app or a passkey, every page sends them
   to set one up, and API calls are refused; they can't remove their last one (`OperatorMfa.cs`). Outside
   Development this can't be turned off.

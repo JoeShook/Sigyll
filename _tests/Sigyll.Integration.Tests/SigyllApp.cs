@@ -35,6 +35,9 @@ public sealed class SigyllApp : IAsyncLifetime
 {
     public const string Password = "Correct-horse-battery-1";
 
+    /// <summary>The setup account made from Auth:BootstrapAdmin; only <c>SetupAccountFlowTests</c> signs in with it.</summary>
+    public const string SetupAccount = "admin@sigyll.test";
+
     /// <summary>Sessions end this long after sign-in, however active; short enough to test.</summary>
     public static readonly TimeSpan MaxSessionLength = TimeSpan.FromSeconds(15);
 
@@ -54,7 +57,7 @@ public sealed class SigyllApp : IAsyncLifetime
         Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Production");
         Environment.SetEnvironmentVariable("ConnectionStrings__SigyllDb", _postgres.GetConnectionString());
         Environment.SetEnvironmentVariable("KeyProtection__MasterKey", Convert.ToBase64String(new byte[32]));
-        Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", "admin@sigyll.test");
+        Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", SetupAccount);
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Password", Password);
         Environment.SetEnvironmentVariable("Auth__Session__MaxSessionLength", MaxSessionLength.ToString());
         _factory = new WebApplicationFactory<Program>();
@@ -88,6 +91,14 @@ public sealed class SigyllApp : IAsyncLifetime
         await users.ResetAuthenticatorKeyAsync(user);
         await users.SetTwoFactorEnabledAsync(user, true);
         return await users.GetAuthenticatorKeyAsync(user);
+    }
+
+    /// <summary>The roles an account holds.</summary>
+    public async Task<IList<string>> RolesAsync(string email)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SigyllUser>>();
+        return await users.GetRolesAsync((await users.FindByEmailAsync(email))!);
     }
 
     public async Task<IReadOnlyList<string>> RecoveryCodesAsync(string email)
