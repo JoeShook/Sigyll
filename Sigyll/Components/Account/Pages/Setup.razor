@@ -54,6 +54,7 @@
                     <label for="Input.ConfirmPassword" class="form-label">Confirm password</label>
                     <ValidationMessage For="() => Input.ConfirmPassword" class="text-danger" />
                 </div>
+                <ShowPassword For="Input.Password Input.ConfirmPassword" />
                 <button type="submit" class="w-100 btn btn-lg btn-primary">Create operator and retire the setup account</button>
             </EditForm>
         </div>
