@@ -188,6 +188,35 @@ public class PqcChainPolicyUiTests
             await page.GetByText("Mixed chain: classical CA").First.ScrollIntoViewIfNeededAsync();
             await page.WaitForTimeoutAsync(1000);
             await Shot("4-explorer-mixed-chain");
+
+            // ---- Downloading the leaf's .p12 asks the Admin to confirm it's them first ----
+            // Straight to the confirm page, with no "your role does not allow" on the way: watch for it across the navigation.
+            await page.EvaluateAsync("""
+                () => new MutationObserver(() => {
+                    if (document.body.innerText.includes('does not allow')) sessionStorage.setItem('sawRoleError', '1');
+                }).observe(document.body, { childList: true, subtree: true, characterData: true })
+                """);
+            await page.Locator("fluent-button[title='Download certificate + private key (.p12)']").ClickAsync();
+            await page.WaitForURLAsync(url => url.Contains("/Account/Confirm", StringComparison.Ordinal));
+            (await page.EvaluateAsync<string?>("() => sessionStorage.getItem('sawRoleError')")).ShouldBeNull();
+            await page.Locator("input[name='Input.Code']").WaitForAsync();
+            await Shot("5-confirm");
+
+            await page.Locator("input[name='Input.Code']").FillAsync(Totp.Code(totpKey));
+            await page.Locator("input[name='Input.Code']").PressAsync("Enter");
+
+            // Back on the Explorer, the same certificate selected and the .p12 dialog open again.
+            await page.WaitForURLAsync(url => url.Contains($"/explorer/{warn.TrustDomainId}", StringComparison.Ordinal));
+            new Uri(page.Url).Query.ShouldContain(leafThumbprint);
+            var downloadButton = page.Locator("fluent-dialog", new() { HasText = "Download .p12" })
+                .Locator("fluent-button", new() { HasText = "Download" }).First;
+            await downloadButton.WaitForAsync();
+            await page.WaitForFunctionAsync("() => !location.search.includes('then=')");
+            await Shot("6-p12-dialog-after-confirm");
+
+            // And the file comes down.
+            var download = await page.RunAndWaitForDownloadAsync(() => downloadButton.ClickAsync());
+            download.SuggestedFilename.ShouldEndWith(".p12");
         }
         catch
         {
@@ -330,6 +359,7 @@ public class PqcChainPolicyUiTests
         var user = new SigyllUser { UserName = AdminEmail, Email = AdminEmail, EmailConfirmed = true };
         (await users.CreateAsync(user, Password)).Succeeded.ShouldBeTrue();
         (await users.AddToRoleAsync(user, SigyllRoles.Admin)).Succeeded.ShouldBeTrue();
+        (await users.AddToRoleAsync(user, SigyllRoles.KeyCustodian)).Succeeded.ShouldBeTrue();
         await users.ResetAuthenticatorKeyAsync(user);
         await users.SetTwoFactorEnabledAsync(user, true);
         return (await users.GetAuthenticatorKeyAsync(user))!;

@@ -82,6 +82,7 @@ try
     builder.Services.AddScoped<OperatorContext>();
     builder.Services.AddScoped<IOperatorContext>(sp => sp.GetRequiredService<OperatorContext>());
     builder.Services.AddScoped<OperatorAccess>();
+    builder.Services.AddScoped<KeyActionConfirmation>();
     builder.Services.AddScoped<OperatorAccountService>();
 
 
