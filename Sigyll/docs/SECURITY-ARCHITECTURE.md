@@ -96,6 +96,9 @@ accounts.
 - **A second factor is required.** Until an operator has an authenticator app or a passkey, every page sends them
   to set one up, and API calls are refused; they can't remove their last one (`OperatorMfa.cs`). Outside
   Development this can't be turned off.
+- **A passkey must be unlocked to count.** User verification is required: the authenticator has to check the
+  operator (PIN, password manager unlock, fingerprint) each time it signs, and a passkey used without that check is
+  refused, both when it is added and at sign-in (`OperatorIdentityServices.cs`).
 - **Confirm before a key leaves or is destroyed.** Exporting a private key (P12 or PEM download, a Vault export or
   backup that includes keys, refreshing P12 files in Vault) and deleting anything that destroys one (a certificate
   holding its key, a key held remotely, an external request, a trust domain with certificates) need the operator to

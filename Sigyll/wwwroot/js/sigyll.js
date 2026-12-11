@@ -465,3 +465,25 @@ document.addEventListener('click', function (e) {
     if (!button || !window.customElements) return;
     customElements.whenDefined('passkey-submit').then(function () { button.click(); });
 })();
+
+// "Show password" on the account forms (ShowPassword.razor). Listeners sit on the document so they keep
+// working across enhanced navigation. Submitting a form, or coming back to a page from the browser's cache,
+// hides the passwords again. Keep this block the same in sigyll.js and portal.js.
+(function () {
+    function apply(box, show) {
+        box.checked = show;
+        (box.dataset.showPassword || '').split(' ').forEach(function (id) {
+            var input = id && document.getElementById(id);
+            if (input) input.type = show ? 'text' : 'password';
+        });
+    }
+    function hideAll(root) {
+        root.querySelectorAll('[data-show-password]').forEach(function (box) { apply(box, false); });
+    }
+    document.addEventListener('change', function (e) {
+        var box = e.target && e.target.closest && e.target.closest('[data-show-password]');
+        if (box) apply(box, box.checked);
+    });
+    document.addEventListener('submit', function (e) { hideAll(e.target); }, true);
+    window.addEventListener('pageshow', function () { hideAll(document); });
+})();

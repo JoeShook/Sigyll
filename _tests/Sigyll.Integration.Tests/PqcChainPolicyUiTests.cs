@@ -54,6 +54,7 @@ public sealed class UiFactAttribute : FactAttribute
 /// Runs its own Sigyll over its own PostgreSQL in Docker, on a free local HTTPS port, with its own Admin.
 /// <c>SIGYLL_UI_SCREENSHOTS</c> names a folder to save screenshots into.
 /// </summary>
+[Collection(UiTestCollection.Name)]
 public class PqcChainPolicyUiTests
 {
     private const string AdminEmail = "pqc-ui-admin@sigyll.test";
@@ -204,11 +205,44 @@ public class PqcChainPolicyUiTests
         await page.GotoAsync("/Account/Login");
         await page.Locator("input[name='Input.Email']").FillAsync(AdminEmail);
         await page.Locator("input[name='Input.Password']").FillAsync(Password);
+        await ShowPasswordAsync(page);
         await page.Locator("input[name='Input.Password']").PressAsync("Enter");
         await page.Locator("input[name='Input.TwoFactorCode']").WaitForAsync();
         await page.Locator("input[name='Input.TwoFactorCode']").FillAsync(Totp.Code(totpKey));
         await page.Locator("input[name='Input.TwoFactorCode']").PressAsync("Enter");
         await page.WaitForURLAsync(url => !url.Contains("/Account/", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // "Show password" shows the typed password, hides it again, and hides it when the form is submitted.
+    // Leaves it shown, so the sign-in that follows also proves a shown password still posts.
+    private static async Task ShowPasswordAsync(IPage page)
+    {
+        var password = page.Locator("input[name='Input.Password']");
+        var show = page.Locator("#show-password");
+
+        (await password.GetAttributeAsync("type")).ShouldBe("password");
+        await show.CheckAsync();
+        (await password.GetAttributeAsync("type")).ShouldBe("text");
+        (await password.InputValueAsync()).ShouldBe(Password);
+        await show.UncheckAsync();
+        (await password.GetAttributeAsync("type")).ShouldBe("password");
+
+        // A submit, stopped at the form so the page stays: the password is hidden by then.
+        await show.CheckAsync();
+        var typeAtSubmit = await page.EvaluateAsync<string>("""
+            () => new Promise(resolve => {
+                const form = document.getElementById('Input.Password').form;
+                form.addEventListener('submit', e => {
+                    e.preventDefault();
+                    resolve(document.getElementById('Input.Password').type
+                        + (document.getElementById('show-password').checked ? ' checked' : ''));
+                }, { once: true });
+                form.requestSubmit();
+            })
+            """);
+        typeAtSubmit.ShouldBe("password");
+
+        await show.CheckAsync();
     }
 
     private sealed record Seeded(int TrustDomainId, int RsaRootId, int MlDsaLeafProfileId);
@@ -307,4 +341,14 @@ public class PqcChainPolicyUiTests
         listener.Start();
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
+}
+
+/// <summary>
+/// Browser tests start their own Sigyll, which can't be built at the same moment as the shared one
+/// (<see cref="SigyllApp"/>), and they set process-wide environment variables. They run on their own, after the rest.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class UiTestCollection
+{
+    public const string Name = "Browser tests";
 }
