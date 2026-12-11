@@ -28,8 +28,9 @@ public class AuditTrailTests
 {
     private readonly TestDbContextFactory _dbFactory = new();
 
-    private static readonly IOperatorContext Alice = TestOperators.As(
-        new OperatorIdentity("alice@example.test", Enum.GetValues<Permission>().ToHashSet()));
+    // Signed in, and confirmed it's her a moment ago, as exporting or deleting a key needs (RecentVerification).
+    private static IOperatorContext Alice => TestOperators.As(
+        new OperatorIdentity("alice@example.test", Enum.GetValues<Permission>().ToHashSet(), VerifiedAt: DateTimeOffset.UtcNow));
 
     [Fact]
     public async Task Revoke_IsRecorded_WithTheOperatorTheCertificateAndTheReason()
@@ -81,6 +82,24 @@ public class AuditTrailTests
         e.EntityName.ShouldBe("client");
         e.Thumbprint.ShouldBe(thumbprint);
         e.Detail!.ShouldContain("private key");
+    }
+
+    [Fact]
+    public async Task AnOperatorWhoHasNotConfirmedLately_CannotExportOrDestroyAKey()
+    {
+        var (_, issuedId, _) = await SeedAsync();
+        var bob = TestOperators.As(new OperatorIdentity("bob@example.test", Enum.GetValues<Permission>().ToHashSet(),
+            VerifiedAt: DateTimeOffset.UtcNow - RecentVerification.Window - TimeSpan.FromSeconds(5)));
+        var export = new CertificateExportService(_dbFactory, bob, NullLogger<CertificateExportService>.Instance,
+            new AuditTrail(_dbFactory, bob));
+
+        await Should.ThrowAsync<OperatorVerificationRequiredException>(() => export.ExportPfxAsync(issuedId, "IssuedCertificate", false));
+        await Should.ThrowAsync<OperatorVerificationRequiredException>(() => export.ExportPrivateKeyPemAsync(issuedId, "IssuedCertificate"));
+        await Should.ThrowAsync<OperatorVerificationRequiredException>(() => Management(bob).DeleteAsync(issuedId, "IssuedCertificate"));
+
+        await using (var db = _dbFactory.CreateDbContext())
+            (await db.IssuedCertificates.AnyAsync(i => i.Id == issuedId)).ShouldBeTrue();
+        (await EventsAsync()).ShouldNotContain(e => e.Action == AuditActions.KeyExported || e.Action == AuditActions.CertificateDeleted);
     }
 
     [Fact]

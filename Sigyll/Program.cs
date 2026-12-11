@@ -295,7 +295,15 @@ try
 
     app.MapGet("/api/ca/{id}/download/p12", async (int id, CertificateExportService exportService, bool chain = false) =>
     {
-        var result = await exportService.ExportPfxAsync(id, "CaCertificate", chain);
+        PfxExportResult result;
+        try
+        {
+            result = await exportService.ExportPfxAsync(id, "CaCertificate", chain);
+        }
+        catch (OperatorVerificationRequiredException ex)
+        {
+            return Results.Problem(ex.Message, statusCode: StatusCodes.Status403Forbidden);
+        }
         return result.Success
             ? Results.File(result.PfxBytes!, "application/x-pkcs12", result.FileName)
             : Results.NotFound(result.Error);
@@ -313,7 +321,15 @@ try
 
     app.MapGet("/api/issued/{id}/download/p12", async (int id, CertificateExportService exportService, bool chain = false) =>
     {
-        var result = await exportService.ExportPfxAsync(id, "IssuedCertificate", chain);
+        PfxExportResult result;
+        try
+        {
+            result = await exportService.ExportPfxAsync(id, "IssuedCertificate", chain);
+        }
+        catch (OperatorVerificationRequiredException ex)
+        {
+            return Results.Problem(ex.Message, statusCode: StatusCodes.Status403Forbidden);
+        }
         return result.Success
             ? Results.File(result.PfxBytes!, "application/x-pkcs12", result.FileName)
             : Results.NotFound(result.Error);

@@ -27,6 +27,7 @@ using Sigyll.Common.Validators;
 using Sigyll.Common.ViewModels;
 using Sigyll.UI.Services;
 using Sigyll.Vault;
+using Sigyll.Common.Security;
 using Sigyll.UI.Security;
 
 namespace Sigyll.UI.Components.Pages;
@@ -59,6 +60,7 @@ public partial class CertificateExplorer : IDisposable
     [Inject] private TimeDisplayService TimeDisplay { get; set; } = null!;
     [Inject] private IssuancePasswordCache PasswordCache { get; set; } = null!;
     [Inject] private OperatorAccess Access { get; set; } = null!;
+    [Inject] private IOperatorContext OperatorContext { get; set; } = null!;
     [Inject] private VaultExportService VaultExport { get; set; } = null!;
 
     // Tree state
@@ -1153,6 +1155,9 @@ public partial class CertificateExplorer : IDisposable
         if (p12IncludeChain) url += "?chain=true";
 
         p12DialogHidden = true;
+        // The browser fetches the file itself, so a refusal would only show as a failed download: confirm first.
+        if (await OperatorContext.GetCurrentAsync() is var me && !RecentVerification.IsRecent(me, DateTimeOffset.UtcNow))
+            throw new OperatorVerificationRequiredException(me.Name);
         await JS.InvokeVoidAsync("sigilDownloadFile", url);
     }
 

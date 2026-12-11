@@ -203,6 +203,9 @@ public class TrustDomainService
         {
             var cas = await db.CaCertificates.CountAsync(c => c.TrustDomainId == id, ct);
             var issued = await db.IssuedCertificates.CountAsync(i => i.IssuingCaCertificate.TrustDomainId == id, ct);
+            // Its certificates go with it, and with them the private keys Sigyll holds.
+            if (cas + issued > 0)
+                await _operator.DemandRecentVerificationAsync();
             db.TrustDomains.Remove(entity);
             await db.SaveChangesAsync(ct);
             await _audit.RecordAsync(identity, AuditActions.TrustDomainDeleted, AuditTarget.Of(entity),

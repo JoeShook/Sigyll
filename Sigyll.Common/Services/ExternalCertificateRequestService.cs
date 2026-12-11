@@ -447,6 +447,7 @@ public class ExternalCertificateRequestService
     public async Task<ExternalRequestExportResult> ExportPrivateKeyAsync(int id, string passphrase, CancellationToken ct = default)
     {
         var identity = await _operator.DemandAsync(Permission.ExportKeys);
+        await _operator.DemandRecentVerificationAsync();
 
         if (string.IsNullOrEmpty(passphrase))
             return ExternalRequestExportResult.Failure("A passphrase is required to export the private key.");
@@ -531,6 +532,7 @@ public class ExternalCertificateRequestService
     public async Task<ExternalRequestExportResult> ExportPkcs12Async(int id, string password, bool includeChain, CancellationToken ct = default)
     {
         var identity = await _operator.DemandAsync(Permission.ExportKeys);
+        await _operator.DemandRecentVerificationAsync();
 
         if (string.IsNullOrEmpty(password))
             return ExternalRequestExportResult.Failure("A password for the .p12 is required.");
@@ -744,6 +746,7 @@ public class ExternalCertificateRequestService
     public async Task<bool> DeleteAsync(int id, CancellationToken ct = default)
     {
         var identity = await _operator.DemandAsync(Permission.Administer);
+        await _operator.DemandRecentVerificationAsync();   // it destroys the request's private key
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var row = await db.ExternalCertificateRequests.FindAsync([id], ct);

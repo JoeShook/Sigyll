@@ -321,6 +321,10 @@ public class CertificateManagementService
                 return new DeleteResult(false, "Invalid entity type.");
         }
 
+        // Deleting a certificate destroys its private key, whether Sigyll holds it or a remote key store does.
+        if (hadKey || !string.IsNullOrEmpty(remoteKeyHint))
+            await _operator.DemandRecentVerificationAsync();
+
         await db.SaveChangesAsync(ct);
 
         var keyDetail = hadKey ? "Its private key, held by Sigyll, was deleted." : null;

@@ -286,7 +286,10 @@ public partial class VaultExportService
     {
         var identity = await _operator.DemandAsync(Permission.Operate, Permission.ExportKeys);
         if (target.Artifact is VaultExportArtifact.P12 or VaultExportArtifact.P12WithChain)
+        {
             await _operator.DemandAsync(Permission.ExportKeys);
+            await _operator.DemandRecentVerificationAsync();
+        }
 
         if (string.IsNullOrWhiteSpace(token))
             throw new ArgumentException("Paste a Vault token to export.");
@@ -341,7 +344,10 @@ public partial class VaultExportService
     {
         var identity = await _operator.DemandAsync(Permission.Operate, Permission.ExportKeys);
         if (options.IncludeKeys)
+        {
             await _operator.DemandAsync(Permission.ExportKeys);
+            await _operator.DemandRecentVerificationAsync();
+        }
 
         if (string.IsNullOrWhiteSpace(token))
             throw new ArgumentException("Paste a Vault token to back up.");
@@ -716,6 +722,13 @@ public partial class VaultExportService
         int trustDomainId, string token, IProgress<int>? progress = null, CancellationToken ct = default)
     {
         var identity = await _operator.DemandAsync(Permission.Operate, Permission.ExportKeys);
+        // Refreshing P12 files writes private keys to Vault: that takes ExportKeys and a recent confirmation. Without
+        // them the rest is still updated and the P12 files keep the earlier key.
+        var keysRefused = !identity.Has(Permission.ExportKeys)
+            ? "P12 files not refreshed (that needs the KeyCustodian role); they still hold the earlier key."
+            : !RecentVerification.IsRecent(identity, DateTimeOffset.UtcNow)
+                ? "P12 files not refreshed: confirm it's you (passkey or authenticator code), then update again; they still hold the earlier key."
+                : null;
 
         if (string.IsNullOrWhiteSpace(token))
             throw new ArgumentException("Paste a Vault token to update Vault.");
@@ -740,7 +753,7 @@ public partial class VaultExportService
             try
             {
                 var existing = await _vault.ReadFieldNamesAsync(address, token, settings.Mount, path, ct);
-                var (targets, keep, note) = UpdateTargets(group, existing, identity.Has(Permission.ExportKeys), latestCrls);
+                var (targets, keep, note) = UpdateTargets(group, existing, keysRefused, latestCrls);
 
                 var fields = new Dictionary<string, string>();
                 foreach (var target in targets)
@@ -788,7 +801,7 @@ public partial class VaultExportService
     /// <c>Keep</c> lists existing fields to leave in place rather than remove.
     /// </summary>
     private static (List<VaultExportTarget> Targets, HashSet<string> Keep, string? Note) UpdateTargets(
-        SecretGroup group, IReadOnlyCollection<string> existing, bool canExportKeys, Dictionary<int, int> latestCrls)
+        SecretGroup group, IReadOnlyCollection<string> existing, string? keysRefused, Dictionary<int, int> latestCrls)
     {
         var newest = group.Newest;
         var targets = new List<VaultExportTarget> { new(newest.EntityType, newest.Node.Id, VaultExportArtifact.Cer) };
@@ -801,10 +814,10 @@ public partial class VaultExportService
         {
             if (!newest.HasKey)
                 note = "Sigyll doesn't hold the new generation's key, so the earlier P12 files were removed.";
-            else if (!canExportKeys)
+            else if (keysRefused != null)
             {
                 keep.UnionWith(existing.Where(f => f.EndsWith(".p12", StringComparison.Ordinal) || f == PasswordField));
-                note = "P12 files not refreshed (that needs the KeyCustodian role); they still hold the earlier key.";
+                note = keysRefused;
             }
             else
             {
