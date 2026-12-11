@@ -21,6 +21,7 @@ public partial class TrustDomains
 {
     [Inject] private TrustDomainService TrustDomainService { get; set; } = null!;
     [Inject] private NavigationManager Navigation { get; set; } = null!;
+    [Inject] private KeyActionConfirmation KeyConfirmation { get; set; } = null!;
     [Inject] private IDialogService DialogService { get; set; } = null!;
     [Inject] private OperatorAccess Access { get; set; } = null!;
 
@@ -134,6 +135,8 @@ public partial class TrustDomains
 
     private async Task DeleteTrustDomainAsync(TrustDomainViewModel trustDomain)
     {
+        // Its certificates, and the private keys they hold, go with it: confirm before the dialog, not after it.
+        if (trustDomain.TotalCertCount > 0 && !await KeyConfirmation.EnsureAsync()) return;
         var impacts = await TrustDomainService.GetDeletionImpactAsync(trustDomain.Id);
         impactDialogTitle = $"Delete trust domain '{trustDomain.Name}'?";
         impactDialogMessage = "All certificates, CRLs, and revocation records in this trust domain will be permanently deleted. This cannot be undone.";
