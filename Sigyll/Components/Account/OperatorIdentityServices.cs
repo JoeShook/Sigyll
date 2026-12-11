@@ -60,6 +60,7 @@ public static class OperatorIdentityServices
         });
 
         services.AddScoped<OperatorSignIn>();
+        services.AddScoped<OperatorConfirmation>();
         return services;
     }
 }

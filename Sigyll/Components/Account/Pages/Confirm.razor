@@ -1,0 +1,120 @@
+@page "/Account/Confirm"
+@attribute [Authorize]
+
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Sigyll.Common.Security
+@using Sigyll.Data
+
+@inject UserManager<SigyllUser> UserManager
+@inject SignInManager<SigyllUser> SignInManager
+@inject OperatorConfirmation Confirmation
+@inject IdentityRedirectManager RedirectManager
+
+@* Asked for before a private key is exported or destroyed (RecentVerification): a passkey if the operator has one,
+   otherwise a fresh authenticator code. Success stamps the session and goes back to where they were. *@
+
+<PageTitle>Confirm it's you</PageTitle>
+
+<h1>Confirm it's you</h1>
+<hr />
+<div class="row">
+    <div class="col-lg-6">
+        <StatusMessage Message="@errorMessage" />
+        <p>
+            Exporting or destroying a private key needs a fresh check, not only a signed-in session.
+            @(usesPasskey ? "Use your passkey." : "Enter a code from your authenticator app.")
+            It counts for @RecentVerification.Window.TotalMinutes.ToString("0") minutes; you'll go back to the page you
+            were on, to do it again.
+        </p>
+        @if (usesPasskey)
+        {
+            <EditForm Model="Input" FormName="confirm" OnSubmit="ConfirmAsync" method="post">
+                <input type="hidden" name="Input.Email" value="@user?.UserName" />
+                <PasskeySubmit Operation="PasskeyOperation.Request" Name="Input.Passkey" EmailName="Input.Email"
+                               id="confirm-passkey" class="w-100 btn btn-lg btn-primary">Confirm with your passkey</PasskeySubmit>
+            </EditForm>
+        }
+        else
+        {
+            <EditForm Model="Input" FormName="confirm" OnSubmit="ConfirmAsync" method="post">
+                <div class="form-floating mb-3">
+                    <InputText @bind-Value="Input.Code" id="Input.Code" class="form-control" autocomplete="one-time-code"
+                               inputmode="numeric" aria-required="true" placeholder="123456" />
+                    <label for="Input.Code" class="form-label">Authenticator code</label>
+                </div>
+                <button type="submit" class="w-100 btn btn-lg btn-primary">Confirm</button>
+            </EditForm>
+        }
+        <p class="mt-3"><a href="@Back">Cancel</a></p>
+    </div>
+</div>
+
+@code {
+    private string? errorMessage;
+    private SigyllUser? user;
+    private bool usesPasskey;
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm]
+    private InputModel Input { get; set; } = default!;
+
+    [SupplyParameterFromQuery]
+    private string? ReturnUrl { get; set; }
+
+    /// <summary>The page to go back to: a path in Sigyll, never another site.</summary>
+    private string Back =>
+        ReturnUrl is { Length: > 0 } url && url[0] == '/' && !url.StartsWith("//") && !url.StartsWith("/\\") ? url : "/";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+        user = await UserManager.GetUserAsync(HttpContext.User);
+        if (user == null)
+        {
+            RedirectManager.RedirectTo("Account/Login");
+            return;
+        }
+        usesPasskey = await Confirmation.UsesPasskeyAsync(user);
+    }
+
+    private async Task ConfirmAsync()
+    {
+        if (user == null) return;
+        if (!string.IsNullOrEmpty(Input.Passkey?.Error))
+        {
+            errorMessage = $"Error: {Input.Passkey.Error}";
+            return;
+        }
+
+        ConfirmationResult result;
+        if (!string.IsNullOrEmpty(Input.Passkey?.CredentialJson))
+            result = await Confirmation.PasskeyAsync(HttpContext, user, Input.Passkey.CredentialJson);
+        else if (!usesPasskey && !string.IsNullOrWhiteSpace(Input.Code))
+            result = await Confirmation.AuthenticatorCodeAsync(HttpContext, user, Input.Code);
+        else
+        {
+            errorMessage = usesPasskey ? "Error: Use your passkey to confirm." : "Error: Enter the code from your authenticator app.";
+            return;
+        }
+
+        if (result.Succeeded)
+            RedirectManager.RedirectTo(Back);
+        else if (result.LockedOut)
+        {
+            await SignInManager.SignOutAsync();
+            RedirectManager.RedirectTo("Account/Lockout");
+        }
+        else
+            errorMessage = $"Error: {result.Error}";
+    }
+
+    private sealed class InputModel
+    {
+        public string? Email { get; set; }
+        public string? Code { get; set; }
+        public PasskeyInputModel? Passkey { get; set; }
+    }
+}

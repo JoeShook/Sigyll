@@ -73,6 +73,7 @@ public class CertificateExportService
         CancellationToken ct = default)
     {
         var identity = await _operator.DemandAsync(Permission.ExportKeys);
+        await _operator.DemandRecentVerificationAsync();
 
         if (entityType == "CaCertificate")
             return CertificateExportResult.Failure(
@@ -148,6 +149,7 @@ public class CertificateExportService
         CancellationToken ct = default)
     {
         var identity = await _operator.DemandAsync(Permission.ExportKeys);
+        await _operator.DemandRecentVerificationAsync();
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
 

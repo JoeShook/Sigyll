@@ -99,6 +99,14 @@ accounts.
 - **A passkey must be unlocked to count.** User verification is required: the authenticator has to check the
   operator (PIN, password manager unlock, fingerprint) each time it signs, and a passkey used without that check is
   refused, both when it is added and at sign-in (`OperatorIdentityServices.cs`).
+- **Confirm before a key leaves or is destroyed.** Exporting a private key (P12 or PEM download, a Vault export or
+  backup that includes keys, refreshing P12 files in Vault) and deleting anything that destroys one (a certificate
+  holding its key, a key held remotely, an external request, a trust domain with certificates) need the operator to
+  have confirmed it's them in the last 5 minutes, not only to be signed in: with their passkey, or a fresh
+  authenticator code if they have no passkey. `/Account/Confirm` stamps the session, keeping its start; the services
+  check it (`RecentVerification.cs`), so the download endpoints are covered too. A stolen session cookie can't take a
+  key out or destroy one. Background jobs and machine clients are exempt. Each confirmation, and each refusal, is in
+  the audit trail.
 - **Lockout:** five failed passwords or codes in a row lock the account for 15 minutes.
 - **Session limits:** a session ends after 30 minutes without activity and 8 hours after sign-in, however active
   (`Auth:Session`). The server enforces both, for requests and for open interactive pages; nothing is remembered

@@ -13,7 +13,11 @@ using System.Security.Claims;
 namespace Sigyll.Common.Security;
 
 /// <summary>Who is performing an operation and what they may do.</summary>
-public sealed record OperatorIdentity(string Name, IReadOnlySet<Permission> Permissions, bool IsSystem = false)
+/// <param name="VerifiedAt">
+/// When the operator last confirmed it's them during this session (<see cref="RecentVerification"/>); null if never.
+/// </param>
+public sealed record OperatorIdentity(
+    string Name, IReadOnlySet<Permission> Permissions, bool IsSystem = false, DateTimeOffset? VerifiedAt = null)
 {
     /// <summary>No one: holds no permissions. The identity of any scope nobody has claimed.</summary>
     public static readonly OperatorIdentity Anonymous = new("(anonymous)", new HashSet<Permission>());
@@ -31,7 +35,8 @@ public sealed record OperatorIdentity(string Name, IReadOnlySet<Permission> Perm
         var roles = principal.FindAll(ClaimTypes.Role).Select(c => c.Value);
         return new OperatorIdentity(
             principal.Identity.Name ?? "(unnamed)",
-            RolePermissions.For(roles).ToHashSet());
+            RolePermissions.For(roles).ToHashSet(),
+            VerifiedAt: RecentVerification.ReadClaim(principal));
     }
 
     public bool Has(Permission permission) => Permissions.Contains(permission);
@@ -89,10 +94,15 @@ public sealed class OperatorContext : IOperatorContext
 }
 
 /// <summary>Thrown when the current operator lacks the permission an operation requires.</summary>
-public sealed class OperatorAccessDeniedException : UnauthorizedAccessException
+public class OperatorAccessDeniedException : UnauthorizedAccessException
 {
     public OperatorAccessDeniedException(string actor, IReadOnlyCollection<Permission> required)
-        : base($"'{actor}' is not allowed to do this (requires {string.Join(" or ", required)}).")
+        : this(actor, required, $"'{actor}' is not allowed to do this (requires {string.Join(" or ", required)}).")
+    {
+    }
+
+    protected OperatorAccessDeniedException(string actor, IReadOnlyCollection<Permission> required, string message)
+        : base(message)
     {
         Actor = actor;
         Required = required;
