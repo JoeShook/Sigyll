@@ -262,6 +262,7 @@ try
     app.UseStaticFiles();
     app.MapStaticAssets();
     app.UseAuthentication();
+    app.UseBootstrapSetup();
     app.UseOperatorMfaEnrollment();
     app.UseAuthorization();
     app.UseAntiforgery();
@@ -592,26 +593,18 @@ static async Task SeedOperatorAuthAsync(IServiceProvider services, IConfiguratio
         return;
     }
 
-    var admin = new SigyllUser
-    {
-        UserName = email,
-        Email = email,
-        EmailConfirmed = true,
-        DisplayName = "Bootstrap Admin"
-    };
-    var result = await userManager.CreateAsync(admin, password);
+    // A setup-only account: it can create the first operator and nothing else, and is retired when it has, so the
+    // password left in configuration no longer signs in (BootstrapSetup).
+    var result = await BootstrapSetup.CreateSetupAccountAsync(userManager, email, password);
     if (result.Succeeded)
     {
-        // The first operator can export keys; otherwise a single-admin install never could, since nobody may change
-        // their own roles.
-        await userManager.AddToRolesAsync(admin, [SigyllRoles.Admin, SigyllRoles.KeyCustodian]);
         Log.Warning(
-            "Bootstrap admin '{Email}' created from configuration. Sign in, change the password, " +
-            "and enroll a passkey immediately.", email);
+            "Setup account '{Email}' created from configuration. Sign in with it to create the first operator; " +
+            "it is retired as soon as you have.", email);
     }
     else
     {
-        Log.Error("Failed to create bootstrap admin: {Errors}",
+        Log.Error("Failed to create the setup account: {Errors}",
             string.Join("; ", result.Errors.Select(e => e.Description)));
     }
 }

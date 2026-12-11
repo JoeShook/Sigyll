@@ -168,6 +168,11 @@
             Logger.LogWarning("User account locked out.");
             RedirectManager.RedirectTo("Account/Lockout");
         }
+        else if (result.IsNotAllowed)
+        {
+            // A retired setup account (BootstrapSetup), the only operator Sigyll refuses with a right password.
+            errorMessage = "Error: This account can't sign in. If it is the setup account, setup is complete: sign in as the operator created during setup.";
+        }
         else
         {
             errorMessage = "Error: Invalid login attempt.";

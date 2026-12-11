@@ -26,6 +26,16 @@ public static class SigyllRoles
     public const string KeyCustodian = "KeyCustodian";
 
     public static readonly string[] All = [Admin, CaOperator, Auditor, KeyCustodian];
+
+    /// <summary>What each role may do, in plain words, for the Operators page.</summary>
+    public static string Describe(string role) => role switch
+    {
+        Admin => "Configures Sigyll: operators and their roles, trust domains, certificate profiles and settings. Can also issue, re-sign and revoke, as a CaOperator can. The only role that deletes CAs or destroys keys. Does not include key export.",
+        CaOperator => "Issues, renews, re-signs and revokes certificates, and generates and publishes CRLs. Cannot change configuration or export keys.",
+        Auditor => "Read-only: certificates, CRLs, configuration and the audit trail.",
+        KeyCustodian => "The only role that can export private keys (P12 download, Vault backup). Can view everything, and do nothing else unless it also holds another role.",
+        _ => string.Empty,
+    };
 }
 
 /// <summary>What an operation requires. Services check these; roles and system actors grant them.</summary>

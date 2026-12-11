@@ -11,6 +11,7 @@
 @using Microsoft.EntityFrameworkCore
 @using Icons = Microsoft.FluentUI.AspNetCore.Components.Icons
 @using Sigyll.Data
+@using Sigyll.Components.Account
 @using Sigyll.Common.Security
 @using Sigyll.Common.Services.Audit
 @using Sigyll.UI.Services
@@ -55,12 +56,23 @@
             <tr style="border-bottom: 1px solid var(--neutral-stroke-divider-rest);">
                 <td style="padding: 0.5rem;">@row.User.Email</td>
                 <td style="padding: 0.5rem;">@row.User.DisplayName</td>
-                <td style="padding: 0.5rem;">@string.Join(", ", row.Roles)</td>
+                <td style="padding: 0.5rem;">
+                    @if (row.SetupState != null)
+                    {
+                        <span title="The account from Auth:BootstrapAdmin that created the first operator">@(row.SetupState == BootstrapSetup.Retired ? "Setup account (retired)" : "Setup account")</span>
+                    }
+                    else
+                    {
+                        @string.Join(", ", row.Roles)
+                    }
+                </td>
                 <td style="padding: 0.5rem;">@row.SecondFactor</td>
                 <td style="padding: 0.5rem;">
                     @(row.User.LockoutEnd > DateTimeOffset.UtcNow ? "Locked" : "—")
                 </td>
                 <td style="padding: 0.5rem; text-align: right;">
+                    @if (row.SetupState == null)
+                    {
                     <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.PeopleTeam())"
                                   OnClick="@(() => ShowEditRolesDialog(row))"
@@ -90,6 +102,7 @@
                                   title="@(row.User.Id == currentUserId ? "Another Admin must reset your second factor" : "Remove this operator's authenticator app and passkeys; they set up a new one at next sign-in")">
                         Reset 2nd factor
                     </FluentButton>
+                    }
                     <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.Delete())"
                                   OnClick="@(() => DeleteOperatorAsync(row.User))"
@@ -102,6 +115,23 @@
         }
     </tbody>
 </table>
+
+<FluentCard Style="margin-top: 1.5rem;" id="roles-legend">
+    <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">Roles</FluentLabel>
+    <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
+        @foreach (var role in SigyllRoles.All)
+        {
+            <tr style="border-bottom: 1px solid var(--neutral-stroke-divider-rest);">
+                <td style="padding: 0.4rem 0.5rem; white-space: nowrap; vertical-align: top;"><strong>@role</strong></td>
+                <td style="padding: 0.4rem 0.5rem;">@SigyllRoles.Describe(role)</td>
+            </tr>
+        }
+    </table>
+    <p style="font-size: 0.8rem; opacity: 0.7; margin: 0.5rem 0 0;">
+        An operator can hold several roles. Nobody changes their own roles or resets their own second factor: another
+        Admin does. Every operator must have a passkey or an authenticator app.
+    </p>
+</FluentCard>
 
 @* Create operator dialog *@
 <FluentDialog @bind-Hidden="@createDialogHidden" Modal="true" TrapFocus="true" Style="min-width: 420px;">
@@ -117,7 +147,7 @@
             {
                 <FluentCheckbox Value="@newRoles.Contains(role)"
                                 ValueChanged="@(v => ToggleNewRole(role, v))"
-                                Label="@role" />
+                                Label="@role" title="@SigyllRoles.Describe(role)" />
             }
         </FluentStack>
     </FluentDialogBody>
@@ -140,7 +170,7 @@
             {
                 <FluentCheckbox Value="@editRoles.Contains(role)"
                                 ValueChanged="@(v => ToggleEditRole(role, v))"
-                                Label="@role" />
+                                Label="@role" title="@SigyllRoles.Describe(role)" />
             }
         </FluentStack>
         <p style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.75rem;">
@@ -174,7 +204,7 @@
 </FluentDialog>
 
 @code {
-    private record OperatorRow(SigyllUser User, IList<string> Roles, string SecondFactor);
+    private record OperatorRow(SigyllUser User, IList<string> Roles, string SecondFactor, string? SetupState);
 
     private List<OperatorRow> operators = new();
     private string? currentUserId;
@@ -217,7 +247,8 @@
             var passkeys = (await UserManager.GetPasskeysAsync(user)).Count;
             if (passkeys > 0) factors.Add(passkeys == 1 ? "1 passkey" : $"{passkeys} passkeys");
             rows.Add(new OperatorRow(user, await UserManager.GetRolesAsync(user),
-                factors.Count > 0 ? string.Join(", ", factors) : "None"));
+                factors.Count > 0 ? string.Join(", ", factors) : "None",
+                await BootstrapSetup.StateAsync(UserManager, user)));
         }
         operators = rows;
     }
