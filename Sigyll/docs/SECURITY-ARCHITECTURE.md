@@ -96,6 +96,9 @@ accounts.
 - **A second factor is required.** Until an operator has an authenticator app or a passkey, every page sends them
   to set one up, and API calls are refused; they can't remove their last one (`OperatorMfa.cs`). Outside
   Development this can't be turned off.
+- **A passkey must be unlocked to count.** User verification is required: the authenticator has to check the
+  operator (PIN, password manager unlock, fingerprint) each time it signs, and a passkey used without that check is
+  refused, both when it is added and at sign-in (`OperatorIdentityServices.cs`).
 - **Lockout:** five failed passwords or codes in a row lock the account for 15 minutes.
 - **Session limits:** a session ends after 30 minutes without activity and 8 hours after sign-in, however active
   (`Auth:Session`). The server enforces both, for requests and for open interactive pages; nothing is remembered

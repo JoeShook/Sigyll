@@ -51,6 +51,12 @@ public static class OperatorIdentityServices
         services.Configure<IdentityPasskeyOptions>(options =>
         {
             options.ServerDomain = configuration["Auth:Passkey:ServerDomain"];
+
+            // A passkey is a second factor only if the authenticator checked the operator (PIN, master password,
+            // fingerprint) as it signed. Required, so a passkey used without that check, such as from an already
+            // unlocked password manager or a security key with no PIN, is refused. Identity's default today; set
+            // here so it can't change underneath. Applies to adding a passkey and to signing in with one.
+            options.UserVerificationRequirement = "required";
         });
 
         services.AddScoped<OperatorSignIn>();
