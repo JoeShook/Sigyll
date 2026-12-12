@@ -1,10 +1,11 @@
 @* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
 @inherits LayoutComponentBase
+@inject NavigationManager Navigation
 
 <FluentLayout>
     <FluentHeader>
-        <span style="font-weight: 600; font-size: 1.1rem;">Sigyll</span>
-        <span style="opacity: 0.6; margin-left: 0.5rem; font-size: 0.85rem;">Certificate Request Portal</span>
+        <span class="portal-brand">Sigyll</span>
+        <span class="portal-subtitle">Certificate Request Portal</span>
         <FluentSpacer />
         <div style="display: inline-flex; align-items: center; gap: 0.4rem;">
             <AuthorizeView>
@@ -31,7 +32,7 @@
         </div>
     </FluentHeader>
 
-    <div style="display: flex; height: calc(100vh - 50px); overflow: hidden;">
+    <div class="portal-body">
         <FluentNavMenu Width="240" Collapsible="true" Title="Navigation">
             <FluentNavLink Href="/" Match="NavLinkMatch.All" Icon="@(new Icons.Regular.Size20.Home())">Home</FluentNavLink>
             <AuthorizeView>
@@ -48,13 +49,27 @@
             </AuthorizeView>
         </FluentNavMenu>
 
-        <main style="flex: 1; overflow-y: auto; background: var(--neutral-layer-1); color: var(--neutral-foreground-rest);">
-            <div style="padding: 1.5rem 2rem; padding-bottom: 4rem; max-width: 1100px;">
+        <main class="@MainClass">
+            <div class="portal-frame">
                 @Body
             </div>
         </main>
     </div>
 </FluentLayout>
+
+@code {
+    private string MainClass => IsLanding ? "portal-main is-landing" : "portal-main";
+
+    private bool IsLanding
+    {
+        get
+        {
+            var relative = Navigation.ToBaseRelativePath(Navigation.Uri);
+            var path = relative.Split('?', 2)[0].Trim('/');
+            return path.Length == 0;
+        }
+    }
+}
 
 <div id="blazor-error-ui" data-nosnippet>
     An unhandled error has occurred.
