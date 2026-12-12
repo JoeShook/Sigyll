@@ -1,0 +1,60 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@using Sigyll.Common.ViewModels
+
+@* Role and status for one tree row. The color still matches the row; the name is what a screen reader gets. *@
+<span class="explorer-tree-glyph" role="img" aria-label="@Label" title="@Label" style="display: inline-flex; align-items: center;">
+    <FluentIcon Value="@Icon" Color="Color.Custom" CustomColor="@GlyphColor" Style="@GlyphStyle" />
+</span>
+
+@code {
+    [Parameter, EditorRequired] public string Role { get; set; } = "";
+    [Parameter] public CertificateStatus Status { get; set; }
+
+    private string Label => CertificateSummaryText.RoleStatusLabel(Role, Status);
+
+    private Icon Icon => Role switch
+    {
+        "RootCA" => new Icons.Regular.Size16.ShieldKeyhole(),
+        "IntermediateCA" => new Icons.Regular.Size16.Shield(),
+        "CRL" => new Icons.Regular.Size16.DocumentBulletList(),
+        _ => new Icons.Regular.Size16.Certificate()
+    };
+
+    // Expiring stays the role color; the badge next to the glyph says Expiring. The other
+    // non-valid states recolor the glyph, which is what the tree did before.
+    private bool ColoredByStatus => Status is CertificateStatus.Expired or CertificateStatus.Revoked
+        or CertificateStatus.Untrusted or CertificateStatus.Stale;
+
+    private string GlyphColor
+    {
+        get
+        {
+            if (!ColoredByStatus)
+            {
+                return Role switch
+                {
+                    "RootCA" => "#2d6a4f",
+                    "IntermediateCA" => "#1976d2",
+                    _ => ""
+                };
+            }
+
+            return Status switch
+            {
+                CertificateStatus.Expired => "#e94560",
+                CertificateStatus.Revoked => "#9c27b0",
+                CertificateStatus.Untrusted => "#d32f2f",
+                CertificateStatus.Stale => "#2196f3",
+                _ => ""
+            };
+        }
+    }
+
+    private string GlyphStyle => !ColoredByStatus && Role == "CRL" ? "opacity: 0.6;"
+        : !ColoredByStatus && Role is not ("RootCA" or "IntermediateCA") ? "opacity: 0.7;"
+        : "";
+}

@@ -74,3 +74,94 @@ fluent-dialog .fluent-dialog-header :is(button, a, input, fluent-button, fluent-
     outline-offset: -2px;
     background: rgba(33, 150, 243, 0.15);
 }
+
+/* Certificate Explorer: the summary stays put while the detail accordion scrolls under it. */
+.cert-detail-scroll {
+    height: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+.cert-summary-strip {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    background: var(--neutral-layer-1, #323130);
+    color: var(--neutral-foreground-rest, inherit);
+    border: 1px solid var(--neutral-stroke-rest, #555);
+    border-radius: 6px;
+    padding: 0.4rem 0.65rem 0.5rem;
+    margin-bottom: 0.65rem;
+    box-shadow: 0 8px 16px rgba(0, 0, 0, 0.35);
+}
+.cert-summary-strip:focus,
+.cert-summary-strip:focus-visible {
+    outline: 2px solid var(--accent-fill-rest, #7fba00);
+    outline-offset: 2px;
+}
+.cert-summary-line {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+}
+.cert-summary-subject {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+}
+.cert-summary-meta {
+    flex-wrap: wrap;
+    margin-top: 0.2rem;
+    font-size: 0.8rem;
+}
+.cert-summary-sep {
+    opacity: 0.45;
+}
+.cert-summary-thumb {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.1rem;
+}
+.cert-summary-thumb code {
+    font-size: 0.78rem;
+}
+.explorer-key-hint {
+    font-size: 0.72rem;
+    opacity: 0.65;
+    margin: 0 0 0.35rem;
+}
+.explorer-skip-link {
+    position: absolute;
+    left: 0.5rem;
+    top: 0.4rem;
+    z-index: 6;
+    padding: 0.3rem 0.55rem;
+    background: var(--neutral-layer-1, #333);
+    color: inherit;
+    border: 1px solid var(--accent-fill-rest, #7fba00);
+    border-radius: 4px;
+    text-decoration: none;
+    transform: translateY(-160%);
+}
+.explorer-skip-link:focus {
+    transform: none;
+}
+#explorer-tree-scroll fluent-tree-item:focus-visible {
+    outline: 3px solid #8fd14f;
+    outline-offset: 1px;
+    border-radius: 4px;
+}
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}

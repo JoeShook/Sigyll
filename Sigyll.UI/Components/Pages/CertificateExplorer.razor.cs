@@ -310,6 +310,7 @@ public partial class CertificateExplorer : IDisposable
         {
             dotNetRef ??= DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("sigilInitTreeContextMenu", dotNetRef);
+            await JS.InvokeVoidAsync("sigilInitExplorerKeys", dotNetRef);
         }
 
         if (pendingHighlight)
@@ -340,17 +341,7 @@ public partial class CertificateExplorer : IDisposable
     [JSInvokable]
     public async Task OnTreeContextMenuAsync(string elementId, int x, int y)
     {
-        CertificateChainNodeViewModel? node = null;
-        if (elementId.StartsWith("tree-crl-", StringComparison.Ordinal))
-        {
-            if (int.TryParse(elementId["tree-crl-".Length..], out var crlId))
-                node = FindNodeById(treeNodes, crlId, "Crl");
-        }
-        else if (elementId.StartsWith("tree-", StringComparison.Ordinal))
-        {
-            var thumbprint = elementId["tree-".Length..];
-            node = FindNodeByThumbprint(treeNodes, thumbprint);
-        }
+        var node = FindNodeByElementId(elementId);
         if (node == null) return;
 
         // Load the node first so selectedNodeCanSign / selectedNodeHasPrivateKey are correct
@@ -660,6 +651,93 @@ public partial class CertificateExplorer : IDisposable
 
 
     // --- Tree selection ---
+
+    [JSInvokable]
+    public async Task OnTreeKeyboardSelect(string elementId)
+    {
+        var node = FindNodeByElementId(elementId);
+        if (node == null) return;
+        await SelectNode(node);
+    }
+
+    [JSInvokable]
+    public Task OnTreeKeyboardExpanded(string elementId, bool expanded)
+    {
+        var node = FindNodeByElementId(elementId);
+        return node == null ? Task.CompletedTask : OnNodeExpandedChangedAsync(node, expanded);
+    }
+
+    /// <summary>Escape on an Explorer dialog. Busy operations keep the dialog open.</summary>
+    [JSInvokable]
+    public void CloseExplorerDialog(string dialogId)
+    {
+        // Push the hidden flag to the page. JS interop does not render by itself.
+        switch (dialogId)
+        {
+            case "dialog-password":
+                passwordDialogHidden = true;
+                break;
+            case "dialog-confirm":
+                confirmDialogHidden = true;
+                break;
+            case "dialog-p12":
+                p12DialogHidden = true;
+                break;
+            case "dialog-move":
+                moveDialogHidden = true;
+                break;
+            case "dialog-ca-select":
+                caSelectDialogHidden = true;
+                break;
+            case "dialog-issuance":
+                if (!isIssuing) issuanceDialogHidden = true;
+                break;
+            case "dialog-direct-pair":
+                if (!isIssuingDirectPair && !isRunningRoundTrip) directPairDialogHidden = true;
+                break;
+            case "dialog-resign":
+                if (!isResigning) resignDialogHidden = true;
+                break;
+            case "dialog-revoke":
+                if (!isRevoking) revokeDialogHidden = true;
+                break;
+            case "dialog-san-picker":
+                sanPickerDialogHidden = true;
+                break;
+            case "dialog-csr":
+                csrDialogHidden = true;
+                break;
+            case "dialog-crl":
+                crlOverrideDialogHidden = true;
+                break;
+            case "dialog-impact":
+                if (!impactDialogBusy) OnImpactDialogCancel();
+                break;
+        }
+
+        StateHasChanged();
+    }
+
+    private CertificateChainNodeViewModel? FindNodeByElementId(string elementId)
+    {
+        if (elementId.StartsWith("tree-crl-", StringComparison.Ordinal))
+        {
+            return int.TryParse(elementId["tree-crl-".Length..], out var crlId)
+                ? FindNodeById(treeNodes, crlId, "Crl")
+                : null;
+        }
+
+        if (elementId.StartsWith("tree-", StringComparison.Ordinal))
+            return FindNodeByThumbprint(treeNodes, elementId["tree-".Length..]);
+
+        return null;
+    }
+
+    private async Task FocusCertificateDetailsAsync() =>
+        await JS.InvokeVoidAsync("sigilFocusCertificateDetails");
+
+    private async Task FocusCertificateTreeAsync() =>
+        await JS.InvokeVoidAsync("sigilFocusCertificateTree");
 
     private async Task OnTreeItemSelected(FluentTreeItem? item)
     {
@@ -1212,6 +1290,31 @@ public partial class CertificateExplorer : IDisposable
     {
         if (selectedCert == null) return "Unknown";
         return PqcAlgorithms.FormatPublicKey(selectedCert);
+    }
+
+    private string SummaryValidity => selectedCert == null
+        ? ""
+        : $"{TimeDisplay.Format(selectedCert.NotBefore)} – {TimeDisplay.Format(selectedCert.NotAfter)}";
+
+    private string SummaryChainStatus => CertificateSummaryText.ChainStatus(chainValidation?.IsValid);
+
+    private bool SummaryMixedChain => CertificateSummaryText.ShowMixedChain(
+        selectedNode?.MixedPqcChainWarning,
+        chainValidation?.ChainLinks.Any(link => link.ClassicalAbovePostQuantum) == true);
+
+    private string? SummaryMixedChainText =>
+        selectedNode?.MixedPqcChainWarning
+        ?? (SummaryMixedChain ? "A classical CA sits above this post-quantum certificate." : null);
+
+    private string ChainAndValidationHeading() => chainValidation == null
+        ? "Chain & Validation"
+        : chainValidation.IsValid ? "Chain & Validation (Trusted)" : "Chain & Validation (UNTRUSTED)";
+
+    private async Task CopyThumbprintAsync()
+    {
+        if (string.IsNullOrEmpty(selectedCert?.Thumbprint)) return;
+        await JS.InvokeVoidAsync("sigilCopyText", selectedCert.Thumbprint);
+        ToastService.ShowSuccess("Thumbprint copied to clipboard");
     }
 
     // --- Drag & drop import ---

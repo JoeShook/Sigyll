@@ -8,7 +8,8 @@
 @* A post-quantum certificate under a classical CA: flagged on the tree row, as the chain view does. *@
 @if (Node.MixedPqcChainWarning != null)
 {
-    <span slot="end" class="pqc-mixed-chain" title="@Node.MixedPqcChainWarning" style="display: inline-flex; align-items: center;">
+    <span slot="end" class="pqc-mixed-chain" role="img" aria-label="@Node.MixedPqcChainWarning"
+          title="@Node.MixedPqcChainWarning" style="display: inline-flex; align-items: center;">
         <FluentIcon Value="@(new Icons.Filled.Size16.Warning())" Color="Color.Custom" CustomColor="#ff9800" />
     </span>
 }

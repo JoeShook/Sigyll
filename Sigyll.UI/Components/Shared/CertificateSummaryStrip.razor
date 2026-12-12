@@ -1,0 +1,66 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@using Sigyll.Common.ViewModels
+
+@* Stays pinned to the top of the detail panel while the accordion below it scrolls. *@
+<div id="cert-detail-summary" class="cert-summary-strip" tabindex="-1" role="region" aria-label="@AriaSummary">
+    <div class="cert-summary-line">
+        <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
+                      IconStart="@(new Icons.Regular.Size16.ArrowLeft())"
+                      Title="Back to certificate tree (Alt+Left Arrow)"
+                      OnClick="OnBackToTree"
+                      Style="min-width: 24px; padding: 2px;">
+            <span class="visually-hidden">Back to certificate tree</span>
+        </FluentButton>
+        <span class="cert-summary-subject" title="@Subject">@Subject</span>
+        <CertBadge Status="@Status" />
+    </div>
+    <div class="cert-summary-line cert-summary-meta">
+        <span>@Validity</span>
+        <span class="cert-summary-sep" aria-hidden="true">·</span>
+        <span>@KeyAlgorithm</span>
+        <span class="cert-summary-sep" aria-hidden="true">·</span>
+        <span class="cert-summary-thumb">
+            <code title="@Thumbprint">@CertificateSummaryText.ShortThumbprint(Thumbprint)</code>
+            <FluentButton Id="cert-summary-copy" Appearance="Appearance.Stealth" Size="ButtonSize.Small"
+                          IconStart="@(new Icons.Regular.Size16.Copy())"
+                          Title="Copy thumbprint"
+                          OnClick="OnCopyThumbprint"
+                          Style="min-width: 24px; padding: 2px;">
+                <span class="visually-hidden">Copy thumbprint</span>
+            </FluentButton>
+        </span>
+        <span class="cert-summary-sep" aria-hidden="true">·</span>
+        <span>Chain @ChainStatus</span>
+        @if (ShowMixedChain)
+        {
+            <FluentBadge BackgroundColor="#ff9800" Color="white" Style="font-size: 0.7rem;"
+                         title="@(MixedChainText ?? "A classical CA sits above this post-quantum certificate.")">
+                Mixed chain: classical CA
+            </FluentBadge>
+            @if (!string.IsNullOrEmpty(MixedChainText))
+            {
+                <span class="visually-hidden">@MixedChainText</span>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public string Subject { get; set; } = "";
+    [Parameter] public CertificateStatus Status { get; set; }
+    [Parameter] public string Validity { get; set; } = "";
+    [Parameter] public string KeyAlgorithm { get; set; } = "";
+    [Parameter] public string Thumbprint { get; set; } = "";
+    [Parameter] public string ChainStatus { get; set; } = "Not checked";
+    [Parameter] public bool ShowMixedChain { get; set; }
+    [Parameter] public string? MixedChainText { get; set; }
+    [Parameter] public EventCallback OnCopyThumbprint { get; set; }
+    [Parameter] public EventCallback OnBackToTree { get; set; }
+
+    private string AriaSummary =>
+        $"Certificate summary for {Subject}. Status {Status}. {Validity}. Key {KeyAlgorithm}. Chain {ChainStatus}.";
+}
