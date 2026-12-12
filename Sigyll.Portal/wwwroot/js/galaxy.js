@@ -11,19 +11,21 @@
         udap: { dark: [79, 214, 204], light: [14, 122, 116] },
         mtls: { dark: [176, 156, 255], light: [90, 62, 184] },
         tls: { dark: [120, 176, 255], light: [28, 90, 176] },
+        acme: { dark: [255, 146, 92], light: [176, 72, 24] },
         did: { dark: [240, 130, 180], light: [168, 48, 104] },
         tefca: { dark: [102, 214, 160], light: [18, 122, 78] },
         pqc: { dark: [214, 224, 244], light: [70, 86, 120] }
     };
 
     var GEOMETRY = [
-        { id: "direct", name: "Direct", angle: -2.5, spread: 0.52, leaves: 16, accent: false, radius: 1 },
-        { id: "udap", name: "UDAP", angle: -1.5, spread: 0.48, leaves: 15, accent: false, radius: 1 },
-        { id: "tefca", name: "TEFCA", angle: -0.9, spread: 0.3, leaves: 8, accent: true, radius: 0.7 },
-        { id: "mtls", name: "mTLS", angle: -0.08, spread: 0.46, leaves: 13, accent: false, radius: 0.96 },
-        { id: "tls", name: "TLS", angle: 0.92, spread: 0.5, leaves: 15, accent: false, radius: 1 },
-        { id: "did", name: "DID", angle: 1.88, spread: 0.44, leaves: 12, accent: false, radius: 0.94 },
-        { id: "pqc", name: "Post-quantum", angle: 2.72, spread: 0.36, leaves: 9, accent: true, radius: 1.06 }
+        { id: "tls", name: "TLS", angle: -2.55, spread: 0.36, leaves: 14, accent: false, radius: 1 },
+        { id: "acme", name: "ACME", angle: -1.7, spread: 0.32, leaves: 12, accent: false, radius: 1.02 },
+        { id: "mtls", name: "mTLS", angle: -0.85, spread: 0.34, leaves: 13, accent: false, radius: 0.98 },
+        { id: "did", name: "DID", angle: 0.05, spread: 0.32, leaves: 12, accent: false, radius: 1 },
+        { id: "direct", name: "Direct", angle: 0.95, spread: 0.34, leaves: 13, accent: false, radius: 0.98 },
+        { id: "udap", name: "UDAP", angle: 1.85, spread: 0.32, leaves: 12, accent: false, radius: 1 },
+        { id: "tefca", name: "TEFCA", angle: 2.45, spread: 0.24, leaves: 8, accent: true, radius: 0.72 },
+        { id: "pqc", name: "Post-quantum", angle: 3.05, spread: 0.26, leaves: 9, accent: true, radius: 1.08 }
     ];
 
     function boot() {
@@ -247,10 +249,9 @@
             return focusId || hoverId;
         }
 
-        function armAlpha(id) {
-            var active = activeId();
-            if (!active) return 1;
-            return active === id ? 1 : 0.16;
+        // Every family stays drawn. Focus only thickens one arm; it does not hide the others.
+        function armAlpha() {
+            return 1;
         }
 
         function nearestCluster(node) {
@@ -380,24 +381,33 @@
             return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
         }
 
-        function drawLabel(fam) {
-            if (compact) return;
+        function drawLabel(fam, emphasized) {
             var node = fam.nodes[fam.nodes.length - 1];
             var cos = Math.cos(node.ang);
             var sin = Math.sin(node.ang);
-            var x = node.x + cos * 16;
-            var y = node.y + sin * 16;
-            ctx.font = "600 13px 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif";
+            var x = node.x + cos * (compact ? 12 : 16);
+            var y = node.y + sin * (compact ? 12 : 16);
+            ctx.font = (emphasized ? "700 " : "600 ") + (compact ? "11px " : "13px ")
+                + "'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif";
             ctx.textAlign = cos > 0.25 ? "left" : cos < -0.25 ? "right" : "center";
             ctx.textBaseline = "middle";
             var width = ctx.measureText(fam.name).width;
             if (ctx.textAlign === "left" && x + width > viewW - 8) x = viewW - 8 - width;
             if (ctx.textAlign === "right" && x - width < 8) x = 8 + width;
-            y = Math.max(14, Math.min(viewH - 14, y));
+            // The headline occupies the left of a wide hero. A name that would land on it is
+            // already in the chip row; the arm itself stays drawn.
+            if (!compact) {
+                var leftEdge = ctx.textAlign === "right" ? x - width
+                    : ctx.textAlign === "center" ? x - width / 2 : x;
+                if (leftEdge < viewW * 0.46) return;
+            }
+            y = Math.max(12, Math.min(viewH - 12, y));
             ctx.lineWidth = 4;
             ctx.strokeStyle = dark ? "rgba(7,11,18,0.9)" : "rgba(244,247,251,0.94)";
             ctx.strokeText(fam.name, x, y);
-            ctx.fillStyle = dark ? "#f4f7fb" : "#172033";
+            ctx.fillStyle = emphasized
+                ? (dark ? "#ffffff" : "#0c1828")
+                : (dark ? "#f4f7fb" : "#172033");
             ctx.fillText(fam.name, x, y);
         }
 
@@ -443,9 +453,9 @@
             });
 
             var clusterRgb = dark ? [186, 204, 232] : [48, 70, 110];
-            var clusterAlpha = activeId() ? 0.28 : 0.8;
+            var clusterAlpha = 0.85;
             clusters.forEach(function (cluster) {
-                strokeSmooth([{ x: cx, y: cy }, { x: cluster.x, y: cluster.y }], clusterRgb, (dark ? 0.28 : 0.22) * (activeId() ? 0.45 : 1), 1.1);
+                strokeSmooth([{ x: cx, y: cy }, { x: cluster.x, y: cluster.y }], clusterRgb, dark ? 0.28 : 0.22, 1.1);
                 cluster.members.forEach(function (member) {
                     drawStar(member.x, member.y, member.size, clusterRgb, clusterAlpha);
                 });
@@ -455,7 +465,8 @@
             families.forEach(function (fam) {
                 var alpha = armAlpha(fam.id);
                 var points = pathOf(fam);
-                strokeSmooth(points, fam.color, (dark ? 0.55 : 0.7) * alpha, fam.accent ? 1.15 : 1.45);
+                var width = (fam.accent ? 1.15 : 1.45) + (activeId() === fam.id ? 0.85 : 0);
+                strokeSmooth(points, fam.color, (dark ? 0.55 : 0.7) * alpha, width);
                 fam.nodes.forEach(function (node) {
                     var twinkle = reduced ? 1 : 0.82 + 0.18 * Math.sin(time * 1.6 + node.phase);
                     drawStar(node.x, node.y, node.size, fam.color, alpha * twinkle);
@@ -466,7 +477,7 @@
             motes.forEach(function (mote) {
                 var ang = mote.ang + (reduced ? 0 : time * mote.speed * mote.dir);
                 var r = baseR * mote.r;
-                drawStar(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r * 0.84, mote.size, moteRgb, activeId() ? 0.35 : 0.9);
+                drawStar(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r * 0.84, mote.size, moteRgb, 0.9);
             });
 
             particles.forEach(function (particle) {
@@ -512,11 +523,7 @@
             ctx.arc(cx, cy, Math.max(1.6, baseR * 0.012), 0, Math.PI * 2);
             ctx.fill();
 
-            var active = activeId();
-            if (active) {
-                var fam = families.filter(function (item) { return item.id === active; })[0];
-                if (fam) drawLabel(fam);
-            }
+            families.forEach(function (fam) { drawLabel(fam, activeId() === fam.id); });
             syncDom();
         }
 

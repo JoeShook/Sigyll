@@ -28,13 +28,14 @@ public class PortalHomeTests(PortalApp app)
 
         page.Status.ShouldBe(HttpStatusCode.OK);
         page.Url.AbsolutePath.ShouldBe("/");
-        page.Html.ShouldContain("One trust anchor");
+        page.Html.ShouldContain("Every certificate your PKI issues");
         page.Html.ShouldContain("data-galaxy");
         page.Html.ShouldContain("js/galaxy");
         page.Html.ShouldContain("Certificate Request Portal");
-        foreach (var family in new[] { "direct", "udap", "mtls", "tls", "did", "tefca", "pqc" })
+        foreach (var family in new[] { "tls", "acme", "mtls", "did", "direct", "udap", "tefca", "pqc" })
             page.Html.ShouldContain($"data-galaxy-family=\"{family}\"");
 
+        page.Html.ShouldContain("http-01");
         page.Html.ShouldContain("did:key");
         page.Html.ShouldContain("RCE-FHIR");
         page.Html.ShouldContain("ML-DSA");
