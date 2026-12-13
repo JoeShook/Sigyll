@@ -32,6 +32,7 @@ public partial class ExternalRequests : IDisposable
     [Inject] private IJSRuntime JS { get; set; } = null!;
     [Inject] private TimeDisplayService TimeDisplay { get; set; } = null!;
     [Inject] private OperatorAccess Access { get; set; } = null!;
+    [Inject] private KeyActionConfirmation KeyConfirmation { get; set; } = null!;
 
     public class TrustDomainChoice { public int Id { get; set; } public string Name { get; set; } = string.Empty; }
     public class CaChoice { public int Id { get; set; } public string Name { get; set; } = string.Empty; }
@@ -398,8 +399,9 @@ public partial class ExternalRequests : IDisposable
         ToastService.ShowSuccess($"CSR for '{row.Name}' copied to clipboard");
     }
 
-    private void ShowP12Dialog(ExternalCertificateRequestSummary row)
+    private async Task ShowP12Dialog(ExternalCertificateRequestSummary row)
     {
+        if (!await KeyConfirmation.EnsureAsync()) return;   // the private key leaves Sigyll
         p12Target = row;
         p12Password = string.Empty;
         p12IncludeChain = true;
@@ -416,8 +418,9 @@ public partial class ExternalRequests : IDisposable
         await JS.InvokeVoidAsync("sigilDownloadBase64", export.FileName, Convert.ToBase64String(export.Bytes), export.ContentType);
     }
 
-    private void ShowExportKeyDialog(ExternalCertificateRequestSummary row)
+    private async Task ShowExportKeyDialog(ExternalCertificateRequestSummary row)
     {
+        if (!await KeyConfirmation.EnsureAsync()) return;   // the private key leaves Sigyll
         exportKeyTarget = row;
         exportKeyPassphrase = string.Empty;
         exportKeyDialogHidden = false;
@@ -456,6 +459,7 @@ public partial class ExternalRequests : IDisposable
             _ =>
                 $"Delete '{row.Name}'? This permanently destroys its stored private key and CSR.",
         };
+        if (!await KeyConfirmation.EnsureAsync()) return;   // the delete destroys the stored private key
         var dialog = await DialogService.ShowConfirmationAsync(message, "Delete", "Cancel", "Confirm Delete");
         if ((await dialog.Result).Cancelled) return;
 

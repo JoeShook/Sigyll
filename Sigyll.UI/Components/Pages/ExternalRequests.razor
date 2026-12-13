@@ -348,7 +348,7 @@ else
                 <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem;">
                     <FluentButton Appearance="Appearance.Accent"
                                   IconStart="@(new Icons.Regular.Size16.ArrowDownload())"
-                                  OnClick="@(() => { if (completeTarget != null) ShowP12Dialog(completeTarget); })"
+                                  OnClick="@(async () => { if (completeTarget != null) await ShowP12Dialog(completeTarget); })"
                                   Disabled="@(!Access.CanExportKeys)"
                                   title="@(Access.CanExportKeys ? null : OperatorAccess.ExportKeysHint)">
                         Download .p12

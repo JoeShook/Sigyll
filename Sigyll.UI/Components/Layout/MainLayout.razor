@@ -175,10 +175,13 @@
                         @Body
                     </ChildContent>
                     <ErrorContent>
-                        <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-bottom: 1rem;">
-                            @(context is Sigyll.Common.Security.OperatorAccessDeniedException
-                                ? "Your role does not allow this page's actions."
-                                : "Something went wrong on this page. The details are in the log.")
+                        <FluentMessageBar Intent="@(context is Sigyll.Common.Security.OperatorVerificationRequiredException ? MessageIntent.Info : MessageIntent.Error)" AllowDismiss="false" Style="margin-bottom: 1rem;">
+                            @(context switch
+                            {
+                                Sigyll.Common.Security.OperatorVerificationRequiredException => "Taking you to confirm it's you…",
+                                Sigyll.Common.Security.OperatorAccessDeniedException => "Your role does not allow this page's actions.",
+                                _ => "Something went wrong on this page. The details are in the log.",
+                            })
                         </FluentMessageBar>
                         <FluentButton Appearance="Appearance.Outline" OnClick="@(() => errorBoundary?.Recover())">Try again</FluentButton>
                     </ErrorContent>

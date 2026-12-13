@@ -37,6 +37,12 @@ public partial class CertificateExplorer : IDisposable
     [Parameter] public int TrustDomainId { get; set; }
     [SupplyParameterFromQuery(Name = "thumbprint")] public string? SelectedThumbprint { get; set; }
 
+    /// <summary>
+    /// What to reopen for the selected certificate on arrival: <c>p12</c> or <c>delete</c>, after the operator has
+    /// confirmed it's them (<see cref="KeyActionConfirmation"/>) and come back.
+    /// </summary>
+    [SupplyParameterFromQuery(Name = "then")] public string? ThenAction { get; set; }
+
     [Inject] private IDbContextFactory<SigyllDbContext> DbFactory { get; set; } = null!;
     [Inject] private CertificateParsingService ParsingService { get; set; } = null!;
     [Inject] private IToastService ToastService { get; set; } = null!;
@@ -60,7 +66,7 @@ public partial class CertificateExplorer : IDisposable
     [Inject] private TimeDisplayService TimeDisplay { get; set; } = null!;
     [Inject] private IssuancePasswordCache PasswordCache { get; set; } = null!;
     [Inject] private OperatorAccess Access { get; set; } = null!;
-    [Inject] private IOperatorContext OperatorContext { get; set; } = null!;
+    [Inject] private KeyActionConfirmation KeyConfirmation { get; set; } = null!;
     [Inject] private VaultExportService VaultExport { get; set; } = null!;
 
     // Tree state
@@ -292,6 +298,7 @@ public partial class CertificateExplorer : IDisposable
         {
             selectedTrustDomain = trustDomainList.FirstOrDefault(c => c.Id == TrustDomainId);
             var requested = SelectedThumbprint;
+            var then = ThenAction;   // read now: selecting rewrites the address without it
             await LoadTrustDomainTreeAsync(TrustDomainId);
 
             // Select the certificate the address names (a refresh, a bookmark or a shared link), opening its branch.
@@ -300,6 +307,7 @@ public partial class CertificateExplorer : IDisposable
                 ExpandPathTo(node);
                 await SelectNode(node);
                 pendingHighlight = true;
+                await ResumeKeyActionAsync(then);
             }
         }
     }
@@ -1099,10 +1107,14 @@ public partial class CertificateExplorer : IDisposable
         ? "Write it to the trust domain's Vault namespace"
         : "Exporting to Vault requires the CaOperator or KeyCustodian role.";
 
-    private Task ExportSelectedToVaultAsync(VaultExportArtifact artifact) =>
-        selectedNode == null
-            ? Task.CompletedTask
-            : ExportToVaultAsync(selectedNode.EntityType, selectedNode.Id, artifact, selectedNode.Name);
+    private async Task ExportSelectedToVaultAsync(VaultExportArtifact artifact)
+    {
+        if (selectedNode == null) return;
+        if (artifact is VaultExportArtifact.P12 or VaultExportArtifact.P12WithChain
+            && !await KeyConfirmation.EnsureAsync(ReturnHere(null)))
+            return;
+        await ExportToVaultAsync(selectedNode.EntityType, selectedNode.Id, artifact, selectedNode.Name);
+    }
 
     private Task ExportToVaultAsync(string entityType, int id, VaultExportArtifact artifact, string name) =>
         vaultExportDialog.ShowAsync(new VaultExportTarget(entityType, id, artifact), name);
@@ -1140,9 +1152,39 @@ public partial class CertificateExplorer : IDisposable
     private bool p12DialogHidden = true;
     private bool p12IncludeChain;
 
-    private void ShowP12DownloadDialog()
+    /// <summary>
+    /// This page with the selected certificate, to come back to after confirming; <paramref name="then"/> reopens the
+    /// action the operator had started.
+    /// </summary>
+    private string ReturnHere(string? then)
+    {
+        var trustDomainId = TrustDomainId > 0 ? TrustDomainId : selectedTrustDomain?.Id ?? 0;
+        var url = trustDomainId > 0 ? $"/explorer/{trustDomainId}" : "/explorer";
+        if (selectedNode != null && trustDomainId > 0)
+            url += $"?thumbprint={Uri.EscapeDataString(selectedNode.Thumbprint)}" + (then != null ? $"&then={then}" : "");
+        return url;
+    }
+
+    /// <summary>
+    /// Back from confirming: reopen what the operator had started. Selecting the certificate has already rewritten the
+    /// address without <c>then</c>, so a refresh doesn't reopen it. Not while prerendering, only on the live page.
+    /// </summary>
+    private async Task ResumeKeyActionAsync(string? then)
+    {
+        if (then == null || selectedNode == null || !RendererInfo.IsInteractive) return;
+        if (then == "p12" && selectedNodeHasPrivateKey)
+            await ShowP12DownloadDialog();
+        else if (then == "delete")
+            await DeleteSelectedAsync();
+    }
+
+    private bool SelectedNodeHoldsAKey =>
+        selectedNodeHasPrivateKey || !string.IsNullOrEmpty(selectedNode?.KeyStorage);
+
+    private async Task ShowP12DownloadDialog()
     {
         if (selectedNode == null) return;
+        if (!await KeyConfirmation.EnsureAsync(ReturnHere("p12"))) return;
         p12IncludeChain = false;
         p12DialogHidden = false;
     }
@@ -1155,15 +1197,17 @@ public partial class CertificateExplorer : IDisposable
         if (p12IncludeChain) url += "?chain=true";
 
         p12DialogHidden = true;
-        // The browser fetches the file itself, so a refusal would only show as a failed download: confirm first.
-        if (await OperatorContext.GetCurrentAsync() is var me && !RecentVerification.IsRecent(me, DateTimeOffset.UtcNow))
-            throw new OperatorVerificationRequiredException(me.Name);
+        // The browser fetches the file itself, so a refusal would only show as a failed download. The check when the
+        // dialog opened may have lapsed while it was open: confirm again, coming back to the dialog.
+        if (!await KeyConfirmation.EnsureAsync(ReturnHere("p12"))) return;
         await JS.InvokeVoidAsync("sigilDownloadFile", url);
     }
 
     private async Task CopyPrivateKeyAsync()
     {
         if (selectedNode == null) return;
+        // Back with the certificate selected; copying to the clipboard needs a click, so it isn't redone for them.
+        if (!await KeyConfirmation.EnsureAsync(ReturnHere(null))) return;
 
         var result = await ExportService.ExportPrivateKeyPemAsync(
             selectedNode.Id, selectedNode.EntityType);
@@ -1522,6 +1566,10 @@ public partial class CertificateExplorer : IDisposable
     private async Task DeleteSelectedAsync()
     {
         if (selectedNode == null) return;
+        // Deleting a certificate that holds a key destroys the key: confirm before the dialog, not after it.
+        if (selectedNode.EntityType != "Crl" && SelectedNodeHoldsAKey
+            && !await KeyConfirmation.EnsureAsync(ReturnHere("delete")))
+            return;
 
         var impacts = selectedNode.EntityType switch
         {

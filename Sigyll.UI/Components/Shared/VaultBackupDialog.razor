@@ -11,6 +11,7 @@
 @inject VaultExportService VaultExport
 @inject VaultTokenCache TokenCache
 @inject IToastService ToastService
+@inject KeyActionConfirmation KeyConfirmation
 
 <FluentDialog @bind-Hidden="@hidden" Modal="true" TrapFocus="true" Style="min-width: 600px; position: relative;">
     <div class="sigil-resize-handle"></div>
@@ -367,6 +368,8 @@
 
     private async Task BackupAsync()
     {
+        // Backing up keys takes them out of Sigyll: confirm before starting, not halfway through.
+        if (options.IncludeKeys && !await KeyConfirmation.EnsureAsync()) return;
         isBusy = true;
         error = null;
         done = 0;

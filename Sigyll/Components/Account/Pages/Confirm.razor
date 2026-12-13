@@ -24,8 +24,7 @@
         <p>
             Exporting or destroying a private key needs a fresh check, not only a signed-in session.
             @(usesPasskey ? "Use your passkey." : "Enter a code from your authenticator app.")
-            It counts for @RecentVerification.Window.TotalMinutes.ToString("0") minutes; you'll go back to the page you
-            were on, to do it again.
+            It counts for @RecentVerification.Window.TotalMinutes.ToString("0") minutes; then you go back to where you were.
         </p>
         @if (usesPasskey)
         {
