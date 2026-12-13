@@ -203,6 +203,17 @@
         }
 
         function resize() {
+            // The canvas width/height attributes are also its aspect ratio. A percentage
+            // height does not always resolve, so widening the stage after a squeeze would
+            // stretch that ratio and grow the stage without bound. Take the canvas out of
+            // flow first, then measure the stage.
+            canvas.style.position = "absolute";
+            canvas.style.left = "0";
+            canvas.style.top = "0";
+            canvas.style.right = "0";
+            canvas.style.bottom = "0";
+            canvas.style.width = "100%";
+            canvas.style.height = "100%";
             var rect = stage.getBoundingClientRect();
             var w = Math.max(1, rect.width);
             var h = Math.max(1, rect.height);
@@ -213,10 +224,6 @@
                 canvas.width = bw;
                 canvas.height = bh;
             }
-            // The width attribute is the bitmap size. Keep the layout size on the stage, or the
-            // canvas collapses to that bitmap on a narrow flex column.
-            canvas.style.width = "100%";
-            canvas.style.height = "100%";
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             viewW = w;
             viewH = h;
@@ -227,12 +234,48 @@
             }
         }
 
+        // Where the copy still covers the canvas, the galaxy has to stay to the right of it.
+        // Side-by-side columns do not overlap, so this returns 0 and the diagram fills its pane.
+        function copyEdge() {
+            var copy = root.querySelector(".hero-copy");
+            if (!copy) return 0;
+            var stageRect = stage.getBoundingClientRect();
+            var copyRect = copy.getBoundingClientRect();
+            var overlapY = Math.min(stageRect.bottom, copyRect.bottom) - Math.max(stageRect.top, copyRect.top);
+            var overlapX = Math.min(stageRect.right, copyRect.right) - Math.max(stageRect.left, copyRect.left);
+            if (overlapY < 24 || overlapX < 24) return 0;
+            return Math.max(0, copyRect.right - stageRect.left);
+        }
+
         function layout() {
             var spin = reduced ? 0 : time * 0.02;
-            cx = (compact ? viewW * 0.5 : viewW * 0.64) + parallaxX;
-            cy = viewH * 0.5 + parallaxY;
-            var room = Math.min(cx, viewW - cx, cy, viewH - cy);
-            baseR = Math.min(Math.min(viewW, viewH) * (compact ? 0.38 : 0.42), room * 0.98);
+            ctx.font = "600 " + (compact ? "11px " : "13px ")
+                + "'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif";
+            var labelW = ctx.measureText("Post-quantum").width + (compact ? 16 : 22);
+            var labelGap = compact ? 14 : 18;
+            var padY = compact ? 14 : 22;
+            // The stage fades into the next band. Keep every name above that fade.
+            var fade = viewH < 420 ? 40 : 72;
+            var left = labelW;
+            var edge = copyEdge();
+            if (edge > 0) left = Math.max(left, edge + 12 + labelW);
+            var right = Math.max(left + 96, viewW - labelW);
+            var top = padY;
+            var bottom = Math.max(top + 96, viewH - Math.max(padY, fade));
+            var halfW = (right - left) / 2;
+            var halfH = (bottom - top) / 2;
+            // Arms reach about 1.12 radii, the label sits just past the last node,
+            // and the vertical axis is flattened to 0.84.
+            var radial = 1.12;
+            baseR = Math.max(36, Math.min(
+                (halfW - labelGap) / radial,
+                (halfH - labelGap) / (radial * 0.84)));
+            var slackX = Math.max(0, halfW - labelGap - baseR * radial);
+            var slackY = Math.max(0, halfH - labelGap - baseR * radial * 0.84);
+            var shiftX = Math.max(-slackX, Math.min(slackX, parallaxX));
+            var shiftY = Math.max(-slackY, Math.min(slackY, parallaxY));
+            cx = (left + right) / 2 + shiftX;
+            cy = (top + bottom) / 2 + shiftY;
 
             families.forEach(function (fam) {
                 var col = colorOf(fam.id);
@@ -405,15 +448,11 @@
             ctx.textAlign = cos > 0.25 ? "left" : cos < -0.25 ? "right" : "center";
             ctx.textBaseline = "middle";
             var width = ctx.measureText(fam.name).width;
-            if (ctx.textAlign === "left" && x + width > viewW - 8) x = viewW - 8 - width;
-            if (ctx.textAlign === "right" && x - width < 8) x = 8 + width;
-            // The headline occupies the left of a wide hero. A name that would land on it is
-            // already in the chip row; the arm itself stays drawn.
-            if (!compact) {
-                var leftEdge = ctx.textAlign === "right" ? x - width
-                    : ctx.textAlign === "center" ? x - width / 2 : x;
-                if (leftEdge < viewW * 0.46) return;
-            }
+            var minX = 8;
+            var maxX = viewW - 8;
+            if (ctx.textAlign === "left") x = Math.min(x, maxX - width);
+            else if (ctx.textAlign === "right") x = Math.max(x, minX + width);
+            else x = Math.max(minX + width / 2, Math.min(x, maxX - width / 2));
             y = Math.max(12, Math.min(viewH - 12, y));
             ctx.lineWidth = 4;
             ctx.strokeStyle = dark ? "rgba(7,11,18,0.9)" : "rgba(244,247,251,0.94)";

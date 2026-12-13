@@ -8,6 +8,10 @@
     background: #070b12;
     color: var(--ink);
     min-height: 100%;
+    /* A container query cannot match the container itself, so this sits on the
+       landing ancestor and the query below restyles the hero. */
+    container-type: inline-size;
+    container-name: landing;
 }
 
 .landing {
@@ -35,22 +39,28 @@
     position: relative;
     min-height: calc(100vh - 50px);
     display: grid;
-    align-items: center;
+    grid-template-columns: minmax(20rem, 34rem) minmax(0, 1fr);
+    align-items: stretch;
     overflow: hidden;
 }
 
 .hero-stage {
-    position: absolute;
-    inset: 0;
+    position: relative;
+    grid-column: 2;
+    grid-row: 1;
+    min-height: calc(100vh - 50px);
 }
 
 .hero-canvas {
+    position: absolute;
+    inset: 0;
     display: block;
     width: 100%;
     height: 100%;
 }
 
 .hero-scrim {
+    display: none;
     position: absolute;
     inset: 0;
     pointer-events: none;
@@ -81,7 +91,10 @@
 .hero-copy {
     position: relative;
     z-index: 1;
-    width: min(38rem, 48%);
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+    width: auto;
     padding: clamp(2rem, 5vh, 4.5rem) clamp(1.25rem, 3.5vw, 3.5rem);
 }
 
@@ -406,6 +419,42 @@ h2 {
     }
 }
 
+@container landing (max-width: 52rem) {
+    .hero {
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .hero-stage {
+        position: relative;
+        grid-column: auto;
+        grid-row: auto;
+        width: 100%;
+        height: 320px;
+        min-height: 0;
+        order: -1;
+    }
+
+    .hero-stage::after {
+        height: 36px;
+    }
+
+    .hero-scrim {
+        display: none;
+    }
+
+    .hero-copy {
+        width: auto;
+        padding: 1.35rem 1.15rem 2rem;
+    }
+
+    h1 {
+        font-size: 2.15rem;
+    }
+}
+
 @media (max-width: 860px) {
     .hero {
         min-height: 0;
@@ -416,9 +465,16 @@ h2 {
 
     .hero-stage {
         position: relative;
+        grid-column: auto;
+        grid-row: auto;
         width: 100%;
         height: 320px;
+        min-height: 0;
         order: -1;
+    }
+
+    .hero-stage::after {
+        height: 36px;
     }
 
     .hero-scrim {
