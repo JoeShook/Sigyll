@@ -4,7 +4,8 @@
 // See LICENSE in the project root for license information.
 
 // The portal landing galaxy: a trust anchor at the core, intermediate CAs in orbit,
-// and certificate families as arms. Colors match the swatches in Home.razor.css.
+// and certificate families as arms. A field of motes fills the hero and gives way
+// to the pointer, with a light that follows it. Colors match the swatches in Home.razor.css.
 (function () {
     var PALETTE = {
         direct: { dark: [240, 194, 122], light: [154, 104, 24] },
@@ -58,9 +59,15 @@
         var baseR = 100;
         var families = [];
         var clusters = [];
-        var dust = [];
+        var field = [];
         var particles = [];
         var motes = [];
+        var pointer = { x: 0, y: 0, inside: false };
+        var lightX = 0;
+        var lightY = 0;
+        var parallaxX = 0;
+        var parallaxY = 0;
+        var lightReady = false;
         var sprites = new Map();
         var hoverId = null;
         var focusId = null;
@@ -145,16 +152,22 @@
                 clusters.push({ base: -1.05 + c * (Math.PI * 2 / 3), members: members, x: 0, y: 0 });
             }
 
-            var dustRand = rng(42);
-            var dustN = compact ? 42 : 120;
-            dust = [];
-            for (var d = 0; d < dustN; d++) {
-                dust.push({
-                    u: dustRand(),
-                    v: dustRand(),
-                    size: dustRand() < 0.07 ? 1.7 : 0.45 + dustRand() * 0.75,
-                    phase: dustRand() * Math.PI * 2,
-                    alpha: 0.12 + dustRand() * 0.4
+            var fieldRand = rng(42);
+            var fieldN = compact ? 72 : 210;
+            field = [];
+            for (var f = 0; f < fieldN; f++) {
+                field.push({
+                    u: fieldRand(),
+                    v: fieldRand(),
+                    ox: 0,
+                    oy: 0,
+                    size: fieldRand() < 0.08 ? 1.85 : 0.32 + fieldRand() * 0.85,
+                    phase: fieldRand() * Math.PI * 2,
+                    depth: 0.35 + fieldRand() * 0.65,
+                    alpha: 0.18 + fieldRand() * 0.55,
+                    x: 0,
+                    y: 0,
+                    dist: 1
                 });
             }
 
@@ -216,8 +229,8 @@
 
         function layout() {
             var spin = reduced ? 0 : time * 0.02;
-            cx = compact ? viewW * 0.5 : viewW * 0.64;
-            cy = viewH * 0.5;
+            cx = (compact ? viewW * 0.5 : viewW * 0.64) + parallaxX;
+            cy = viewH * 0.5 + parallaxY;
             var room = Math.min(cx, viewW - cx, cy, viewH - cy);
             baseR = Math.min(Math.min(viewW, viewH) * (compact ? 0.38 : 0.42), room * 0.98);
 
@@ -411,6 +424,112 @@
             ctx.fillText(fam.name, x, y);
         }
 
+        // The hero copy sits on top of the canvas, so the light is tracked from the hero
+        // and eased here. The field springs back to its home once the pointer leaves.
+        function easeMotion(dt) {
+            var wantX = pointer.inside ? (pointer.x - viewW * 0.5) / Math.max(viewW, 1) * 28 : 0;
+            var wantY = pointer.inside ? (pointer.y - viewH * 0.5) / Math.max(viewH, 1) * 16 : 0;
+            var step = reduced ? 1 : 1 - Math.exp(-Math.max(dt, 0.016) * 4);
+            parallaxX += (wantX - parallaxX) * step;
+            parallaxY += (wantY - parallaxY) * step;
+        }
+
+        function stepField(dt) {
+            var restX = pointer.inside ? pointer.x : cx;
+            var restY = pointer.inside ? pointer.y : cy;
+            var step = reduced ? 1 : 1 - Math.exp(-Math.max(dt, 0.016) * 3.4);
+            if (!lightReady) {
+                lightX = restX;
+                lightY = restY;
+                lightReady = true;
+            } else {
+                lightX += (restX - lightX) * step;
+                lightY += (restY - lightY) * step;
+            }
+
+            var reach = compact ? 150 : 240;
+            var push = compact ? 36 : 64;
+            var settle = reduced ? 1 : 1 - Math.exp(-Math.max(dt, 0.016) * 7);
+            field.forEach(function (p) {
+                var drift = reduced ? 0 : Math.sin(time * 0.32 + p.phase) * 9 * p.depth;
+                var sway = reduced ? 0 : Math.cos(time * 0.26 + p.phase) * 6 * p.depth;
+                var hx = p.u * viewW + drift;
+                var hy = p.v * viewH + sway;
+                var x = hx + p.ox;
+                var y = hy + p.oy;
+                var dx = x - lightX;
+                var dy = y - lightY;
+                var dist = Math.hypot(dx, dy) || 1;
+                var targetOx = 0;
+                var targetOy = 0;
+                if (pointer.inside && dist < reach) {
+                    var fall = 1 - dist / reach;
+                    var mag = fall * fall * push * p.depth;
+                    targetOx = (dx / dist) * mag;
+                    targetOy = (dy / dist) * mag;
+                }
+                p.ox += (targetOx - p.ox) * settle;
+                p.oy += (targetOy - p.oy) * settle;
+                p.x = hx + p.ox;
+                p.y = hy + p.oy;
+                p.dist = Math.hypot(p.x - lightX, p.y - lightY);
+            });
+        }
+
+        function lightFall(x, y) {
+            var reach = Math.max(150, baseR * 0.85);
+            return Math.max(0, 1 - Math.hypot(x - lightX, y - lightY) / reach);
+        }
+
+        function drawBloom() {
+            var radius = Math.max(viewW, viewH) * (compact ? 0.42 : 0.32);
+            var bloom = ctx.createRadialGradient(lightX, lightY, 0, lightX, lightY, radius);
+            if (dark) {
+                bloom.addColorStop(0, "rgba(255, 236, 206, 0.42)");
+                bloom.addColorStop(0.12, "rgba(140, 184, 250, 0.28)");
+                bloom.addColorStop(0.34, "rgba(48, 82, 150, 0.14)");
+                bloom.addColorStop(1, "rgba(0,0,0,0)");
+            } else {
+                bloom.addColorStop(0, "rgba(255, 246, 220, 0.78)");
+                bloom.addColorStop(0.2, "rgba(160, 188, 230, 0.4)");
+                bloom.addColorStop(1, "rgba(244,247,251,0)");
+            }
+            ctx.fillStyle = bloom;
+            ctx.fillRect(0, 0, viewW, viewH);
+        }
+
+        function drawField() {
+            var reach = compact ? 150 : 240;
+            var cool = dark ? [206, 220, 242] : [36, 58, 96];
+            var warm = dark ? [255, 226, 180] : [148, 96, 28];
+            var near = [];
+            field.forEach(function (p) {
+                if (p.dist < reach * 0.78) near.push(p);
+            });
+            var linkReach = compact ? 24 : 32;
+            ctx.lineWidth = 1;
+            for (var i = 0; i < near.length; i++) {
+                for (var j = i + 1; j < near.length; j++) {
+                    var a = near[i];
+                    var b = near[j];
+                    var d = Math.hypot(a.x - b.x, a.y - b.y);
+                    if (d > linkReach) continue;
+                    var fade = (1 - d / linkReach) * (dark ? 0.55 : 0.34);
+                    ctx.strokeStyle = "rgba(" + warm.join(",") + "," + fade + ")";
+                    ctx.beginPath();
+                    ctx.moveTo(a.x, a.y);
+                    ctx.lineTo(b.x, b.y);
+                    ctx.stroke();
+                }
+            }
+            field.forEach(function (p) {
+                var fall = Math.max(0, 1 - p.dist / reach);
+                var twinkle = reduced ? 1 : 0.72 + 0.28 * Math.sin(time * 1.15 + p.phase);
+                var alpha = p.alpha * twinkle * (0.34 + fall * 1.25) * (dark ? 1 : 0.7);
+                drawStar(p.x, p.y, p.size * (1 + fall * 0.85), fall > 0.4 ? warm : cool, alpha);
+            });
+        }
+
         function paint(now, dt) {
             if (stopped || !canvas.isConnected) {
                 stop();
@@ -418,7 +537,9 @@
             }
             dark = readDark();
             if (!reduced) time += dt;
+            easeMotion(dt);
             layout();
+            stepField(dt);
 
             var bg = dark ? "#070b12" : "#f4f7fb";
             ctx.fillStyle = bg;
@@ -436,6 +557,8 @@
             }
             ctx.fillStyle = pool;
             ctx.fillRect(0, 0, viewW, viewH);
+            drawBloom();
+            drawField();
 
             ctx.save();
             ctx.translate(cx, cy);
@@ -445,12 +568,6 @@
             ctx.ellipse(0, 0, baseR * 1.2, baseR * 0.26, 0, 0, Math.PI * 2);
             ctx.fill();
             ctx.restore();
-
-            var dustRgb = dark ? [232, 238, 248] : [36, 56, 92];
-            dust.forEach(function (star) {
-                var twinkle = reduced ? 1 : 0.72 + 0.28 * Math.sin(time * 1.3 + star.phase);
-                drawStar(star.u * viewW, star.v * viewH, star.size, dustRgb, star.alpha * twinkle * (dark ? 0.85 : 0.55));
-            });
 
             var clusterRgb = dark ? [186, 204, 232] : [48, 70, 110];
             var clusterAlpha = 0.85;
@@ -465,11 +582,14 @@
             families.forEach(function (fam) {
                 var alpha = armAlpha(fam.id);
                 var points = pathOf(fam);
-                var width = (fam.accent ? 1.15 : 1.45) + (activeId() === fam.id ? 0.85 : 0);
-                strokeSmooth(points, fam.color, (dark ? 0.55 : 0.7) * alpha, width);
+                var lift = 0;
+                fam.nodes.forEach(function (node) { lift = Math.max(lift, lightFall(node.x, node.y)); });
+                var width = (fam.accent ? 1.15 : 1.45) + (activeId() === fam.id ? 0.85 : 0) + lift * 0.45;
+                strokeSmooth(points, fam.color, (dark ? 0.5 : 0.66) * alpha * (0.82 + lift * 0.35), width);
                 fam.nodes.forEach(function (node) {
                     var twinkle = reduced ? 1 : 0.82 + 0.18 * Math.sin(time * 1.6 + node.phase);
-                    drawStar(node.x, node.y, node.size, fam.color, alpha * twinkle);
+                    var near = 0.78 + lightFall(node.x, node.y) * 0.4;
+                    drawStar(node.x, node.y, node.size * (1 + lightFall(node.x, node.y) * 0.25), fam.color, alpha * twinkle * near);
                 });
             });
 
@@ -587,21 +707,32 @@
             cancelAnimationFrame(raf);
         }
 
-        canvas.addEventListener("pointermove", function (event) {
-            if (event.pointerType === "touch") return;
-            hoverId = hit(localPoint(event).x, localPoint(event).y);
+        var hero = root.querySelector(".hero") || stage;
+        hero.addEventListener("pointermove", function (event) {
+            var point = localPoint(event);
+            pointer.x = point.x;
+            pointer.y = point.y;
+            pointer.inside = true;
+            var onControl = event.target.closest && event.target.closest("a, button, input, textarea, select, label");
+            if (event.pointerType !== "touch" && !onControl) hoverId = hit(point.x, point.y);
             if (reduced) paint(performance.now(), 0);
         }, { signal: signal });
 
-        canvas.addEventListener("pointerleave", function () {
-            hoverId = null;
+        hero.addEventListener("pointerleave", function () {
+            pointer.inside = false;
+            hoverId = focusId;
             if (reduced) paint(performance.now(), 0);
         }, { signal: signal });
 
-        canvas.addEventListener("pointerdown", function (event) {
-            var id = hit(localPoint(event).x, localPoint(event).y);
-            if (!id) return;
-            hoverId = id;
+        hero.addEventListener("pointerdown", function (event) {
+            var onControl = event.target.closest && event.target.closest("a, button, input, textarea, select, label");
+            if (onControl) return;
+            var point = localPoint(event);
+            pointer.x = point.x;
+            pointer.y = point.y;
+            pointer.inside = true;
+            var id = hit(point.x, point.y);
+            if (id) hoverId = id;
             if (reduced) paint(performance.now(), 0);
         }, { signal: signal });
 
