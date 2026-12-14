@@ -234,8 +234,8 @@
             }
         }
 
-        // Where the copy still covers the canvas, the galaxy has to stay to the right of it.
-        // Side-by-side columns do not overlap, so this returns 0 and the diagram fills its pane.
+        // Where the copy covers the canvas, the diagram stays to the right of it.
+        // A stacked hero does not overlap, so this returns 0 and the diagram fills the stage.
         function copyEdge() {
             var copy = root.querySelector(".hero-copy");
             if (!copy) return 0;

@@ -46,9 +46,12 @@
 
 .hero-stage {
     position: relative;
-    grid-column: 2;
+    /* The field covers the whole hero, under the copy. copyEdge() in galaxy.js
+       keeps the diagram in the open column to the right. */
+    grid-column: 1 / -1;
     grid-row: 1;
     min-height: calc(100vh - 50px);
+    z-index: 0;
 }
 
 .hero-canvas {
