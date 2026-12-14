@@ -26,20 +26,20 @@ public class CertificatePublishingService
     private readonly IOperatorContext _operator;
     private readonly ILogger<CertificatePublishingService> _logger;
     private readonly CrlGenerationService _crlGenService;
-    private readonly PublishingPathPolicy _publishingPaths;
+    private readonly PublishedFiles _publishedFiles;
 
     public CertificatePublishingService(
         IDbContextFactory<SigyllDbContext> dbFactory,
         IOperatorContext operatorContext,
         ILogger<CertificatePublishingService> logger,
         CrlGenerationService crlGenService,
-        PublishingPathPolicy? publishingPaths = null)
+        PublishedFiles? publishedFiles = null)
     {
         _dbFactory = dbFactory;
         _operator = operatorContext;
         _logger = logger;
         _crlGenService = crlGenService;
-        _publishingPaths = publishingPaths ?? PublishingPathPolicy.Unrestricted;
+        _publishedFiles = publishedFiles ?? PublishedFiles.Unrestricted;
     }
 
     public async Task<PublishResult> PublishAiaCertificateAsync(int caId, CancellationToken ct = default)
@@ -64,22 +64,14 @@ public class CertificatePublishingService
         {
             if (string.IsNullOrEmpty(baseUrl.PublishingBasePath)) continue;
 
-            string certPath;
             try
             {
-                certPath = _publishingPaths.Resolve(baseUrl.PublishingBasePath, "certs", $"{ca.Name}.cer");
+                await _publishedFiles.WriteAsync(baseUrl.PublishingBasePath, "certs", $"{ca.Name}.cer", cert.RawData, ct);
             }
             catch (PublishingPathException ex)
             {
                 return new PublishResult(false, published, ex.Message);
             }
-            var certDir = Path.GetDirectoryName(certPath);
-            if (!string.IsNullOrEmpty(certDir))
-                Directory.CreateDirectory(certDir);
-
-            var tempPath = certPath + ".tmp";
-            await File.WriteAllBytesAsync(tempPath, cert.RawData, ct);
-            File.Move(tempPath, certPath, overwrite: true);
             published++;
         }
 
@@ -106,20 +98,10 @@ public class CertificatePublishingService
         {
             if (string.IsNullOrEmpty(baseUrl.PublishingBasePath)) continue;
 
-            var certPath = _publishingPaths.Resolve(baseUrl.PublishingBasePath, "certs", $"{ca.Name}.cer");
-            if (!File.Exists(certPath))
-            {
-                var certDir = Path.GetDirectoryName(certPath);
-                if (!string.IsNullOrEmpty(certDir))
-                    Directory.CreateDirectory(certDir);
+            if (!await _publishedFiles.ExistsAsync(baseUrl.PublishingBasePath, "certs", $"{ca.Name}.cer", ct))
+                await _publishedFiles.WriteAsync(baseUrl.PublishingBasePath, "certs", $"{ca.Name}.cer", cert.RawData, ct);
 
-                var tempPath = certPath + ".tmp";
-                await File.WriteAllBytesAsync(tempPath, cert.RawData, ct);
-                File.Move(tempPath, certPath, overwrite: true);
-            }
-
-            var crlPath = _publishingPaths.Resolve(baseUrl.PublishingBasePath, "crls", $"{ca.Name}.crl");
-            if (!File.Exists(crlPath))
+            if (!await _publishedFiles.ExistsAsync(baseUrl.PublishingBasePath, "crls", $"{ca.Name}.crl", ct))
             {
                 await _crlGenService.GenerateCrlAsync(issuingCaId);
             }

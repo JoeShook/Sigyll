@@ -152,6 +152,13 @@ A trust domain's publishing folder is set by an Admin, but the folders it may po
 (`Publishing:AllowedRoots`), so a database change alone can't make Sigyll write elsewhere. Published file names are
 the CA's name and must be plain names that stay inside the folder (`PublishingPathPolicy`).
 
+A publishing location can also be a Google Cloud Storage bucket, written `gs://bucket/prefix`, and it is held to
+the same rule: the bucket and prefix must be listed in `Publishing:AllowedRoots`. Sigyll writes as the identity the
+deployment runs as (Application Default Credentials), which needs no more than permission to create and replace
+objects in that bucket. A CRL is stored with a five-minute cache lifetime, so a revocation is seen soon after it is
+published. The hourly CRL job writes each CA's current CRL again on every run, so a file lost from the folder or
+the bucket comes back.
+
 ## Outbound requests
 
 Chain validation fetches AIA certificates and CRLs from URLs written in certificates, including imported ones, and

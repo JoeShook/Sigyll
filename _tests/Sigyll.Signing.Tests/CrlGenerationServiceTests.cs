@@ -21,6 +21,7 @@ using Shouldly;
 using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Services.Jobs;
+using Sigyll.Common.Services.Publishing;
 using Sigyll.Common.Services.Signing;
 using X509Extensions = Org.BouncyCastle.Asn1.X509.X509Extensions;
 
@@ -120,6 +121,53 @@ public class CrlGenerationServiceTests
         var entry = crl.GetRevokedCertificate(new BigInteger(revokedSerial, 16));
         entry.ShouldNotBeNull();
         GetCrlNumber(crl).ShouldBe(BigInteger.Two);
+    }
+
+    [Fact]
+    public async Task ATrustDomainThatPublishesToABucket_GetsEachNewCrlThere_AndTheScheduledJobKeepsItThere()
+    {
+        var (caId, subCaCert) = await SeedImportedSubCaAsync("RSA");
+        string caName;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var ca = await db.CaCertificates.SingleAsync(c => c.Id == caId);
+            caName = ca.Name;
+            db.TrustDomainBaseUrls.Add(new TrustDomainBaseUrl
+            {
+                TrustDomainId = ca.TrustDomainId, Url = "http://ca.example.test", PublishingBasePath = "gs://ca-files/lab"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var store = new FakeBucketStore();
+        var service = new CrlGenerationService(
+            _dbFactory, TestOperators.Full, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider(),
+            publishedFiles: new PublishedFiles(new PublishingPathPolicy(["gs://ca-files"], requireAllowedRoot: true), store));
+        var objectName = $"gs://ca-files/lab/crls/{caName}.crl";
+
+        (await service.GenerateCrlAsync(caId)).IsSuccess.ShouldBeTrue();
+
+        var published = new X509CrlParser().ReadCrl(store.Objects[objectName].Bytes);
+        Should.NotThrow(() => published.Verify(DotNetUtilities.FromX509Certificate(subCaCert).GetPublicKey()));
+        GetCrlNumber(published).ShouldBe(BigInteger.One);
+
+        // The object is lost from the bucket: the next scheduled run puts the current CRL back, without a new one.
+        store.Objects.Clear();
+        var job = new CrlAutoRenewalJob(_dbFactory, TestOperators.Full, service, NullLogger<CrlAutoRenewalJob>.Instance);
+        await job.ExecuteAsync(CancellationToken.None);
+
+        GetCrlNumber(new X509CrlParser().ReadCrl(store.Objects[objectName].Bytes)).ShouldBe(BigInteger.One);
+
+        // The CRL is about to lapse: the run signs the next one and publishes it over the old.
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var crl = await db.Crls.SingleAsync(c => c.CaCertificateId == caId && !c.IsArchived);
+            crl.NextUpdate = DateTime.UtcNow.AddHours(1);
+            await db.SaveChangesAsync();
+        }
+        await job.ExecuteAsync(CancellationToken.None);
+
+        GetCrlNumber(new X509CrlParser().ReadCrl(store.Objects[objectName].Bytes)).ShouldBe(BigInteger.Two);
     }
 
     [Fact]

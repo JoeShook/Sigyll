@@ -1,0 +1,34 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//                    Joseph.Shook@Surescripts.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+
+using Sigyll.Common.Services.Publishing;
+
+namespace Sigyll.Signing.Tests;
+
+/// <summary>Cloud Storage in memory: what was written where, and with which headers.</summary>
+public sealed class FakeBucketStore : IBucketStore
+{
+    public sealed record Stored(byte[] Bytes, string ContentType, string CacheControl);
+
+    public Dictionary<string, Stored> Objects { get; } = new();
+    public int Writes { get; private set; }
+
+    public Task<bool> ExistsAsync(BucketLocation location, CancellationToken ct = default) =>
+        Task.FromResult(Objects.ContainsKey(location.ToString()));
+
+    public Task WriteAsync(BucketLocation location, byte[] bytes, string contentType, string cacheControl,
+        CancellationToken ct = default)
+    {
+        Objects[location.ToString()] = new Stored(bytes, contentType, cacheControl);
+        Writes++;
+        return Task.CompletedTask;
+    }
+}

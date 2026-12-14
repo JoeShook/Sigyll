@@ -104,12 +104,14 @@ try
     builder.Services.AddScoped<CertificateManagementService>();
     builder.Services.AddScoped<Sigyll.Common.Services.Audit.AuditTrail>();
     builder.Services.AddScoped<CertificatePublishingService>();
-    // Publishing folders an Admin sets must sit under the deployment's allowed roots; Development without
-    // configured roots allows any folder (warned at startup).
+    // Publishing locations an Admin sets (folders, or gs://bucket/prefix) must sit under the deployment's allowed
+    // roots; Development without configured roots allows any of them (warned at startup).
     var publishingRoots = builder.Configuration.GetSection("Publishing:AllowedRoots").Get<string[]>() ?? [];
     builder.Services.AddSingleton(publishingRoots.Length == 0 && builder.Environment.IsDevelopment()
         ? Sigyll.Common.Services.Publishing.PublishingPathPolicy.Unrestricted
         : new Sigyll.Common.Services.Publishing.PublishingPathPolicy(publishingRoots, requireAllowedRoot: true));
+    builder.Services.AddSingleton<Sigyll.Common.Services.Publishing.IBucketStore, GcsBucketStore>();
+    builder.Services.AddSingleton<Sigyll.Common.Services.Publishing.PublishedFiles>();
     builder.Services.AddSingleton<IssuanceValidator>();
     builder.Services.AddScoped<SanListService>();
     // A CRL fetch either answers or it doesn't: retrying an unreachable CDP only stalls chain validation.
@@ -212,9 +214,9 @@ try
     if (publishingRoots.Length == 0)
     {
         if (app.Environment.IsDevelopment())
-            Log.Warning("Publishing:AllowedRoots is empty: publishing may write to any folder a trust domain names (Development only)");
+            Log.Warning("Publishing:AllowedRoots is empty: publishing may write to any folder or bucket a trust domain names (Development only)");
         else
-            Log.Warning("Publishing:AllowedRoots is empty: publishing to trust-domain folders is refused until it is set");
+            Log.Warning("Publishing:AllowedRoots is empty: publishing to trust-domain folders and buckets is refused until it is set");
     }
 
     await UseKeyPasswordMasterKeyAsync(app.Services, builder.Configuration);
