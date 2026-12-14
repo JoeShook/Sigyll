@@ -4,7 +4,7 @@
 <PageTitle>Sigyll Portal</PageTitle>
 
 <HeadContent>
-    <meta name="description" content="Sigyll is a private .NET certificate authority. Issue TLS, mTLS, and client certificates the ACME way, plus Direct, UDAP, TEFCA, DID, and post-quantum chains." />
+    <meta name="description" content="Sigyll is a production-grade private CA built for the lab. Stand up a hierarchy, run real certificate scenarios, and carry what works into production." />
 </HeadContent>
 
 <div class="landing" data-galaxy>
@@ -14,13 +14,12 @@
             <div class="hero-scrim"></div>
         </div>
         <div class="hero-copy">
-            <p class="eyebrow">Private PKI</p>
-            <h1 id="hero-title">One trust anchor. <span>Every certificate your PKI issues.</span></h1>
+            <p class="eyebrow">Private PKI for builders</p>
+            <h1 id="hero-title">Pull every lever of your PKI.</h1>
             <p class="lede">
-                Sigyll is a .NET certificate authority for any trust domain you run. TLS and mTLS, client
-                certificates, and ACME-style domain validation sit next to the healthcare profiles it was
-                first built for. Prove a domain and a server certificate can issue on its own. Everything
-                else goes to the registration authority.
+                Sigyll is a production-grade private CA built for the lab. You can stand up a CA hierarchy
+                in minutes, put your systems through real certificate scenarios, and carry what works
+                straight into production.
             </p>
 
             <div class="cta-row">
@@ -64,7 +63,7 @@
                 Every arm stays visible. Focus one to read what that certificate is for.
             </p>
             <p class="legend">
-                The core is the trust anchor. Clusters around it are intermediate CAs. Links are issuance and
+                A bright core is a root CA. Clusters around it are intermediate CAs. Links are issuance and
                 validation paths out to the leaf certificates.
             </p>
 
@@ -77,10 +76,37 @@
         </div>
     </section>
 
+    <section class="band band-inset" aria-labelledby="levers-title">
+        <div class="band-inner">
+            <h2 id="levers-title" class="sr-only">What you can do</h2>
+            <div class="split">
+                <article>
+                    <h3>Experiment fast</h3>
+                    <p>
+                        Spin up roots, intermediates and profiles, then issue TLS, mTLS, Direct and UDAP
+                        certificates, and mint DID documents, without filing a ticket.
+                    </p>
+                </article>
+                <article>
+                    <h3>Test the edges</h3>
+                    <p>
+                        Revoke, re-key and reissue on demand, so your regression suite sees what production will.
+                    </p>
+                </article>
+                <article>
+                    <h3>Ship it for real</h3>
+                    <p>
+                        The same CA, policies and audit trail come with you from the lab into production.
+                    </p>
+                </article>
+            </div>
+        </div>
+    </section>
+
     <section class="band" aria-labelledby="issues-title">
         <div class="band-inner">
             <p class="eyebrow">Certificate families</p>
-            <h2 id="issues-title">What the anchor issues</h2>
+            <h2 id="issues-title">What Sigyll issues</h2>
             <p class="section-lead">
                 TLS, mTLS, and ACME are an ordinary private PKI. Direct, UDAP, and TEFCA are the healthcare
                 profiles Sigyll was first built to issue. Post-quantum is a key any of them can carry.
@@ -126,8 +152,8 @@
                     <h3>When a person reviews</h3>
                     <p>
                         Client certificates, mTLS, and any profile marked for review wait in the RA queue. Direct
-                        secure messaging and UDAP client certificates for FHIR are in that group: the community
-                        anchor signs them after the RA approves the request.
+                        secure messaging and UDAP client certificates for FHIR are in that group: the CA signs
+                        them after the RA approves the request.
                     </p>
                 </article>
                 <article>

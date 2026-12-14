@@ -28,7 +28,14 @@ public class PortalHomeTests(PortalApp app)
 
         page.Status.ShouldBe(HttpStatusCode.OK);
         page.Url.AbsolutePath.ShouldBe("/");
-        page.Html.ShouldContain("Every certificate your PKI issues");
+        page.Html.ShouldContain("Pull every lever of your PKI");
+        page.Html.ShouldContain("Private PKI for builders");
+        page.Html.ShouldContain("Experiment fast");
+        page.Html.ShouldContain("Test the edges");
+        page.Html.ShouldContain("Ship it for real");
+        page.Html.ShouldContain("Request a certificate");
+        page.Html.ShouldNotContain("One trust anchor");
+        page.Html.ShouldNotContain("one trust anchor");
         page.Html.ShouldContain("data-galaxy");
         page.Html.ShouldContain("js/galaxy");
         page.Html.ShouldContain("Certificate Request Portal");

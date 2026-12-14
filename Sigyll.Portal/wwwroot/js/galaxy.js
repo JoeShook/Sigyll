@@ -3,7 +3,7 @@
 //                         Joseph.Shook@Surescripts.com
 // See LICENSE in the project root for license information.
 
-// The portal landing galaxy: a trust anchor at the core, intermediate CAs in orbit,
+// The portal landing galaxy: a root CA at the core, intermediate CAs in orbit,
 // and certificate families as arms. A field of motes fills the hero and gives way
 // to the pointer, with a light that follows it. Colors match the swatches in Home.razor.css.
 (function () {
