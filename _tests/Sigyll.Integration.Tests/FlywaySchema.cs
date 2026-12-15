@@ -31,6 +31,10 @@ public static class FlywaySchema
         }
     }
 
+    /// <summary>The text of one migration, such as <c>V14__passkeys_without_transports.sql</c>.</summary>
+    public static Task<string> ReadScriptAsync(string schema, string fileName) =>
+        File.ReadAllTextAsync(Path.Combine(FindTables(schema), fileName));
+
     /// <summary>Runs SQL against the database directly, as someone with database access could.</summary>
     public static async Task ExecuteAsync(string connectionString, string sql)
     {
