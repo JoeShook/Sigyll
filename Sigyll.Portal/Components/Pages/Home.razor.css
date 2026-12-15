@@ -37,7 +37,8 @@
 
 .hero {
     position: relative;
-    min-height: calc(100vh - 50px);
+    /* Size to the copy. A viewport-tall hero left a dead band under the diagram
+       on a tall window, so the next section looked like the end of the page. */
     display: grid;
     grid-template-columns: minmax(20rem, 34rem) minmax(0, 1fr);
     align-items: stretch;
@@ -46,11 +47,10 @@
 
 .hero-stage {
     position: relative;
-    /* The field covers the whole hero, under the copy. copyEdge() in galaxy.js
-       keeps the diagram in the open column to the right. */
+    /* The field covers the hero, under the copy. copyOverlap() in galaxy.js
+       keeps the diagram in the open column to the right, and within the copy's height. */
     grid-column: 1 / -1;
     grid-row: 1;
-    min-height: calc(100vh - 50px);
     z-index: 0;
 }
 
@@ -96,7 +96,7 @@
     z-index: 1;
     grid-column: 1;
     grid-row: 1;
-    align-self: center;
+    align-self: start;
     width: auto;
     padding: clamp(2rem, 5vh, 4.5rem) clamp(1.25rem, 3.5vw, 3.5rem);
 }
@@ -360,6 +360,9 @@ h2 {
     border-radius: 16px;
     background: var(--card);
     padding: 1.1rem 1.15rem 1.2rem;
+    /* Bootstrap's .card sets color to its light-theme body text. Inherit the
+       landing color so the titles stay readable in dark mode. */
+    color: inherit;
 }
 
 .card.is-on {

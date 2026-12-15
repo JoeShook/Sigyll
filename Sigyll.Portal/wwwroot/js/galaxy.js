@@ -4,8 +4,8 @@
 // See LICENSE in the project root for license information.
 
 // The portal landing galaxy: a root CA at the core, intermediate CAs in orbit,
-// and certificate families as arms. A field of motes fills the hero and gives way
-// to the pointer, with a light that follows it. Colors match the swatches in Home.razor.css.
+// and certificate families as arms. A field of motes fills the hero. The pointer
+// stirs the nearest motes only. Colors match the swatches in Home.razor.css.
 (function () {
     var PALETTE = {
         direct: { dark: [240, 194, 122], light: [154, 104, 24] },
@@ -28,14 +28,6 @@
         { id: "tefca", name: "TEFCA", angle: 2.45, spread: 0.24, leaves: 8, accent: true, radius: 0.72 },
         { id: "pqc", name: "Post-quantum", angle: 3.05, spread: 0.26, leaves: 9, accent: true, radius: 1.08 }
     ];
-
-    function boot() {
-        document.querySelectorAll("[data-galaxy]").forEach(function (root) {
-            if (root.__galaxy) return;
-            if (!root.querySelector("[data-galaxy-canvas]")) return;
-            root.__galaxy = mount(root);
-        });
-    }
 
     function mount(root) {
         var canvas = root.querySelector("[data-galaxy-canvas]");
@@ -72,7 +64,10 @@
         var hoverId = null;
         var focusId = null;
         var shown = undefined;
-        var resizeObserver = new ResizeObserver(function () { resize(); paint(performance.now(), 0); });
+        var sizedW = 0;
+        var sizedH = 0;
+        var fitting = false;
+        var resizeObserver = new ResizeObserver(function () { sync(); });
 
         function rng(seed) {
             var a = seed >>> 0;
@@ -94,15 +89,22 @@
         }
 
         function readDark() {
-            // Fluent sets data-theme on body when the toggle runs. Until that hydrates, theme-preload's
-            // color-scheme on the document element is what the first paint used.
+            // Fluent sets data-theme on body when the toggle runs. Enhanced navigation strips it.
+            // The design-theme element keeps its mode, and that is the theme the rest of the page uses.
+            // color-scheme: normal is not the operating system preference: light-dark() resolves to light.
             var theme = document.body && document.body.dataset.theme;
             if (theme === "light" || theme === "system-light") return false;
             if (theme === "dark" || theme === "system-dark") return true;
-            var scheme = (getComputedStyle(document.documentElement).colorScheme || "").toLowerCase();
-            if (scheme.indexOf("light") === 0) return false;
+            var nodes = document.querySelectorAll("fluent-design-theme");
+            for (var i = nodes.length - 1; i >= 0; i--) {
+                var mode = nodes[i].getAttribute("mode");
+                if (mode === "light" || mode === "system-light") return false;
+                if (mode === "dark" || mode === "system-dark") return true;
+            }
+            var scheme = (getComputedStyle(document.body).colorScheme || "").toLowerCase();
             if (scheme.indexOf("dark") === 0) return true;
-            return window.matchMedia("(prefers-color-scheme: dark)").matches;
+            if (scheme.indexOf("light") === 0) return false;
+            return false;
         }
 
         function colorOf(id) {
@@ -207,44 +209,68 @@
             // height does not always resolve, so widening the stage after a squeeze would
             // stretch that ratio and grow the stage without bound. Take the canvas out of
             // flow first, then measure the stage.
-            canvas.style.position = "absolute";
-            canvas.style.left = "0";
-            canvas.style.top = "0";
-            canvas.style.right = "0";
-            canvas.style.bottom = "0";
-            canvas.style.width = "100%";
-            canvas.style.height = "100%";
-            var rect = stage.getBoundingClientRect();
-            var w = Math.max(1, rect.width);
-            var h = Math.max(1, rect.height);
-            var dpr = Math.min(2, window.devicePixelRatio || 1);
-            var bw = Math.round(w * dpr);
-            var bh = Math.round(h * dpr);
-            if (canvas.width !== bw || canvas.height !== bh) {
-                canvas.width = bw;
-                canvas.height = bh;
-            }
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            viewW = w;
-            viewH = h;
-            var nextCompact = w < 720;
-            if (nextCompact !== compact || families.length === 0) {
-                compact = nextCompact;
-                build();
+            if (fitting) return;
+            fitting = true;
+            try {
+                canvas.style.position = "absolute";
+                canvas.style.left = "0";
+                canvas.style.top = "0";
+                canvas.style.right = "0";
+                canvas.style.bottom = "0";
+                canvas.style.width = "100%";
+                canvas.style.height = "100%";
+                var rect = stage.getBoundingClientRect();
+                var w = Math.max(1, rect.width);
+                var h = Math.max(1, rect.height);
+                var dpr = Math.min(2, window.devicePixelRatio || 1);
+                var bw = Math.round(w * dpr);
+                var bh = Math.round(h * dpr);
+                // Record the size before assigning. Assigning the attributes clears the
+                // bitmap and would otherwise re-enter through the attribute observer.
+                sizedW = bw;
+                sizedH = bh;
+                if (canvas.width !== bw || canvas.height !== bh) {
+                    canvas.width = bw;
+                    canvas.height = bh;
+                }
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                viewW = w;
+                viewH = h;
+                var nextCompact = w < 720;
+                if (nextCompact !== compact || families.length === 0) {
+                    compact = nextCompact;
+                    build();
+                }
+            } finally {
+                fitting = false;
             }
         }
 
-        // Where the copy covers the canvas, the diagram stays to the right of it.
-        // A stacked hero does not overlap, so this returns 0 and the diagram fills the stage.
-        function copyEdge() {
+        // Enhanced navigation writes the server's width and height back onto the canvas.
+        // That resets the bitmap to 1280×800 without changing the hero's layout, so the
+        // drawing is then stretched across the stage. Zoom makes the real bitmap much
+        // larger than 1280, and the diagram slides right. Put the measured size back.
+        function sync() {
+            resize();
+            paint(performance.now(), 0);
+        }
+
+        // Where the copy covers the canvas, the diagram stays to the right of it and
+        // within the copy's height. A stacked hero does not overlap, so this returns
+        // null and the diagram fills the stage.
+        function copyOverlap() {
             var copy = root.querySelector(".hero-copy");
-            if (!copy) return 0;
+            if (!copy) return null;
             var stageRect = stage.getBoundingClientRect();
             var copyRect = copy.getBoundingClientRect();
             var overlapY = Math.min(stageRect.bottom, copyRect.bottom) - Math.max(stageRect.top, copyRect.top);
             var overlapX = Math.min(stageRect.right, copyRect.right) - Math.max(stageRect.left, copyRect.left);
-            if (overlapY < 24 || overlapX < 24) return 0;
-            return Math.max(0, copyRect.right - stageRect.left);
+            if (overlapY < 24 || overlapX < 24) return null;
+            return {
+                edge: Math.max(0, copyRect.right - stageRect.left),
+                top: copyRect.top - stageRect.top,
+                bottom: copyRect.bottom - stageRect.top
+            };
         }
 
         function layout() {
@@ -257,11 +283,15 @@
             // The stage fades into the next band. Keep every name above that fade.
             var fade = viewH < 420 ? 40 : 72;
             var left = labelW;
-            var edge = copyEdge();
-            if (edge > 0) left = Math.max(left, edge + 12 + labelW);
+            var overlap = copyOverlap();
+            if (overlap) left = Math.max(left, overlap.edge + 12 + labelW);
             var right = Math.max(left + 96, viewW - labelW);
             var top = padY;
             var bottom = Math.max(top + 96, viewH - Math.max(padY, fade));
+            if (overlap) {
+                top = Math.max(padY, overlap.top);
+                bottom = Math.max(top + 96, Math.min(viewH - Math.max(padY, fade), overlap.bottom));
+            }
             var halfW = (right - left) / 2;
             var halfH = (bottom - top) / 2;
             // Arms reach about 1.12 radii, the label sits just past the last node,
@@ -464,10 +494,10 @@
         }
 
         // The hero copy sits on top of the canvas, so the light is tracked from the hero
-        // and eased here. The field springs back to its home once the pointer leaves.
+        // and eased here. The shift is a few pixels: a wider slide fought the headline.
         function easeMotion(dt) {
-            var wantX = pointer.inside ? (pointer.x - viewW * 0.5) / Math.max(viewW, 1) * 28 : 0;
-            var wantY = pointer.inside ? (pointer.y - viewH * 0.5) / Math.max(viewH, 1) * 16 : 0;
+            var wantX = pointer.inside ? (pointer.x - viewW * 0.5) / Math.max(viewW, 1) * 6 : 0;
+            var wantY = pointer.inside ? (pointer.y - viewH * 0.5) / Math.max(viewH, 1) * 3 : 0;
             var step = reduced ? 1 : 1 - Math.exp(-Math.max(dt, 0.016) * 4);
             parallaxX += (wantX - parallaxX) * step;
             parallaxY += (wantY - parallaxY) * step;
@@ -486,8 +516,8 @@
                 lightY += (restY - lightY) * step;
             }
 
-            var reach = compact ? 150 : 240;
-            var push = compact ? 36 : 64;
+            var reach = pointerReach();
+            var push = compact ? 8 : 14;
             var settle = reduced ? 1 : 1 - Math.exp(-Math.max(dt, 0.016) * 7);
             field.forEach(function (p) {
                 var drift = reduced ? 0 : Math.sin(time * 0.32 + p.phase) * 9 * p.depth;
@@ -515,22 +545,23 @@
             });
         }
 
-        function lightFall(x, y) {
-            var reach = Math.max(150, baseR * 0.85);
-            return Math.max(0, 1 - Math.hypot(x - lightX, y - lightY) / reach);
+        function pointerReach() {
+            return compact ? 72 : 108;
         }
 
         function drawBloom() {
-            var radius = Math.max(viewW, viewH) * (compact ? 0.42 : 0.32);
+            // Only while the pointer is over the hero, and only a short dim halo.
+            // A radius taken from the canvas width was a spotlight on a wide monitor.
+            if (!pointer.inside) return;
+            var radius = pointerReach();
             var bloom = ctx.createRadialGradient(lightX, lightY, 0, lightX, lightY, radius);
             if (dark) {
-                bloom.addColorStop(0, "rgba(255, 236, 206, 0.42)");
-                bloom.addColorStop(0.12, "rgba(140, 184, 250, 0.28)");
-                bloom.addColorStop(0.34, "rgba(48, 82, 150, 0.14)");
+                bloom.addColorStop(0, "rgba(255, 236, 206, 0.10)");
+                bloom.addColorStop(0.5, "rgba(140, 184, 250, 0.04)");
                 bloom.addColorStop(1, "rgba(0,0,0,0)");
             } else {
-                bloom.addColorStop(0, "rgba(255, 246, 220, 0.78)");
-                bloom.addColorStop(0.2, "rgba(160, 188, 230, 0.4)");
+                bloom.addColorStop(0, "rgba(255, 246, 220, 0.18)");
+                bloom.addColorStop(0.55, "rgba(160, 188, 230, 0.06)");
                 bloom.addColorStop(1, "rgba(244,247,251,0)");
             }
             ctx.fillStyle = bloom;
@@ -538,7 +569,7 @@
         }
 
         function drawField() {
-            var reach = compact ? 150 : 240;
+            var reach = pointerReach();
             var cool = dark ? [206, 220, 242] : [36, 58, 96];
             var warm = dark ? [255, 226, 180] : [148, 96, 28];
             var near = [];
@@ -553,7 +584,7 @@
                     var b = near[j];
                     var d = Math.hypot(a.x - b.x, a.y - b.y);
                     if (d > linkReach) continue;
-                    var fade = (1 - d / linkReach) * (dark ? 0.55 : 0.34);
+                    var fade = (1 - d / linkReach) * (dark ? 0.2 : 0.12);
                     ctx.strokeStyle = "rgba(" + warm.join(",") + "," + fade + ")";
                     ctx.beginPath();
                     ctx.moveTo(a.x, a.y);
@@ -564,8 +595,8 @@
             field.forEach(function (p) {
                 var fall = Math.max(0, 1 - p.dist / reach);
                 var twinkle = reduced ? 1 : 0.72 + 0.28 * Math.sin(time * 1.15 + p.phase);
-                var alpha = p.alpha * twinkle * (0.34 + fall * 1.25) * (dark ? 1 : 0.7);
-                drawStar(p.x, p.y, p.size * (1 + fall * 0.85), fall > 0.4 ? warm : cool, alpha);
+                var alpha = p.alpha * twinkle * (0.34 + fall * 0.28) * (dark ? 1 : 0.7);
+                drawStar(p.x, p.y, p.size * (1 + fall * 0.2), fall > 0.55 ? warm : cool, alpha);
             });
         }
 
@@ -574,6 +605,7 @@
                 stop();
                 return;
             }
+            if (!fitting && (canvas.width !== sizedW || canvas.height !== sizedH)) resize();
             dark = readDark();
             if (!reduced) time += dt;
             easeMotion(dt);
@@ -621,14 +653,11 @@
             families.forEach(function (fam) {
                 var alpha = armAlpha(fam.id);
                 var points = pathOf(fam);
-                var lift = 0;
-                fam.nodes.forEach(function (node) { lift = Math.max(lift, lightFall(node.x, node.y)); });
-                var width = (fam.accent ? 1.15 : 1.45) + (activeId() === fam.id ? 0.85 : 0) + lift * 0.45;
-                strokeSmooth(points, fam.color, (dark ? 0.5 : 0.66) * alpha * (0.82 + lift * 0.35), width);
+                var width = (fam.accent ? 1.15 : 1.45) + (activeId() === fam.id ? 0.85 : 0);
+                strokeSmooth(points, fam.color, (dark ? 0.5 : 0.66) * alpha * 0.82, width);
                 fam.nodes.forEach(function (node) {
                     var twinkle = reduced ? 1 : 0.82 + 0.18 * Math.sin(time * 1.6 + node.phase);
-                    var near = 0.78 + lightFall(node.x, node.y) * 0.4;
-                    drawStar(node.x, node.y, node.size * (1 + lightFall(node.x, node.y) * 0.25), fam.color, alpha * twinkle * near);
+                    drawStar(node.x, node.y, node.size, fam.color, alpha * twinkle * 0.78);
                 });
             });
 
@@ -838,11 +867,33 @@
         themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
         signal.addEventListener("abort", function () { themeObserver.disconnect(); });
 
+        // Blazor sets these attributes from the server markup on each enhanced navigation.
+        var attrObserver = new MutationObserver(function () {
+            if (fitting || stopped) return;
+            if (canvas.width !== sizedW || canvas.height !== sizedH) sync();
+        });
+        attrObserver.observe(canvas, { attributes: true, attributeFilter: ["width", "height"] });
+        signal.addEventListener("abort", function () { attrObserver.disconnect(); });
+
         resizeObserver.observe(stage);
         resize();
         kick();
 
-        return { stop: stop };
+        return { stop: stop, sync: sync, canvas: canvas };
+    }
+
+    function boot() {
+        document.querySelectorAll("[data-galaxy]").forEach(function (root) {
+            var canvas = root.querySelector("[data-galaxy-canvas]");
+            if (!canvas) return;
+            var live = root.__galaxy;
+            if (live && live.canvas === canvas && canvas.isConnected) {
+                live.sync();
+                return;
+            }
+            if (live) live.stop();
+            root.__galaxy = mount(root);
+        });
     }
 
     boot();
