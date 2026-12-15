@@ -3,6 +3,49 @@
 //                         Joseph.Shook@Surescripts.com
 // See LICENSE in the project root for license information.
 
+// On a narrow screen the nav menu starts collapsed, so the page (and the landing galaxy) get the width.
+// Expanding it again is the menu button. Crossing back to a wide window opens it, which is how it is drawn.
+(function () {
+    var narrow = window.matchMedia('(max-width: 860px)');
+    var wasNarrow = narrow.matches;
+
+    function expander() {
+        return document.querySelector('.fluent-nav-menu .expander');
+    }
+
+    function fitNav() {
+        var button = expander();
+        if (!button) return false;
+        var nav = document.querySelector('.fluent-nav-menu');
+        var wide = nav && nav.getBoundingClientRect().width > 80;
+        if (narrow.matches && wide && button.getAttribute('aria-expanded') !== 'false') button.click();
+        nav = document.querySelector('.fluent-nav-menu');
+        return !narrow.matches || (nav && nav.getBoundingClientRect().width <= 80);
+    }
+
+    // The menu's click handler arrives with the Fluent script, after this file. Retry until the rail collapses.
+    var tries = 0;
+    function untilFit() {
+        tries += 1;
+        if (!fitNav() && tries < 40) window.setTimeout(untilFit, 100);
+    }
+
+    function onChange() {
+        var button = expander();
+        if (button && !narrow.matches && wasNarrow && button.getAttribute('aria-expanded') !== 'true')
+            button.click();
+        wasNarrow = narrow.matches;
+        tries = 0;
+        untilFit();
+    }
+
+    untilFit();
+    narrow.addEventListener('change', onChange);
+    window.addEventListener('load', untilFit);
+    if (window.Blazor && window.Blazor.addEventListener)
+        window.Blazor.addEventListener('enhancedload', untilFit);
+})();
+
 // Development-only demo logins on the Login page: a button carries the account to fill in; you still press Log in.
 document.addEventListener('click', function (e) {
     var btn = e.target && e.target.closest && e.target.closest('[data-demo-email]');

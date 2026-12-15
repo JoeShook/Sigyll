@@ -13,6 +13,7 @@ using Sigyll.Vault.Hosting;
 
 var builder = DistributedApplication.CreateBuilder(args);
 OmarchyDockerNotice.Register(builder);
+DevLocalhostDns.Ensure(builder);
 
 // ── Vault ───────────────────────────────────────────────────────────────────
 // Sigyll logs in to Vault with AppRole and reads its key-password master key from a KV v2 secret. Vault:Mode picks
@@ -174,7 +175,7 @@ switch (hostMode)
         }
 
         sigil = dockerResource.WaitForCompletion(sigilFlyway);
-        WithDevHostName(dockerResource, "sigyll.dev.localhost");
+        WithDevHostName(dockerResource, DevLocalhostDns.SigyllHost);
         break;
     }
 
@@ -199,7 +200,7 @@ switch (hostMode)
         }
 
         sigil = projectResource.WaitForCompletion(sigilFlyway);
-        WithDevHostName(projectResource, "sigyll.dev.localhost");
+        WithDevHostName(projectResource, DevLocalhostDns.SigyllHost);
         break;
 }
 
@@ -213,13 +214,14 @@ var portal = builder.AddDotnetProject("Sigyll-Portal", "../Sigyll.Portal/Sigyll.
     .WithEnvironment("Portal__RaApiKey", "dev-ra-key-change-me")
     .WaitForCompletion(portalFlyway)
     .WaitFor(sigil);
-WithDevHostName(portal, "sigyll-portal.dev.localhost");
+WithDevHostName(portal, DevLocalhostDns.PortalHost);
 
 builder.Build().Run();
 
-// Shows an app's links in the dashboard under its own name instead of localhost. Browsers and .NET resolve every
-// *.localhost name to loopback, and the .NET development certificate covers *.dev.localhost. Each app pins its passkey
-// Relying Party ID to this name (Auth:Passkey:ServerDomain, Portal:Passkey:ServerDomain in appsettings.Development.json).
+// Dashboard links use the app's dev hostname instead of localhost. The development certificate covers
+// *.dev.localhost. Each app pins its passkey Relying Party ID to that hostname
+// (Auth:Passkey:ServerDomain and Portal:Passkey:ServerDomain in appsettings.Development.json).
+// On macOS, DevLocalhostDns sends *.localhost to 127.0.0.1 at startup when these names are unresolved.
 static void WithDevHostName<T>(IResourceBuilder<T> resource, string hostName) where T : IResourceWithEndpoints =>
     resource.WithUrls(context =>
     {
