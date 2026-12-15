@@ -57,6 +57,9 @@ public sealed class PublishingPathPolicy
             throw new PublishingPathException(
                 $"'{fileName}' can't be published: a published file name can't contain path characters or '..'.");
 
+        if (!IsPlainFolder(folder))
+            throw new PublishingPathException($"'{folder}' can't be published to: a folder can't contain '..' or path characters.");
+
         var baseFull = Path.GetFullPath(basePath);
         if ((_roots.Length > 0 || _bucketRoots.Length > 0 || _requireAllowedRoot) && !_roots.Any(root => IsUnder(baseFull, root)))
             throw new PublishingPathException(
@@ -76,6 +79,9 @@ public sealed class PublishingPathPolicy
             throw new PublishingPathException(
                 $"'{fileName}' can't be published: a published file name can't contain path characters or '..'.");
 
+        if (!IsPlainFolder(folder))
+            throw new PublishingPathException($"'{folder}' can't be published to: a folder can't contain '..' or path characters.");
+
         var location = ParseBucket(basePath);
         if ((_roots.Length > 0 || _bucketRoots.Length > 0 || _requireAllowedRoot)
             && !_bucketRoots.Any(root => IsUnder(location, root)))
@@ -83,7 +89,7 @@ public sealed class PublishingPathPolicy
                 $"Publishing location '{location}' is outside Publishing:AllowedRoots.");
 
         var prefix = location.ObjectName.Length == 0 ? "" : location.ObjectName + "/";
-        return new BucketLocation(location.Bucket, $"{prefix}{folder}/{fileName}");
+        return new BucketLocation(location.Bucket, folder.Length == 0 ? $"{prefix}{fileName}" : $"{prefix}{folder}/{fileName}");
     }
 
     private static BucketLocation ParseBucket(string basePath)
@@ -109,6 +115,10 @@ public sealed class PublishingPathPolicy
         && (root.ObjectName.Length == 0
             || location.ObjectName == root.ObjectName
             || location.ObjectName.StartsWith(root.ObjectName + "/", StringComparison.Ordinal));
+
+    /// <summary>No folder at all, or folders separated by '/', each a plain name.</summary>
+    private static bool IsPlainFolder(string folder) =>
+        folder.Length == 0 || folder.Split('/').All(IsPlainFileName);
 
     private static bool IsPlainFileName(string name) =>
         !string.IsNullOrWhiteSpace(name)

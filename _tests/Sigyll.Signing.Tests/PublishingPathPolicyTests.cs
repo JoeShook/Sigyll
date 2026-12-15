@@ -137,4 +137,58 @@ public class PublishingPathPolicyTests
         await Should.ThrowAsync<PublishingPathException>(
             () => PublishedFiles.Unrestricted.WriteAsync("gs://ca-files", "crls", "ca.crl", [1]));
     }
+
+    [Fact]
+    public void AddressesUnderTheBaseUrl_DecideTheFolderAndFile()
+    {
+        var fallback = PublishedLocations.DefaultCrl("Lab CA");
+        fallback.ShouldBe(new PublishLocation("crls", "Lab CA.crl"));
+
+        PublishedLocations.Under("http://ca.example.test",
+                ["http://ca.example.test/crl/Lab%20CA.crl", "https://CA.example.test/crl/Lab%20CA.crl", "http://ca.example.test/top.crl"],
+                fallback)
+            .ShouldBe([new PublishLocation("crl", "Lab CA.crl"), new PublishLocation("", "top.crl")]);
+
+        // A base URL with a path only owns what is under that path.
+        PublishedLocations.Under("http://ca.example.test/pki/",
+                ["http://ca.example.test/pki/a/b/x.crl", "http://ca.example.test/other/y.crl"], fallback)
+            .ShouldBe([new PublishLocation("a/b", "x.crl")]);
+    }
+
+    [Theory]
+    [InlineData("http://other.example.test/crl/x.crl")]
+    [InlineData("http://ca.example.test:8080/crl/x.crl")]
+    [InlineData("ldap://ca.example.test/cn=x")]
+    [InlineData("http://ca.example.test/crl/")]
+    [InlineData("not an address")]
+    public void AddressesThatAreNotUnderTheBaseUrl_FallBackToTheDefault(string address)
+    {
+        var fallback = PublishedLocations.DefaultCertificate("Lab CA");
+
+        PublishedLocations.Under("http://ca.example.test", [address], fallback).ShouldBe([fallback]);
+        PublishedLocations.Under("http://ca.example.test", [], fallback).ShouldBe([fallback]);
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData("a/../b")]
+    [InlineData("a//b")]
+    [InlineData("a\\b")]
+    [InlineData("/a")]
+    public void AFolderThatLeavesThePublishingLocation_IsRefused(string folder)
+    {
+        Should.Throw<PublishingPathException>(() => PublishingPathPolicy.Unrestricted.Resolve(_root, folder, "ca.crl"));
+        Should.Throw<PublishingPathException>(() => PublishingPathPolicy.Unrestricted.ResolveBucket("gs://ca-files", folder, "ca.crl"));
+    }
+
+    [Fact]
+    public void NestedFolders_AndNoFolder_AreAllowed()
+    {
+        PublishingPathPolicy.Unrestricted.ResolveBucket("gs://ca-files/pki", "certs/intermediates", "ca.cer")
+            .ShouldBe(new BucketLocation("ca-files", "pki/certs/intermediates/ca.cer"));
+        PublishingPathPolicy.Unrestricted.ResolveBucket("gs://ca-files", "", "ca.cer")
+            .ShouldBe(new BucketLocation("ca-files", "ca.cer"));
+        PublishingPathPolicy.Unrestricted.Resolve(_root, "certs/intermediates", "ca.cer")
+            .ShouldBe(Path.Combine(_root, "certs", "intermediates", "ca.cer"));
+    }
 }

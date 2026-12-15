@@ -165,6 +165,13 @@ objects in that bucket. A CRL is stored with a five-minute cache lifetime, so a 
 published. The hourly CRL job writes each CA's current CRL again on every run, so a file lost from the folder or
 the bucket comes back.
 
+Where a file goes under the publishing location follows the certificates. A CA's CRL is written to the path
+its issued certificates name as their CRL distribution point, and its certificate to the path they name under
+authority information access, for the addresses that are under the trust domain's base URL. A profile's
+address templates therefore decide both what certificates say and where the files are written. A CA that has
+issued nothing yet uses `crls/<CA name>.crl` and `certs/<CA name>.cer`. A path taken from a certificate is held
+to the same rule as any other: plain folder and file names, inside the allowed location.
+
 ### Running the jobs from an outside scheduler
 
 Sigyll runs its recurring jobs itself, checking every 30 seconds. Where the host only runs while it serves a

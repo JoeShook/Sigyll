@@ -59,20 +59,26 @@ public class CertificatePublishingService
         if (baseUrls.Count == 0)
             return new PublishResult(false, Error: "No publishing paths configured on this trust domain's base URLs.");
 
+        // The certificates this CA issued say where its own certificate is looked for.
+        var addresses = await PublishedLocations.IssuedAddressesAsync(db, ca.Id, ct);
+
         var published = 0;
         foreach (var baseUrl in baseUrls)
         {
             if (string.IsNullOrEmpty(baseUrl.PublishingBasePath)) continue;
 
-            try
+            foreach (var location in PublishedLocations.Under(baseUrl.Url, addresses.Certificate, PublishedLocations.DefaultCertificate(ca.Name)))
             {
-                await _publishedFiles.WriteAsync(baseUrl.PublishingBasePath, "certs", $"{ca.Name}.cer", cert.RawData, ct);
+                try
+                {
+                    await _publishedFiles.WriteAsync(baseUrl.PublishingBasePath, location.Folder, location.FileName, cert.RawData, ct);
+                }
+                catch (PublishingPathException ex)
+                {
+                    return new PublishResult(false, published, ex.Message);
+                }
+                published++;
             }
-            catch (PublishingPathException ex)
-            {
-                return new PublishResult(false, published, ex.Message);
-            }
-            published++;
         }
 
         return new PublishResult(true, published);
@@ -94,17 +100,33 @@ public class CertificatePublishingService
 
         using var cert = X509Certificate2.CreateFromPem(ca.X509CertificatePem);
 
+        var addresses = await PublishedLocations.IssuedAddressesAsync(db, ca.Id, ct);
+        var crlMissing = false;
+
         foreach (var baseUrl in baseUrls)
         {
             if (string.IsNullOrEmpty(baseUrl.PublishingBasePath)) continue;
 
-            if (!await _publishedFiles.ExistsAsync(baseUrl.PublishingBasePath, "certs", $"{ca.Name}.cer", ct))
-                await _publishedFiles.WriteAsync(baseUrl.PublishingBasePath, "certs", $"{ca.Name}.cer", cert.RawData, ct);
-
-            if (!await _publishedFiles.ExistsAsync(baseUrl.PublishingBasePath, "crls", $"{ca.Name}.crl", ct))
+            foreach (var location in PublishedLocations.Under(baseUrl.Url, addresses.Certificate, PublishedLocations.DefaultCertificate(ca.Name)))
             {
-                await _crlGenService.GenerateCrlAsync(issuingCaId);
+                if (!await _publishedFiles.ExistsAsync(baseUrl.PublishingBasePath, location.Folder, location.FileName, ct))
+                    await _publishedFiles.WriteAsync(baseUrl.PublishingBasePath, location.Folder, location.FileName, cert.RawData, ct);
             }
+
+            foreach (var location in PublishedLocations.Under(baseUrl.Url, addresses.Crl, PublishedLocations.DefaultCrl(ca.Name)))
+            {
+                if (!await _publishedFiles.ExistsAsync(baseUrl.PublishingBasePath, location.Folder, location.FileName, ct))
+                    crlMissing = true;
+            }
+        }
+
+        // The current CRL goes wherever it is missing; a CA that has none yet gets its first.
+        if (crlMissing)
+        {
+            if (await db.Crls.AnyAsync(c => c.CaCertificateId == issuingCaId && !c.IsArchived, ct))
+                await _crlGenService.PublishCrlAsync(issuingCaId, ct);
+            else
+                await _crlGenService.GenerateCrlAsync(issuingCaId);
         }
     }
 }

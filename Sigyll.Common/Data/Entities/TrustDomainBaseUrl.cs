@@ -19,8 +19,9 @@ public class TrustDomainBaseUrl
     public int SortOrder { get; set; }
 
     /// <summary>
-    /// Local filesystem path where CRLs and certificates are published for this base URL.
-    /// The URL path is appended to this directory (e.g., "/crls/MyCA.crl" writes to "{PublishingBasePath}/crls/MyCA.crl").
+    /// Where CRLs and certificates are published for this base URL: a folder, or a Cloud Storage location written
+    /// <c>gs://bucket/prefix</c>. The rest of an address is appended to it (e.g., "/crls/MyCA.crl" writes to
+    /// "{PublishingBasePath}/crls/MyCA.crl").
     /// </summary>
     public string? PublishingBasePath { get; set; }
 }
