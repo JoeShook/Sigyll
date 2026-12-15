@@ -8,6 +8,7 @@
 // */
 #endregion
 
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 
@@ -19,9 +20,12 @@ namespace Sigyll.Data;
 /// PKI data model. Its tables are created by Flyway (dist/AlloyDB/sigil).
 /// </summary>
 public class SigyllAuthDbContext(DbContextOptions<SigyllAuthDbContext> options)
-    : IdentityDbContext<SigyllUser>(options)
+    : IdentityDbContext<SigyllUser>(options), IDataProtectionKeyContext
 {
     public const string Schema = "sigil";
+
+    /// <summary>The keys that protect sign-in cookies and anti-forgery tokens, kept so they outlive a restart.</summary>
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

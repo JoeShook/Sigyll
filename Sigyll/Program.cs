@@ -8,6 +8,7 @@
 // */
 #endregion
 
+using Microsoft.AspNetCore.DataProtection;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Microsoft.AspNetCore.Components.Authorization;
@@ -65,6 +66,14 @@ try
     // requester accounts (true RA/CA split). Same database and schema.
     builder.Services.AddDbContext<SigyllAuthDbContext>(options =>
         options.UseNpgsql(builder.Configuration.GetConnectionString("SigyllDb")));
+
+    // The keys behind sign-in cookies and anti-forgery tokens live in the database, so a restart or a second
+    // instance doesn't sign everyone out. They are encrypted with the master key when one is configured.
+    builder.Services.AddDataProtection()
+        .SetApplicationName("Sigyll")
+        .PersistKeysToDbContext<SigyllAuthDbContext>();
+    builder.Services.Configure<Microsoft.AspNetCore.DataProtection.KeyManagement.KeyManagementOptions>(options =>
+        options.XmlEncryptor = new Sigyll.ServiceDefaults.SignInKeyXmlEncryptor());
 
     builder.Services.AddCascadingAuthenticationState();
     builder.Services.AddScoped<IdentityRedirectManager>();
@@ -605,12 +614,13 @@ static async Task UseKeyPasswordMasterKeyAsync(IServiceProvider services, IConfi
     {
         Log.Warning(
             "No key-password master key is configured (Vault:KeyProtectionPath or KeyProtection:MasterKey): " +
-            "private-key passwords are stored in plain text.");
+            "private-key passwords and the keys behind sign-in cookies are stored in plain text.");
         return;
     }
 
     KeyPasswordProtection.UseMasterKey(masterKey);
-    Log.Information("Key passwords are encrypted with the master key from {Source}", source);
+    Sigyll.ServiceDefaults.SignInKeyProtection.UseMasterKey(masterKey);
+    Log.Information("Key passwords and sign-in keys are encrypted with the master key from {Source}", source);
 }
 
 // Seeds operator roles and, when no operator accounts exist at all, a bootstrap Admin from
