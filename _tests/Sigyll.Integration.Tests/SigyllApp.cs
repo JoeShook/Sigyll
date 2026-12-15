@@ -8,14 +8,21 @@
 // */
 #endregion
 
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Data;
+using Sigyll.Services;
 using Sigyll.Tests;
 using Testcontainers.PostgreSql;
 
@@ -41,6 +48,20 @@ public sealed class SigyllApp : IAsyncLifetime
     /// <summary>Sessions end this long after sign-in, however active; short enough to test.</summary>
     public static readonly TimeSpan MaxSessionLength = TimeSpan.FromSeconds(15);
 
+    public const string JobTriggerIssuer = "https://tokens.sigyll.test";
+    public const string JobTriggerAudience = "https://ca.sigyll.test";
+    public const string JobTriggerCaller = "scheduler@sigyll.test";
+
+    /// <summary>The key the job trigger's issuer signs identity tokens with.</summary>
+    public RsaSecurityKey JobTriggerIssuerKey { get; } = new(RSA.Create(2048)) { KeyId = "test" };
+
+    /// <summary>Runs something with the app's services, as a test's arrange or assert step.</summary>
+    public async Task<T> WithServicesAsync<T>(Func<IServiceProvider, Task<T>> work)
+    {
+        using var scope = _factory.Services.CreateScope();
+        return await work(scope.ServiceProvider);
+    }
+
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18.7")
         .WithDatabase("sigil")
         .Build();
@@ -60,7 +81,20 @@ public sealed class SigyllApp : IAsyncLifetime
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", SetupAccount);
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Password", Password);
         Environment.SetEnvironmentVariable("Auth__Session__MaxSessionLength", MaxSessionLength.ToString());
-        _factory = new WebApplicationFactory<Program>();
+        Environment.SetEnvironmentVariable("Jobs__Trigger__Issuer", JobTriggerIssuer);
+        Environment.SetEnvironmentVariable("Jobs__Trigger__Audience", JobTriggerAudience);
+        Environment.SetEnvironmentVariable("Jobs__Trigger__Email", JobTriggerCaller);
+
+        // The trigger's issuer doesn't exist, so its signing key is handed over here and not fetched.
+        var issuer = new OpenIdConnectConfiguration { Issuer = JobTriggerIssuer };
+        issuer.SigningKeys.Add(JobTriggerIssuerKey);
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host => host.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<JobTriggerAuth>();
+            services.AddSingleton(new JobTriggerAuth(
+                new JobTriggerOptions { Issuer = JobTriggerIssuer, Audience = JobTriggerAudience, Email = JobTriggerCaller },
+                new StaticConfigurationManager<OpenIdConnectConfiguration>(issuer)));
+        }));
         _ = _factory.Server;   // start it now, not in the first test's time
     }
 
