@@ -8,6 +8,7 @@
 // */
 #endregion
 
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Sigyll.Portal.Data.Entities;
@@ -19,9 +20,12 @@ namespace Sigyll.Portal.Data;
 /// passkeys) plus the portal's own request/RA-workflow entities. Lives in its own PostgreSQL
 /// schema <c>portal</c>, fully separate from the CA core's <c>sigil</c> schema (true RA/CA split).
 /// </summary>
-public class PortalDbContext(DbContextOptions<PortalDbContext> options) : IdentityDbContext<PortalUser>(options)
+public class PortalDbContext(DbContextOptions<PortalDbContext> options) : IdentityDbContext<PortalUser>(options), IDataProtectionKeyContext
 {
     public const string Schema = "portal";
+
+    /// <summary>The keys that protect sign-in cookies and anti-forgery tokens, kept so they outlive a restart.</summary>
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     public DbSet<Organization> Organizations => Set<Organization>();
     public DbSet<OrganizationMembership> OrganizationMemberships => Set<OrganizationMembership>();

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Components.Authorization;
@@ -39,6 +40,18 @@ builder.Services.AddAuthentication(options =>
 var connectionString = builder.Configuration.GetConnectionString("PortalDb") ?? throw new InvalidOperationException("Connection string 'PortalDb' not found.");
 builder.Services.AddDbContext<PortalDbContext>(options =>
     options.UseNpgsql(connectionString));
+
+// The keys behind sign-in cookies and anti-forgery tokens live in the database, so a restart or a second
+// instance doesn't sign everyone out. They are encrypted with KeyProtection:MasterKey (base64 of 32 bytes) when
+// it is set.
+if (builder.Configuration["KeyProtection:MasterKey"] is { Length: > 0 } signInMasterKey)
+    Sigyll.ServiceDefaults.SignInKeyProtection.UseMasterKey(
+        Sigyll.ServiceDefaults.SignInKeyProtection.ParseMasterKey(signInMasterKey));
+builder.Services.AddDataProtection()
+    .SetApplicationName("Sigyll.Portal")
+    .PersistKeysToDbContext<PortalDbContext>();
+builder.Services.Configure<Microsoft.AspNetCore.DataProtection.KeyManagement.KeyManagementOptions>(options =>
+    options.XmlEncryptor = new Sigyll.ServiceDefaults.SignInKeyXmlEncryptor());
 builder.Services.AddDatabaseDeveloperPageExceptionFilter();
 
 builder.Services.AddIdentityCore<PortalUser>(options =>

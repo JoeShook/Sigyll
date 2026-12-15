@@ -81,6 +81,12 @@ Keys signed remotely can't be exported at all. Exporting a local private key req
 the export is written to the audit trail *before* the key is released: if the audit record can't be stored, the
 key isn't returned.
 
+The keys that protect sign-in cookies and anti-forgery tokens are not CA keys, but they decide who is signed in.
+Both the CA and the portal keep them in their own database (`DataProtectionKeys`), so a restart or a second
+instance reads the same keys and nobody is signed out. They are encrypted with the master key (AES-256-GCM); the
+portal takes its own in `KeyProtection:MasterKey`. Without a master key they are stored as they are, and the app
+says so at start-up.
+
 ## Operator authentication
 
 Operators sign in with ASP.NET Core Identity: a password plus an authenticator app (time-based codes, RFC 6238, from
