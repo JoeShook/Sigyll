@@ -107,6 +107,8 @@ try
         builder.Configuration.GetSection(Sigyll.Common.Services.Tefca.TefcaConformanceSettings.SectionName));
     builder.Services.AddScoped<Sigyll.Common.Services.Tefca.TefcaConformanceService>();
     builder.Services.AddScoped<CertificateExportService>();
+    builder.Services.AddScoped<Sigyll.Common.Services.Transfer.TreeExportService>();
+    builder.Services.AddScoped<Sigyll.Common.Services.Transfer.TreeImportService>();
     builder.Services.AddScoped<DashboardService>();
     builder.Services.AddScoped<CertificateProfileService>();
     builder.Services.AddScoped<TrustDomainService>();

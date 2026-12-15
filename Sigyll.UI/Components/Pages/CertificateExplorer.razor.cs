@@ -1121,6 +1121,7 @@ public partial class CertificateExplorer : IDisposable
 
     private HashSet<int> vaultBackupTrustDomains = new();
     private Shared.VaultBackupDialog vaultBackupDialog = null!;
+    private Shared.TreeExportDialog treeExportDialog = null!;
     private Shared.VaultUpdateDialog vaultUpdateDialog = null!;
     private IReadOnlyList<VaultPendingUpdate> pendingVaultUpdates = [];
     private int pendingVaultTrustDomainId;
