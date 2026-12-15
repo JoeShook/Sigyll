@@ -30,8 +30,11 @@ public static class TreeArchive
     public const string TrustDomainScope = "TrustDomain";
     public const string CaScope = "Ca";
 
-    /// <summary>The shortest password an export with keys accepts.</summary>
-    public const int MinimumPasswordLength = 12;
+    /// <summary>
+    /// The length below which the export dialog warns that the password is short. Any password is accepted, as for
+    /// the other key files Sigyll writes; the operator decides what the file is worth.
+    /// </summary>
+    public const int RecommendedPasswordLength = 12;
 
     private const int MaxEntries = 200_000;
     private const long MaxEntryBytes = 64L * 1024 * 1024;

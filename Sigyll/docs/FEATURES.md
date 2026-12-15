@@ -243,7 +243,7 @@
 - Left behind: where the trust domain publishes, its Vault settings, replaced CRLs, DIDs and credentials
 - **Private keys** go in only when the operator ticks *Include private keys*: that needs the KeyCustodian role and a
   recent passkey or authenticator confirmation. Each key file is encrypted with AES-256-GCM under a key derived
-  from a password the operator types (PBKDF2-HMAC-SHA256, 600,000 iterations, at least 12 characters) and is bound
+  from a password the operator types (PBKDF2-HMAC-SHA256, 600,000 iterations; the dialog warns under 12 characters) and is bound
   to its certificate's thumbprint. Sigyll does not keep the password; the manifest and certificates stay readable
 - Keys held in Vault Transit, KMS or an HSM can't be exported. The manifest records which store and key each uses,
   so the other Sigyll can use them only if it reaches the same store

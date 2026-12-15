@@ -76,7 +76,7 @@ public class TreeExportService
     /// certificates is included, encrypted with <paramref name="password"/>; that needs the right to export keys
     /// and a recent confirmation that the operator is who they say.
     /// </summary>
-    /// <exception cref="ArgumentException">Keys were asked for with a password shorter than <see cref="TreeArchive.MinimumPasswordLength"/>.</exception>
+    /// <exception cref="ArgumentException">Keys were asked for without a password.</exception>
     /// <exception cref="InvalidOperationException">The trust domain or CA doesn't exist.</exception>
     public async Task<TreeExportFile> ExportAsync(
         TreeExportScope scope, bool includeKeys, string? password, CancellationToken ct = default)
@@ -86,9 +86,8 @@ public class TreeExportService
         {
             await _operator.DemandAsync(Permission.ExportKeys);
             await _operator.DemandRecentVerificationAsync();
-            if (string.IsNullOrEmpty(password) || password.Length < TreeArchive.MinimumPasswordLength)
-                throw new ArgumentException(
-                    $"The password for the keys must be at least {TreeArchive.MinimumPasswordLength} characters.", nameof(password));
+            if (string.IsNullOrEmpty(password))
+                throw new ArgumentException("Type a password for the keys in the file.", nameof(password));
         }
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);

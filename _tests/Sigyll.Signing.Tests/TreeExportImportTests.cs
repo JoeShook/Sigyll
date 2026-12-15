@@ -112,15 +112,18 @@ public class TreeExportImportTests
     }
 
     [Fact]
-    public async Task Keys_need_the_right_to_export_keys_and_a_long_enough_password()
+    public async Task Keys_need_the_right_to_export_keys_and_a_password_of_any_length()
     {
         var seeded = await SeedAsync();
         var scope = new TreeExportScope(seeded.TrustDomainId);
 
         await Should.ThrowAsync<OperatorAccessDeniedException>(() =>
             Exporter(TestOperators.With(Permission.Operate)).ExportAsync(scope, includeKeys: true, ExportPassword));
-        (await Should.ThrowAsync<ArgumentException>(() => Exporter().ExportAsync(scope, includeKeys: true, "short")))
-            .Message.ShouldContain("at least 12 characters");
+        (await Should.ThrowAsync<ArgumentException>(() => Exporter().ExportAsync(scope, includeKeys: true, "")))
+            .Message.ShouldContain("Type a password");
+
+        var file = await Exporter().ExportAsync(scope, includeKeys: true, "short");
+        (await Importer().ImportAsync(file.Bytes, "short", null)).KeyCount.ShouldBe(4);
     }
 
     [Fact]
