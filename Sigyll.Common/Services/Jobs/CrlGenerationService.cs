@@ -269,19 +269,27 @@ public class CrlGenerationService
             .Where(bu => bu.TrustDomainId == ca.TrustDomainId && bu.PublishingBasePath != null)
             .ToListAsync(ct);
 
+        if (baseUrls.Count == 0) return;
+
+        // The certificates this CA issued say where its CRL is looked for.
+        var addresses = await PublishedLocations.IssuedAddressesAsync(db, ca.Id, ct);
+
         foreach (var baseUrl in baseUrls)
         {
             if (string.IsNullOrEmpty(baseUrl.PublishingBasePath)) continue;
 
-            try
+            foreach (var location in PublishedLocations.Under(baseUrl.Url, addresses.Crl, PublishedLocations.DefaultCrl(ca.Name)))
             {
-                var crlPath = await _publishedFiles.WriteAsync(
-                    baseUrl.PublishingBasePath, "crls", $"{ca.Name}.crl", crlBytes, ct);
-                _logger.LogInformation("Published CRL to {Path} ({Bytes} bytes)", crlPath, crlBytes.Length);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to publish CRL for CA '{CaName}'", ca.Name);
+                try
+                {
+                    var crlPath = await _publishedFiles.WriteAsync(
+                        baseUrl.PublishingBasePath, location.Folder, location.FileName, crlBytes, ct);
+                    _logger.LogInformation("Published CRL to {Path} ({Bytes} bytes)", crlPath, crlBytes.Length);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to publish CRL for CA '{CaName}'", ca.Name);
+                }
             }
         }
     }

@@ -171,6 +171,67 @@ public class CrlGenerationServiceTests
     }
 
     [Fact]
+    public async Task TheCrlAndTheCaCertificate_ArePublishedWhereIssuedCertificatesPoint()
+    {
+        var (caId, subCaCert) = await SeedImportedSubCaAsync("RSA");
+        string caName;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var ca = await db.CaCertificates.SingleAsync(c => c.Id == caId);
+            caName = ca.Name;
+            db.TrustDomainBaseUrls.Add(new TrustDomainBaseUrl
+            {
+                TrustDomainId = ca.TrustDomainId, Url = "http://ca.example.test", PublishingBasePath = "gs://ca-files"
+            });
+
+            // A certificate this CA issued: it says where the CA's CRL and certificate are looked for.
+            using var leafKey = RSA.Create(2048);
+            var request = new CertificateRequest("CN=leaf", leafKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            request.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension(
+                ["http://ca.example.test/crl/Imported%20Sub.crl", "http://elsewhere.example.test/crl/Other.crl"]));
+            request.CertificateExtensions.Add(new X509AuthorityInformationAccessExtension(
+                ["http://ocsp.example.test"], ["http://ca.example.test/certs/intermediates/Imported_Sub.cer"]));
+            // Only its addresses matter here, so any key signs it.
+            using var leaf = request.Create(subCaCert.SubjectName,
+                X509SignatureGenerator.CreateForRSA(leafKey, RSASignaturePadding.Pkcs1),
+                DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), RandomNumberGenerator.GetBytes(8));
+            db.IssuedCertificates.Add(new IssuedCertificate
+            {
+                IssuingCaCertificateId = caId, Name = "leaf", Subject = leaf.Subject,
+                X509CertificatePem = leaf.ExportCertificatePem(), Thumbprint = leaf.Thumbprint,
+                SerialNumber = leaf.SerialNumber, NotBefore = leaf.NotBefore.ToUniversalTime(), NotAfter = leaf.NotAfter.ToUniversalTime()
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var store = new FakeBucketStore();
+        var files = new PublishedFiles(new PublishingPathPolicy(["gs://ca-files"], requireAllowedRoot: true), store);
+        var crls = new CrlGenerationService(
+            _dbFactory, TestOperators.Full, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider(),
+            publishedFiles: files);
+        var certificates = new Sigyll.Common.Services.CertificatePublishingService(
+            _dbFactory, TestOperators.Full, NullLogger<Sigyll.Common.Services.CertificatePublishingService>.Instance, crls, files);
+
+        (await crls.GenerateCrlAsync(caId)).IsSuccess.ShouldBeTrue();
+        (await certificates.PublishAiaCertificateAsync(caId)).Success.ShouldBeTrue();
+
+        // Under the base URL, the addresses decide; the address on another host is not this trust domain's to publish.
+        store.Objects.Keys.OrderBy(k => k).ShouldBe(
+            ["gs://ca-files/certs/intermediates/Imported_Sub.cer", "gs://ca-files/crl/Imported Sub.crl"]);
+        store.Objects["gs://ca-files/certs/intermediates/Imported_Sub.cer"].Bytes.ShouldBe(subCaCert.RawData);
+        store.Objects.Keys.ShouldNotContain($"gs://ca-files/crls/{caName}.crl");
+
+        // Both are there already, so issuing again publishes nothing more.
+        await certificates.EnsureIssuerPublishedAsync(caId);
+        store.Writes.ShouldBe(2);
+
+        // A lost CRL comes back at the same address, without a new CRL being signed.
+        store.Objects.Remove("gs://ca-files/crl/Imported Sub.crl");
+        await certificates.EnsureIssuerPublishedAsync(caId);
+        GetCrlNumber(new X509CrlParser().ReadCrl(store.Objects["gs://ca-files/crl/Imported Sub.crl"].Bytes)).ShouldBe(BigInteger.One);
+    }
+
+    [Fact]
     public async Task GenerateCrlAsync_CaWithoutPrivateKey_Fails()
     {
         var (caId, _) = await SeedImportedSubCaAsync("RSA", includePrivateKey: false);
