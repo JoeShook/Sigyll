@@ -20,7 +20,8 @@
         </FluentButton>
     </FluentStack>
 
-    <FluentDataGrid Items="@profiles.AsQueryable()" Style="margin-top: 0.5rem;">
+    <FluentDataGrid Items="@profiles.AsQueryable()" Style="margin-top: 0.5rem;" ResizableColumns="true"
+                    GridTemplateColumns="minmax(200px, 2fr) minmax(140px, 1fr) 110px 100px 130px 90px auto">
         <PropertyColumn Property="@(t => t.Name)" Title="Name" Sortable="true" IsDefaultSortColumn="true" />
         <TemplateColumn Title="Type">
             @{
