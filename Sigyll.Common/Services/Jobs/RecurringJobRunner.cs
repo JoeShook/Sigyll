@@ -95,18 +95,29 @@ public class RecurringJobRunner
     }
 
     /// <summary>Runs every enabled job whose next run is due. Returns how many ran.</summary>
-    public async Task<int> RunDueJobsAsync(CancellationToken ct = default)
+    /// <param name="waitForOtherRunner">
+    /// When jobs are already running elsewhere (another instance, or this one's own poll): false returns 0 at once;
+    /// true waits for that run to finish, then runs whatever is still due. A caller that must not return while
+    /// jobs are running asks for true.
+    /// </param>
+    public async Task<int> RunDueJobsAsync(CancellationToken ct = default, bool waitForOtherRunner = false)
     {
         await using var lockDb = await _dbFactory.CreateDbContextAsync(ct);
         var usesLock = lockDb.Database.IsNpgsql();
         if (usesLock)
         {
             await lockDb.Database.OpenConnectionAsync(ct);
-            var acquired = await lockDb.Database
-                .SqlQuery<bool>($"SELECT pg_try_advisory_lock({AdvisoryLockKey}) AS \"Value\"")
-                .SingleAsync(ct);
-            if (!acquired)
-                return 0; // another instance is running jobs
+            while (true)
+            {
+                var acquired = await lockDb.Database
+                    .SqlQuery<bool>($"SELECT pg_try_advisory_lock({AdvisoryLockKey}) AS \"Value\"")
+                    .SingleAsync(ct);
+                if (acquired)
+                    break;
+                if (!waitForOtherRunner)
+                    return 0; // another instance is running jobs
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            }
         }
 
         try

@@ -201,6 +201,13 @@ try
     builder.Services.AddSingleton<RecurringJobRunner>();
     builder.Services.AddScoped<IRecurringJobScheduler, RecurringJobScheduler>();
     builder.Services.AddHostedService<RecurringJobHostedService>();
+    // Who may call the job trigger, when a deployment turns it on (the endpoint is mapped below).
+    var jobTrigger = builder.Configuration.GetSection("Jobs:Trigger").Get<Sigyll.Services.JobTriggerOptions>()
+        ?? new Sigyll.Services.JobTriggerOptions();
+    if (jobTrigger.Problem() is { } jobTriggerProblem)
+        throw new InvalidOperationException(jobTriggerProblem);
+    if (jobTrigger.IsConfigured)
+        builder.Services.AddSingleton(new Sigyll.Services.JobTriggerAuth(jobTrigger));
 
     // Blazor Server + Fluent UI
     builder.Services.AddRazorComponents()
@@ -368,6 +375,29 @@ try
         var pemBytes = Encoding.UTF8.GetBytes(cert.X509CertificatePem);
         return Results.File(pemBytes, "application/x-pem-file", $"{cert.Name}.pem");
     }).RequireAuthorization(SigyllPolicies.View);
+
+    // ── Job trigger ──────────────────────────────────────────────────────────────
+    // Off unless Jobs:Trigger is set. An outside scheduler calls it on a timer where the host only runs while it
+    // serves a request; the call returns when the due jobs have finished, which keeps the host running that long.
+    // The caller can't choose a job or pass anything: it runs what the schedules in the database say is due.
+    if (jobTrigger.IsConfigured)
+    {
+        app.MapPost(Sigyll.Services.JobTriggerAuth.Path, async (
+            HttpContext http, Sigyll.Services.JobTriggerAuth jobTriggerAuth, RecurringJobRunner runner,
+            CancellationToken ct) =>
+        {
+            if (!await jobTriggerAuth.IsAuthorizedAsync(http.Request.Headers.Authorization))
+            {
+                Log.Warning("Job trigger refused a call from {RemoteIp}", http.Connection.RemoteIpAddress);
+                return Results.Unauthorized();
+            }
+
+            await runner.EnsureRegisteredAsync(ct);
+            var ran = await runner.RunDueJobsAsync(ct, waitForOtherRunner: true);
+            return Results.Ok(new { ran });
+        });
+        Log.Information("Job trigger is on at {Path} for {Issuer}", Sigyll.Services.JobTriggerAuth.Path, jobTrigger.Issuer);
+    }
 
     // ── RA portal internal API (true RA/CA split) ────────────────────────────────
     // The isolated request portal calls these endpoints to read the issuance catalog and to

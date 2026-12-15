@@ -159,6 +159,18 @@ objects in that bucket. A CRL is stored with a five-minute cache lifetime, so a 
 published. The hourly CRL job writes each CA's current CRL again on every run, so a file lost from the folder or
 the bucket comes back.
 
+### Running the jobs from an outside scheduler
+
+Sigyll runs its recurring jobs itself, checking every 30 seconds. Where the host only runs while it serves a
+request, that check can't be relied on, so a deployment can turn on a job trigger (`Jobs:Trigger`) and have a
+scheduler call `POST /api/jobs/run-due` on a timer. The call returns when the due jobs have finished.
+
+The trigger is off unless configured. The caller sends an OpenID Connect identity token, and Sigyll checks its
+signature against the issuer's published keys, its issuer, its audience (`Jobs:Trigger:Audience`) and that it
+names the one allowed caller (`Subject` or a verified `Email`). The call carries no input: it can only start
+what the schedules in the database say is due, and the jobs run as the same limited scheduler identity as
+before. It signs nobody in.
+
 ## Outbound requests
 
 Chain validation fetches AIA certificates and CRLs from URLs written in certificates, including imported ones, and
