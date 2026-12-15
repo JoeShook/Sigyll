@@ -115,7 +115,7 @@
                                   OnClick="@(() => newTrustDomainBaseUrls.Remove(url))" />
                 </FluentStack>
                 <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end;">
-                    <FluentTextField @bind-Value="url.PublishingBasePath" Label="Publishing Path"
+                    <FluentTextField @bind-Value="url.PublishingBasePath" Label="Publishing Path (a folder, or gs://bucket/path)"
                                      Placeholder="../Sigyll.Certificate.Server/wwwroot"
                                      Style="flex: 1;" />
                     <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
@@ -190,7 +190,7 @@
                                   OnClick="@(() => editTrustDomainBaseUrls.Remove(url))" />
                 </FluentStack>
                 <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end;">
-                    <FluentTextField @bind-Value="url.PublishingBasePath" Label="Publishing Path"
+                    <FluentTextField @bind-Value="url.PublishingBasePath" Label="Publishing Path (a folder, or gs://bucket/path)"
                                      Placeholder="../Sigyll.Certificate.Server/wwwroot"
                                      Style="flex: 1;" />
                     <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"

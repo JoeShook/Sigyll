@@ -60,18 +60,18 @@ public class CrlGenerationService
         ILogger<CrlGenerationService> logger,
         ISigningProvider signingProvider,
         AuditTrail? audit = null,
-        PublishingPathPolicy? publishingPaths = null)
+        PublishedFiles? publishedFiles = null)
     {
         _dbFactory = dbFactory;
         _operator = operatorContext;
         _logger = logger;
         _signingProvider = signingProvider;
         _audit = audit ?? new AuditTrail(dbFactory, operatorContext);
-        _publishingPaths = publishingPaths ?? PublishingPathPolicy.Unrestricted;
+        _publishedFiles = publishedFiles ?? PublishedFiles.Unrestricted;
     }
 
     private readonly AuditTrail _audit;
-    private readonly PublishingPathPolicy _publishingPaths;
+    private readonly PublishedFiles _publishedFiles;
 
     /// <summary>
     /// Generates a new CRL for the specified CA certificate.
@@ -238,8 +238,8 @@ public class CrlGenerationService
     }
 
     /// <summary>
-    /// Publishes the latest CRL for the specified CA to all configured filesystem endpoints.
-    /// Safe to call even if the CRL was not just regenerated — ensures the filesystem stays in sync with the DB.
+    /// Publishes the latest CRL for the specified CA to every publishing location of its trust domain.
+    /// Safe to call even if the CRL was not just regenerated — ensures what is published stays in sync with the DB.
     /// </summary>
     public async Task PublishCrlAsync(int caCertificateId, CancellationToken ct = default)
     {
@@ -275,14 +275,8 @@ public class CrlGenerationService
 
             try
             {
-                var crlPath = _publishingPaths.Resolve(baseUrl.PublishingBasePath, "crls", $"{ca.Name}.crl");
-                var crlDir = Path.GetDirectoryName(crlPath);
-                if (!string.IsNullOrEmpty(crlDir))
-                    Directory.CreateDirectory(crlDir);
-
-                var tempPath = crlPath + ".tmp";
-                await File.WriteAllBytesAsync(tempPath, crlBytes, ct);
-                File.Move(tempPath, crlPath, overwrite: true);
+                var crlPath = await _publishedFiles.WriteAsync(
+                    baseUrl.PublishingBasePath, "crls", $"{ca.Name}.crl", crlBytes, ct);
                 _logger.LogInformation("Published CRL to {Path} ({Bytes} bytes)", crlPath, crlBytes.Length);
             }
             catch (Exception ex)

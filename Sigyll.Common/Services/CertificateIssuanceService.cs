@@ -48,20 +48,20 @@ public class CertificateIssuanceService
         ISigningProvider? signingProvider = null,
         IssuanceValidator? validator = null,
         AuditTrail? audit = null,
-        PublishingPathPolicy? publishingPaths = null,
+        PublishedFiles? publishedFiles = null,
         Microsoft.Extensions.Options.IOptions<TefcaConformanceSettings>? tefcaSettings = null)
     {
         _tefcaQueryParameter = tefcaSettings?.Value.ExchangePurposeQueryParameter;
         _dbFactory = dbFactory;
         _operator = operatorContext;
         _logger = logger;
-        _publishingPaths = publishingPaths ?? PublishingPathPolicy.Unrestricted;
+        _publishedFiles = publishedFiles ?? PublishedFiles.Unrestricted;
         _signingProvider = signingProvider ?? new LocalSigningProvider();
         _validator = validator ?? new IssuanceValidator();
         _audit = audit ?? new AuditTrail(dbFactory, operatorContext);
     }
 
-    private readonly PublishingPathPolicy _publishingPaths;
+    private readonly PublishedFiles _publishedFiles;
     private readonly string? _tefcaQueryParameter;
 
     public IssuanceValidator Validator => _validator;
@@ -1783,14 +1783,8 @@ public class CertificateIssuanceService
 
             try
             {
-                var certPath = _publishingPaths.Resolve(baseUrl.PublishingBasePath, "certs", $"{certName}.cer");
-                var certDir = Path.GetDirectoryName(certPath);
-                if (!string.IsNullOrEmpty(certDir))
-                    Directory.CreateDirectory(certDir);
-
-                var tempPath = certPath + ".tmp";
-                await File.WriteAllBytesAsync(tempPath, certDerBytes);
-                File.Move(tempPath, certPath, overwrite: true);
+                var certPath = await _publishedFiles.WriteAsync(
+                    baseUrl.PublishingBasePath, "certs", $"{certName}.cer", certDerBytes);
                 _logger.LogInformation("Published certificate to {Path} ({Bytes} bytes)", certPath, certDerBytes.Length);
             }
             catch (Exception ex)

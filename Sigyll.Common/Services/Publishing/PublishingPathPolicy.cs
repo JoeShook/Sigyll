@@ -14,28 +14,40 @@ namespace Sigyll.Common.Services.Publishing;
 public sealed class PublishingPathException(string message) : Exception(message);
 
 /// <summary>
-/// Where Sigyll may write published certificates and CRLs. A trust domain's publishing folder is set by an Admin in
-/// the database; the folders it may point into are set by the deployment (<c>Publishing:AllowedRoots</c>), so a
-/// database change alone can't make Sigyll write anywhere else. File names are a CA's name, so they must be plain
-/// names that stay inside the folder.
+/// Where Sigyll may write published certificates and CRLs. A trust domain's publishing location is set by an Admin in
+/// the database: a folder, or a Cloud Storage location written <c>gs://bucket/prefix</c>. The folders and buckets it
+/// may point into are set by the deployment (<c>Publishing:AllowedRoots</c>), so a database change alone can't make
+/// Sigyll write anywhere else. File names are a CA's name, so they must be plain names that stay inside the location.
 /// </summary>
 public sealed class PublishingPathPolicy
 {
     /// <summary>No folder restriction (Development without configured roots, and tests); names are still checked.</summary>
     public static readonly PublishingPathPolicy Unrestricted = new([], requireAllowedRoot: false);
 
+    private const string BucketScheme = "gs://";
+
     private readonly string[] _roots;
+    private readonly BucketLocation[] _bucketRoots;
     private readonly bool _requireAllowedRoot;
 
-    /// <param name="allowedRoots">Folders publishing may write into; relative ones resolve against the current directory.</param>
+    /// <param name="allowedRoots">
+    /// Folders and <c>gs://bucket/prefix</c> locations publishing may write into; relative folders resolve against the
+    /// current directory.
+    /// </param>
     /// <param name="requireAllowedRoot">When true, an empty <paramref name="allowedRoots"/> refuses every folder.</param>
     public PublishingPathPolicy(IEnumerable<string> allowedRoots, bool requireAllowedRoot)
     {
-        _roots = allowedRoots.Where(r => !string.IsNullOrWhiteSpace(r)).Select(Path.GetFullPath).ToArray();
+        var roots = allowedRoots.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToArray();
+        _roots = roots.Where(r => !IsBucket(r)).Select(Path.GetFullPath).ToArray();
+        _bucketRoots = roots.Where(IsBucket).Select(ParseBucket).ToArray();
         _requireAllowedRoot = requireAllowedRoot;
     }
 
-    public IReadOnlyList<string> AllowedRoots => _roots;
+    public IReadOnlyList<string> AllowedRoots => [.. _roots, .. _bucketRoots.Select(b => b.ToString())];
+
+    /// <summary>True when a publishing location names a Cloud Storage bucket (<c>gs://bucket/prefix</c>), not a folder.</summary>
+    public static bool IsBucket(string? basePath) =>
+        basePath != null && basePath.TrimStart().StartsWith(BucketScheme, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The full path of <paramref name="fileName"/> in <paramref name="folder"/> under the publishing base.</summary>
     /// <exception cref="PublishingPathException">The name isn't a plain file name, or the path is outside the allowed folders.</exception>
@@ -46,7 +58,7 @@ public sealed class PublishingPathPolicy
                 $"'{fileName}' can't be published: a published file name can't contain path characters or '..'.");
 
         var baseFull = Path.GetFullPath(basePath);
-        if ((_roots.Length > 0 || _requireAllowedRoot) && !_roots.Any(root => IsUnder(baseFull, root)))
+        if ((_roots.Length > 0 || _bucketRoots.Length > 0 || _requireAllowedRoot) && !_roots.Any(root => IsUnder(baseFull, root)))
             throw new PublishingPathException(
                 $"Publishing folder '{baseFull}' is outside Publishing:AllowedRoots.");
 
@@ -55,6 +67,48 @@ public sealed class PublishingPathPolicy
             throw new PublishingPathException($"'{full}' is outside the publishing folder '{baseFull}'.");
         return full;
     }
+
+    /// <summary>The bucket and object for <paramref name="fileName"/> in <paramref name="folder"/> under a <c>gs://</c> base.</summary>
+    /// <exception cref="PublishingPathException">The base or the name is malformed, or the location is outside the allowed ones.</exception>
+    public BucketLocation ResolveBucket(string basePath, string folder, string fileName)
+    {
+        if (!IsPlainFileName(fileName))
+            throw new PublishingPathException(
+                $"'{fileName}' can't be published: a published file name can't contain path characters or '..'.");
+
+        var location = ParseBucket(basePath);
+        if ((_roots.Length > 0 || _bucketRoots.Length > 0 || _requireAllowedRoot)
+            && !_bucketRoots.Any(root => IsUnder(location, root)))
+            throw new PublishingPathException(
+                $"Publishing location '{location}' is outside Publishing:AllowedRoots.");
+
+        var prefix = location.ObjectName.Length == 0 ? "" : location.ObjectName + "/";
+        return new BucketLocation(location.Bucket, $"{prefix}{folder}/{fileName}");
+    }
+
+    private static BucketLocation ParseBucket(string basePath)
+    {
+        var rest = basePath.Trim()[BucketScheme.Length..];
+        var slash = rest.IndexOf('/');
+        var bucket = slash < 0 ? rest : rest[..slash];
+        var prefix = slash < 0 ? "" : rest[(slash + 1)..].Trim('/');
+
+        // Bucket names are lowercase letters, digits, '-', '_' and '.', 3 or more characters.
+        if (bucket.Length < 3 || bucket.Any(c => !(c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_' or '.')))
+            throw new PublishingPathException($"'{basePath}' doesn't name a Cloud Storage bucket (gs://bucket/prefix).");
+
+        var segments = prefix.Length == 0 ? [] : prefix.Split('/');
+        if (segments.Any(seg => seg.Length == 0 || seg is "." or ".." || seg.Contains('\\') || seg.Any(char.IsControl)))
+            throw new PublishingPathException($"'{basePath}' has a path Sigyll won't publish to.");
+
+        return new BucketLocation(bucket, prefix);
+    }
+
+    private static bool IsUnder(BucketLocation location, BucketLocation root) =>
+        location.Bucket == root.Bucket
+        && (root.ObjectName.Length == 0
+            || location.ObjectName == root.ObjectName
+            || location.ObjectName.StartsWith(root.ObjectName + "/", StringComparison.Ordinal));
 
     private static bool IsPlainFileName(string name) =>
         !string.IsNullOrWhiteSpace(name)
@@ -70,4 +124,10 @@ public sealed class PublishingPathPolicy
         return path.Equals(root.TrimEnd(Path.DirectorySeparatorChar), comparison)
             || path.StartsWith(rootWithSeparator, comparison);
     }
+}
+
+/// <summary>An object in a Cloud Storage bucket; an empty <paramref name="ObjectName"/> is the bucket itself.</summary>
+public readonly record struct BucketLocation(string Bucket, string ObjectName)
+{
+    public override string ToString() => ObjectName.Length == 0 ? $"gs://{Bucket}" : $"gs://{Bucket}/{ObjectName}";
 }
