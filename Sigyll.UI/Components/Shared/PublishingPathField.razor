@@ -1,0 +1,130 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@* Where a trust domain publishes for one base URL. Shows the locations this deployment allows, flags a location
+   outside them as it is typed, and can try a location out (PublishingLocationService) before it is saved. *@
+
+@using Sigyll.Common.Services.Publishing
+@inject PublishingLocationService Locations
+@inject OperatorAccess Access
+
+@* The label sits above the row: beside the field it leaves too little room for the path. *@
+<div style="font-size: 0.85rem;">@FieldLabel</div>
+<FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: center;">
+    <FluentTextField Value="@Value" ValueChanged="OnValueChangedAsync" Immediate="true"
+                     AriaLabel="@FieldLabel"
+                     Placeholder="@(allowed is { AllowedRoots.Count: > 0 } ? allowed.AllowedRoots[0] : "../Sigyll.Certificate.Server/wwwroot")"
+                     Class="publishing-path" Style="flex: 1; min-width: 0;" />
+    @if (allowed is not { BucketsOnly: true })
+    {
+        <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                      IconStart="@(new Icons.Regular.Size16.FolderOpen())"
+                      OnClick="OnBrowse" Disabled="@(!Access.CanAdminister)"
+                      title="Browse for a folder on the server Sigyll runs on" />
+    }
+    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small" OnClick="TestAsync" Loading="@isTesting"
+                  Disabled="@(isTesting || !Access.CanAdminister || string.IsNullOrWhiteSpace(Value))"
+                  title="@(Access.CanAdminister ? "Write a small file there, check it arrived, and remove it" : "Testing a publishing location needs the Admin role.")">
+        Test
+    </FluentButton>
+</FluentStack>
+
+@if (allowed is { IsRestricted: true })
+{
+    <div style="font-size: 0.8rem; margin-top: 0.25rem;">
+        @if (allowed.AllowedRoots.Count == 0)
+        {
+            <span style="opacity: 0.8;">
+                This Sigyll is not set up to publish anywhere (<code>Publishing:AllowedRoots</code> is empty), so leave this blank.
+            </span>
+        }
+        else
+        {
+            <span style="opacity: 0.8;">This Sigyll may publish in, or in a folder under (click one to use it):</span>
+            @foreach (var root in allowed.AllowedRoots)
+            {
+                @* A long location must wrap inside the dialog, which a button's label won't. *@
+                <div>
+                    <span role="button" tabindex="0" class="publishing-root" title="Use this location"
+                          style="word-break: break-all; font-family: monospace; cursor: pointer; text-decoration: underline; color: var(--accent-foreground-rest);"
+                          @onclick="@(() => UseRootAsync(root))">@root</span>
+                </div>
+            }
+        }
+    </div>
+}
+
+@if (problem != null)
+{
+    <div style="font-size: 0.8rem; color: var(--error); margin-top: 0.25rem; word-break: break-word;">@problem</div>
+}
+else if (check != null)
+{
+    <div style="font-size: 0.8rem; margin-top: 0.25rem; word-break: break-word; color: @(check.Succeeded ? "var(--success)" : "var(--error)");">
+        @check.Message
+    </div>
+}
+
+@code {
+    private string FieldLabel => allowed is { BucketsOnly: true }
+        ? "Publishing Path (gs://bucket/path)"
+        : "Publishing Path (a folder, or gs://bucket/path)";
+
+    private PublishingLocations? allowed;
+    private string? problem;
+    private PublishingCheckResult? check;
+    private bool isTesting;
+    private string? checkedValue;
+
+    [Parameter] public string Value { get; set; } = string.Empty;
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+
+    /// <summary>The folder button was pressed; the owner shows its folder browser and sets <see cref="Value"/>.</summary>
+    [Parameter] public EventCallback OnBrowse { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Access.LoadAsync();
+        allowed = await Locations.GetAllowedAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // The value also changes from outside (the folder browser, or a dialog reopened for another trust domain).
+        if (Value == checkedValue) return;
+        checkedValue = Value;
+        check = null;
+        problem = await Locations.DescribeProblemAsync(Value);
+    }
+
+    private async Task OnValueChangedAsync(string? value)
+    {
+        Value = value ?? string.Empty;
+        await ValueChanged.InvokeAsync(Value);
+    }
+
+    private async Task UseRootAsync(string root)
+    {
+        if (Access.CanAdminister) await OnValueChangedAsync(root);
+    }
+
+    private async Task TestAsync()
+    {
+        isTesting = true;
+        check = null;
+        try
+        {
+            check = await Locations.CheckAsync(Value);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            check = new PublishingCheckResult(false, ex.Message);
+        }
+        finally
+        {
+            isTesting = false;
+        }
+    }
+}

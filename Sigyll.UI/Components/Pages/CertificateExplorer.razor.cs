@@ -82,6 +82,22 @@ public partial class CertificateExplorer : IDisposable
     private TrustDomainViewModel? trustDomainDetails;
     private bool trustDomainSelected;
     private Shared.TrustDomainEditor trustDomainEditor = null!;
+    private Shared.TreeImportDialog treeImportDialog = null!;
+
+    private async Task OnTreeImportedAsync(Sigyll.Common.Services.Transfer.TreeImportResult result)
+    {
+        await LoadTrustDomainListAsync();
+        showDropZone = false;
+        if (result.TrustDomainId != TrustDomainId)
+        {
+            await OnTrustDomainSelected(trustDomainList.FirstOrDefault(c => c.Id == result.TrustDomainId));
+            return;
+        }
+
+        // The list was reloaded: point the picker at this trust domain's new entry, as after a save.
+        selectedTrustDomain = trustDomainList.FirstOrDefault(c => c.Id == TrustDomainId);
+        await LoadTrustDomainTreeAsync(TrustDomainId);
+    }
     private bool pendingAddTrustDomain;
     private const string TrustDomainNodeIdPrefix = "tree-td-";
     private string TrustDomainNodeId => $"{TrustDomainNodeIdPrefix}{TrustDomainId}";
@@ -1776,6 +1792,15 @@ public partial class CertificateExplorer : IDisposable
 
     private async Task ProcessUploadedFile(byte[] fileBytes, string fileName)
     {
+        // A zip another Sigyll exported: a CA export goes into the trust domain that is open, a trust domain
+        // export becomes a new one.
+        if (Shared.TreeImportDialog.LooksLikeExport(fileName, fileBytes))
+        {
+            await treeImportDialog.ShowAsync(fileBytes, fileName,
+                TrustDomainId > 0 ? TrustDomainId : null, selectedTrustDomain?.Name);
+            return;
+        }
+
         var ext = Path.GetExtension(fileName).ToLowerInvariant();
 
         if (ext == ".crl")

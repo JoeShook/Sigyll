@@ -26,15 +26,7 @@
                                   IconStart="@(new Icons.Regular.Size16.Delete())"
                                   OnClick="@(() => newTrustDomainBaseUrls.Remove(url))" />
                 </FluentStack>
-                <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end;">
-                    <FluentTextField @bind-Value="url.PublishingBasePath" Label="Publishing Path (a folder, or gs://bucket/path)"
-                                     Placeholder="../Sigyll.Certificate.Server/wwwroot"
-                                     Style="flex: 1;" />
-                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
-                                  IconStart="@(new Icons.Regular.Size16.FolderOpen())"
-                                  OnClick="@(() => ShowFolderBrowser(url))" Disabled="@(!Access.CanAdminister)"
-                                  title="Browse for folder" />
-                </FluentStack>
+                <PublishingPathField @bind-Value="url.PublishingBasePath" OnBrowse="@(() => ShowFolderBrowser(url))" />
             </FluentStack>
         }
         <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
@@ -43,6 +35,10 @@
                       Style="margin-top: 0.25rem;">
             Add Base URL
         </FluentButton>
+        @if (publishingError != null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">@publishingError</FluentMessageBar>
+        }
     </FluentDialogBody>
     <FluentDialogFooter>
         <FluentButton Appearance="Appearance.Accent" OnClick="AddTrustDomainAsync"
@@ -101,15 +97,7 @@
                                   IconStart="@(new Icons.Regular.Size16.Delete())"
                                   OnClick="@(() => editTrustDomainBaseUrls.Remove(url))" />
                 </FluentStack>
-                <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end;">
-                    <FluentTextField @bind-Value="url.PublishingBasePath" Label="Publishing Path (a folder, or gs://bucket/path)"
-                                     Placeholder="../Sigyll.Certificate.Server/wwwroot"
-                                     Style="flex: 1;" />
-                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
-                                  IconStart="@(new Icons.Regular.Size16.FolderOpen())"
-                                  OnClick="@(() => ShowFolderBrowser(url))" Disabled="@(!Access.CanAdminister)"
-                                  title="Browse for folder" />
-                </FluentStack>
+                <PublishingPathField @bind-Value="url.PublishingBasePath" OnBrowse="@(() => ShowFolderBrowser(url))" />
             </FluentStack>
         }
         <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
@@ -118,6 +106,10 @@
                       Style="margin-top: 0.25rem;">
             Add Base URL
         </FluentButton>
+        @if (publishingError != null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">@publishingError</FluentMessageBar>
+        }
     </FluentDialogBody>
     <FluentDialogFooter>
         <FluentButton Appearance="Appearance.Accent" OnClick="SaveEditAsync"

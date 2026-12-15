@@ -21,6 +21,21 @@ public partial class TrustDomainEditor
 {
     [Inject] private TrustDomainService TrustDomainService { get; set; } = null!;
     [Inject] private OperatorAccess Access { get; set; } = null!;
+    [Inject] private Sigyll.Common.Services.Publishing.PublishingLocationService PublishingLocations { get; set; } = null!;
+
+    // Why a publishing path stopped the save; a trust domain is not saved pointing somewhere Sigyll can't publish.
+    private string? publishingError;
+
+    private async Task<bool> PublishingPathsAreUsableAsync(IEnumerable<BaseUrlEntry> entries)
+    {
+        publishingError = null;
+        foreach (var entry in entries.Where(e => !string.IsNullOrWhiteSpace(e.Value)))
+        {
+            publishingError = await PublishingLocations.DescribeProblemAsync(entry.PublishingBasePath);
+            if (publishingError != null) return false;
+        }
+        return true;
+    }
 
     /// <summary>Raised with the new trust domain's id once it has been created.</summary>
     [Parameter] public EventCallback<int> OnAdded { get; set; }
@@ -91,6 +106,7 @@ public partial class TrustDomainEditor
         newTrustDomainDescription = string.Empty;
         newTrustDomainExpiry = 7;
         newTrustDomainBaseUrls = new List<BaseUrlEntry>();
+        publishingError = null;
         addDialogHidden = false;
         StateHasChanged();
     }
@@ -98,6 +114,7 @@ public partial class TrustDomainEditor
     private async Task AddTrustDomainAsync()
     {
         if (string.IsNullOrWhiteSpace(newTrustDomainName)) return;
+        if (!await PublishingPathsAreUsableAsync(newTrustDomainBaseUrls)) return;
 
         var baseUrls = newTrustDomainBaseUrls
             .Where(e => !string.IsNullOrWhiteSpace(e.Value))
@@ -122,6 +139,7 @@ public partial class TrustDomainEditor
         editRequireHardwareKeys = editOriginalRequireHardwareKeys = trustDomain.RequireHardwareKeys;
         editNonHardwareCaKeyCount = trustDomain.NonHardwareCaKeyCount;
         editPqcChainPolicy = editOriginalPqcChainPolicy = trustDomain.PqcChainPolicy;
+        publishingError = null;
         editDialogHidden = false;
         StateHasChanged();
     }
@@ -129,6 +147,7 @@ public partial class TrustDomainEditor
     private async Task SaveEditAsync()
     {
         if (string.IsNullOrWhiteSpace(editTrustDomainName)) return;
+        if (!await PublishingPathsAreUsableAsync(editTrustDomainBaseUrls)) return;
 
         var baseUrls = editTrustDomainBaseUrls
             .Where(e => !string.IsNullOrWhiteSpace(e.Value))

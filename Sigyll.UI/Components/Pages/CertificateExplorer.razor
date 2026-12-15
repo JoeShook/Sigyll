@@ -95,15 +95,16 @@
         <p style="font-size: 0.85rem; opacity: 0.7; margin: 0.25rem 0 0.5rem;">
             Drop <code>.pfx</code>, <code>.cer</code>, <code>.pem</code>, or <code>.crl</code> files below.
             Multiple files accepted. Certificate role (CA / end-entity) is auto-detected.
-            CRLs are matched to their issuing CA.
+            CRLs are matched to their issuing CA. A <code>.zip</code> exported from another Sigyll is imported whole:
+            a CA export into this trust domain, a trust domain export as a new trust domain.
         </p>
 
         <FluentStack Orientation="Orientation.Vertical" Style="gap: 0.75rem;">
             <FluentInputFile @ref="fileInput"
                              Mode="InputFileMode.SaveToTemporaryFolder"
-                             MaximumFileSize="@(10 * 1024 * 1024)"
+                             MaximumFileSize="@(200 * 1024 * 1024)"
                              MaximumFileCount="100"
-                             Accept=".pfx,.p12,.cer,.crt,.pem,.der,.crl"
+                             Accept=".pfx,.p12,.cer,.crt,.pem,.der,.crl,.zip"
                              OnCompleted="OnFilesCompleted"
                              DragDropZoneVisible="true"
                              Style="height: 120px; border: 2px dashed var(--accent-fill-rest); border-radius: 8px; cursor: pointer;">
@@ -267,6 +268,7 @@
 
 @* Export to Vault (when an Admin turned it on) *@
 <TreeExportDialog @ref="treeExportDialog" CanExportKeys="@Access.CanExportKeys" />
+<TreeImportDialog @ref="treeImportDialog" CanAdminister="@Access.CanAdminister" OnImported="OnTreeImportedAsync" />
 <TrustDomainEditor @ref="trustDomainEditor" OnAdded="OnTrustDomainAddedAsync" OnSaved="OnTrustDomainSavedAsync" />
 <VaultExportDialog @ref="vaultExportDialog" />
 <VaultBackupDialog @ref="vaultBackupDialog" CanExportKeys="@Access.CanExportKeys"
