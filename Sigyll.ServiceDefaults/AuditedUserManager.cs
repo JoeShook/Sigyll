@@ -81,8 +81,21 @@ public abstract class AuditedUserManager<TUser>(
         return codes;
     }
 
+    /// <summary>
+    /// An authenticator need not say how it can be reached, and Identity then hands over a passkey with no
+    /// transports list. Stored like that it is a JSON null, which PostgreSQL's provider can't read back as a
+    /// list: every page then fails for that user. An empty list says the same and reads back.
+    /// </summary>
+    private static UserPasskeyInfo WithTransports(UserPasskeyInfo passkey) =>
+        passkey.Transports is not null
+            ? passkey
+            : new UserPasskeyInfo(passkey.CredentialId, passkey.PublicKey, passkey.CreatedAt, passkey.SignCount,
+                transports: [], passkey.IsUserVerified, passkey.IsBackupEligible, passkey.IsBackedUp,
+                passkey.AttestationObject, passkey.ClientDataJson) { Name = passkey.Name };
+
     public override async Task<IdentityResult> AddOrUpdatePasskeyAsync(TUser user, UserPasskeyInfo passkey)
     {
+        passkey = WithTransports(passkey);
         var record = await ChangedBySelfAsync(user);
         var existing = record ? await GetPasskeyAsync(user, passkey.CredentialId) : null;
         var result = await base.AddOrUpdatePasskeyAsync(user, passkey);
