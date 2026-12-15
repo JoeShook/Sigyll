@@ -43,6 +43,9 @@ public sealed class PublishingPathPolicy
         _requireAllowedRoot = requireAllowedRoot;
     }
 
+    /// <summary>False only for <see cref="Unrestricted"/>: any folder may be used, and <see cref="AllowedRoots"/> is empty.</summary>
+    public bool IsRestricted => _requireAllowedRoot || _roots.Length > 0 || _bucketRoots.Length > 0;
+
     public IReadOnlyList<string> AllowedRoots => [.. _roots, .. _bucketRoots.Select(b => b.ToString())];
 
     /// <summary>True when a publishing location names a Cloud Storage bucket (<c>gs://bucket/prefix</c>), not a folder.</summary>
