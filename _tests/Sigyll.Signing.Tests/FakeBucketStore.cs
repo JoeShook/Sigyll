@@ -27,8 +27,18 @@ public sealed class FakeBucketStore : IBucketStore
     public Task WriteAsync(BucketLocation location, byte[] bytes, string contentType, string cacheControl,
         CancellationToken ct = default)
     {
+        if (RefuseWrites != null) return Task.FromException(RefuseWrites);
         Objects[location.ToString()] = new Stored(bytes, contentType, cacheControl);
         Writes++;
+        return Task.CompletedTask;
+    }
+
+    /// <summary>When set, every write fails with it, as a bucket the account may not write to would.</summary>
+    public Exception? RefuseWrites { get; set; }
+
+    public Task DeleteAsync(BucketLocation location, CancellationToken ct = default)
+    {
+        Objects.Remove(location.ToString());
         return Task.CompletedTask;
     }
 }

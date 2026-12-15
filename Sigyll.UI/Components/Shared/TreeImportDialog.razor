@@ -1,0 +1,199 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@* Imports a zip another Sigyll exported (TreeImportService), opened by the Certificate Explorer when such a file is
+   dropped on it: shows what the file holds and whether it can be imported, then writes all of it or none of it. *@
+
+@using Sigyll.Common.Services.Transfer
+@inject TreeImportService TreeImport
+@inject IToastService ToastService
+
+<FluentDialog @bind-Hidden="@hidden" Modal="true" TrapFocus="true" Style="min-width: 560px; max-width: 760px; position: relative;">
+    <div class="sigil-resize-handle"></div>
+    <FluentDialogHeader>Import a Sigyll export</FluentDialogHeader>
+    <FluentDialogBody>
+        @if (preview != null)
+        {
+            <div style="font-size: 0.9rem;">
+                <div>
+                    <code style="word-break: break-all;">@fileName</code>, exported @preview.ExportedAt.ToString("u")
+                </div>
+                <div style="margin-top: 0.5rem;">
+                    @if (preview.IsTrustDomain)
+                    {
+                        <span>Trust domain <b>@preview.TrustDomainName</b>. It will be created here as a new trust domain.</span>
+                    }
+                    else
+                    {
+                        <span>CA <b>@preview.CaName</b> and everything under it. It will be added to trust domain <b>@targetName</b>.</span>
+                    }
+                </div>
+                <div style="margin-top: 0.25rem;">
+                    @Count(preview.CaCount, "CA"), @Count(preview.CertificateCount, "certificate"), @Count(preview.CrlCount, "CRL"),
+                    @(preview.HasKeys ? Count(preview.KeyCount, "private key") : "no private keys")@(preview.IssuerCount > 0 ? $", plus {Count(preview.IssuerCount, "issuing CA")} above it as certificates only" : "").
+                </div>
+                @if (preview.IsTrustDomain && preview.BaseUrls.Count > 0)
+                {
+                    <div style="margin-top: 0.25rem; opacity: 0.8;">
+                        Certificate server base URLs: @string.Join("; ", preview.BaseUrls). Where it publishes is not in
+                        the file; set that on the new trust domain before generating a CRL.
+                    </div>
+                }
+                @if (preview.NewProfiles.Count > 0)
+                {
+                    <div style="margin-top: 0.25rem; opacity: 0.8;">Certificate profiles that will be created: @string.Join(", ", preview.NewProfiles)</div>
+                }
+                @if (preview.KeysHeldElsewhere.Count > 0)
+                {
+                    <details style="margin-top: 0.25rem;">
+                        <summary>@Count(preview.KeysHeldElsewhere.Count, "key") held in Vault Transit, KMS or an HSM did not come with the file</summary>
+                        <div style="opacity: 0.8;">
+                            This Sigyll can use them only if it reaches the same store. @string.Join(", ", preview.KeysHeldElsewhere)
+                        </div>
+                    </details>
+                }
+            </div>
+
+            @if (preview.Problems.Count > 0)
+            {
+                <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-top: 0.75rem;">
+                    This file can't be imported here:
+                    <ul style="margin: 0.25rem 0 0; padding-left: 1.25rem;">
+                        @foreach (var problem in preview.Problems)
+                        {
+                            <li style="word-break: break-word;">@problem</li>
+                        }
+                    </ul>
+                </FluentMessageBar>
+            }
+            else if (preview.IsTrustDomain && !CanAdminister)
+            {
+                <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-top: 0.75rem;">
+                    Importing a trust domain creates one, which needs the Admin role.
+                </FluentMessageBar>
+            }
+            else if (preview.HasKeys)
+            {
+                <FluentTextField @bind-Value="password" Immediate="true" AutoComplete="off"
+                                 TextFieldType="@(showPassword ? TextFieldType.Text : TextFieldType.Password)"
+                                 Label="Password typed when the file was exported" Style="width: 100%; margin-top: 0.75rem;" />
+                <FluentCheckbox @bind-Value="showPassword" Label="Show the password" Style="margin-top: 0.25rem;" />
+            }
+        }
+
+        @if (error != null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
+        }
+    </FluentDialogBody>
+    <FluentDialogFooter>
+        @if (preview != null)
+        {
+            <FluentButton Appearance="Appearance.Accent" OnClick="ImportAsync" Loading="@isBusy"
+                          Disabled="@(isBusy || !preview.CanImport || (preview.HasKeys && string.IsNullOrEmpty(password)) || (preview.IsTrustDomain && !CanAdminister))">
+                Import
+            </FluentButton>
+        }
+        <FluentButton Appearance="Appearance.Outline" OnClick="Close" Disabled="@isBusy">Cancel</FluentButton>
+    </FluentDialogFooter>
+</FluentDialog>
+
+@code {
+    private bool hidden = true;
+    private byte[]? zip;
+    private string? fileName;
+    private int? targetTrustDomainId;
+    private string? targetName;
+    private TreeImportPreview? preview;
+    private string? password;
+    private bool showPassword;
+    private bool isBusy;
+    private string? error;
+
+    /// <summary>Whether the operator may create a trust domain (the Admin role), which a trust domain export does.</summary>
+    [Parameter] public bool CanAdminister { get; set; }
+
+    /// <summary>Raised with the result once a file has been imported.</summary>
+    [Parameter] public EventCallback<TreeImportResult> OnImported { get; set; }
+
+    private static string Count(int n, string noun) => $"{n} {noun}{(n == 1 ? "" : "s")}";
+
+    /// <summary>A zip is a Sigyll export when the Explorer should hand it here instead of reading it as a certificate.</summary>
+    public static bool LooksLikeExport(string fileName, byte[] bytes) =>
+        fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+        || bytes is [(byte)'P', (byte)'K', 3, 4, ..];
+
+    /// <summary>
+    /// Opens the dialog for an uploaded export. A CA export goes into the trust domain the operator has open,
+    /// <paramref name="trustDomainId"/>; a trust domain export becomes a new trust domain and ignores it.
+    /// </summary>
+    public async Task ShowAsync(byte[] bytes, string name, int? trustDomainId, string? trustDomainName)
+    {
+        zip = bytes;
+        fileName = name;
+        targetTrustDomainId = trustDomainId;
+        targetName = trustDomainName;
+        preview = null;
+        password = null;
+        showPassword = false;
+        error = null;
+        hidden = false;
+        await InspectAsync();
+        StateHasChanged();
+    }
+
+    private async Task InspectAsync()
+    {
+        try
+        {
+            preview = await TreeImport.InspectAsync(zip!, targetTrustDomainId);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or UnauthorizedAccessException)
+        {
+            preview = null;
+            error = ex.Message;
+        }
+    }
+
+    private async Task ImportAsync()
+    {
+        if (zip == null || preview == null) return;
+        isBusy = true;
+        error = null;
+        try
+        {
+            var result = await TreeImport.ImportAsync(zip, preview.HasKeys ? password : null, targetTrustDomainId);
+            Close();
+            ToastService.ShowSuccess(
+                $"Imported {Count(result.CaCount, "CA")}, {Count(result.CertificateCount, "certificate")}, " +
+                $"{Count(result.CrlCount, "CRL")} and {Count(result.KeyCount, "private key")} into trust domain {result.TrustDomainName}.");
+            await OnImported.InvokeAsync(result);
+        }
+        catch (TreeImportRefusedException ex)
+        {
+            await InspectAsync();
+            // The preview lists what stops the import; a wrong password is not one of those, so say it here.
+            error = preview is { CanImport: true } ? string.Join(" ", ex.Problems) : null;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or UnauthorizedAccessException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            error = ex is Microsoft.EntityFrameworkCore.DbUpdateException
+                ? "Nothing was imported: the database refused the file. The log has the reason."
+                : ex.Message;
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private void Close()
+    {
+        zip = null;
+        password = null;
+        preview = null;
+        hidden = true;
+    }
+}

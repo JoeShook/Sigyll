@@ -18,6 +18,11 @@ public interface IBucketStore
 
     Task WriteAsync(BucketLocation location, byte[] bytes, string contentType, string cacheControl,
         CancellationToken ct = default);
+
+    Task DeleteAsync(BucketLocation location, CancellationToken ct = default);
+
+    /// <summary>Why a call to this store failed, in words an operator can act on.</summary>
+    string Explain(Exception failure, BucketLocation location) => failure.Message;
 }
 
 /// <summary>
@@ -77,6 +82,53 @@ public sealed class PublishedFiles
             return await Buckets(basePath).ExistsAsync(_policy.ResolveBucket(basePath, folder, fileName), ct);
 
         return File.Exists(_policy.Resolve(basePath, folder, fileName));
+    }
+
+    /// <summary>The file <see cref="CheckAsync"/> writes and removes.</summary>
+    public const string CheckFileName = "sigyll-publishing-check.txt";
+
+    /// <summary>
+    /// Proves Sigyll can publish to <paramref name="basePath"/> by writing a small file there, seeing it is there,
+    /// and removing it. Returns the location that was checked.
+    /// </summary>
+    /// <exception cref="PublishingPathException">The location is malformed, not allowed, or could not be written; the message says which.</exception>
+    public async Task<string> CheckAsync(string basePath, CancellationToken ct = default)
+    {
+        var bytes = "Written by Sigyll to check that it can publish here. Safe to delete."u8.ToArray();
+        if (PublishingPathPolicy.IsBucket(basePath))
+        {
+            var location = _policy.ResolveBucket(basePath, string.Empty, CheckFileName);
+            var store = Buckets(basePath);
+            var step = "write to";
+            try
+            {
+                await store.WriteAsync(location, bytes, "text/plain", "no-store", ct);
+                step = "read back from";
+                if (!await store.ExistsAsync(location, ct))
+                    throw new PublishingPathException($"A file written to {location} could not be found there afterwards.");
+                step = "remove its check file from";
+                await store.DeleteAsync(location, ct);
+            }
+            catch (Exception ex) when (ex is not (PublishingPathException or OperationCanceledException))
+            {
+                throw new PublishingPathException($"Sigyll could not {step} {location}: {store.Explain(ex, location)}");
+            }
+            return location.ToString()[..^(CheckFileName.Length + 1)];
+        }
+
+        var path = _policy.Resolve(basePath, string.Empty, CheckFileName);
+        var directory = Path.GetDirectoryName(path)!;
+        try
+        {
+            Directory.CreateDirectory(directory);
+            await File.WriteAllBytesAsync(path, bytes, ct);
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new PublishingPathException($"Sigyll could not write to the folder '{directory}': {ex.Message}");
+        }
+        return directory;
     }
 
     private IBucketStore Buckets(string basePath) =>

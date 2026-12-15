@@ -123,6 +123,7 @@ try
         : new Sigyll.Common.Services.Publishing.PublishingPathPolicy(publishingRoots, requireAllowedRoot: true));
     builder.Services.AddSingleton<Sigyll.Common.Services.Publishing.IBucketStore, GcsBucketStore>();
     builder.Services.AddSingleton<Sigyll.Common.Services.Publishing.PublishedFiles>();
+    builder.Services.AddScoped<Sigyll.Common.Services.Publishing.PublishingLocationService>();
     builder.Services.AddSingleton<IssuanceValidator>();
     builder.Services.AddScoped<SanListService>();
     // A CRL fetch either answers or it doesn't: retrying an unreachable CDP only stalls chain validation.

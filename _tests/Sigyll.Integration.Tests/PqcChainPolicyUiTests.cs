@@ -47,9 +47,10 @@ public sealed class UiFactAttribute : FactAttribute
 }
 
 /// <summary>
-/// The post-quantum chain policy in a real browser: an Admin sets it on the Trust Domains page, the page refuses it
-/// together with "Require CA keys held in an HSM", issuance then follows it, and the Certificate Explorer marks a
-/// post-quantum certificate under a classical CA.
+/// The post-quantum chain policy in a real browser: an Admin sets it on the trust domain, the top node of the
+/// Certificate Explorer's tree, the Edit dialog refuses it together with "Require CA keys held in an HSM", issuance
+/// then follows it, and the Explorer marks a post-quantum certificate under a classical CA. On the way it adds a
+/// trust domain from the Explorer's toolbar and deletes it from the node's right-click menu.
 ///
 /// Runs its own Sigyll over its own PostgreSQL in Docker, on a free local HTTPS port, with its own Admin.
 /// <c>SIGYLL_UI_SCREENSHOTS</c> names a folder to save screenshots into.
@@ -116,27 +117,75 @@ public class PqcChainPolicyUiTests
         {
             await SignInAsync(page, totpKey);
 
-            // ---- Trust Domains: set Refuse ----
+            // ---- The old Trust Domains address lands on the Explorer ----
             await page.GotoAsync("/trust-domains");
-            await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
-            var refuseRow = page.Locator("tr", new() { HasText = "PQC UI Refuse" });
-            await refuseRow.WaitForAsync();
-            await page.WaitForTimeoutAsync(1000);
-            (await refuseRow.InnerTextAsync()).ShouldContain("Off");
-            (await page.Locator("tr", new() { HasText = "PQC UI Warn" }).InnerTextAsync()).ShouldContain("Warn");
+            await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/explorer");
 
-            await refuseRow.Locator("fluent-button", new() { HasText = "Edit" }).ClickAsync();
+            // Its "new" link, and the Dashboard's Create Trust Domain, open the Add dialog there.
+            await page.GotoAsync("/trust-domains?action=new");
+            var linkedAdd = page.Locator("fluent-dialog", new() { HasText = "Add Trust Domain" }).Last
+                .Locator("fluent-button", new() { HasText = "Cancel" });
+            await linkedAdd.WaitForAsync();
+            await page.WaitForURLAsync(url => new Uri(url).PathAndQuery == "/explorer");
+            await linkedAdd.ClickAsync();
+
+            // ---- The trust domain is the tree's top node, and its settings show in the details panel ----
+            await page.GotoAsync($"/explorer/{refuse.TrustDomainId}");
+            await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
+            var domainNode = page.Locator($"#tree-td-{refuse.TrustDomainId}");
+            await domainNode.WaitForAsync();
+            (await domainNode.Locator("fluent-tree-item", new() { HasText = "PQC UI Refuse RSA Root" }).CountAsync()).ShouldBe(1);
+            var details = page.Locator("#trust-domain-details");
+            await details.WaitForAsync();
+            var detailsText = await details.InnerTextAsync();
+            detailsText.ShouldContain("PQC UI Refuse");
+            detailsText.ShouldContain("issued without a check");
+            detailsText.ShouldContain("Root CAs");
+            await Shot("0-trust-domain-node");
+
+            // ---- Its right-click menu holds the trust domain's actions and none of a certificate's ----
+            var menuItems = page.Locator("fluent-menu-item:visible");
+            async Task<List<string>> OpenTreeMenuAsync(ILocator node)
+            {
+                // A menu left open closes on a click outside it.
+                if (await menuItems.CountAsync() > 0)
+                    await page.Mouse.ClickAsync(900, 900);
+                await menuItems.First.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+                // The tree is prerendered; right-click until the live circuit answers.
+                for (var attempt = 0; attempt < 10 && await menuItems.CountAsync() == 0; attempt++)
+                {
+                    await node.ClickAsync(new() { Button = MouseButton.Right, Position = new Position { X = 120, Y = 10 } });
+                    try { await menuItems.First.WaitForAsync(new() { Timeout = 3000 }); }
+                    catch (TimeoutException) { }
+                }
+                await page.WaitForTimeoutAsync(500);
+                return (await menuItems.AllInnerTextsAsync()).Select(text => text.Trim()).ToList();
+            }
+
+            var rootNode = page.Locator("fluent-tree-item", new() { HasText = "PQC UI Refuse RSA Root" }).Last;
+            var rootMenu = await OpenTreeMenuAsync(rootNode);
+            rootMenu.ShouldContain("Revoke…");
+            rootMenu.ShouldContain("Archive");
+            rootMenu.ShouldNotContain("Edit…");
+            rootMenu.ShouldNotContain("Back up to Vault");
+
+            var domainMenu = await OpenTreeMenuAsync(domainNode);
+            domainMenu.ShouldBe(["Edit…", "Export…", "Delete…"]);
+            await Shot("1-trust-domain-menu");
+
+            // ---- Edit…: set Refuse ----
+            await menuItems.Filter(new() { HasText = "Edit…" }).ClickAsync();
             var dialog = page.Locator("fluent-dialog", new() { HasText = "Edit Trust Domain" });
             var policy = dialog.Locator("fluent-select");
             await policy.WaitForAsync();
             await policy.ClickAsync();
             await dialog.Locator("fluent-option", new() { HasText = "Refuse:" }).ClickAsync();
             await page.WaitForTimeoutAsync(500);
-            await Shot("1-edit-refuse");
+            await Shot("2-edit-refuse");
             await dialog.Locator("fluent-button", new() { HasText = "Save" }).ClickAsync();
 
-            await refuseRow.Filter(new() { HasText = "Required" }).WaitForAsync();
-            await Shot("2-grid-required");
+            await details.Filter(new() { HasText = "can't be issued under a classical" }).WaitForAsync();
+            await Shot("3-details-required");
             (await PolicyOfAsync(factory.Services, refuse.TrustDomainId)).ShouldBe(PqcChainPolicy.Require);
 
             // Issuance now follows the policy the Admin set in the browser.
@@ -146,15 +195,43 @@ public class PqcChainPolicyUiTests
             refused.Error!.ShouldContain("requires post-quantum chains");
 
             // ---- Refuse together with "Require CA keys held in an HSM" is blocked in the dialog ----
-            await refuseRow.Locator("fluent-button", new() { HasText = "Edit" }).ClickAsync();
+            await details.Locator("fluent-button", new() { HasText = "Edit" }).ClickAsync();
             await dialog.Locator("fluent-switch", new() { HasText = "Require CA keys held in an HSM" }).ClickAsync();
             var conflict = page.Locator("#pqc-hardware-conflict");
             await conflict.WaitForAsync();
             (await conflict.InnerTextAsync()).ShouldContain(PqcChainRule.HardwareConflict[..40]);
             (await dialog.Locator("fluent-button", new() { HasText = "Save" }).GetAttributeAsync("disabled")).ShouldNotBeNull();
             await page.WaitForTimeoutAsync(1000);
-            await Shot("3-hsm-conflict");
+            await Shot("4-hsm-conflict");
             await dialog.Locator("fluent-button", new() { HasText = "Cancel" }).ClickAsync();
+
+            // ---- Add Trust Domain, from the toolbar: the new one is selected ----
+            await page.Locator("fluent-button", new() { HasText = "Add Trust Domain" }).ClickAsync();
+            var addDialog = page.Locator("fluent-dialog", new() { HasText = "Add Trust Domain" }).Last;
+            var name = addDialog.Locator("fluent-text-field").First.Locator("input");
+            await name.FillAsync("PQC UI Added");
+            await name.PressAsync("Tab");
+            await page.WaitForTimeoutAsync(500);
+            await Shot("5-add-trust-domain");
+            await addDialog.Locator("fluent-button", new() { HasText = "Create" }).ClickAsync();
+            await details.Filter(new() { HasText = "PQC UI Added" }).WaitForAsync();
+            var addedId = await TrustDomainIdAsync(factory.Services, "PQC UI Added");
+            addedId.ShouldNotBeNull();
+            await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == $"/explorer/{addedId}");
+            (await details.InnerTextAsync()).ShouldContain("No certificates found in this trust domain.");
+            // The trust domain picker follows.
+            (await page.Locator("fluent-select").First.EvaluateAsync<string>("el => el.displayValue")).ShouldBe("PQC UI Added");
+            await Shot("6-added-trust-domain");
+
+            // ---- Delete…, from its right-click menu: it holds no certificates, so only the confirmation dialog ----
+            (await OpenTreeMenuAsync(page.Locator($"#tree-td-{addedId}"))).ShouldContain("Delete…");
+            await menuItems.Filter(new() { HasText = "Delete…" }).ClickAsync();
+            var deleteDialog = page.Locator("fluent-dialog", new() { HasText = "Delete trust domain 'PQC UI Added'?" });
+            await deleteDialog.Locator("fluent-button", new() { HasText = "Delete Trust Domain" }).ClickAsync();
+            await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/explorer");
+            await page.GetByText("Select a trust domain above").WaitForAsync();
+            (await TrustDomainIdAsync(factory.Services, "PQC UI Added")).ShouldBeNull();
+            await Shot("7-after-delete");
 
             // ---- Certificate Explorer: the mixed chain is marked ----
             var leafThumbprint = await ThumbprintAsync(factory.Services, mixedLeaf.EntityId!.Value);
@@ -165,18 +242,22 @@ public class PqcChainPolicyUiTests
 
             // The tree row is flagged too, with the reason in its tooltip; the RSA root itself is not.
             (await leafNode.Locator(".pqc-mixed-chain").GetAttributeAsync("title")).ShouldNotBeNull().ShouldContain("'PQC UI Warn RSA Root'");
-            (await page.Locator("fluent-tree-item", new() { HasText = "PQC UI Warn RSA Root" }).First
-                .Locator(":scope > .pqc-mixed-chain").CountAsync()).ShouldBe(0);
+            var warnDomainNode = page.Locator($"#tree-td-{warn.TrustDomainId}");
+            var warnRootNode = warnDomainNode.Locator(":scope > fluent-tree-item");
+            (await warnRootNode.CountAsync()).ShouldBe(1);
+            (await warnRootNode.InnerTextAsync()).ShouldContain("PQC UI Warn RSA Root");
+            (await warnRootNode.Locator(":scope > .pqc-mixed-chain").CountAsync()).ShouldBe(0);
+            (await page.Locator("#trust-domain-details").InnerTextAsync()).ShouldContain("issued with a warning");
             await page.WaitForTimeoutAsync(1000);
             // The tree is prerendered; click until the live circuit selects the certificate.
             var warning = page.Locator(".chain-warning");
             for (var attempt = 0; attempt < 10 && !await warning.First.IsVisibleAsync(); attempt++)
             {
-                // Selecting the selected item again raises no change, so go through the root.
-                await page.Locator("fluent-tree-item", new() { HasText = "PQC UI Warn RSA Root" }).First
-                    .ClickAsync(new() { Position = new Position { X = 120, Y = 10 } });
+                // Selecting the selected item again raises no change, so go through the trust domain node.
+                // Each click lands on the row's name: one on its badge selects nothing.
+                await warnDomainNode.ClickAsync(new() { Position = new Position { X = 120, Y = 10 } });
                 await page.WaitForTimeoutAsync(500);
-                await leafNode.ClickAsync(new() { Position = new Position { X = 120, Y = 10 } });
+                await leafNode.ClickAsync(new() { Position = new Position { X = 200, Y = 10 } });
                 try { await warning.First.WaitForAsync(new() { Timeout = 5000 }); }
                 catch (TimeoutException) { }
             }
@@ -187,7 +268,7 @@ public class PqcChainPolicyUiTests
             await page.GetByText("RSA 2048-bit").First.WaitForAsync();
             await page.GetByText("Mixed chain: classical CA").First.ScrollIntoViewIfNeededAsync();
             await page.WaitForTimeoutAsync(1000);
-            await Shot("4-explorer-mixed-chain");
+            await Shot("8-explorer-mixed-chain");
 
             // ---- Downloading the leaf's .p12 asks the Admin to confirm it's them first ----
             // Straight to the confirm page, with no "your role does not allow" on the way: watch for it across the navigation.
@@ -200,7 +281,7 @@ public class PqcChainPolicyUiTests
             await page.WaitForURLAsync(url => url.Contains("/Account/Confirm", StringComparison.Ordinal));
             (await page.EvaluateAsync<string?>("() => sessionStorage.getItem('sawRoleError')")).ShouldBeNull();
             await page.Locator("input[name='Input.Code']").WaitForAsync();
-            await Shot("5-confirm");
+            await Shot("9-confirm");
 
             await page.Locator("input[name='Input.Code']").FillAsync(Totp.Code(totpKey));
             await page.Locator("input[name='Input.Code']").PressAsync("Enter");
@@ -212,11 +293,26 @@ public class PqcChainPolicyUiTests
                 .Locator("fluent-button", new() { HasText = "Download" }).First;
             await downloadButton.WaitForAsync();
             await page.WaitForFunctionAsync("() => !location.search.includes('then=')");
-            await Shot("6-p12-dialog-after-confirm");
+            await Shot("10-p12-dialog-after-confirm");
 
             // And the file comes down.
             var download = await page.RunAndWaitForDownloadAsync(() => downloadButton.ClickAsync());
             download.SuggestedFilename.ShouldEndWith(".p12");
+
+            // ---- Deleting a trust domain that holds certificates: back from confirming, the delete reopens ----
+            // The Admin has just confirmed, so the address a confirmation returns to opens the dialog straight away.
+            await page.GotoAsync($"/explorer/{refuse.TrustDomainId}?then=delete-trust-domain");
+            var deleteRefuse = page.Locator("fluent-dialog", new() { HasText = "Delete trust domain 'PQC UI Refuse'?" });
+            var confirmDelete = deleteRefuse.Locator("fluent-button", new() { HasText = "Delete Trust Domain" });
+            await confirmDelete.WaitForAsync();
+            await page.WaitForFunctionAsync("() => !location.search.includes('then=')");
+            (await deleteRefuse.InnerTextAsync()).ShouldContain("CA certificate(s)");
+            await page.WaitForTimeoutAsync(500);
+            await Shot("11-delete-trust-domain");
+            await confirmDelete.ClickAsync();
+            await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/explorer");
+            (await TrustDomainIdAsync(factory.Services, "PQC UI Refuse")).ShouldBeNull();
+            (await TrustDomainIdAsync(factory.Services, "PQC UI Warn")).ShouldNotBeNull();
         }
         catch
         {
@@ -329,6 +425,12 @@ public class PqcChainPolicyUiTests
     {
         await using var db = await services.GetRequiredService<IDbContextFactory<SigyllDbContext>>().CreateDbContextAsync();
         return (await db.TrustDomains.SingleAsync(t => t.Id == trustDomainId)).PqcChainPolicy;
+    }
+
+    private static async Task<int?> TrustDomainIdAsync(IServiceProvider services, string name)
+    {
+        await using var db = await services.GetRequiredService<IDbContextFactory<SigyllDbContext>>().CreateDbContextAsync();
+        return (await db.TrustDomains.SingleOrDefaultAsync(t => t.Name == name))?.Id;
     }
 
     private static async Task<string> ThumbprintAsync(IServiceProvider services, int issuedCertificateId)

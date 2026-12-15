@@ -55,4 +55,22 @@ public sealed class GcsBucketStore : IBucketStore
             stream,
             cancellationToken: ct);
     }
+
+    public async Task DeleteAsync(BucketLocation location, CancellationToken ct = default)
+    {
+        var client = await _client.Value;
+        await client.DeleteObjectAsync(location.Bucket, location.ObjectName, cancellationToken: ct);
+    }
+
+    public string Explain(Exception failure, BucketLocation location) => failure switch
+    {
+        GoogleApiException { HttpStatusCode: HttpStatusCode.Forbidden } =>
+            $"the account Sigyll runs as is not allowed to do that in bucket '{location.Bucket}'. " +
+            "It needs the Storage Object User role on the bucket.",
+        GoogleApiException { HttpStatusCode: HttpStatusCode.NotFound } =>
+            $"bucket '{location.Bucket}' does not exist, or the account Sigyll runs as can't see it.",
+        GoogleApiException api => $"Cloud Storage answered {(int)api.HttpStatusCode} {api.HttpStatusCode}: {api.Error?.Message ?? api.Message}",
+        InvalidOperationException => $"Sigyll has no Google credentials here, so it can't reach Cloud Storage ({failure.Message})",
+        _ => failure.Message
+    };
 }

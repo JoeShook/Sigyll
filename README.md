@@ -168,7 +168,7 @@ This enables a hybrid workflow: Vault-backed CAs can issue end-entity certificat
 
 ## Quick Start Workflow
 
-1. **Create a Trust Domain** — Go to the Trust Domains page and add a new PKI hierarchy
+1. **Create a Trust Domain** — In Certificate Explorer, click "Add Trust Domain"; it becomes the top node of the tree
 2. **Create a Root CA** — In Certificate Explorer, click "New Root CA", select a Root CA profile
 3. **Create an Intermediate CA** — Select the Root CA, click "Issue Certificate", pick an Intermediate CA profile
 4. **Issue End-Entity Certs** — Select the Intermediate CA, issue client or server certificates

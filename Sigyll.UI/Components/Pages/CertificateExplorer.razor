@@ -17,14 +17,16 @@
     <FluentLabel Typo="Typography.PageTitle">Certificate Explorer</FluentLabel>
     @if (trustDomainList.Count > 0)
     {
+        @* Keyed on the list: a picker that outlives a reloaded list keeps showing its old choice. *@
         <FluentSelect TOption="TrustDomainOption"
+                      @key="@trustDomainListVersion"
                       Items="@trustDomainList"
                       OptionValue="@(o => o.Id.ToString())"
                       OptionText="@(o => o.Name)"
                       SelectedOptionChanged="OnTrustDomainSelected"
                       SelectedOption="@selectedTrustDomain"
                       Position="SelectPosition.Below"
-                      Placeholder="Select a trustDomain..."
+                      Placeholder="Select a trust domain..."
                       Style="min-width: 250px;" />
     }
     <FluentSpacer />
@@ -56,6 +58,12 @@
             New Root CA
         </FluentButton>
     }
+    <FluentButton Appearance="Appearance.Outline"
+                  IconStart="@(new Icons.Regular.Size16.Add())"
+                  OnClick="@(() => trustDomainEditor.ShowAdd())" Disabled="@(!Access.CanAdminister)"
+                  title="@(Access.CanAdminister ? "Create a new trust domain" : "Adding a trust domain requires the Admin role.")">
+        Add Trust Domain
+    </FluentButton>
 </FluentStack>
 
 @if (TrustDomainId > 0 && pendingVaultUpdates.Count > 0)
@@ -87,15 +95,16 @@
         <p style="font-size: 0.85rem; opacity: 0.7; margin: 0.25rem 0 0.5rem;">
             Drop <code>.pfx</code>, <code>.cer</code>, <code>.pem</code>, or <code>.crl</code> files below.
             Multiple files accepted. Certificate role (CA / end-entity) is auto-detected.
-            CRLs are matched to their issuing CA.
+            CRLs are matched to their issuing CA. A <code>.zip</code> exported from another Sigyll is imported whole:
+            a CA export into this trust domain, a trust domain export as a new trust domain.
         </p>
 
         <FluentStack Orientation="Orientation.Vertical" Style="gap: 0.75rem;">
             <FluentInputFile @ref="fileInput"
                              Mode="InputFileMode.SaveToTemporaryFolder"
-                             MaximumFileSize="@(10 * 1024 * 1024)"
+                             MaximumFileSize="@(200 * 1024 * 1024)"
                              MaximumFileCount="100"
-                             Accept=".pfx,.p12,.cer,.crt,.pem,.der,.crl"
+                             Accept=".pfx,.p12,.cer,.crt,.pem,.der,.crl,.zip"
                              OnCompleted="OnFilesCompleted"
                              DragDropZoneVisible="true"
                              Style="height: 120px; border: 2px dashed var(--accent-fill-rest); border-radius: 8px; cursor: pointer;">
@@ -259,6 +268,8 @@
 
 @* Export to Vault (when an Admin turned it on) *@
 <TreeExportDialog @ref="treeExportDialog" CanExportKeys="@Access.CanExportKeys" />
+<TreeImportDialog @ref="treeImportDialog" CanAdminister="@Access.CanAdminister" OnImported="OnTreeImportedAsync" />
+<TrustDomainEditor @ref="trustDomainEditor" OnAdded="OnTrustDomainAddedAsync" OnSaved="OnTrustDomainSavedAsync" />
 <VaultExportDialog @ref="vaultExportDialog" />
 <VaultBackupDialog @ref="vaultBackupDialog" CanExportKeys="@Access.CanExportKeys"
                    OnBackedUp="@(() => RefreshPendingVaultUpdatesAsync(TrustDomainId, prompt: false))" />
@@ -377,13 +388,13 @@
                               Intent="@MessageIntent.Error"
                               Style="margin-bottom: 0.5rem;">
                 <p style="margin: 0.25rem 0;">
-                    The profile uses <code>{BaseUrl}</code> in CDP/AIA URLs but this trustDomain has no Base URLs configured.
+                    The profile uses <code>{BaseUrl}</code> in CDP/AIA URLs but this trust domain has no Base URLs configured.
                     Add one and reopen this dialog, or enter absolute URLs manually in the Extensions section.
                 </p>
                 <FluentButton Appearance="Appearance.Accent" Size="ButtonSize.Small"
-                              IconStart="@(new Icons.Regular.Size16.Open())"
-                              OnClick="OpenTrustDomainEditAsync">
-                    Edit TrustDomain (new tab)
+                              IconStart="@(new Icons.Regular.Size16.Edit())"
+                              OnClick="EditTrustDomainFromIssuance">
+                    Edit Trust Domain
                 </FluentButton>
             </FluentMessageBar>
         }
@@ -870,14 +881,14 @@
     </FluentDialogFooter>
 </FluentDialog>
 
-@if (isLoadingTree && treeNodes.Count == 0)
+@if (isLoadingTree && treeNodes.Count == 0 && trustDomainDetails == null)
 {
     <FluentCard Style="margin-top: 1rem; text-align: center; padding: 2rem;">
         <FluentProgressRing />
         <FluentLabel Typo="Typography.Body" Style="margin-top: 0.5rem; opacity: 0.7;">Loading certificates...</FluentLabel>
     </FluentCard>
 }
-else if (treeNodes.Count > 0)
+else if (TrustDomainId > 0 && trustDomainDetails != null)
 {
     <FluentSplitter Orientation="Orientation.Horizontal"
                     Panel1Size="33%"
@@ -890,7 +901,7 @@ else if (treeNodes.Count > 0)
             <FluentCard Style="height: 100%; display: flex; flex-direction: column;">
                 <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem;">
                     <FluentLabel Typo="Typography.Subject" Style="flex: 1; min-width: 0;">
-                        @selectedTrustDomainName
+                        Trust Domain
                     </FluentLabel>
                     <FluentButton Appearance="@(IsTreeFilterActive ? Appearance.Accent : Appearance.Stealth)"
                                   Size="ButtonSize.Small"
@@ -933,6 +944,16 @@ else if (treeNodes.Count > 0)
                 <FluentTreeView @key="@treeVersion"
                                 CurrentSelected="@selectedTreeItem"
                                 CurrentSelectedChanged="OnTreeItemSelected">
+                    @* The trust domain is the top node; its root CAs hang under it. *@
+                    <FluentTreeItem Text="@trustDomainDetails.Name"
+                                    @key="@($"td-{trustDomainDetails.Id}")"
+                                    Id="@TrustDomainNodeId"
+                                    Data="@trustDomainDetails"
+                                    InitiallyExpanded="@IsExpanded(TrustDomainNodeKey(trustDomainDetails.Id))"
+                                    ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(TrustDomainNodeKey(trustDomainDetails.Id), expanded))">
+                        <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Organization())" />
+                        </span>
                     @foreach (var root in VisibleRoots())
                     {
                         <FluentTreeItem Text="@root.Name"
@@ -1039,13 +1060,133 @@ else if (treeNodes.Count > 0)
                             }
                         </FluentTreeItem>
                     }
+                    </FluentTreeItem>
                 </FluentTreeView>
                 </div>
             </FluentCard>
         </Panel1>
         <Panel2>
             <div style="height: 100%; overflow-y: auto; overflow-x: hidden;">
-            @if (selectedCrl != null)
+            @if (trustDomainSelected)
+            {
+                @* Trust Domain Detail Panel *@
+                var td = trustDomainDetails;
+                <FluentCard Style="height: auto;">
+                    <div id="trust-domain-details">
+                    <FluentStack Orientation="Orientation.Horizontal"
+                                 Style="align-items: center; gap: 0.5rem; background-color: rgba(45, 106, 79, 0.4); border-left: 3px solid #2d6a4f; border-radius: 0 4px 4px 0; margin: -0.5rem -0.5rem 0 -0.5rem; padding: 0.5rem;">
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Organization())" />
+                        <FluentLabel Typo="Typography.Subject">@td.Name</FluentLabel>
+                        <FluentSpacer />
+                        <FluentBadge BackgroundColor="#2d6a4f" Color="white">Trust Domain</FluentBadge>
+                        @if (td.Enabled)
+                        {
+                            <FluentBadge BackgroundColor="#4caf50" Color="white">Enabled</FluentBadge>
+                        }
+                        else
+                        {
+                            <FluentBadge BackgroundColor="#666" Color="white">Disabled</FluentBadge>
+                        }
+                    </FluentStack>
+
+                    <FluentStack Orientation="Orientation.Horizontal" Style="margin-top: 0.5rem; gap: 0.5rem;" Wrap="true">
+                        <FluentButton Appearance="Appearance.Outline"
+                                      IconStart="@(new Icons.Regular.Size16.Edit())"
+                                      OnClick="EditTrustDomain"
+                                      title="Change the name, description, publishing and policies of this trust domain">
+                            Edit
+                        </FluentButton>
+                        <FluentButton Appearance="Appearance.Outline"
+                                      IconStart="@(new Icons.Regular.Size16.Delete())"
+                                      OnClick="DeleteTrustDomainAsync" Disabled="@(!Access.CanAdminister)"
+                                      title="Delete this trust domain and every certificate and CRL in it">
+                            Delete
+                        </FluentButton>
+                    </FluentStack>
+
+                    @if (treeNodes.Count == 0)
+                    {
+                        <p style="margin: 1rem 0 0;">
+                            No certificates found in this trust domain.
+                            @if (Access.CanOperate)
+                            {
+                                <FluentAnchor Href="javascript:void(0)" OnClick="@(() => showDropZone = true)">Import a certificate</FluentAnchor>
+                                <text>or create a new root CA to get started.</text>
+                            }
+                        </p>
+                    }
+
+                    <div style="display: grid; grid-template-columns: 180px 1fr; gap: 0.5rem; font-size: 0.9rem; margin-top: 1rem;">
+                        <strong>Name</strong>
+                        <span>@td.Name</span>
+                        <strong>Description</strong>
+                        <span>@(string.IsNullOrWhiteSpace(td.Description) ? "—" : td.Description)</span>
+                        <strong>CRL validity</strong>
+                        <span>@td.CrlValidityDays @(td.CrlValidityDays == 1 ? "day" : "days")</span>
+                        <strong>Enabled</strong>
+                        <span>@(td.Enabled ? "Yes" : "No")</span>
+                        <strong>CA keys</strong>
+                        <span>
+                            @if (td.RequireHardwareKeys)
+                            {
+                                <FluentBadge BackgroundColor="#1565c0" Color="white">HSM only</FluentBadge>
+                                <span style="margin-left: 0.35rem;">New CA keys must be held in an HSM; CAs with keys elsewhere cannot issue.</span>
+                            }
+                            else
+                            {
+                                <FluentBadge BackgroundColor="#666" Color="white">Any</FluentBadge>
+                                <span style="margin-left: 0.35rem;">CA keys are not required to be held in an HSM.</span>
+                            }
+                        </span>
+                        <strong>Post-quantum chains</strong>
+                        <span>
+                            @switch (td.PqcChainPolicy)
+                            {
+                                case PqcChainPolicy.Require:
+                                    <FluentBadge BackgroundColor="#6a1b9a" Color="white">Required</FluentBadge>
+                                    <span style="margin-left: 0.35rem;">A post-quantum certificate can't be issued under a classical (RSA or ECDSA) CA.</span>
+                                    break;
+                                case PqcChainPolicy.Warn:
+                                    <FluentBadge BackgroundColor="#b26a00" Color="white">Warn</FluentBadge>
+                                    <span style="margin-left: 0.35rem;">A post-quantum certificate under a classical CA is issued with a warning.</span>
+                                    break;
+                                default:
+                                    <FluentBadge BackgroundColor="#666" Color="white">Off</FluentBadge>
+                                    <span style="margin-left: 0.35rem;">A post-quantum certificate under a classical CA is issued without a check.</span>
+                                    break;
+                            }
+                        </span>
+                        <strong>Root CAs</strong>
+                        <span>@td.RootCaCount</span>
+                        <strong>Total certificates</strong>
+                        <span>@td.TotalCertCount</span>
+                        <strong>Created</strong>
+                        <span>@TimeDisplay.Format(td.CreatedAt)</span>
+                    </div>
+
+                    <FluentLabel Typo="Typography.Subject" Style="margin-top: 1rem;">Publishing</FluentLabel>
+                    @if (td.BaseUrls.Count == 0)
+                    {
+                        <p style="font-size: 0.9rem; opacity: 0.7; margin: 0.25rem 0 0;">
+                            No certificate server base URLs yet. Edit the trust domain to set where its certificates and CRLs are published.
+                        </p>
+                    }
+                    else
+                    {
+                        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.35rem 1rem; font-size: 0.9rem; margin-top: 0.25rem;">
+                            <strong>Certificate server base URL</strong>
+                            <strong>Publishing path</strong>
+                            @foreach (var url in td.BaseUrls)
+                            {
+                                <code style="word-break: break-all;">@url.Url</code>
+                                <code style="word-break: break-all;">@(string.IsNullOrWhiteSpace(url.PublishingBasePath) ? "—" : url.PublishingBasePath)</code>
+                            }
+                        </div>
+                    }
+                    </div>
+                </FluentCard>
+            }
+            else if (selectedCrl != null)
             {
                 @* CRL Detail Panel *@
                 <FluentCard Style="height: auto;">
@@ -1630,15 +1771,20 @@ else if (treeNodes.Count > 0)
         </Panel2>
     </FluentSplitter>
 }
-else if (TrustDomainId > 0 && !showDropZone)
+else if (TrustDomainId <= 0)
 {
     <FluentCard Style="margin-top: 1rem;">
-        <p>No certificates found in this trustDomain.
-            @if (Access.CanOperate)
-            {
-                <FluentAnchor Href="javascript:void(0)" OnClick="@(() => showDropZone = true)">Import a certificate</FluentAnchor> <text>to get started.</text>
-            }
-        </p>
+        @if (trustDomainList.Count == 0)
+        {
+            <p>
+                No trust domains yet. A trust domain groups CA hierarchies that share where their certificates and CRLs are published.
+                @(Access.CanAdminister ? "Use Add Trust Domain to create the first one." : "An Admin can add the first one here.")
+            </p>
+        }
+        else
+        {
+            <p>Select a trust domain above to see its settings, CAs and certificates.</p>
+        }
     </FluentCard>
 }
 
@@ -1656,7 +1802,30 @@ else if (TrustDomainId > 0 && !showDropZone)
      style="@($"position: fixed; left: {contextMenuX}px; top: {contextMenuY}px; width: 1px; height: 1px; pointer-events: none;")"></div>
 
 <FluentMenu Anchor="tree-context-anchor" @bind-Open="@contextMenuOpen" VerticalThreshold="170">
-    @if (contextMenuNode != null)
+    @if (contextMenuOnTrustDomain)
+    {
+        <FluentMenuItem OnClick="EditTrustDomain">
+            <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" slot="start" />
+            Edit…
+        </FluentMenuItem>
+        <FluentMenuItem OnClick="@(() => treeExportDialog.ShowAsync(TrustDomainId))" Disabled="@(!Access.CanOperate)">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowExportUp())" slot="start" />
+            Export…
+        </FluentMenuItem>
+        @if (CanBackUpToVault)
+        {
+            <FluentMenuItem OnClick="@(() => vaultBackupDialog.ShowAsync(TrustDomainId))" Disabled="@(!CanExportToVault)">
+                <FluentIcon Value="@(new Icons.Regular.Size16.CloudArrowUp())" slot="start" />
+                Back up to Vault
+            </FluentMenuItem>
+        }
+        <FluentDivider />
+        <FluentMenuItem OnClick="DeleteTrustDomainAsync" Disabled="@(!Access.CanAdminister)">
+            <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" slot="start" />
+            Delete…
+        </FluentMenuItem>
+    }
+    else if (contextMenuNode != null)
     {
         var n = contextMenuNode;
         var isCa = n.CertificateRole is "RootCA" or "IntermediateCA";

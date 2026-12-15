@@ -35,8 +35,8 @@ certificate.
 
 ## The trust domain policy
 
-Each trust domain has a setting for post-quantum certificates under a classical CA. An Admin changes it on the
-Trust Domains page.
+Each trust domain has a setting for post-quantum certificates under a classical CA. An Admin changes it in the
+Certificate Explorer: select the trust domain at the top of the tree and choose Edit.
 
 | Setting | What happens |
 |---|---|

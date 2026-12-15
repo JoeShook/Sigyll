@@ -7,13 +7,26 @@
 
 ## Phase 1: Foundation (Complete)
 
-### Communities
-- CRUD page for PKI communities (multi-tenant hierarchy separator)
-- Each community is an independent PKI namespace with its own CA tree
-- Community selector always visible in Explorer header for quick switching
+### Trust Domains
+- A trust domain (first called a community) is an independent PKI namespace with its own CA tree
+- Trust domains are managed in the Certificate Explorer; there is no separate page. The old `/trust-domains`
+  address redirects to `/explorer`
+- The trust domain picker in the Explorer header switches between them. **Add Trust Domain**, next to
+  **New Root CA**, creates one (Admin role) and selects it; it is there with no trust domain selected, which is how
+  the first one is made
+- The selected trust domain is the top node of the tree, with its root CAs under it. Selecting it shows its settings
+  in the details panel: name, description, CRL validity, enabled, the certificate server base URLs with their
+  publishing paths, whether CA keys must be held in an HSM, the post-quantum chain policy, and its root CA and total
+  certificate counts. It is what the panel shows until a certificate or CRL is selected
+- Its right-click menu: **Edit…** (name, description, CRL validity, base URLs and publishing paths with a folder
+  browser, a list of the locations this deployment may publish to (click one to use it) and a **Test** button that
+  writes a small file there, reads it back and removes it; a path outside those locations can't be saved; the HSM rule and the post-quantum chain policy; saving needs the Admin role), **Export…**,
+  **Back up to Vault** (when full backup is on for it) and **Delete…** (Admin role; lists what goes with it, and
+  asks the operator to confirm it's them first when it holds certificates). The details panel has Edit and Delete
+  buttons too
 
 ### Certificate Explorer
-- **Tree view** with hierarchical display: Root CA → Intermediate CA → End-entity certs → CRLs
+- **Tree view** with hierarchical display: Trust Domain → Root CA → Intermediate CA → End-entity certs → CRLs
 - **Detail panel** with draggable splitter (FluentSplitter) between tree and details
 - Color-coded status badges: Valid, Expiring, Expired, Revoked, Untrusted
 - CRL time status badges: Valid, Expiring Soon, Expired
@@ -235,8 +248,11 @@
   leave the CA (Settings says so too)
 
 ### Export and Import Between Sigyll Instances
-- **Export** in the Certificate Explorer toolbar saves the selected trust domain as one zip; **Export…** on a CA's
-  right-click menu saves that CA with everything under it. The **Import** page takes the zip on another Sigyll
+- **Export** in the Certificate Explorer toolbar, or **Export…** on the trust domain's right-click menu, saves the
+  selected trust domain as one zip; **Export…** on a CA's right-click menu saves that CA with everything under it
+- To bring it in on another Sigyll, drop the zip on the Certificate Explorer's **Import Certificate** zone, the
+  same place a certificate file goes. A dialog shows what the file holds, asks for the password when it carries
+  keys, and says why when the import is refused. A CA export goes into the trust domain that is open
 - The zip holds `manifest.json`, each certificate as PEM and each CA's current CRL. The manifest carries the
   hierarchy, revocations, CRL numbers, the certificate profiles the certificates were issued from, and the trust
   domain's settings. Certificates are tied together by thumbprint, never by row id
@@ -356,8 +372,8 @@ examples/CA/
 │   ├── Validators/        # IssuanceValidator (pre-issuance business rules, injected into services)
 │   └── ViewModels/        # DTOs for UI and API consumers
 ├── Sigyll.UI/              # Razor Class Library (all components, pages, shared, layout)
-│   ├── Components/Pages/  # Explorer, Communities, Profiles, Import, Home, Jobs
-│   ├── Components/Shared/ # Asn1TreeView, CertBadge, CrlBadge, ExtensionTable, CopyableToast
+│   ├── Components/Pages/  # Explorer (trust domains, CAs, certificates), Profiles, Import, Home, Jobs
+│   ├── Components/Shared/ # Asn1TreeView, CertBadge, CrlBadge, ExtensionTable, CopyableToast, TrustDomainEditor
 │   └── Services/          # Toast extensions
 ├── Sigyll.Vault.Transit/   # ISigningProvider implementation for HashiCorp Vault Transit
 ├── Sigyll.Gcp.Kms/         # ISigningProvider implementation for Google Cloud KMS
