@@ -97,10 +97,16 @@
                                      Label="The same password again" Style="width: 100%; margin-top: 0.5rem;" />
                     <FluentCheckbox @bind-Value="showPassword" Label="Show the password" Style="margin-top: 0.25rem;" />
                     <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
-                        At least @TreeArchive.MinimumPasswordLength characters. Sigyll encrypts the keys with it and doesn't
-                        keep it: you type it again when you import the file, and without it the keys can't be recovered
-                        from the file.
+                        Sigyll encrypts the keys with it and doesn't keep it: you type it again when you import the
+                        file, and without it the keys can't be recovered from the file.
                     </div>
+                    @if (!string.IsNullOrEmpty(password) && password.Length < TreeArchive.RecommendedPasswordLength)
+                    {
+                        <div style="font-size: 0.8rem; color: var(--warning); margin-top: 0.25rem;">
+                            A short password is all that protects every key in this file from someone who gets a copy
+                            of it. Use @TreeArchive.RecommendedPasswordLength characters or more for CA keys that matter.
+                        </div>
+                    }
                     @if (PasswordProblem != null && !string.IsNullOrEmpty(passwordAgain))
                     {
                         <div style="font-size: 0.8rem; color: var(--error); margin-top: 0.25rem;">@PasswordProblem</div>
@@ -148,8 +154,8 @@
     [Parameter] public bool CanExportKeys { get; set; }
 
     private string? PasswordProblem =>
-        string.IsNullOrEmpty(password) || password.Length < TreeArchive.MinimumPasswordLength
-            ? $"The password must be at least {TreeArchive.MinimumPasswordLength} characters."
+        string.IsNullOrEmpty(password)
+            ? "Type a password for the keys."
             : password != passwordAgain ? "The two passwords are not the same." : null;
 
     private static string Count(int n, string noun) => $"{n} {noun}{(n == 1 ? "" : "s")}";
