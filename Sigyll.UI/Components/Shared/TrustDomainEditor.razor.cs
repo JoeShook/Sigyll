@@ -15,20 +15,19 @@ using Sigyll.Common.Services;
 using Sigyll.Common.ViewModels;
 using Sigyll.UI.Security;
 
-namespace Sigyll.UI.Components.Pages;
+namespace Sigyll.UI.Components.Shared;
 
-public partial class TrustDomains
+public partial class TrustDomainEditor
 {
     [Inject] private TrustDomainService TrustDomainService { get; set; } = null!;
-    [Inject] private NavigationManager Navigation { get; set; } = null!;
-    [Inject] private KeyActionConfirmation KeyConfirmation { get; set; } = null!;
-    [Inject] private IDialogService DialogService { get; set; } = null!;
     [Inject] private OperatorAccess Access { get; set; } = null!;
 
-    [SupplyParameterFromQuery] public string? Action { get; set; }
-    [SupplyParameterFromQuery] public int? Edit { get; set; }
+    /// <summary>Raised with the new trust domain's id once it has been created.</summary>
+    [Parameter] public EventCallback<int> OnAdded { get; set; }
 
-    private List<TrustDomainViewModel> trustDomains = new();
+    /// <summary>Raised with the trust domain's id once its changes have been saved.</summary>
+    [Parameter] public EventCallback<int> OnSaved { get; set; }
+
     private bool addDialogHidden = true;
     private string newTrustDomainName = string.Empty;
     private string newTrustDomainDescription = string.Empty;
@@ -83,31 +82,17 @@ public partial class TrustDomains
     protected override async Task OnInitializedAsync()
     {
         await Access.LoadAsync();
-        await LoadTrustDomainsAsync();
-        if (Action == "new")
-        {
-            ShowAddDialog();
-        }
-        else if (Edit.HasValue)
-        {
-            var target = trustDomains.FirstOrDefault(c => c.Id == Edit.Value);
-            if (target != null)
-                ShowEditDialog(target);
-        }
     }
 
-    private async Task LoadTrustDomainsAsync()
-    {
-        trustDomains = await TrustDomainService.GetAllAsync();
-    }
-
-    private void ShowAddDialog()
+    /// <summary>Opens the Add dialog, empty.</summary>
+    public void ShowAdd()
     {
         newTrustDomainName = string.Empty;
         newTrustDomainDescription = string.Empty;
         newTrustDomainExpiry = 7;
         newTrustDomainBaseUrls = new List<BaseUrlEntry>();
         addDialogHidden = false;
+        StateHasChanged();
     }
 
     private async Task AddTrustDomainAsync()
@@ -119,59 +104,13 @@ public partial class TrustDomains
             .Select(e => (e.Value, (string?)e.PublishingBasePath))
             .ToList();
 
-        await TrustDomainService.CreateAsync(newTrustDomainName, newTrustDomainDescription, baseUrls, newTrustDomainExpiry);
+        var created = await TrustDomainService.CreateAsync(newTrustDomainName, newTrustDomainDescription, baseUrls, newTrustDomainExpiry);
         addDialogHidden = true;
-        await LoadTrustDomainsAsync();
+        await OnAdded.InvokeAsync(created.Id);
     }
 
-    // Impact confirmation dialog state
-    private bool impactDialogHidden = true;
-    private string impactDialogTitle = "Confirm";
-    private string impactDialogMessage = string.Empty;
-    private string impactDialogConfirmLabel = "Confirm";
-    private List<ImpactItem>? impactDialogImpacts;
-    private Func<Task>? impactDialogOnConfirm;
-    private bool impactDialogBusy;
-
-    private async Task DeleteTrustDomainAsync(TrustDomainViewModel trustDomain)
-    {
-        // Its certificates, and the private keys they hold, go with it: confirm before the dialog, not after it.
-        if (trustDomain.TotalCertCount > 0 && !await KeyConfirmation.EnsureAsync()) return;
-        var impacts = await TrustDomainService.GetDeletionImpactAsync(trustDomain.Id);
-        impactDialogTitle = $"Delete trust domain '{trustDomain.Name}'?";
-        impactDialogMessage = "All certificates, CRLs, and revocation records in this trust domain will be permanently deleted. This cannot be undone.";
-        impactDialogConfirmLabel = "Delete Trust Domain";
-        impactDialogImpacts = impacts;
-        impactDialogOnConfirm = () => ConfirmDeleteTrustDomainAsync(trustDomain.Id);
-        impactDialogBusy = false;
-        impactDialogHidden = false;
-    }
-
-    private async Task ConfirmDeleteTrustDomainAsync(int trustDomainId)
-    {
-        await TrustDomainService.DeleteAsync(trustDomainId);
-        await LoadTrustDomainsAsync();
-    }
-
-    private async Task OnImpactDialogConfirmAsync()
-    {
-        if (impactDialogOnConfirm == null) return;
-        impactDialogBusy = true;
-        StateHasChanged();
-        try
-        {
-            await impactDialogOnConfirm();
-        }
-        finally
-        {
-            impactDialogHidden = true;
-            impactDialogBusy = false;
-        }
-    }
-
-    private void OnImpactDialogCancel() => impactDialogHidden = true;
-
-    private void ShowEditDialog(TrustDomainViewModel trustDomain)
+    /// <summary>Opens the Edit dialog with the trust domain's current settings.</summary>
+    public void ShowEdit(TrustDomainViewModel trustDomain)
     {
         editTrustDomainId = trustDomain.Id;
         editTrustDomainName = trustDomain.Name;
@@ -184,6 +123,7 @@ public partial class TrustDomains
         editNonHardwareCaKeyCount = trustDomain.NonHardwareCaKeyCount;
         editPqcChainPolicy = editOriginalPqcChainPolicy = trustDomain.PqcChainPolicy;
         editDialogHidden = false;
+        StateHasChanged();
     }
 
     private async Task SaveEditAsync()
@@ -208,12 +148,7 @@ public partial class TrustDomains
             await TrustDomainService.SetRequireHardwareKeysAsync(editTrustDomainId, true);
 
         editDialogHidden = true;
-        await LoadTrustDomainsAsync();
-    }
-
-    private void NavigateToExplorer(int trustDomainId)
-    {
-        Navigation.NavigateTo($"/explorer/{trustDomainId}");
+        await OnSaved.InvokeAsync(editTrustDomainId);
     }
 
     // --- Folder Browser ---

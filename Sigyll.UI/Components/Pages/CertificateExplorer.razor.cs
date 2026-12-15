@@ -38,8 +38,9 @@ public partial class CertificateExplorer : IDisposable
     [SupplyParameterFromQuery(Name = "thumbprint")] public string? SelectedThumbprint { get; set; }
 
     /// <summary>
-    /// What to reopen for the selected certificate on arrival: <c>p12</c> or <c>delete</c>, after the operator has
-    /// confirmed it's them (<see cref="KeyActionConfirmation"/>) and come back.
+    /// What to reopen on arrival. For the selected certificate: <c>p12</c> or <c>delete</c>, after the operator has
+    /// confirmed it's them (<see cref="KeyActionConfirmation"/>) and come back. For the trust domain:
+    /// <c>delete-trust-domain</c>, after the same. With no trust domain: <c>add-trust-domain</c> opens the Add dialog.
     /// </summary>
     [SupplyParameterFromQuery(Name = "then")] public string? ThenAction { get; set; }
 
@@ -68,12 +69,23 @@ public partial class CertificateExplorer : IDisposable
     [Inject] private OperatorAccess Access { get; set; } = null!;
     [Inject] private KeyActionConfirmation KeyConfirmation { get; set; } = null!;
     [Inject] private VaultExportService VaultExport { get; set; } = null!;
+    [Inject] private TrustDomainService TrustDomainService { get; set; } = null!;
 
     // Tree state
     private List<TrustDomainOption> trustDomainList = new();
+    private int trustDomainListVersion;
     private TrustDomainOption? selectedTrustDomain;
     private string selectedTrustDomainName = string.Empty;
     private List<CertificateChainNodeViewModel> treeNodes = new();
+
+    // The trust domain is the tree's top node: its settings and counts, and whether it is what the details panel shows.
+    private TrustDomainViewModel? trustDomainDetails;
+    private bool trustDomainSelected;
+    private Shared.TrustDomainEditor trustDomainEditor = null!;
+    private bool pendingAddTrustDomain;
+    private const string TrustDomainNodeIdPrefix = "tree-td-";
+    private string TrustDomainNodeId => $"{TrustDomainNodeIdPrefix}{TrustDomainId}";
+    private static string TrustDomainNodeKey(int trustDomainId) => $"TrustDomain:{trustDomainId}";
 
     // Tree filter
     private bool treeFilterExpanded;
@@ -256,6 +268,7 @@ public partial class CertificateExplorer : IDisposable
     private int contextMenuX;
     private int contextMenuY;
     private CertificateChainNodeViewModel? contextMenuNode;
+    private bool contextMenuOnTrustDomain;
 
     // Re-sign dialog
     private bool resignDialogHidden = true;
@@ -280,19 +293,11 @@ public partial class CertificateExplorer : IDisposable
 
         availableKeyStorageProviders = SigningOptions.Value.AvailableProviders;
 
-        await using var db = await DbFactory.CreateDbContextAsync();
+        await LoadTrustDomainListAsync();
 
-        trustDomainList = await db.TrustDomains
-            .OrderBy(c => c.Name)
-            .Select(c => new TrustDomainOption
-            {
-                Id = c.Id,
-                Name = c.Name,
-                BaseUrls = c.BaseUrls.OrderBy(bu => bu.SortOrder)
-                    .Select(bu => new BaseUrlViewModel { Url = bu.Url, PublishingBasePath = bu.PublishingBasePath })
-                    .ToList()
-            })
-            .ToListAsync();
+        // An address naming a trust domain that is gone (deleted since it was bookmarked) opens with none selected.
+        if (TrustDomainId > 0 && trustDomainList.All(c => c.Id != TrustDomainId))
+            TrustDomainId = 0;
 
         if (TrustDomainId > 0)
         {
@@ -309,7 +314,34 @@ public partial class CertificateExplorer : IDisposable
                 pendingHighlight = true;
                 await ResumeKeyActionAsync(then);
             }
+            else if (then == "delete-trust-domain" && RendererInfo.IsInteractive)
+            {
+                // Back from confirming: reopen the delete the operator had started.
+                await DeleteTrustDomainAsync();
+            }
         }
+        else if (ThenAction == "add-trust-domain")
+        {
+            pendingAddTrustDomain = true;
+        }
+    }
+
+    private async Task LoadTrustDomainListAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+
+        trustDomainList = await db.TrustDomains
+            .OrderBy(c => c.Name)
+            .Select(c => new TrustDomainOption
+            {
+                Id = c.Id,
+                Name = c.Name,
+                BaseUrls = c.BaseUrls.OrderBy(bu => bu.SortOrder)
+                    .Select(bu => new BaseUrlViewModel { Url = bu.Url, PublishingBasePath = bu.PublishingBasePath })
+                    .ToList()
+            })
+            .ToListAsync();
+        trustDomainListVersion++;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -318,6 +350,16 @@ public partial class CertificateExplorer : IDisposable
         {
             dotNetRef ??= DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("sigilInitTreeContextMenu", dotNetRef);
+        }
+
+        if (pendingAddTrustDomain)
+        {
+            // From a link such as the Dashboard's "Create Trust Domain". The address drops the request, so a refresh
+            // doesn't open the dialog again.
+            pendingAddTrustDomain = false;
+            if (Access.CanAdminister)
+                trustDomainEditor.ShowAdd();
+            Navigation.NavigateTo("/explorer", replace: true);
         }
 
         if (pendingHighlight)
@@ -348,6 +390,19 @@ public partial class CertificateExplorer : IDisposable
     [JSInvokable]
     public async Task OnTreeContextMenuAsync(string elementId, int x, int y)
     {
+        if (elementId.StartsWith(TrustDomainNodeIdPrefix, StringComparison.Ordinal))
+        {
+            if (trustDomainDetails == null || elementId != TrustDomainNodeId) return;
+            contextMenuNode = null;
+            contextMenuOnTrustDomain = true;
+            contextMenuX = x;
+            contextMenuY = y;
+            await SelectTrustDomainNodeAsync();
+            contextMenuOpen = true;
+            StateHasChanged();
+            return;
+        }
+
         CertificateChainNodeViewModel? node = null;
         if (elementId.StartsWith("tree-crl-", StringComparison.Ordinal))
         {
@@ -364,6 +419,7 @@ public partial class CertificateExplorer : IDisposable
         // Load the node first so selectedNodeCanSign / selectedNodeHasPrivateKey are correct
         // by the time the menu paints — otherwise CA-only items (Regen CRL, Publish AIA…)
         // are hidden because they're gated on stale selection state from the previous click.
+        contextMenuOnTrustDomain = false;
         contextMenuNode = node;
         contextMenuX = x;
         contextMenuY = y;
@@ -536,6 +592,7 @@ public partial class CertificateExplorer : IDisposable
         StateHasChanged();
 
         var treeData = await ManagementService.GetTrustDomainTreeAsync(trustDomainId);
+        trustDomainDetails = await TrustDomainService.GetAsync(trustDomainId);
 
         selectedTrustDomainName = treeData.TrustDomainName;
         trustDomainValidations = treeData.Validations;
@@ -564,12 +621,13 @@ public partial class CertificateExplorer : IDisposable
         if (reselect != null && FindNodeByKey(treeNodes, reselect) is { } stillThere)
         {
             await SelectNode(stillThere);
-            pendingHighlight = true;
         }
         else
         {
-            KeepSelectionInAddress();
+            // With no certificate selected the trust domain is: the details panel shows its settings.
+            SelectTrustDomainNode();
         }
+        pendingHighlight = true;
 
         await RefreshPendingVaultUpdatesAsync(trustDomainId, prompt: true);
     }
@@ -595,12 +653,16 @@ public partial class CertificateExplorer : IDisposable
     private static string NodeKey(CertificateChainNodeViewModel node) => $"{node.EntityType}:{node.Id}";
 
     /// <summary>A filter opens every branch, so no match hides inside a collapsed CA.</summary>
-    private bool IsExpanded(CertificateChainNodeViewModel node) =>
-        IsTreeFilterActive || !collapsedNodes.Contains(NodeKey(node));
+    private bool IsExpanded(CertificateChainNodeViewModel node) => IsExpanded(NodeKey(node));
 
-    private async Task OnNodeExpandedChangedAsync(CertificateChainNodeViewModel node, bool expanded)
+    private bool IsExpanded(string nodeKey) => IsTreeFilterActive || !collapsedNodes.Contains(nodeKey);
+
+    private Task OnNodeExpandedChangedAsync(CertificateChainNodeViewModel node, bool expanded) =>
+        OnNodeExpandedChangedAsync(NodeKey(node), expanded);
+
+    private async Task OnNodeExpandedChangedAsync(string nodeKey, bool expanded)
     {
-        var changed = expanded ? collapsedNodes.Remove(NodeKey(node)) : collapsedNodes.Add(NodeKey(node));
+        var changed = expanded ? collapsedNodes.Remove(nodeKey) : collapsedNodes.Add(nodeKey);
         if (changed)
             await JS.InvokeVoidAsync("sigilExplorerState.writeCollapsed", loadedTreeTrustDomainId, collapsedNodes);
     }
@@ -610,7 +672,7 @@ public partial class CertificateExplorer : IDisposable
     {
         var path = new List<CertificateChainNodeViewModel>();
         if (!FindPath(treeNodes, node, path)) return;
-        var opened = false;
+        var opened = collapsedNodes.Remove(TrustDomainNodeKey(loadedTreeTrustDomainId));
         foreach (var ancestor in path.Take(path.Count - 1))
             opened |= collapsedNodes.Remove(NodeKey(ancestor));
         if (opened)
@@ -678,10 +740,38 @@ public partial class CertificateExplorer : IDisposable
         {
             await SelectNode(node);
         }
+        else if (item?.Data is TrustDomainViewModel)
+        {
+            await SelectTrustDomainNodeAsync();
+        }
+    }
+
+    /// <summary>Makes the trust domain, the tree's top node, what the details panel shows.</summary>
+    private void SelectTrustDomainNode()
+    {
+        trustDomainSelected = true;
+        isRenaming = false;
+        selectedNode = null;
+        selectedCert?.Dispose();
+        selectedCert = null;
+        selectedCrl = null;
+        chainValidation = null;
+        tefcaResults = null;
+        asn1Root = null;
+        subjectAltNames.Clear();
+        CloseIssuerDetails();
+        KeepSelectionInAddress();
+    }
+
+    private async Task SelectTrustDomainNodeAsync()
+    {
+        SelectTrustDomainNode();
+        await UpdateTreeHighlightsAsync();
     }
 
     private async Task SelectNode(CertificateChainNodeViewModel node)
     {
+        trustDomainSelected = false;
         selectedNode = node;
         KeepSelectionInAddress();
         selectedCert?.Dispose();
@@ -2164,7 +2254,8 @@ public partial class CertificateExplorer : IDisposable
     {
         try
         {
-            var selectedId = selectedNode != null ? $"tree-{selectedNode.Thumbprint}" : null;
+            var selectedId = trustDomainSelected ? TrustDomainNodeId
+                : selectedNode != null ? $"tree-{selectedNode.Thumbprint}" : null;
             var issuerId = issuerNode != null ? $"tree-{issuerNode.Thumbprint}" : null;
             await JS.InvokeVoidAsync("sigilHighlightTree", selectedId, issuerId);
         }
@@ -2395,10 +2486,82 @@ public partial class CertificateExplorer : IDisposable
     private static string PasswordCacheKey(int? issuingCaId) =>
         issuingCaId.HasValue ? $"ca-{issuingCaId.Value}" : "root-ca";
 
-    private async Task OpenTrustDomainEditAsync()
+    /// <summary>From the issuance dialog's "no Base URLs" warning: closes it and opens the trust domain's settings.</summary>
+    private void EditTrustDomainFromIssuance()
+    {
+        issuanceDialogHidden = true;
+        EditTrustDomain();
+    }
+
+    // --- The trust domain itself: add, edit, delete ---
+
+    private void EditTrustDomain()
+    {
+        if (trustDomainDetails != null)
+            trustDomainEditor.ShowEdit(trustDomainDetails);
+    }
+
+    private async Task OnTrustDomainAddedAsync(int trustDomainId)
+    {
+        await LoadTrustDomainListAsync();
+        showDropZone = false;
+        await OnTrustDomainSelected(trustDomainList.FirstOrDefault(c => c.Id == trustDomainId));
+    }
+
+    private async Task OnTrustDomainSavedAsync(int trustDomainId)
+    {
+        await LoadTrustDomainListAsync();
+        if (trustDomainId != TrustDomainId) return;
+        selectedTrustDomain = trustDomainList.FirstOrDefault(c => c.Id == trustDomainId);
+        await LoadTrustDomainTreeAsync(trustDomainId);
+    }
+
+    private async Task DeleteTrustDomainAsync()
     {
         if (TrustDomainId <= 0) return;
-        await JS.InvokeVoidAsync("open", $"/trust-domains?edit={TrustDomainId}", "_blank");
+        // Counted now, not when the tree was loaded: an import since then must not slip past the confirmation.
+        var trustDomain = await TrustDomainService.GetAsync(TrustDomainId);
+        if (trustDomain == null) return;
+
+        // Its certificates, and the private keys they hold, go with it: confirm before the dialog, not after it.
+        if (trustDomain.TotalCertCount > 0
+            && !await KeyConfirmation.EnsureAsync($"/explorer/{trustDomain.Id}?then=delete-trust-domain"))
+            return;
+
+        ShowImpactDialog(
+            title: $"Delete trust domain '{trustDomain.Name}'?",
+            message: "All certificates, CRLs, and revocation records in this trust domain will be permanently deleted. This cannot be undone.",
+            confirmLabel: "Delete Trust Domain",
+            impacts: await TrustDomainService.GetDeletionImpactAsync(trustDomain.Id),
+            onConfirm: () => ConfirmDeleteTrustDomainAsync(trustDomain.Id, trustDomain.Name));
+    }
+
+    private async Task ConfirmDeleteTrustDomainAsync(int trustDomainId, string name)
+    {
+        await TrustDomainService.DeleteAsync(trustDomainId);
+        ToastService.ShowCopyableSuccess($"Deleted trust domain '{name}'");
+
+        await LoadTrustDomainListAsync();
+        TrustDomainId = 0;
+        loadedTreeTrustDomainId = 0;
+        selectedTrustDomain = null;
+        selectedTrustDomainName = string.Empty;
+        trustDomainDetails = null;
+        trustDomainSelected = false;
+        treeNodes = new();
+        RecomputeVisibleNodes();
+        selectedTreeItem = null;
+        selectedNode = null;
+        selectedCert?.Dispose();
+        selectedCert = null;
+        selectedCrl = null;
+        chainValidation = null;
+        tefcaResults = null;
+        asn1Root = null;
+        CloseIssuerDetails();
+        pendingVaultUpdates = [];
+        showDropZone = false;
+        Navigation.NavigateTo("/explorer", replace: true);
     }
 
     private async Task CheckRemoteKeysAsync(List<CertificateChainNodeViewModel> roots)

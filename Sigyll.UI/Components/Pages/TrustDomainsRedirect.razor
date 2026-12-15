@@ -1,0 +1,22 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@* Trust domains are managed in the Certificate Explorer. The old address stays, for links and bookmarks. *@
+
+@page "/trust-domains"
+@inject NavigationManager Navigation
+
+@code {
+    [SupplyParameterFromQuery] public string? Action { get; set; }
+    [SupplyParameterFromQuery] public int? Edit { get; set; }
+
+    protected override void OnInitialized()
+    {
+        var target = Edit is > 0 ? $"/explorer/{Edit}"
+            : Action == "new" ? "/explorer?then=add-trust-domain"
+            : "/explorer";
+        Navigation.NavigateTo(target, replace: true);
+    }
+}

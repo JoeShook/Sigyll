@@ -55,7 +55,7 @@ else
         <FluentStack Orientation="Orientation.Horizontal" Wrap="true" Style="gap: 0.5rem;">
             <FluentButton Appearance="Appearance.Accent"
                           IconStart="@(new Icons.Regular.Size16.Organization())"
-                          OnClick="@(() => Navigation.NavigateTo("/trust-domains?action=new"))">
+                          OnClick="@(() => Navigation.NavigateTo("/explorer?then=add-trust-domain"))">
                 Create Trust Domain
             </FluentButton>
             <FluentButton Appearance="Appearance.Outline"
@@ -137,8 +137,8 @@ else
         <FluentCard Style="margin-top: 1rem;">
             <FluentLabel Typo="Typography.Subject">Getting Started</FluentLabel>
             <p style="margin-top: 0.5rem;">
-                No trustDomains found. <a href="/trust-domains">Create a trustDomain</a> and then
-                <a href="/explorer">import certificates</a> or generate a new Root CA to get started.
+                No trust domains found. <a href="/explorer?then=add-trust-domain">Create a trust domain</a> in the
+                Certificate Explorer, and then import certificates or generate a new Root CA to get started.
             </p>
         </FluentCard>
     }

@@ -8,6 +8,7 @@
 // */
 #endregion
 
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Sigyll.Common.Data;
@@ -46,30 +47,45 @@ public class TrustDomainService
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         return await db.TrustDomains
-            .Select(c => new TrustDomainViewModel
-            {
-                Id = c.Id,
-                Name = c.Name,
-                Description = c.Description,
-                BaseUrls = c.BaseUrls.OrderBy(bu => bu.SortOrder)
-                    .Select(bu => new BaseUrlViewModel { Url = bu.Url, PublishingBasePath = bu.PublishingBasePath })
-                    .ToList(),
-                CrlValidityDays = c.CrlValidityDays,
-                Enabled = c.Enabled,
-                CreatedAt = c.CreatedAt,
-                RootCaCount = c.CaCertificates.Count(ca => ca.ParentId == null),
-                TotalCertCount = c.CaCertificates.Count()
-                    + c.CaCertificates.SelectMany(ca => ca.IssuedCertificates).Count(),
-                RequireHardwareKeys = c.RequireHardwareKeys,
-                PqcChainPolicy = c.PqcChainPolicy,
-                NonHardwareCaKeyCount = c.CaCertificates.Count(ca =>
-                    (ca.EncryptedPfxBytes != null || ca.StoreProviderHint != null)
-                    && ca.CertSecurityLevel != CertSecurityLevel.Fips1403
-                    && ca.CertSecurityLevel != CertSecurityLevel.CloudHsm),
-            })
+            .Select(ToViewModel)
             .OrderBy(c => c.Name)
             .ToListAsync(ct);
     }
+
+    /// <summary>One trust domain with its settings and certificate counts, or null when there is none with that id.</summary>
+    public async Task<TrustDomainViewModel?> GetAsync(int id, CancellationToken ct = default)
+    {
+        await _operator.DemandAsync(Permission.View);
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+
+        return await db.TrustDomains
+            .Where(c => c.Id == id)
+            .Select(ToViewModel)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    private static readonly Expression<Func<TrustDomain, TrustDomainViewModel>> ToViewModel = c => new TrustDomainViewModel
+    {
+        Id = c.Id,
+        Name = c.Name,
+        Description = c.Description,
+        BaseUrls = c.BaseUrls.OrderBy(bu => bu.SortOrder)
+            .Select(bu => new BaseUrlViewModel { Url = bu.Url, PublishingBasePath = bu.PublishingBasePath })
+            .ToList(),
+        CrlValidityDays = c.CrlValidityDays,
+        Enabled = c.Enabled,
+        CreatedAt = c.CreatedAt,
+        RootCaCount = c.CaCertificates.Count(ca => ca.ParentId == null),
+        TotalCertCount = c.CaCertificates.Count()
+            + c.CaCertificates.SelectMany(ca => ca.IssuedCertificates).Count(),
+        RequireHardwareKeys = c.RequireHardwareKeys,
+        PqcChainPolicy = c.PqcChainPolicy,
+        NonHardwareCaKeyCount = c.CaCertificates.Count(ca =>
+            (ca.EncryptedPfxBytes != null || ca.StoreProviderHint != null)
+            && ca.CertSecurityLevel != CertSecurityLevel.Fips1403
+            && ca.CertSecurityLevel != CertSecurityLevel.CloudHsm),
+    };
 
     public async Task<TrustDomain> CreateAsync(
         string name,

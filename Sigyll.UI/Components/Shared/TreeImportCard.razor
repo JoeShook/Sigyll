@@ -51,7 +51,7 @@
             Imported @Count(result.CaCount, "CA"), @Count(result.CertificateCount, "certificate"),
             @Count(result.CrlCount, "CRL") and @Count(result.KeyCount, "private key") into trust domain
             <a href="@($"explorer/{result.TrustDomainId}")">@result.TrustDomainName</a>@(result.ProfilesCreated > 0 ? $", and created {Count(result.ProfilesCreated, "certificate profile")}" : "").
-            Set where it publishes on the Trust Domains page before generating a CRL.
+            Set where it publishes before generating a CRL: open it in the Certificate Explorer, select the trust domain at the top of the tree and choose Edit.
         </FluentMessageBar>
     }
 
