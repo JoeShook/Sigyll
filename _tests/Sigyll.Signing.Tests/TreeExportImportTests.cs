@@ -1,0 +1,401 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//                    Joseph.Shook@Surescripts.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
+using Sigyll.Common.Data;
+using Sigyll.Common.Data.Entities;
+using Sigyll.Common.Security;
+using Sigyll.Common.Services;
+using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Transfer;
+
+namespace Sigyll.Signing.Tests;
+
+/// <summary>A tree exported from one instance and imported into another (two separate databases).</summary>
+public class TreeExportImportTests
+{
+    private const string ExportPassword = "a long export password";
+    private const string StoredPassword = "the stored p12 password";
+
+    private readonly TestDbContextFactory _source = new();
+    private readonly TestDbContextFactory _destination = new();
+
+    private TreeExportService Exporter(IOperatorContext? op = null) =>
+        new(_source, op ?? TestOperators.Full, NullLogger<TreeExportService>.Instance);
+
+    private TreeImportService Importer(IOperatorContext? op = null, IDbContextFactory<SigyllDbContext>? db = null) =>
+        new(db ?? _destination, op ?? TestOperators.Full, NullLogger<TreeImportService>.Instance);
+
+    [Fact]
+    public async Task A_trust_domain_arrives_with_its_shape_keys_revocations_and_crl_number()
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: true, ExportPassword);
+
+        var preview = await Importer().InspectAsync(file.Bytes, null);
+        preview.CanImport.ShouldBeTrue(string.Join(" ", preview.Problems));
+        preview.IsTrustDomain.ShouldBeTrue();
+        (preview.CaCount, preview.CertificateCount, preview.CrlCount, preview.KeyCount).ShouldBe((2, 2, 1, 4));
+        preview.NewProfiles.ShouldBe(["Lab client"]);
+
+        var result = await Importer().ImportAsync(file.Bytes, ExportPassword, null);
+        (result.CaCount, result.CertificateCount, result.CrlCount, result.KeyCount, result.ProfilesCreated).ShouldBe((2, 2, 1, 4, 1));
+
+        await using var db = _destination.CreateDbContext();
+        var trustDomain = await db.TrustDomains.Include(t => t.BaseUrls).SingleAsync();
+        trustDomain.Name.ShouldBe("Lab");
+        trustDomain.CrlValidityDays.ShouldBe(3);
+        trustDomain.BaseUrls.OrderBy(u => u.SortOrder).Select(u => u.Url).ShouldBe(["http://crl.example.test"]);
+        // Where to publish belongs to the instance, not the export.
+        trustDomain.BaseUrls.ShouldAllBe(u => u.PublishingBasePath == null);
+
+        var root = await db.CaCertificates.SingleAsync(c => c.ParentId == null);
+        var intermediate = await db.CaCertificates.SingleAsync(c => c.ParentId != null);
+        root.Thumbprint.ShouldBe(seeded.RootThumbprint);
+        intermediate.ParentId.ShouldBe(root.Id);
+        intermediate.TrustDomainId.ShouldBe(trustDomain.Id);
+        intermediate.PfxPassword.ShouldBe(StoredPassword);
+        using (var opened = X509CertificateLoader.LoadPkcs12(intermediate.EncryptedPfxBytes!, StoredPassword, Pkcs12KeyStorage.InMemory))
+        {
+            opened.HasPrivateKey.ShouldBeTrue();
+            opened.Thumbprint.ShouldBe(intermediate.Thumbprint);
+        }
+
+        var revoked = await db.IssuedCertificates.Include(c => c.Profile).SingleAsync(c => c.Name == "revoked leaf");
+        revoked.IssuingCaCertificateId.ShouldBe(intermediate.Id);
+        revoked.IsRevoked.ShouldBeTrue();
+        revoked.RevocationReason.ShouldBe(1);
+        revoked.RevokedAt.ShouldNotBeNull();
+        revoked.Profile!.Name.ShouldBe("Lab client");
+        revoked.Profile.ValidityDays.ShouldBe(90);
+        revoked.SerialNumber.ShouldBe(seeded.RevokedSerial);
+
+        var crl = await db.Crls.Include(c => c.Revocations).SingleAsync();
+        crl.CaCertificateId.ShouldBe(intermediate.Id);
+        crl.CrlNumber.ShouldBe(41);
+        crl.RawBytes.ShouldBe(new byte[] { 1, 2, 3 });
+        crl.Revocations.Single().RevokedCertSerialNumber.ShouldBe(seeded.RevokedSerial);
+
+        (await db.AuditEvents.SingleAsync(e => e.Action == AuditActions.TreeImported)).Detail!.ShouldContain("4 private keys");
+        await using var sourceDb = _source.CreateDbContext();
+        (await sourceDb.AuditEvents.Where(e => e.Action == AuditActions.KeyExported).CountAsync()).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Without_keys_the_file_holds_none_and_needs_no_key_right()
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter(TestOperators.With(Permission.Operate))
+            .ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+
+        EntryNames(file.Bytes).ShouldNotContain(n => n.StartsWith("keys/"));
+        var result = await Importer().ImportAsync(file.Bytes, null, null);
+        result.KeyCount.ShouldBe(0);
+
+        await using var db = _destination.CreateDbContext();
+        (await db.CaCertificates.CountAsync(c => c.EncryptedPfxBytes != null)).ShouldBe(0);
+        (await db.IssuedCertificates.CountAsync(c => c.EncryptedPfxBytes != null)).ShouldBe(0);
+        await using var sourceDb = _source.CreateDbContext();
+        (await sourceDb.AuditEvents.AnyAsync(e => e.Action == AuditActions.KeyExported)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Keys_need_the_right_to_export_keys_and_a_long_enough_password()
+    {
+        var seeded = await SeedAsync();
+        var scope = new TreeExportScope(seeded.TrustDomainId);
+
+        await Should.ThrowAsync<OperatorAccessDeniedException>(() =>
+            Exporter(TestOperators.With(Permission.Operate)).ExportAsync(scope, includeKeys: true, ExportPassword));
+        (await Should.ThrowAsync<ArgumentException>(() => Exporter().ExportAsync(scope, includeKeys: true, "short")))
+            .Message.ShouldContain("at least 12 characters");
+    }
+
+    [Fact]
+    public async Task The_key_files_are_not_readable_without_the_password()
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: true, ExportPassword);
+
+        var (manifest, files) = TreeArchive.Read(file.Bytes);
+        var keyFile = files[TreeArchive.KeyPath(seeded.RootThumbprint)];
+        System.Text.Encoding.UTF8.GetString(keyFile).ShouldNotContain(StoredPassword);
+        System.Text.Encoding.UTF8.GetString(files[TreeArchive.ManifestName]).ShouldNotContain(StoredPassword);
+        TreeKeyEnvelope.Open(manifest.KeyProtection!, "not the export password").ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task A_wrong_password_imports_nothing()
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: true, ExportPassword);
+
+        var refused = await Should.ThrowAsync<TreeImportRefusedException>(() =>
+            Importer().ImportAsync(file.Bytes, "not the export password", null));
+        refused.Message.ShouldContain("not the password");
+        (await Should.ThrowAsync<TreeImportRefusedException>(() => Importer().ImportAsync(file.Bytes, null, null)))
+            .Message.ShouldContain("Enter the password");
+
+        await using var db = _destination.CreateDbContext();
+        (await db.TrustDomains.AnyAsync()).ShouldBeFalse();
+        (await db.CaCertificates.AnyAsync()).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task A_key_file_moved_to_another_certificate_imports_nothing()
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: true, ExportPassword);
+        var (manifest, files) = TreeArchive.Read(file.Bytes);
+        var swapped = files.ToDictionary(f => f.Key, f => f.Value);
+        var other = manifest.Cas.First(c => c.Thumbprint != seeded.RootThumbprint).Thumbprint;
+        swapped[TreeArchive.KeyPath(seeded.RootThumbprint)] = files[TreeArchive.KeyPath(other)];
+        swapped.Remove(TreeArchive.ManifestName);
+
+        var refused = await Should.ThrowAsync<TreeImportRefusedException>(() =>
+            Importer().ImportAsync(TreeArchive.Write(manifest, swapped), ExportPassword, null));
+        refused.Message.ShouldContain("was changed after the export");
+
+        await using var db = _destination.CreateDbContext();
+        (await db.CaCertificates.AnyAsync()).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task A_trust_domain_that_already_exists_is_refused()
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        await using (var db = _destination.CreateDbContext())
+        {
+            db.TrustDomains.Add(new TrustDomain { Name = "Lab" });
+            await db.SaveChangesAsync();
+        }
+
+        var preview = await Importer().InspectAsync(file.Bytes, null);
+        preview.CanImport.ShouldBeFalse();
+        preview.Problems.ShouldContain(p => p.Contains("already exists here"));
+        await Should.ThrowAsync<TreeImportRefusedException>(() => Importer().ImportAsync(file.Bytes, null, null));
+
+        await using var after = _destination.CreateDbContext();
+        (await after.CaCertificates.AnyAsync()).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task A_certificate_already_stored_is_refused_rather_than_merged()
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        await Importer().ImportAsync(file.Bytes, null, null);
+        await using (var db = _destination.CreateDbContext())
+        {
+            (await db.TrustDomains.SingleAsync()).Name = "Renamed";
+            await db.SaveChangesAsync();
+        }
+
+        var preview = await Importer().InspectAsync(file.Bytes, null);
+        preview.Problems.ShouldContain(p => p.Contains("already stored here") && p.Contains("trust domain 'Renamed'"));
+    }
+
+    [Fact]
+    public async Task A_ca_export_brings_its_issuers_as_certificates_only()
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter().ExportAsync(
+            new TreeExportScope(seeded.TrustDomainId, seeded.IntermediateId), includeKeys: true, ExportPassword);
+        int targetId;
+        await using (var db = _destination.CreateDbContext())
+        {
+            var target = new TrustDomain { Name = "Somewhere else" };
+            db.TrustDomains.Add(target);
+            await db.SaveChangesAsync();
+            targetId = target.Id;
+        }
+
+        (await Importer().InspectAsync(file.Bytes, null)).Problems.ShouldContain(p => p.Contains("Choose the trust domain"));
+        var preview = await Importer().InspectAsync(file.Bytes, targetId);
+        preview.CanImport.ShouldBeTrue(string.Join(" ", preview.Problems));
+        (preview.IsTrustDomain, preview.CaName, preview.CaCount, preview.IssuerCount, preview.KeyCount).ShouldBe((false, "Intermediate", 1, 1, 3));
+
+        // A CA export goes into an existing trust domain, which an operator may do without being an administrator.
+        await Importer(TestOperators.With(Permission.Operate)).ImportAsync(file.Bytes, ExportPassword, targetId);
+
+        await using var after = _destination.CreateDbContext();
+        (await after.TrustDomains.CountAsync()).ShouldBe(1);
+        var root = await after.CaCertificates.SingleAsync(c => c.ParentId == null);
+        root.EncryptedPfxBytes.ShouldBeNull();
+        root.TrustDomainId.ShouldBe(targetId);
+        var intermediate = await after.CaCertificates.SingleAsync(c => c.ParentId == root.Id);
+        intermediate.EncryptedPfxBytes.ShouldNotBeNull();
+        (await after.IssuedCertificates.CountAsync(c => c.IssuingCaCertificateId == intermediate.Id)).ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task A_ca_export_uses_an_issuer_that_is_already_in_the_trust_domain()
+    {
+        var seeded = await SeedAsync();
+        var rootOnly = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        var (manifest, files) = TreeArchive.Read(rootOnly.Bytes);
+        // The destination starts with the root alone, as if it had been imported there earlier.
+        manifest.Cas.RemoveAll(c => c.Thumbprint != seeded.RootThumbprint);
+        manifest.Certificates.Clear();
+        manifest.Crls.Clear();
+        manifest.Profiles.Clear();
+        var result = await Importer().ImportAsync(
+            TreeArchive.Write(manifest, files.Where(f => f.Key != TreeArchive.ManifestName)), null, null);
+
+        var file = await Exporter().ExportAsync(
+            new TreeExportScope(seeded.TrustDomainId, seeded.IntermediateId), includeKeys: false, null);
+        await Importer().ImportAsync(file.Bytes, null, result.TrustDomainId);
+
+        await using var db = _destination.CreateDbContext();
+        var root = await db.CaCertificates.SingleAsync(c => c.ParentId == null);
+        (await db.CaCertificates.SingleAsync(c => c.ParentId != null)).ParentId.ShouldBe(root.Id);
+        (await db.CaCertificates.CountAsync()).ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task Creating_a_trust_domain_by_import_needs_an_administrator()
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+
+        await Should.ThrowAsync<OperatorAccessDeniedException>(() =>
+            Importer(TestOperators.With(Permission.Operate)).ImportAsync(file.Bytes, null, null));
+    }
+
+    [Fact]
+    public async Task A_file_that_is_not_an_export_is_named_as_such()
+    {
+        (await Should.ThrowAsync<InvalidDataException>(() => Importer().InspectAsync([1, 2, 3, 4], null)))
+            .Message.ShouldContain("not a zip file");
+
+        using var stream = new MemoryStream();
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using var entry = zip.CreateEntry("readme.txt").Open();
+            entry.WriteByte(1);
+        }
+        (await Should.ThrowAsync<InvalidDataException>(() => Importer().InspectAsync(stream.ToArray(), null)))
+            .Message.ShouldContain("not a Sigyll export");
+    }
+
+    private static List<string> EntryNames(byte[] zip)
+    {
+        using var archive = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read);
+        return archive.Entries.Select(e => e.FullName).ToList();
+    }
+
+    private sealed record Seeded(int TrustDomainId, int IntermediateId, string RootThumbprint, string RevokedSerial);
+
+    /// <summary>Lab: Root → Intermediate → two leaves (one revoked), a CRL on the intermediate, all with keys.</summary>
+    private async Task<Seeded> SeedAsync()
+    {
+        using var rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var rootCert = Ca("CN=Root", rootKey, null, null);
+        using var intermediateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var intermediateCert = Ca("CN=Intermediate", intermediateKey, rootCert, rootKey);
+
+        await using var db = _source.CreateDbContext();
+        var trustDomain = new TrustDomain
+        {
+            Name = "Lab",
+            Description = "Lab hierarchy",
+            CrlValidityDays = 3,
+            BaseUrls = [new TrustDomainBaseUrl { Url = "http://crl.example.test", SortOrder = 0, PublishingBasePath = "C:/publish/here" }]
+        };
+        var profile = new CertificateProfile { Name = "Lab client", CertificateType = CertificateType.EndEntityClient, ValidityDays = 90 };
+        var root = CaRow(trustDomain, null, "Root", rootCert, rootKey);
+        var intermediate = CaRow(trustDomain, root, "Intermediate", intermediateCert, intermediateKey);
+        var good = LeafRow(intermediate, profile, "good leaf", intermediateCert, intermediateKey);
+        var revoked = LeafRow(intermediate, profile, "revoked leaf", intermediateCert, intermediateKey);
+        revoked.IsRevoked = true;
+        revoked.RevokedAt = DateTime.UtcNow.AddDays(-1);
+        revoked.RevocationReason = 1;
+        db.AddRange(root, intermediate, good, revoked);
+        db.Crls.Add(new Crl
+        {
+            CaCertificate = intermediate,
+            CrlNumber = 41,
+            ThisUpdate = DateTime.UtcNow.AddHours(-1),
+            NextUpdate = DateTime.UtcNow.AddDays(3),
+            SignatureAlgorithm = "SHA256withECDSA",
+            RawBytes = [1, 2, 3],
+            SignatureValid = true,
+            Revocations = [new CertificateRevocation { RevokedCertSerialNumber = revoked.SerialNumber, RevocationDate = revoked.RevokedAt.Value, RevocationReason = 1 }]
+        });
+        // An earlier CRL that was replaced: history, which stays behind.
+        db.Crls.Add(new Crl { CaCertificate = intermediate, CrlNumber = 40, RawBytes = [9], IsArchived = true });
+        await db.SaveChangesAsync();
+        return new Seeded(trustDomain.Id, intermediate.Id, root.Thumbprint, revoked.SerialNumber);
+    }
+
+    private static X509Certificate2 Ca(string subject, ECDsa key, X509Certificate2? issuer, ECDsa? issuerKey)
+    {
+        var request = new CertificateRequest(subject, key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        var notBefore = DateTimeOffset.UtcNow.AddDays(-1);
+        if (issuer == null)
+            return request.CreateSelfSigned(notBefore, notBefore.AddYears(5));
+        return request.Create(issuer.SubjectName, X509SignatureGenerator.CreateForECDsa(issuerKey!), notBefore,
+            notBefore.AddYears(2), RandomNumberGenerator.GetBytes(12));
+    }
+
+    private static CaCertificate CaRow(TrustDomain trustDomain, CaCertificate? parent, string name, X509Certificate2 cert, ECDsa key)
+    {
+        using var withKey = cert.HasPrivateKey ? new X509Certificate2(cert) : cert.CopyWithPrivateKey(key);
+        return new CaCertificate
+        {
+            TrustDomain = trustDomain,
+            Parent = parent,
+            Name = name,
+            Subject = cert.Subject,
+            X509CertificatePem = cert.ExportCertificatePem(),
+            EncryptedPfxBytes = Pkcs12Writer.Write(withKey, StoredPassword),
+            PfxPassword = StoredPassword,
+            Thumbprint = cert.Thumbprint,
+            SerialNumber = cert.SerialNumber,
+            KeyAlgorithm = "ECDSA",
+            KeySize = 256,
+            NotBefore = cert.NotBefore.ToUniversalTime(),
+            NotAfter = cert.NotAfter.ToUniversalTime()
+        };
+    }
+
+    private static IssuedCertificate LeafRow(CaCertificate issuer, CertificateProfile profile, string name, X509Certificate2 issuerCert, ECDsa issuerKey)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256);
+        var notBefore = DateTimeOffset.UtcNow.AddDays(-1);
+        using var cert = request.Create(issuerCert.SubjectName, X509SignatureGenerator.CreateForECDsa(issuerKey), notBefore,
+            notBefore.AddDays(90), RandomNumberGenerator.GetBytes(12));
+        using var withKey = cert.CopyWithPrivateKey(key);
+        return new IssuedCertificate
+        {
+            IssuingCaCertificate = issuer,
+            Profile = profile,
+            Name = name,
+            Subject = cert.Subject,
+            X509CertificatePem = cert.ExportCertificatePem(),
+            EncryptedPfxBytes = Pkcs12Writer.Write(withKey, StoredPassword),
+            PfxPassword = StoredPassword,
+            Thumbprint = cert.Thumbprint,
+            SerialNumber = cert.SerialNumber,
+            KeyAlgorithm = "ECDSA",
+            KeySize = 256,
+            NotBefore = cert.NotBefore.ToUniversalTime(),
+            NotAfter = cert.NotAfter.ToUniversalTime()
+        };
+    }
+}

@@ -39,6 +39,12 @@
                 Back up to Vault
             </FluentButton>
         }
+        <FluentButton Appearance="Appearance.Outline"
+                      IconStart="@(new Icons.Regular.Size16.ArrowExportUp())"
+                      OnClick="@(() => treeExportDialog.ShowAsync(TrustDomainId))" Disabled="@(!Access.CanOperate)"
+                      title="Save this trust domain as one file that another Sigyll can import">
+            Export
+        </FluentButton>
         <FluentButton Appearance="Appearance.Accent"
                       IconStart="@(new Icons.Regular.Size16.ArrowImport())"
                       OnClick="@(() => showDropZone = !showDropZone)" Disabled="@(!Access.CanOperate)">
@@ -252,6 +258,7 @@
 </FluentDialog>
 
 @* Export to Vault (when an Admin turned it on) *@
+<TreeExportDialog @ref="treeExportDialog" CanExportKeys="@Access.CanExportKeys" />
 <VaultExportDialog @ref="vaultExportDialog" />
 <VaultBackupDialog @ref="vaultBackupDialog" CanExportKeys="@Access.CanExportKeys"
                    OnBackedUp="@(() => RefreshPendingVaultUpdatesAsync(TrustDomainId, prompt: false))" />
@@ -1734,6 +1741,13 @@ else if (TrustDomainId > 0 && !showDropZone)
             <FluentMenuItem OnClick="ShowRevokeDialog" Disabled="@(!Access.CanOperate)">
                 <FluentIcon Value="@(new Icons.Regular.Size16.ShieldDismiss())" slot="start" />
                 Revoke…
+            </FluentMenuItem>
+        }
+        @if (isCa)
+        {
+            <FluentMenuItem OnClick="@(() => treeExportDialog.ShowAsync(TrustDomainId, n.Id))" Disabled="@(!Access.CanOperate)">
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowExportUp())" slot="start" />
+                Export…
             </FluentMenuItem>
         }
         <FluentMenuItem OnClick="ArchiveSelectedAsync" Disabled="@(!Access.CanOperate)">

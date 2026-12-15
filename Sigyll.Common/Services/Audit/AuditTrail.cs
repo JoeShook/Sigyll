@@ -35,6 +35,8 @@ public static class AuditActions
     public const string RequestCreated = "request.created";
     public const string RequestFulfilled = "request.fulfilled";
     public const string RequestDeleted = "request.deleted";
+    public const string TreeExported = "tree.exported";
+    public const string TreeImported = "tree.imported";
     public const string TrustDomainDeleted = "trust-domain.deleted";
     public const string TrustDomainKeyPolicyChanged = "trust-domain.key-policy-changed";
     public const string TrustDomainPqcPolicyChanged = "trust-domain.pqc-policy-changed";
@@ -58,7 +60,7 @@ public static class AuditActions
     public static readonly string[] All =
     [
         CertificateIssued, CertificateImported, CertificateRevoked, CertificatesRevokedByExchangePurpose, CertificateDeleted, CertificateArchived,
-        CertificateMoved, CrlGenerated, CrlImported, CrlDeleted, KeyExported, VaultExported, VaultBackedUp, VaultUpdated,
+        CertificateMoved, CrlGenerated, CrlImported, CrlDeleted, KeyExported, TreeExported, TreeImported, VaultExported, VaultBackedUp, VaultUpdated,
         VaultSecretsRemoved, RequestCreated, RequestFulfilled, RequestDeleted, TrustDomainDeleted, TrustDomainKeyPolicyChanged, TrustDomainPqcPolicyChanged, OperatorCreated,
         OperatorDeleted, OperatorRolesChanged, OperatorPasswordSet, OperatorUnlocked, OperatorSecondFactorReset,
         OperatorSignedIn, OperatorSignInFailed, OperatorLockedOut, OperatorSignedOut, OperatorSecurityChanged,

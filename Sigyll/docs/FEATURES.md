@@ -234,6 +234,27 @@
 - Exporting P12 files is for development and lab CAs: in production, keys stay in an HSM and only certificates
   leave the CA (Settings says so too)
 
+### Export and Import Between Sigyll Instances
+- **Export** in the Certificate Explorer toolbar saves the selected trust domain as one zip; **Export…** on a CA's
+  right-click menu saves that CA with everything under it. The **Import** page takes the zip on another Sigyll
+- The zip holds `manifest.json`, each certificate as PEM and each CA's current CRL. The manifest carries the
+  hierarchy, revocations, CRL numbers, the certificate profiles the certificates were issued from, and the trust
+  domain's settings. Certificates are tied together by thumbprint, never by row id
+- Left behind: where the trust domain publishes, its Vault settings, replaced CRLs, DIDs and credentials
+- **Private keys** go in only when the operator ticks *Include private keys*: that needs the KeyCustodian role and a
+  recent passkey or authenticator confirmation. Each key file is encrypted with AES-256-GCM under a key derived
+  from a password the operator types (PBKDF2-HMAC-SHA256, 600,000 iterations, at least 12 characters) and is bound
+  to its certificate's thumbprint. Sigyll does not keep the password; the manifest and certificates stay readable
+- Keys held in Vault Transit, KMS or an HSM can't be exported. The manifest records which store and key each uses,
+  so the other Sigyll can use them only if it reaches the same store
+- A **trust domain** export is imported as a new trust domain (Admin role) and refused when one of that name exists.
+  A **CA** export is added to a trust domain the operator picks; the CAs above it come as certificates only, and
+  one that is already in that trust domain is used as it is
+- Nothing is merged: a certificate already stored anywhere stops the import. The preview lists every reason before
+  anything is written, and the whole file is stored in one save or not at all
+- Audit actions `tree.exported` and `tree.imported`; an export with keys also records `key.exported`
+- `TreeExportService`, `TreeImportService` and `TreeArchive` (Sigyll.Common/Services/Transfer)
+
 ### Audit Trail
 - Every issuance (including re-sign and issuance from a CSR), import, revocation, archive, move and deletion of a
   certificate or CRL, every CRL generated or imported, every private-key export, every Vault export, backup, update
