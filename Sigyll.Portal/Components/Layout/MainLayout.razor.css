@@ -76,6 +76,77 @@ main {
     }
 }
 
+.portal-body {
+    display: flex;
+    height: calc(100vh - 50px);
+    overflow: hidden;
+}
+
+.portal-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-weight: 600;
+    font-size: 1.1rem;
+    white-space: nowrap;
+    color: inherit;
+    text-decoration: none;
+}
+
+.portal-brand:hover,
+.portal-brand:focus-visible {
+    color: inherit;
+    text-decoration: none;
+}
+
+.portal-brand:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+    border-radius: 4px;
+}
+
+.portal-brand img {
+    display: block;
+    width: 28px;
+    height: 28px;
+}
+
+.portal-subtitle {
+    opacity: 0.6;
+    margin-left: 0.5rem;
+    font-size: 0.85rem;
+    white-space: nowrap;
+}
+
+.portal-main {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    background: var(--neutral-layer-1);
+    color: var(--neutral-foreground-rest);
+}
+
+.portal-frame {
+    padding: 1.5rem 2rem 4rem;
+    max-width: 1100px;
+}
+
+.is-landing {
+    background: #070b12;
+    background: light-dark(#f4f7fb, #070b12);
+}
+
+.is-landing .portal-frame {
+    padding: 0;
+    max-width: none;
+}
+
+@media (max-width: 720px) {
+    .portal-subtitle {
+        display: none;
+    }
+}
+
 #blazor-error-ui {
     color-scheme: light only;
     background: lightyellow;
