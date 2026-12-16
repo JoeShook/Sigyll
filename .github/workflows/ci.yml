@@ -55,7 +55,19 @@ jobs:
           echo "SOFTHSM2_CONF=$RUNNER_TEMP/softhsm/softhsm2.conf" >> "$GITHUB_ENV"
           echo "SIGYLL_TEST_PKCS11_LIB=/usr/lib/softhsm/libsofthsm2.so" >> "$GITHUB_ENV"
 
+      # The database tests start PostgreSQL in a container. Docker Hub limits anonymous pulls from the addresses
+      # GitHub's runners share, and when it does every one of those tests fails before it starts. The same official
+      # image is taken from Amazon's public mirror of Docker Hub and tagged with the name the tests ask for.
+      - name: Fetch the test database image
+        run: |
+          docker pull public.ecr.aws/docker/library/postgres:18.7
+          docker tag public.ecr.aws/docker/library/postgres:18.7 postgres:18.7
+
       - name: Test
+        env:
+          # Testcontainers' clean-up helper (Ryuk) is one more Docker Hub image. A runner is thrown away after
+          # the job, so there is nothing for it to clean up.
+          TESTCONTAINERS_RYUK_DISABLED: "true"
         run: |
           dotnet test _tests/Sigyll.Signing.Tests --no-build -c Release --logger "trx;LogFileName=signing.trx" --results-directory test-results
           dotnet test _tests/Sigyll.Auth.Tests --no-build -c Release --logger "trx;LogFileName=auth.trx" --results-directory test-results
