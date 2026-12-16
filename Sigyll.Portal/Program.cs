@@ -38,6 +38,17 @@ builder.Services.AddAuthentication(options =>
     .AddIdentityCookies();
 
 var connectionString = builder.Configuration.GetConnectionString("PortalDb") ?? throw new InvalidOperationException("Connection string 'PortalDb' not found.");
+// The portal never uses Kerberos. Left on, the driver asks for GSS encryption on every new connection, and on a
+// Linux image without the Kerberos library each attempt logs "libgssapi_krb5.so.2: cannot open shared object file".
+// A connection string that sets the mode itself is left alone.
+var portalDbAsWritten = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
+if (!portalDbAsWritten.Keys.Cast<string>().Any(key => key.Replace(" ", "").Equals("GssEncryptionMode", StringComparison.OrdinalIgnoreCase)))
+{
+    connectionString = new Npgsql.NpgsqlConnectionStringBuilder(connectionString)
+    {
+        GssEncryptionMode = Npgsql.GssEncryptionMode.Disable
+    }.ConnectionString;
+}
 builder.Services.AddDbContext<PortalDbContext>(options =>
     options.UseNpgsql(connectionString));
 

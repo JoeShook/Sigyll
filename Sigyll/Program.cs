@@ -60,12 +60,14 @@ try
 
     // PostgreSQL
     builder.Services.AddDbContextFactory<SigyllDbContext>(options =>
-        options.UseNpgsql(builder.Configuration.GetConnectionString("SigyllDb")));
+        options.UseNpgsql(Sigyll.Common.Data.PostgresConnectionString.WithoutGssEncryption(
+            builder.Configuration.GetConnectionString("SigyllDb"))));
 
     // CA operator authentication — deliberately a separate user store from the RA portal's
     // requester accounts (true RA/CA split). Same database and schema.
     builder.Services.AddDbContext<SigyllAuthDbContext>(options =>
-        options.UseNpgsql(builder.Configuration.GetConnectionString("SigyllDb")));
+        options.UseNpgsql(Sigyll.Common.Data.PostgresConnectionString.WithoutGssEncryption(
+            builder.Configuration.GetConnectionString("SigyllDb"))));
 
     // The keys behind sign-in cookies and anti-forgery tokens live in the database, so a restart or a second
     // instance doesn't sign everyone out. They are encrypted with the master key when one is configured.
