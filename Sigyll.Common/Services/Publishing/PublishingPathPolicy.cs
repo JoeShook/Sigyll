@@ -37,6 +37,7 @@ public sealed class PublishingPathPolicy
     private readonly BucketLocation[] _bucketRoots;
     private readonly bool _requireAllowedRoot;
     private readonly PublishingFolderMapping[] _folderMap;
+    private readonly string? _relativeFolderBase;
 
     /// <param name="allowedRoots">
     /// Folders and <c>gs://bucket/prefix</c> locations publishing may write into; relative folders resolve against the
@@ -47,9 +48,16 @@ public sealed class PublishingPathPolicy
     /// Folders that are somewhere else for this process (<c>Publishing:FolderMap</c>). Applied to the allowed roots
     /// and to every folder a trust domain names, before anything is checked. The longest match wins.
     /// </param>
+    /// <param name="relativeFolderBase">
+    /// The folder a relative publishing path is relative to where the folder map's <c>From</c> folders live
+    /// (<c>Publishing:FolderMapBase</c>): the host's Sigyll project folder, when this process is a container. A trust
+    /// domain saying <c>..\..\certs</c> then names the same host folder in both, and the map can find it.
+    /// </param>
     public PublishingPathPolicy(
-        IEnumerable<string> allowedRoots, bool requireAllowedRoot, IEnumerable<PublishingFolderMapping>? folderMap = null)
+        IEnumerable<string> allowedRoots, bool requireAllowedRoot, IEnumerable<PublishingFolderMapping>? folderMap = null,
+        string? relativeFolderBase = null)
     {
+        _relativeFolderBase = string.IsNullOrWhiteSpace(relativeFolderBase) ? null : Normalize(relativeFolderBase);
         _folderMap = (folderMap ?? [])
             .Where(m => !string.IsNullOrWhiteSpace(m.From) && !string.IsNullOrWhiteSpace(m.To))
             .Select(m => new PublishingFolderMapping(Normalize(m.From), m.To.Trim()))
@@ -71,6 +79,9 @@ public sealed class PublishingPathPolicy
         if (_folderMap.Length == 0 || IsBucket(folder)) return folder;
 
         var normalized = Normalize(folder);
+        if (_relativeFolderBase != null && !IsRooted(normalized))
+            normalized = $"{_relativeFolderBase}/{normalized}";
+        normalized = Collapse(normalized);
         foreach (var mapping in _folderMap)
         {
             if (normalized.Equals(mapping.From, StringComparison.OrdinalIgnoreCase))
@@ -82,7 +93,39 @@ public sealed class PublishingPathPolicy
         return folder;
     }
 
-    private static string Normalize(string folder) => folder.Trim().Replace('\\', '/').TrimEnd('/');
+    private static string Normalize(string folder) => Collapse(folder.Trim().Replace('\\', '/').TrimEnd('/'));
+
+    /// <summary>Rooted the Windows way (<c>C:/x</c>, <c>//server/share</c>) or the Linux way (<c>/x</c>).</summary>
+    private static bool IsRooted(string normalized) =>
+        normalized.StartsWith('/') || (normalized.Length >= 2 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':');
+
+    /// <summary>Takes "." and ".." out of a path whose separators are all '/'. ".." stops at the root, as Windows does.</summary>
+    private static string Collapse(string normalized)
+    {
+        if (!normalized.Contains("./") && !normalized.EndsWith("/.") && !normalized.EndsWith("/..") && normalized is not ("." or ".."))
+            return normalized;
+
+        var parts = normalized.Split('/');
+        var rooted = IsRooted(normalized);
+        // What ".." may not remove: the drive ("C:") or the empty piece before a leading '/'.
+        var fixedParts = rooted ? 1 : 0;
+        var kept = new List<string>();
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var part = parts[i];
+            if (i < fixedParts) { kept.Add(part); continue; }
+            if (part is "" or ".") continue;
+            if (part == "..")
+            {
+                if (kept.Count > fixedParts && kept[^1] != "..") kept.RemoveAt(kept.Count - 1);
+                else if (!rooted) kept.Add(part);
+                continue;
+            }
+            kept.Add(part);
+        }
+
+        return string.Join('/', kept);
+    }
 
     public bool IsRestricted => _requireAllowedRoot || _roots.Length > 0 || _bucketRoots.Length > 0;
 
