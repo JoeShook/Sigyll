@@ -375,7 +375,7 @@ public partial class CertificateExplorer : IDisposable
             pendingAddTrustDomain = false;
             if (Access.CanAdminister)
                 trustDomainEditor.ShowAdd();
-            Navigation.NavigateTo("/explorer", replace: true);
+            Navigation.NavigateTo("/trust-domains", replace: true);
         }
 
         if (pendingHighlight)
@@ -570,7 +570,7 @@ public partial class CertificateExplorer : IDisposable
 
             // Keep the trust domain in the address so a refresh (or a copied link) reopens it.
             // Replace, not push: switching domains shouldn't pile up Back-button entries.
-            Navigation.NavigateTo($"/explorer/{option.Id}", replace: true);
+            Navigation.NavigateTo($"/trust-domains/{option.Id}", replace: true);
 
             await LoadTrustDomainTreeAsync(option.Id);
         }
@@ -725,8 +725,8 @@ public partial class CertificateExplorer : IDisposable
     {
         if (!RendererInfo.IsInteractive || TrustDomainId <= 0) return;
         var target = selectedNode is { EntityType: not "Crl", Thumbprint: { Length: > 0 } thumbprint }
-            ? $"explorer/{TrustDomainId}?thumbprint={Uri.EscapeDataString(thumbprint)}"
-            : $"explorer/{TrustDomainId}";
+            ? $"trust-domains/{TrustDomainId}?thumbprint={Uri.EscapeDataString(thumbprint)}"
+            : $"trust-domains/{TrustDomainId}";
         if (!string.Equals(Navigation.ToBaseRelativePath(Navigation.Uri), target, StringComparison.OrdinalIgnoreCase))
             Navigation.NavigateTo("/" + target, replace: true);
     }
@@ -1266,7 +1266,7 @@ public partial class CertificateExplorer : IDisposable
     private string ReturnHere(string? then)
     {
         var trustDomainId = TrustDomainId > 0 ? TrustDomainId : selectedTrustDomain?.Id ?? 0;
-        var url = trustDomainId > 0 ? $"/explorer/{trustDomainId}" : "/explorer";
+        var url = trustDomainId > 0 ? $"/trust-domains/{trustDomainId}" : "/trust-domains";
         if (selectedNode != null && trustDomainId > 0)
             url += $"?thumbprint={Uri.EscapeDataString(selectedNode.Thumbprint)}" + (then != null ? $"&then={then}" : "");
         return url;
@@ -2085,7 +2085,7 @@ public partial class CertificateExplorer : IDisposable
         }
 
         Navigation.NavigateTo(
-            $"/explorer/{location.TrustDomainId}?thumbprint={Uri.EscapeDataString(location.Thumbprint)}", forceLoad: true);
+            $"/trust-domains/{location.TrustDomainId}?thumbprint={Uri.EscapeDataString(location.Thumbprint)}", forceLoad: true);
     }
 
     private async Task ImportCrlAsync(byte[] crlBytes, string fileName)
@@ -2550,7 +2550,7 @@ public partial class CertificateExplorer : IDisposable
 
         // Its certificates, and the private keys they hold, go with it: confirm before the dialog, not after it.
         if (trustDomain.TotalCertCount > 0
-            && !await KeyConfirmation.EnsureAsync($"/explorer/{trustDomain.Id}?then=delete-trust-domain"))
+            && !await KeyConfirmation.EnsureAsync($"/trust-domains/{trustDomain.Id}?then=delete-trust-domain"))
             return;
 
         ShowImpactDialog(
@@ -2586,7 +2586,7 @@ public partial class CertificateExplorer : IDisposable
         CloseIssuerDetails();
         pendingVaultUpdates = [];
         showDropZone = false;
-        Navigation.NavigateTo("/explorer", replace: true);
+        Navigation.NavigateTo("/trust-domains", replace: true);
     }
 
     private async Task CheckRemoteKeysAsync(List<CertificateChainNodeViewModel> roots)

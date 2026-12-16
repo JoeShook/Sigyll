@@ -36,7 +36,7 @@ certificate.
 ## The trust domain policy
 
 Each trust domain has a setting for post-quantum certificates under a classical CA. An Admin changes it in the
-Certificate Explorer: select the trust domain at the top of the tree and choose Edit.
+Trust Domains page: select the trust domain at the top of the tree and choose Edit.
 
 | Setting | What happens |
 |---|---|
@@ -48,7 +48,7 @@ The rule looks at the whole chain, not just the issuing CA. An ML-DSA intermedia
 forgeable at the root.
 
 It applies to every way a certificate is made:
-- issuing from a profile in the Explorer, including the Direct PQC pair;
+- issuing from a profile on the Trust Domains page, including the Direct PQC pair;
 - issuing from a CSR, which is what the RA portal uses;
 - re-signing a CA with its parent.
 
@@ -61,7 +61,7 @@ post-quantum CA could exist in that trust domain. Sigyll refuses to turn on both
 
 ## Seeing it on a certificate
 
-The Chain Validation panel in the Explorer shows each certificate's key algorithm. In a mixed chain it shows a
+The Chain Validation panel on the Trust Domains page shows each certificate's key algorithm. In a mixed chain it shows a
 warning, and a "Mixed chain: classical CA" badge on each classical CA above the post-quantum certificate. A mixed
 chain is still cryptographically valid, so it doesn't make the chain "UNTRUSTED".
 

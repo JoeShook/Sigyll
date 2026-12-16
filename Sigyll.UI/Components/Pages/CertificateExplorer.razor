@@ -3,6 +3,9 @@
                             Joseph.Shook@Surescripts.com
    See LICENSE in the project root for license information. *@
 
+@page "/trust-domains"
+@page "/trust-domains/{TrustDomainId:int}"
+@* The page was first called Certificate Explorer. Its old address stays, for links and bookmarks. *@
 @page "/explorer"
 @page "/explorer/{TrustDomainId:int}"
 @using Sigyll.Common.ViewModels
@@ -11,10 +14,10 @@
 @using Sigyll.UI.Components.Shared
 @using System.Security.Cryptography.X509Certificates
 
-<PageTitle>Sigyll - Certificate Explorer</PageTitle>
+<PageTitle>Sigyll - Trust Domains</PageTitle>
 
 <FluentStack Orientation="Orientation.Horizontal" Style="align-items: center; gap: 0.75rem;">
-    <FluentLabel Typo="Typography.PageTitle">Certificate Explorer</FluentLabel>
+    <FluentLabel Typo="Typography.PageTitle">Trust Domains</FluentLabel>
     @if (trustDomainList.Count > 0)
     {
         @* Keyed on the list: a picker that outlives a reloaded list keeps showing its old choice. *@

@@ -77,12 +77,12 @@ public partial class Home : IDisposable
 
     private void NavigateToTrustDomain(int trustDomainId)
     {
-        Navigation.NavigateTo($"/explorer/{trustDomainId}");
+        Navigation.NavigateTo($"/trust-domains/{trustDomainId}");
     }
 
     private void NavigateToCert(int trustDomainId, string thumbprint)
     {
-        Navigation.NavigateTo($"/explorer/{trustDomainId}?thumbprint={thumbprint}");
+        Navigation.NavigateTo($"/trust-domains/{trustDomainId}?thumbprint={thumbprint}");
     }
 
 }

@@ -8,7 +8,7 @@
 ## Phase 1: Foundation (Complete)
 - [x] Project scaffolding (Blazor Server, FluentUI v4, PostgreSQL, Serilog)
 - [x] Data model: Community, CaCertificate (self-ref hierarchy), IssuedCertificate, CRL, CertificateRevocation, CertificateProfile, Job/JobExecution
-- [x] Certificate Explorer: tree view + detail panel (extensions, SANs, general info)
+- [x] Trust Domains page (first called Trust Domains page): tree view + detail panel (extensions, SANs, general info)
 - [x] Drag & drop import: .pfx, .cer, .pem, .crl with auto-detection (role, chain matching via AKI/SKI)
 - [x] CRL import with signature validation, CRL number tracking, next update
 - [x] Bulk import from PKI generator certstores directory

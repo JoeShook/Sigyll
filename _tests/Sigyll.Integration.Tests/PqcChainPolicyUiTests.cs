@@ -48,7 +48,7 @@ public sealed class UiFactAttribute : FactAttribute
 
 /// <summary>
 /// The post-quantum chain policy in a real browser: an Admin sets it on the trust domain, the top node of the
-/// Certificate Explorer's tree, the Edit dialog refuses it together with "Require CA keys held in an HSM", issuance
+/// Trust Domains page's tree, the Edit dialog refuses it together with "Require CA keys held in an HSM", issuance
 /// then follows it, and the Explorer marks a post-quantum certificate under a classical CA. On the way it adds a
 /// trust domain from the Explorer's toolbar and deletes it from the node's right-click menu.
 ///
@@ -117,20 +117,20 @@ public class PqcChainPolicyUiTests
         {
             await SignInAsync(page, totpKey);
 
-            // ---- The old Trust Domains address lands on the Explorer ----
-            await page.GotoAsync("/trust-domains");
+            // ---- The address the page had as Certificate Explorer still opens it ----
+            await page.GotoAsync("/explorer");
             await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/explorer");
 
-            // Its "new" link, and the Dashboard's Create Trust Domain, open the Add dialog there.
-            await page.GotoAsync("/trust-domains?action=new");
+            // The Dashboard's Create Trust Domain link opens the Add dialog there.
+            await page.GotoAsync("/trust-domains?then=add-trust-domain");
             var linkedAdd = page.Locator("fluent-dialog", new() { HasText = "Add Trust Domain" }).Last
                 .Locator("fluent-button", new() { HasText = "Cancel" });
             await linkedAdd.WaitForAsync();
-            await page.WaitForURLAsync(url => new Uri(url).PathAndQuery == "/explorer");
+            await page.WaitForURLAsync(url => new Uri(url).PathAndQuery == "/trust-domains");
             await linkedAdd.ClickAsync();
 
             // ---- The trust domain is the tree's top node, and its settings show in the details panel ----
-            await page.GotoAsync($"/explorer/{refuse.TrustDomainId}");
+            await page.GotoAsync($"/trust-domains/{refuse.TrustDomainId}");
             await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
             var domainNode = page.Locator($"#tree-td-{refuse.TrustDomainId}");
             await domainNode.WaitForAsync();
@@ -217,7 +217,7 @@ public class PqcChainPolicyUiTests
             await details.Filter(new() { HasText = "PQC UI Added" }).WaitForAsync();
             var addedId = await TrustDomainIdAsync(factory.Services, "PQC UI Added");
             addedId.ShouldNotBeNull();
-            await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == $"/explorer/{addedId}");
+            await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == $"/trust-domains/{addedId}");
             (await details.InnerTextAsync()).ShouldContain("No certificates found in this trust domain.");
             // The trust domain picker follows.
             (await page.Locator("fluent-select").First.EvaluateAsync<string>("el => el.displayValue")).ShouldBe("PQC UI Added");
@@ -228,14 +228,14 @@ public class PqcChainPolicyUiTests
             await menuItems.Filter(new() { HasText = "Delete…" }).ClickAsync();
             var deleteDialog = page.Locator("fluent-dialog", new() { HasText = "Delete trust domain 'PQC UI Added'?" });
             await deleteDialog.Locator("fluent-button", new() { HasText = "Delete Trust Domain" }).ClickAsync();
-            await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/explorer");
+            await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/trust-domains");
             await page.GetByText("Select a trust domain above").WaitForAsync();
             (await TrustDomainIdAsync(factory.Services, "PQC UI Added")).ShouldBeNull();
             await Shot("7-after-delete");
 
-            // ---- Certificate Explorer: the mixed chain is marked ----
+            // ---- Trust Domains page: the mixed chain is marked ----
             var leafThumbprint = await ThumbprintAsync(factory.Services, mixedLeaf.EntityId!.Value);
-            await page.GotoAsync($"/explorer/{warn.TrustDomainId}");
+            await page.GotoAsync($"/trust-domains/{warn.TrustDomainId}");
             await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
             var leafNode = page.Locator($"#tree-{leafThumbprint}");
             await leafNode.WaitForAsync();
@@ -287,7 +287,7 @@ public class PqcChainPolicyUiTests
             await page.Locator("input[name='Input.Code']").PressAsync("Enter");
 
             // Back on the Explorer, the same certificate selected and the .p12 dialog open again.
-            await page.WaitForURLAsync(url => url.Contains($"/explorer/{warn.TrustDomainId}", StringComparison.Ordinal));
+            await page.WaitForURLAsync(url => url.Contains($"/trust-domains/{warn.TrustDomainId}", StringComparison.Ordinal));
             new Uri(page.Url).Query.ShouldContain(leafThumbprint);
             var downloadButton = page.Locator("fluent-dialog", new() { HasText = "Download .p12" })
                 .Locator("fluent-button", new() { HasText = "Download" }).First;
@@ -301,7 +301,7 @@ public class PqcChainPolicyUiTests
 
             // ---- Deleting a trust domain that holds certificates: back from confirming, the delete reopens ----
             // The Admin has just confirmed, so the address a confirmation returns to opens the dialog straight away.
-            await page.GotoAsync($"/explorer/{refuse.TrustDomainId}?then=delete-trust-domain");
+            await page.GotoAsync($"/trust-domains/{refuse.TrustDomainId}?then=delete-trust-domain");
             var deleteRefuse = page.Locator("fluent-dialog", new() { HasText = "Delete trust domain 'PQC UI Refuse'?" });
             var confirmDelete = deleteRefuse.Locator("fluent-button", new() { HasText = "Delete Trust Domain" });
             await confirmDelete.WaitForAsync();
@@ -310,7 +310,7 @@ public class PqcChainPolicyUiTests
             await page.WaitForTimeoutAsync(500);
             await Shot("11-delete-trust-domain");
             await confirmDelete.ClickAsync();
-            await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/explorer");
+            await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/trust-domains");
             (await TrustDomainIdAsync(factory.Services, "PQC UI Refuse")).ShouldBeNull();
             (await TrustDomainIdAsync(factory.Services, "PQC UI Warn")).ShouldNotBeNull();
         }

@@ -33,7 +33,7 @@ public class ContentSecurityPolicyTests(SigyllApp app)
 
     [Theory]
     [InlineData("/")]
-    [InlineData("/explorer")]
+    [InlineData("/trust-domains")]
     [InlineData("/certificate-profiles")]
     [InlineData("/credentials")]
     [InlineData("/audit")]
