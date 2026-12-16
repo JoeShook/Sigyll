@@ -72,6 +72,10 @@
   CA publishes. When that CRL is signed by the same CA and is ahead of the stored one (a CA brought in from another
   system that kept publishing), the new CRL takes the next number after it and keeps its revocations. Publishing
   never puts an older CRL over a newer one, and leaves a location alone when it can't read what is there
+- Where a CRL goes is read from the certificates the CA issued: each CRL Distribution Point under the trust
+  domain's base URL names a file, and the CRL is written to every one. All of the CA's sub-CA certificates and all
+  of its unexpired end-entity certificates count, so an address only old certificates carry keeps being published
+  after newer ones move to another. A CA with no such address publishes to `crls/<CA name>.crl`
 - Revocation entry parsing with reason codes
 - CRL detail panel with revoked certificate list
 

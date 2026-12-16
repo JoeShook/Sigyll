@@ -31,8 +31,19 @@ public static class PublishedLocations
     public static PublishLocation DefaultCrl(string caName) => new("crls", $"{caName}.crl");
     public static PublishLocation DefaultCertificate(string caName) => new("certs", $"{caName}.cer");
 
-    /// <summary>How many of a CA's newest end-entity certificates are read for addresses.</summary>
-    private const int IssuedSample = 10;
+    /// <summary>
+    /// What a CA's unexpired end-entity certificates name, kept between calls. Reading every certificate on each
+    /// publish would cost more as a CA grows; one count-and-range query says whether anything changed.
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, IssuedRead> IssuedReads = new();
+
+    /// <summary>A change no count shows (a certificate replaced in place) is picked up within this long.</summary>
+    private static readonly TimeSpan IssuedReadLifetime = TimeSpan.FromMinutes(15);
+
+    /// <summary>Which certificates were read: how many, and the ends of their ids, expiry dates and thumbprints.</summary>
+    private sealed record IssuedSet(int Count, int MaxId, DateTime MaxNotAfter, string? MinThumbprint, string? MaxThumbprint);
+
+    private sealed record IssuedRead(IssuedSet Set, DateTime ReadAt, Addresses Addresses);
 
     /// <summary>The addresses naming a CA's CRL and its certificate, read from what it has issued.</summary>
     public sealed record Addresses(IReadOnlyList<string> Crl, IReadOnlyList<string> Certificate)
@@ -42,35 +53,67 @@ public static class PublishedLocations
 
     public static async Task<Addresses> IssuedAddressesAsync(SigyllDbContext db, int caId, CancellationToken ct = default)
     {
-        var pems = await db.CaCertificates
+        // The CA certificates it issued are few; they are read every time.
+        var subCaPems = await db.CaCertificates
             .Where(c => c.ParentId == caId && c.Id != caId)
             .Select(c => c.X509CertificatePem)
             .ToListAsync(ct);
-        pems.AddRange(await db.IssuedCertificates
-            .Where(i => i.IssuingCaCertificateId == caId)
-            .OrderByDescending(i => i.Id)
-            .Select(i => i.X509CertificatePem)
-            .Take(IssuedSample)
-            .ToListAsync(ct));
-
         var crl = new List<string>();
         var certificate = new List<string>();
-        foreach (var pem in pems)
-        {
-            try
-            {
-                using var cert = X509Certificate2.CreateFromPem(pem);
-                var read = Read(cert);
-                crl.AddRange(read.Crl);
-                certificate.AddRange(read.Certificate);
-            }
-            catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or ArgumentException or IOException)
-            {
-                // A certificate that can't be read names no address.
-            }
-        }
+        foreach (var pem in subCaPems)
+            AddAddresses(pem, crl, certificate);
+
+        // Every address an unexpired end-entity certificate names stays published: a certificate issued years ago
+        // is still checked at the address inside it, whatever newer certificates say.
+        var issued = await IssuedByAsync(db, caId, ct);
+        crl.AddRange(issued.Crl);
+        certificate.AddRange(issued.Certificate);
 
         return new Addresses(crl.Distinct().ToList(), certificate.Distinct().ToList());
+    }
+
+    private static async Task<Addresses> IssuedByAsync(SigyllDbContext db, int caId, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var unexpired = db.IssuedCertificates.Where(i => i.IssuingCaCertificateId == caId && i.NotAfter > now);
+
+        var set = await unexpired
+            .GroupBy(_ => 1)
+            .Select(g => new IssuedSet(
+                g.Count(), g.Max(i => i.Id), g.Max(i => i.NotAfter), g.Min(i => i.Thumbprint), g.Max(i => i.Thumbprint)))
+            .FirstOrDefaultAsync(ct);
+        if (set == null)
+        {
+            IssuedReads.TryRemove(caId, out _);
+            return Addresses.None;
+        }
+
+        if (IssuedReads.TryGetValue(caId, out var kept) && kept.Set == set && now - kept.ReadAt < IssuedReadLifetime)
+            return kept.Addresses;
+
+        var crl = new HashSet<string>();
+        var certificate = new HashSet<string>();
+        await foreach (var pem in unexpired.Select(i => i.X509CertificatePem).AsAsyncEnumerable().WithCancellation(ct))
+            AddAddresses(pem, crl, certificate);
+
+        var addresses = new Addresses(crl.ToList(), certificate.ToList());
+        IssuedReads[caId] = new IssuedRead(set, now, addresses);
+        return addresses;
+    }
+
+    private static void AddAddresses(string pem, ICollection<string> crl, ICollection<string> certificate)
+    {
+        try
+        {
+            using var cert = X509Certificate2.CreateFromPem(pem);
+            var read = Read(cert);
+            foreach (var address in read.Crl) crl.Add(address);
+            foreach (var address in read.Certificate) certificate.Add(address);
+        }
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or ArgumentException or IOException)
+        {
+            // A certificate that can't be read names no address.
+        }
     }
 
     /// <summary>The CRL and issuer-certificate addresses one certificate carries.</summary>
