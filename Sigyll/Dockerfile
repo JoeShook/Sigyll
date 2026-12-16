@@ -14,6 +14,10 @@ RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
+# The 26.04 image carries Pebble, Canonical's service manager, a Go program Sigyll never starts (the entry point
+# is dotnet). It is not an apt package, so the upgrade above cannot patch it; taking it out leaves nothing to patch.
+RUN rm -f /usr/bin/pebble
+
 WORKDIR /app
 EXPOSE 7200
 
