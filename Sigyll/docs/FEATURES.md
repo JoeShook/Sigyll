@@ -97,12 +97,13 @@
 
 ### Download Endpoints
 - `GET /api/ca/{id}/download/cer` — PEM-encoded CA certificate
-- `GET /api/ca/{id}/download/pfx` — CA certificate with private key
+- `GET /api/ca/{id}/download/p12` — CA certificate with private key (P12, `?chain=true` adds the issuing CA certificates)
 - `GET /api/ca/{id}/download/pem` — PEM format (.pem extension)
 - `GET /api/issued/{id}/download/cer` — PEM-encoded end-entity certificate
-- `GET /api/issued/{id}/download/pfx` — End-entity with private key
+- `GET /api/issued/{id}/download/p12` — End-entity with private key (P12, `?chain=true` adds the issuing CA certificates)
 - `GET /api/issued/{id}/download/pem` — PEM format (.pem extension)
 - `GET /api/crl/{id}/download` — DER-encoded CRL
+- The P12 download dialog takes an optional password for that one file (typed twice). Sigyll does not keep it and the stored key keeps its own password; left empty, the file opens with the stored password. The typed password never goes in an address: the file is built in the operator's session and handed to the browser. The audit record says which kind of password protected the file, never the password
 
 ### Key algorithm pickers
 - A profile's **Key Algorithm** list says what each one is for ("ML-DSA: signing only (post-quantum)", "ML-KEM:

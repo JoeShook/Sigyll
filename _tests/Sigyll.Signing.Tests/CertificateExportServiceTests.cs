@@ -182,6 +182,30 @@ public class CertificateExportServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ExportPfx_WithAPasswordForTheFile_OpensWithThatPasswordOnly()
+    {
+        var seeded = await SeedChainedIssuedCertificateAsync();
+        var service = CreateService();
+
+        var result = await service.ExportPfxAsync(
+            seeded.IssuedId, "IssuedCertificate", includeChain: true, filePassword: "typed for this file");
+
+        result.Success.ShouldBeTrue();
+        result.Password.ShouldBe("typed for this file");
+        var opened = X509CertificateLoader.LoadPkcs12Collection(
+            result.PfxBytes!, "typed for this file", Pkcs12KeyStorage.InMemory);
+        opened.Single(c => c.HasPrivateKey).Thumbprint.ShouldBe(seeded.LeafThumbprint);
+        Should.Throw<System.Security.Cryptography.CryptographicException>(() =>
+            X509CertificateLoader.LoadPkcs12Collection(result.PfxBytes!, "test-password", Pkcs12KeyStorage.InMemory));
+
+        // The stored key keeps its own password: the next download without one opens as before.
+        var again = await service.ExportPfxAsync(seeded.IssuedId, "IssuedCertificate", includeChain: false);
+        again.Password.ShouldBe("test-password");
+        X509CertificateLoader.LoadPkcs12Collection(again.PfxBytes!, "test-password", Pkcs12KeyStorage.InMemory)
+            .Count.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task ExportPfx_NoChain_ReturnsLeafOnly()
     {
         var seeded = await SeedChainedIssuedCertificateAsync();

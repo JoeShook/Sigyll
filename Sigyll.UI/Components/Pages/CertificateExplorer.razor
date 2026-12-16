@@ -292,9 +292,32 @@
         </p>
         <FluentCheckbox @bind-Value="p12IncludeChain"
                         Label="Include certificate chain (issuing CA public certs)" />
+        <div style="margin-top: 0.75rem;">
+            <FluentTextField Id="p12-file-password" @bind-Value="p12Password" Immediate="true" AutoComplete="new-password"
+                             TextFieldType="@(p12ShowPassword ? TextFieldType.Text : TextFieldType.Password)"
+                             Label="Password for this file (optional)" Style="width: 100%;" />
+            <FluentTextField Id="p12-file-password-again" @bind-Value="p12PasswordAgain" Immediate="true" AutoComplete="new-password"
+                             TextFieldType="@(p12ShowPassword ? TextFieldType.Text : TextFieldType.Password)"
+                             Label="The same password again" Style="width: 100%; margin-top: 0.5rem;" />
+            <FluentCheckbox @bind-Value="p12ShowPassword" Label="Show the password" Style="margin-top: 0.25rem;" />
+            <div id="p12-password-note" style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
+                @if (P12PasswordsDiffer)
+                {
+                    <span style="color: var(--error);">The two passwords are not the same.</span>
+                }
+                else if (string.IsNullOrEmpty(p12Password))
+                {
+                    <span>Left empty, the file opens with the password this key was stored with.</span>
+                }
+                else
+                {
+                    <span>Only this file gets this password. Sigyll doesn't keep it, and the stored key keeps its own.</span>
+                }
+            </div>
+        </div>
     </FluentDialogBody>
     <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="DownloadP12Async" Disabled="@(!Access.CanExportKeys)">
+        <FluentButton Appearance="Appearance.Accent" OnClick="DownloadP12Async" Disabled="@(!Access.CanExportKeys || P12PasswordsDiffer)">
             Download
         </FluentButton>
         <FluentButton Appearance="Appearance.Outline" OnClick="@(() => p12DialogHidden = true)">Cancel</FluentButton>

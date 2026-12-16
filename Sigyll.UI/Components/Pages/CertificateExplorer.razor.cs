@@ -1258,6 +1258,12 @@ public partial class CertificateExplorer : IDisposable
 
     private bool p12DialogHidden = true;
     private bool p12IncludeChain;
+    private string? p12Password;
+    private string? p12PasswordAgain;
+    private bool p12ShowPassword;
+
+    private bool P12PasswordsDiffer =>
+        !string.Equals(p12Password ?? string.Empty, p12PasswordAgain ?? string.Empty, StringComparison.Ordinal);
 
     /// <summary>
     /// This page with the selected certificate, to come back to after confirming; <paramref name="then"/> reopens the
@@ -1293,6 +1299,8 @@ public partial class CertificateExplorer : IDisposable
         if (selectedNode == null) return;
         if (!await KeyConfirmation.EnsureAsync(ReturnHere("p12"))) return;
         p12IncludeChain = false;
+        p12Password = p12PasswordAgain = null;
+        p12ShowPassword = false;
         p12DialogHidden = false;
     }
 
@@ -1300,14 +1308,41 @@ public partial class CertificateExplorer : IDisposable
     {
         if (selectedNode == null) return;
 
+        if (P12PasswordsDiffer) return;
+
         var url = GetPfxDownloadUrl();
         if (p12IncludeChain) url += "?chain=true";
+        var filePassword = p12Password;
+        p12Password = p12PasswordAgain = null;
 
         p12DialogHidden = true;
         // The browser fetches the file itself, so a refusal would only show as a failed download. The check when the
         // dialog opened may have lapsed while it was open: confirm again, coming back to the dialog.
         if (!await KeyConfirmation.EnsureAsync(ReturnHere("p12"))) return;
-        await JS.InvokeVoidAsync("sigilDownloadFile", url);
+
+        if (string.IsNullOrEmpty(filePassword))
+        {
+            await JS.InvokeVoidAsync("sigilDownloadFile", url);
+            return;
+        }
+
+        // A password must not travel in an address, so this file is built here and handed to the browser.
+        try
+        {
+            var result = await ExportService.ExportPfxAsync(
+                selectedNode.Id, selectedNode.EntityType, p12IncludeChain, filePassword: filePassword);
+            if (!result.Success)
+            {
+                ToastService.ShowError(result.Error ?? "Failed to export the P12.");
+                return;
+            }
+            await JS.InvokeVoidAsync("sigilDownloadBase64", result.FileName,
+                Convert.ToBase64String(result.PfxBytes!), "application/x-pkcs12");
+        }
+        catch (Exception ex) when (ex is OperatorVerificationRequiredException or OperatorAccessDeniedException)
+        {
+            ToastService.ShowError(ex.Message);
+        }
     }
 
     private async Task CopyPrivateKeyAsync()

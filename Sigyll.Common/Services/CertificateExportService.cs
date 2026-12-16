@@ -35,7 +35,10 @@ public class PfxExportResult
     public byte[]? PfxBytes { get; set; }
     public string? FileName { get; set; }
 
-    /// <summary>The password protecting <see cref="PfxBytes"/>: the certificate's stored key password.</summary>
+    /// <summary>
+    /// The password protecting <see cref="PfxBytes"/>: the one the operator gave for this file, or the certificate's
+    /// stored key password when they gave none.
+    /// </summary>
     public string? Password { get; set; }
     public string? Error { get; set; }
 
@@ -139,14 +142,16 @@ public class CertificateExportService
     /// <summary>
     /// Exports the stored PKCS#12 for a certificate, optionally rebuilding it to include the
     /// issuing CA chain. Only the leaf certificate's private key is ever exported — chain
-    /// certificates are added as public certs only. The result is protected with the same
-    /// password as the stored PFX.
+    /// certificates are added as public certs only. The result is protected with
+    /// <paramref name="filePassword"/>, or with the same password as the stored PFX when that is
+    /// empty. The stored PFX and its password are not changed.
     /// </summary>
     public async Task<PfxExportResult> ExportPfxAsync(
         int certificateId,
         string entityType,
         bool includeChain,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? filePassword = null)
     {
         var identity = await _operator.DemandAsync(Permission.ExportKeys);
         await _operator.DemandRecentVerificationAsync();
@@ -182,16 +187,21 @@ public class CertificateExportService
         if (pfxBytes == null)
             return PfxExportResult.Failure("No private key available for this certificate.");
 
+        var storedPassword = pfxPassword ?? string.Empty;
+        var ownPassword = !string.IsNullOrEmpty(filePassword);
+        var outPassword = ownPassword ? filePassword! : storedPassword;
+        var protectedWith = ownPassword ? "a password given for this file" : "its stored password";
+
         var chainCerts = new List<X509Certificate2>();
         try
         {
             // Always re-encrypt: rows written before Pkcs12Writer hold 3DES/SHA-1 files.
             if (!includeChain || issuerCaId == null)
             {
-                var single = Pkcs12Writer.Rewrap(pfxBytes, pfxPassword ?? string.Empty);
+                var single = Pkcs12Writer.Rewrap(pfxBytes, storedPassword, outPassword);
                 await _audit.RecordAsync(identity, AuditActions.KeyExported, entityType, certificateId,
-                    "PKCS #12 with its stored password.", ct: ct);
-                return PfxExportResult.Ok(single, $"{name}.p12", pfxPassword ?? string.Empty);
+                    $"PKCS #12 with {protectedWith}.", ct: ct);
+                return PfxExportResult.Ok(single, $"{name}.p12", outPassword);
             }
 
             var visited = new HashSet<int>();
@@ -204,10 +214,10 @@ public class CertificateExportService
                 nextId = issuer.ParentId;
             }
 
-            var bytes = Pkcs12Writer.Rewrap(pfxBytes, pfxPassword ?? string.Empty, extraCerts: chainCerts);
+            var bytes = Pkcs12Writer.Rewrap(pfxBytes, storedPassword, outPassword, extraCerts: chainCerts);
             await _audit.RecordAsync(identity, AuditActions.KeyExported, entityType, certificateId,
-                "PKCS #12 with its stored password and the CA chain.", ct: ct);
-            return PfxExportResult.Ok(bytes, $"{name}-chain.p12", pfxPassword ?? string.Empty);
+                $"PKCS #12 with {protectedWith} and the CA chain.", ct: ct);
+            return PfxExportResult.Ok(bytes, $"{name}-chain.p12", outPassword);
         }
         catch (Exception ex)
         {

@@ -60,7 +60,13 @@ public class AuditTrailTests
         exported.Success.ShouldBeTrue();
         var e = (await EventsAsync()).Single(x => x.Action == AuditActions.KeyExported);
         e.EntityId.ShouldBe(issuedId);
-        e.Detail!.ShouldContain("PKCS #12");
+        e.Detail!.ShouldBe("PKCS #12 with its stored password.");
+
+        (await Export(new AuditTrail(_dbFactory, Alice)).ExportPfxAsync(
+            issuedId, "IssuedCertificate", includeChain: false, filePassword: "typed for this file")).Success.ShouldBeTrue();
+        var own = (await EventsAsync()).Where(x => x.Action == AuditActions.KeyExported).OrderBy(x => x.Id).Last();
+        own.Detail.ShouldBe("PKCS #12 with a password given for this file.");
+        own.Detail!.ShouldNotContain("typed for this file");
 
         // No record, no key.
         var unrecorded = await Export(new AuditTrail(new BrokenDbContextFactory(), Alice))
