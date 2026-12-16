@@ -207,6 +207,9 @@ public class TreeTransferUiTests
                     root.PfxPassword.ShouldBe(StoredPassword);
                     (await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificateId == root.Id && c.IsRevoked)).ShouldBe(1);
                     (await db.Crls.SingleAsync(c => c.CaCertificateId == root.Id)).CrlNumber.ShouldBe(23);
+                    // Neither was to be renewed where it came from, and that came along.
+                    root.AutoRenew.ShouldBeFalse();
+                    (await db.IssuedCertificates.SingleAsync(c => c.IssuingCaCertificateId == root.Id)).AutoRenew.ShouldBeFalse();
                 }
 
                 // ---- Edit lists where this Sigyll may publish, tries a location out, and won't save one outside ----
@@ -301,6 +304,7 @@ public class TreeTransferUiTests
         {
             TrustDomain = source,
             Name = "Transfer Root",
+            AutoRenew = false,
             Subject = rootCert.Subject,
             X509CertificatePem = rootCert.ExportCertificatePem(),
             EncryptedPfxBytes = Pkcs12Writer.Write(rootCert, StoredPassword),
@@ -329,7 +333,8 @@ public class TreeTransferUiTests
             NotAfter = leafCert.NotAfter.ToUniversalTime(),
             IsRevoked = true,
             RevokedAt = DateTime.UtcNow.AddHours(-2),
-            RevocationReason = 4
+            RevocationReason = 4,
+            AutoRenew = false
         });
         db.Crls.Add(new Crl
         {
