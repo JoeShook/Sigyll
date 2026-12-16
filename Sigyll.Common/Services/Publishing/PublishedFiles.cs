@@ -21,6 +21,9 @@ public interface IBucketStore
 
     Task DeleteAsync(BucketLocation location, CancellationToken ct = default);
 
+    /// <summary>The object's bytes, or null when there is no such object.</summary>
+    Task<byte[]?> ReadAsync(BucketLocation location, CancellationToken ct = default);
+
     /// <summary>Why a call to this store failed, in words an operator can act on.</summary>
     string Explain(Exception failure, BucketLocation location) => failure.Message;
 }
@@ -82,6 +85,17 @@ public sealed class PublishedFiles
             return await Buckets(basePath).ExistsAsync(_policy.ResolveBucket(basePath, folder, fileName), ct);
 
         return File.Exists(_policy.Resolve(basePath, folder, fileName));
+    }
+
+    /// <summary>The file as it is published now, or null when nothing is published under that name.</summary>
+    /// <exception cref="PublishingPathException">As for <see cref="WriteAsync"/>.</exception>
+    public async Task<byte[]?> ReadAsync(string basePath, string folder, string fileName, CancellationToken ct = default)
+    {
+        if (PublishingPathPolicy.IsBucket(basePath))
+            return await Buckets(basePath).ReadAsync(_policy.ResolveBucket(basePath, folder, fileName), ct);
+
+        var path = _policy.Resolve(basePath, folder, fileName);
+        return File.Exists(path) ? await File.ReadAllBytesAsync(path, ct) : null;
     }
 
     /// <summary>The file <see cref="CheckAsync"/> writes and removes.</summary>

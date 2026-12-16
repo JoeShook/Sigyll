@@ -62,6 +62,21 @@ public sealed class GcsBucketStore : IBucketStore
         await client.DeleteObjectAsync(location.Bucket, location.ObjectName, cancellationToken: ct);
     }
 
+    public async Task<byte[]?> ReadAsync(BucketLocation location, CancellationToken ct = default)
+    {
+        var client = await _client.Value;
+        using var stream = new MemoryStream();
+        try
+        {
+            await client.DownloadObjectAsync(location.Bucket, location.ObjectName, stream, cancellationToken: ct);
+        }
+        catch (GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        return stream.ToArray();
+    }
+
     public string Explain(Exception failure, BucketLocation location) => failure switch
     {
         GoogleApiException { HttpStatusCode: HttpStatusCode.Forbidden } =>

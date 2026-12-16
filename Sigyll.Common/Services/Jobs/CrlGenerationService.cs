@@ -138,8 +138,16 @@ public class CrlGenerationService
                 .ToListAsync(ct);
         }
 
-        // Determine next CRL number
-        long nextCrlNumber = (latestCrl?.CrlNumber ?? 0L) + 1;
+        // The next CRL number follows the highest one relying parties may have seen. That is normally the latest CRL
+        // stored here, but a CA brought in from elsewhere can have a later CRL already published, from whatever
+        // published for it before. A CRL number must never go back (RFC 5280 section 5.2.3).
+        var published = await LatestPublishedCrlAsync(db, ca, ct);
+        var storedNumber = latestCrl?.CrlNumber ?? 0L;
+        var continuesFromPublished = published != null && published.Number > storedNumber;
+        if (continuesFromPublished && published!.Number == long.MaxValue)
+            return CrlGenerationResult.Failed(
+                $"The CRL published for '{ca.Name}' has a CRL number too large for Sigyll to continue from.");
+        long nextCrlNumber = Math.Max(storedNumber, published?.Number ?? 0L) + 1;
 
         var now = DateTime.UtcNow;
         var nextUpdate = now.Add(validity.Value);
@@ -160,6 +168,14 @@ public class CrlGenerationService
         foreach (var rev in carryForwardRevocations)
         {
             revocationEntries.TryAdd(rev.RevokedCertSerialNumber, (rev.RevocationDate, rev.RevocationReason));
+        }
+
+        // A published CRL that is ahead of the stored one may list revocations made where it came from. The CRL
+        // that replaces it must keep them.
+        if (continuesFromPublished)
+        {
+            foreach (var (serial, revokedAt, reason) in published!.Revocations)
+                revocationEntries.TryAdd(serial, (revokedAt, reason));
         }
 
         byte[] crlBytes;
@@ -230,7 +246,8 @@ public class CrlGenerationService
             nextCrlNumber, ca.Name, revocationEntries.Count, nextUpdate);
         await _audit.RecordAsync(identity, AuditActions.CrlGenerated, AuditTarget.Of(crlEntity, ca.TrustDomainId)
                 with { Subject = ca.Subject },
-            $"Signed by {ca.Name}; {revocationEntries.Count} revoked; next update {nextUpdate:u}.", ct: ct);
+            $"Signed by {ca.Name}; {revocationEntries.Count} revoked; next update {nextUpdate:u}."
+            + (continuesFromPublished ? $" Numbered after the published CRL #{published!.Number}." : ""), ct: ct);
 
         await PublishCrlToFileSystemAsync(db, ca, crlBytes, ct);
 
@@ -265,11 +282,44 @@ public class CrlGenerationService
     private async Task PublishCrlToFileSystemAsync(
         SigyllDbContext db, CaCertificate ca, byte[] crlBytes, CancellationToken ct)
     {
+        var number = PublishedCrl.NumberOf(crlBytes);
+
+        foreach (var (basePath, location) in await CrlLocationsAsync(db, ca, ct))
+        {
+            try
+            {
+                // Never put an older CRL over a newer one from the same CA.
+                var there = PublishedCrl.IssuedBy(ca, await _publishedFiles.ReadAsync(basePath, location.Folder, location.FileName, ct));
+                if (there != null && number != null && there.Number > number)
+                {
+                    _logger.LogError(
+                        "Did not publish CRL #{Number} for CA '{CaName}': CRL #{PublishedNumber} is already published at {Folder}/{File}. Generate a new CRL to continue from it.",
+                        number, ca.Name, there.Number, location.Folder, location.FileName);
+                    continue;
+                }
+
+                var crlPath = await _publishedFiles.WriteAsync(
+                    basePath, location.Folder, location.FileName, crlBytes, ct);
+                _logger.LogInformation("Published CRL to {Path} ({Bytes} bytes)", crlPath, crlBytes.Length);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Failed to publish CRL for CA '{CaName}'", ca.Name);
+            }
+        }
+    }
+
+    /// <summary>Every place this CA's CRL is published: each publishing location of its trust domain, under the names
+    /// the certificates it issued point to.</summary>
+    private static async Task<List<(string BasePath, PublishLocation Location)>> CrlLocationsAsync(
+        SigyllDbContext db, CaCertificate ca, CancellationToken ct)
+    {
+        var locations = new List<(string, PublishLocation)>();
         var baseUrls = await db.TrustDomainBaseUrls
             .Where(bu => bu.TrustDomainId == ca.TrustDomainId && bu.PublishingBasePath != null)
             .ToListAsync(ct);
 
-        if (baseUrls.Count == 0) return;
+        if (baseUrls.Count == 0) return locations;
 
         // The certificates this CA issued say where its CRL is looked for.
         var addresses = await PublishedLocations.IssuedAddressesAsync(db, ca.Id, ct);
@@ -279,18 +329,85 @@ public class CrlGenerationService
             if (string.IsNullOrEmpty(baseUrl.PublishingBasePath)) continue;
 
             foreach (var location in PublishedLocations.Under(baseUrl.Url, addresses.Crl, PublishedLocations.DefaultCrl(ca.Name)))
+                locations.Add((baseUrl.PublishingBasePath, location));
+        }
+
+        return locations;
+    }
+
+    /// <summary>The highest-numbered CRL of this CA among those published now, or null when none is. A location that
+    /// can't be read is passed over here; publishing then leaves it alone too.</summary>
+    private async Task<PublishedCrl?> LatestPublishedCrlAsync(SigyllDbContext db, CaCertificate ca, CancellationToken ct)
+    {
+        PublishedCrl? latest = null;
+        foreach (var (basePath, location) in await CrlLocationsAsync(db, ca, ct))
+        {
+            try
             {
-                try
-                {
-                    var crlPath = await _publishedFiles.WriteAsync(
-                        baseUrl.PublishingBasePath, location.Folder, location.FileName, crlBytes, ct);
-                    _logger.LogInformation("Published CRL to {Path} ({Bytes} bytes)", crlPath, crlBytes.Length);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Failed to publish CRL for CA '{CaName}'", ca.Name);
-                }
+                var there = PublishedCrl.IssuedBy(ca, await _publishedFiles.ReadAsync(basePath, location.Folder, location.FileName, ct));
+                if (there != null && (latest == null || there.Number > latest.Number))
+                    latest = there;
             }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Could not read the CRL published for CA '{CaName}' at {Folder}/{File}",
+                    ca.Name, location.Folder, location.FileName);
+            }
+        }
+        return latest;
+    }
+
+    /// <summary>What a CRL found where a CA publishes says: its number and whom it revokes.</summary>
+    private sealed record PublishedCrl(long Number, List<(string Serial, DateTime RevokedAt, int Reason)> Revocations)
+    {
+        /// <summary>Reads <paramref name="bytes"/> as a CRL signed by <paramref name="ca"/>. Null for no file, a file
+        /// that is not a CRL, a CRL without a number, and a CRL some other key signed: none of those can move this
+        /// CA's CRL number.</summary>
+        public static PublishedCrl? IssuedBy(CaCertificate ca, byte[]? bytes)
+        {
+            if (bytes == null || bytes.Length == 0) return null;
+            try
+            {
+                var crl = new X509CrlParser().ReadCrl(bytes);
+                var caCert = new X509CertificateParser().ReadCertificate(
+                    System.Text.Encoding.UTF8.GetBytes(ca.X509CertificatePem));
+                crl.Verify(caCert.GetPublicKey());
+
+                var number = NumberOf(crl);
+                if (number == null) return null;
+
+                var revocations = new List<(string, DateTime, int)>();
+                foreach (var entry in (IEnumerable<X509CrlEntry>?)crl.GetRevokedCertificates() ?? [])
+                {
+                    var reason = 0;
+                    var reasonExt = entry.GetExtensionValue(X509Extensions.ReasonCode);
+                    if (reasonExt != null)
+                        reason = DerEnumerated.GetInstance(X509ExtensionUtilities.FromExtensionValue(reasonExt)).IntValueExact;
+                    revocations.Add((entry.SerialNumber.ToString(16).ToUpperInvariant(),
+                        entry.RevocationDate.ToUniversalTime(), reason));
+                }
+                return new PublishedCrl(number.Value, revocations);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>The CRL number in <paramref name="crlBytes"/>, or null when it has none or is not a CRL.</summary>
+        public static long? NumberOf(byte[] crlBytes)
+        {
+            try { return NumberOf(new X509CrlParser().ReadCrl(crlBytes)); }
+            catch (Exception) { return null; }
+        }
+
+        private static long? NumberOf(X509Crl crl)
+        {
+            var ext = crl.GetExtensionValue(X509Extensions.CrlNumber);
+            if (ext == null) return null;
+            var value = DerInteger.GetInstance(X509ExtensionUtilities.FromExtensionValue(ext)).PositiveValue;
+            // RFC 5280 allows up to 20 octets. Sigyll counts in a long; anything past that is reported as the top.
+            return value.BitLength < 63 ? value.LongValue : long.MaxValue;
         }
     }
 
