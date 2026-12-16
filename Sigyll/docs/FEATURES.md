@@ -177,6 +177,8 @@
   - Intermediate CA (RSA-4096, 5yr, DigSig+CertSign+CrlSign, CDP+AIA)
   - UDAP Client (RSA-2048, 2yr, DigSig, TLS Client Auth EKU, CDP+AIA, URI SANs)
   - SSL Server (RSA-2048, 1yr, DigSig, TLS Server Auth EKU, CDP, DNS SANs)
+  - mTLS Client (RSA-2048, 2yr, DigSig + KeyEncipherment, critical TLS Client Auth EKU, CDP+AIA, any SANs)
+  - mTLS Server (RSA-2048, 2yr, DigSig + KeyEncipherment, critical TLS Server Auth EKU, CDP+AIA, DNS SANs)
 - Clone preset profiles to customize
 - Configurable fields:
   - General: Name, Description, Certificate Type, Validity Days
