@@ -89,6 +89,25 @@ public class PqcAlgorithmTests
     public void A_profile_key_is_described_in_words(string algorithm, int keySize, string? curve, string hash, string expected) =>
         PqcAlgorithms.DescribeProfileKey(algorithm, keySize, curve, hash).ShouldBe(expected);
 
+    [Theory]
+    [InlineData(0x30500050L, "3.5.5")]
+    [InlineData(0x300000D0L, "3.0.13")]
+    public void An_OpenSSL_version_number_is_read_as_major_minor_patch(long number, string expected) =>
+        HostPlatform.FormatOpenSslVersion(number).ShouldBe(expected);
+
+    [Fact]
+    public void The_host_says_what_it_runs_on_and_which_post_quantum_algorithms_work()
+    {
+        var host = HostPlatform.Current;
+
+        host.OperatingSystem.ShouldNotBeNullOrWhiteSpace();
+        host.Runtime.ShouldStartWith(".NET");
+        host.CryptoLibrary.ShouldNotBeNullOrWhiteSpace();
+        host.PqcAvailable.Concat(host.PqcMissing).Order()
+            .ShouldBe(new[] { "Composite ML-DSA", "ML-DSA", "ML-KEM", "SLH-DSA" });
+        host.PqcAvailable.Contains("ML-DSA").ShouldBe(PqcAlgorithms.IsSupported("ML-DSA-87"));
+    }
+
     [Fact]
     public void Kem_CannotSignACsr()
     {

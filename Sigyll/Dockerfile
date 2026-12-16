@@ -4,13 +4,19 @@
 # Aspire builds it with AddDockerfile when Sigyll:HostMode is "docker".
 
 # Base images are pinned by digest; Dependabot proposes new digests as Microsoft publishes them.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS base
+# The runtime is the Ubuntu 26.04 image, not the default (24.04): post-quantum keys need OpenSSL 3.5, and 24.04
+# has 3.0, where every ML-DSA, SLH-DSA, ML-KEM and composite profile is refused as "not available here".
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-resolute@sha256:624589046f9171f87f3976dedc1467a3d1ae34898cf3fbe7056e7164b86271eb AS base
 
-# Take Ubuntu security fixes the base image does not have yet (glibc 2.39-0ubuntu8.13, for one). Once a newer
-# base image carries them, this installs nothing.
+# Take Ubuntu security fixes the base image does not have yet. Once a newer base image carries them, this
+# installs nothing.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
+
+# The 26.04 image carries Pebble, Canonical's service manager, a Go program Sigyll never starts (the entry point
+# is dotnet). It is not an apt package, so the upgrade above cannot patch it; taking it out leaves nothing to patch.
+RUN rm -f /usr/bin/pebble
 
 WORKDIR /app
 EXPOSE 7200

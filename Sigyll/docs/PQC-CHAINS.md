@@ -30,7 +30,8 @@ be a CA.
 Post-quantum keys are local (P12) only for now. Vault Transit, GCP KMS and the PKCS #11 provider can't make or use
 them, so a trust domain that requires CA keys in an HSM can't have a post-quantum CA yet.
 
-Composite certificates need OpenSSL 3.5 or newer. Windows CNG today makes composite keys but can't put them in a
+On Linux every post-quantum algorithm needs OpenSSL 3.5 or newer, which is why the container image is built on
+Ubuntu 26.04. Composite certificates need it too. Windows CNG today makes composite keys but can't put them in a
 certificate.
 
 ## The trust domain policy
