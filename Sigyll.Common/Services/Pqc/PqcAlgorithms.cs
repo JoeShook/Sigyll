@@ -55,6 +55,22 @@ public static class PqcAlgorithms
         };
     }
 
+    /// <summary>
+    /// A profile's key in words, for a summary line: "RSA 2048-bit, SHA256", "ECDSA P-384, SHA384", or for a
+    /// post-quantum key its name and purpose, "ML-DSA-87 (NIST level 5), signing only (post-quantum)". A
+    /// post-quantum key's stored size is its parameter set, not a bit count, and it has no separate hash.
+    /// </summary>
+    public static string DescribeProfileKey(string? algorithm, int keySize, string? ecdsaCurve, string? hashAlgorithm)
+    {
+        if (Canonicalize(algorithm, keySize) is { } id)
+            return $"{LabelOf(id)}, {PurposeOf(id)}";
+
+        var key = algorithm == "ECDSA"
+            ? $"ECDSA {(ecdsaCurve ?? "nistP384").Replace("nistP", "P-", StringComparison.OrdinalIgnoreCase)}"
+            : $"{algorithm} {keySize}-bit";
+        return string.IsNullOrWhiteSpace(hashAlgorithm) ? key : $"{key}, {hashAlgorithm}";
+    }
+
     /// <summary>The name with its purpose, as a picker shows it: "ML-KEM: encryption only, cannot sign (post-quantum)".</summary>
     public static string FamilyLabel(string family) =>
         PurposeOf(family) is { Length: > 0 } purpose ? $"{family}: {purpose}" : family;

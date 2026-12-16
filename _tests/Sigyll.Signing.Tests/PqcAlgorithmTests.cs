@@ -80,6 +80,15 @@ public class PqcAlgorithmTests
     public void Key_usages_that_fit_the_algorithm_are_not_flagged(string family, X509KeyUsageFlags keyUsage, bool isCa) =>
         PqcAlgorithms.KeyUsageMismatch(family, keyUsage, isCa).ShouldBeNull();
 
+    [Theory]
+    [InlineData("RSA", 2048, null, "SHA256", "RSA 2048-bit, SHA256")]
+    [InlineData("ECDSA", 384, "nistP384", "SHA384", "ECDSA P-384, SHA384")]
+    [InlineData("MLDSA87-ECDSA-P384-SHA512", 87, null, "Pure", "ML-DSA-87 + ECDSA P-384, signing only (post-quantum and classical together)")]
+    [InlineData("ML-DSA-87", 87, null, "Pure", "ML-DSA-87 (NIST level 5), signing only (post-quantum)")]
+    [InlineData("ML-KEM-1024", 1024, null, "Pure", "ML-KEM-1024 (NIST level 5), encryption only, cannot sign (post-quantum)")]
+    public void A_profile_key_is_described_in_words(string algorithm, int keySize, string? curve, string hash, string expected) =>
+        PqcAlgorithms.DescribeProfileKey(algorithm, keySize, curve, hash).ShouldBe(expected);
+
     [Fact]
     public void Kem_CannotSignACsr()
     {
