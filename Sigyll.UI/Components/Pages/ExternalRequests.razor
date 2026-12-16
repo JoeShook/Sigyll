@@ -212,6 +212,9 @@ else
                                       SelectedOption="@newKeyAlgorithm" SelectedOptionChanged="OnKeyAlgorithmChanged"
                                       Disabled="@(editingId != null && !editRegenerateKey)"
                                       Label="Key algorithm" Style="width: 100%; min-width: 0;" />
+                    <div class="key-algorithm-purpose" style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.15rem;">
+                        @PqcAlgorithms.PurposeOf(newKeyAlgorithm)
+                    </div>
                     </div>
                     @if (!SelectedIsPqc)
                     {

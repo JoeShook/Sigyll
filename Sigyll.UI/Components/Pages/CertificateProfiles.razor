@@ -91,7 +91,12 @@
             <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.5rem;">Key Parameters</FluentLabel>
             <FluentSelect TOption="string" SelectedOption="@editKeyAlgorithm"
                           SelectedOptionChanged="OnKeyAlgorithmChanged" Label="Key Algorithm"
-                          Items="@keyAlgorithms" Style="width: 100%;" />
+                          Items="@keyAlgorithms" OptionText="@(a => PqcAlgorithms.FamilyLabel(a))"
+                          Id="key-algorithm" Style="width: 100%;" />
+            @if (KeyUsageMismatch is { } mismatch)
+            {
+                <FluentMessageBar Id="key-usage-mismatch" Intent="MessageIntent.Warning" AllowDismiss="false">@mismatch</FluentMessageBar>
+            }
             @if (editKeyAlgorithm == "RSA")
             {
                 <FluentSelect TOption="int" @bind-SelectedOption="editKeySize" Label="Key Size (bits)"
