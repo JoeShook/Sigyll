@@ -319,6 +319,63 @@ public class CrlGenerationServiceTests
         store.Writes.ShouldBe(1);
     }
 
+    [Fact]
+    public async Task EveryAddressAnUnexpiredCertificateNames_GetsTheCrl()
+    {
+        var (caId, _) = await SeedImportedSubCaAsync("RSA");
+        var (service, store, _) = await PublishingToABucketAsync(caId);
+        using var subCaCert = await LoadCaWithKeyAsync(caId);
+
+        // One certificate from years back names the old address; many newer ones name the new address; and one
+        // that has expired names an address nobody checks any more.
+        await IssueNamingAsync(caId, subCaCert, "http://ca.example.test/crl/OldName.crl", count: 1);
+        await IssueNamingAsync(caId, subCaCert, "http://ca.example.test/crls/New Name.crl", count: 12);
+        await IssueNamingAsync(caId, subCaCert, "http://ca.example.test/gone/Expired.crl", count: 1, expired: true);
+
+        (await service.GenerateCrlAsync(caId)).IsSuccess.ShouldBeTrue();
+
+        store.Objects.Keys.Order().ShouldBe(
+            ["gs://ca-files/lab/crl/OldName.crl", "gs://ca-files/lab/crls/New Name.crl"]);
+        store.Objects["gs://ca-files/lab/crl/OldName.crl"].Bytes
+            .ShouldBe(store.Objects["gs://ca-files/lab/crls/New Name.crl"].Bytes);
+
+        // A certificate issued afterwards, naming a third address, is seen on the next publish.
+        await IssueNamingAsync(caId, subCaCert, "http://ca.example.test/crl/Third.crl", count: 1);
+        await service.PublishCrlAsync(caId);
+        store.Objects.Keys.ShouldContain("gs://ca-files/lab/crl/Third.crl");
+    }
+
+    /// <summary>End-entity certificates from this CA whose CRL Distribution Point is <paramref name="crlAddress"/>.</summary>
+    private async Task IssueNamingAsync(int caId, X509Certificate2 issuer, string crlAddress, int count, bool expired = false)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        for (var i = 0; i < count; i++)
+        {
+            using var key = RSA.Create(2048);
+            var name = $"leaf-{Guid.NewGuid():N}";
+            var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            request.CertificateExtensions.Add(
+                CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([new Uri(crlAddress).AbsoluteUri]));
+            var notAfter = expired ? DateTimeOffset.UtcNow.AddMinutes(-5) : DateTimeOffset.UtcNow.AddDays(30);
+            using var cert = request.Create(issuer, DateTimeOffset.UtcNow.AddDays(-1), notAfter, Guid.NewGuid().ToByteArray());
+            db.IssuedCertificates.Add(new IssuedCertificate
+            {
+                IssuingCaCertificateId = caId,
+                Name = name,
+                Subject = cert.Subject,
+                X509CertificatePem = cert.ExportCertificatePem(),
+                Thumbprint = cert.Thumbprint,
+                SerialNumber = cert.SerialNumber,
+                KeyAlgorithm = "RSA",
+                KeySize = 2048,
+                NotBefore = cert.NotBefore.ToUniversalTime(),
+                NotAfter = cert.NotAfter.ToUniversalTime(),
+            });
+        }
+
+        await db.SaveChangesAsync();
+    }
+
     private async Task<(CrlGenerationService Service, FakeBucketStore Store, string ObjectName)> PublishingToABucketAsync(int caId)
     {
         string caName;
