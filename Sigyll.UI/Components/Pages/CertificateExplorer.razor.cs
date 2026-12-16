@@ -1359,6 +1359,15 @@ public partial class CertificateExplorer : IDisposable
     private static bool IsError(CertificateStatus status) =>
         status is CertificateStatus.Expired or CertificateStatus.Revoked or CertificateStatus.Untrusted or CertificateStatus.Stale;
 
+    private static bool IsError(CertificateChainNodeViewModel node) => IsError(node.Status);
+
+    /// <summary>Expired or expiring, with the expiry warning switched off: shown, but not as an alarm.</summary>
+    private static bool IsQuietExpiry(CertificateChainNodeViewModel node) =>
+        node.LeftToExpire && node.Status is CertificateStatus.Expired or CertificateStatus.Expiring;
+
+    private static string NodeColor(CertificateChainNodeViewModel node) =>
+        IsQuietExpiry(node) ? Sigyll.UI.Components.Shared.CertBadge.QuietColor : NodeColor(node.Status);
+
     private string GetPublicKeyInfo()
     {
         if (selectedCert == null) return "Unknown";
@@ -1628,7 +1637,7 @@ public partial class CertificateExplorer : IDisposable
         await JS.InvokeVoidAsync("sigilFolderUpload", "folder-input");
     }
 
-    // --- Auto Renew ---
+    // --- Expiry warning (the stored flag is still named AutoRenew) ---
 
     private async Task ToggleAutoRenewAsync(bool enabled)
     {
@@ -1636,6 +1645,8 @@ public partial class CertificateExplorer : IDisposable
 
         await ManagementService.SetAutoRenewAsync(selectedNode.Id, selectedNode.EntityType, enabled);
         selectedNodeAutoRenew = enabled;
+        // The tree row is this same object, so its colour follows at once.
+        selectedNode.LeftToExpire = !enabled;
     }
 
     // --- Vault backup opt-out ---
@@ -2289,8 +2300,8 @@ public partial class CertificateExplorer : IDisposable
 
     private string GetTreeItemCrlStyle(CertificateChainNodeViewModel node)
     {
-        if (IsError(node.Status))
-            return $"color: {NodeColor(node.Status)};";
+        if (IsError(node))
+            return $"color: {NodeColor(node)};";
         return "font-style: italic; opacity: 0.8;";
     }
 

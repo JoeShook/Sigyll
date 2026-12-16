@@ -10,9 +10,20 @@
 </FluentBadge>
 
 @code {
+    /// <summary>The grey used for an expiry that is expected, in place of the alarm colour.</summary>
+    public const string QuietColor = "#9e9e9e";
+
     [Parameter] public CertificateStatus Status { get; set; }
 
-    private string GetBackgroundColor() => Status switch
+    /// <summary>
+    /// The certificate's expiry warning is off. An expired or expiring badge is then grey; every
+    /// other status keeps its colour.
+    /// </summary>
+    [Parameter] public bool Quiet { get; set; }
+
+    private string GetBackgroundColor() => Quiet && Status is CertificateStatus.Expired or CertificateStatus.Expiring
+        ? QuietColor
+        : Status switch
     {
         CertificateStatus.Valid => "#4caf50",
         CertificateStatus.Expiring => "#ff9800",

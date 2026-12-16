@@ -105,6 +105,10 @@
 - **Community health cards**: Per-community summary with CA/Issued counts, expired/expiring/overdue CRL counts, healthy indicator
 - **Expiring certificates table**: Certs within 60 days of expiry (not yet expired), sorted by NotAfter
 - **Expired certificates table**: Most recent 20 expired certs
+- **Expiry Warning (per certificate)**: a box in the certificate's details, on by default. Sigyll does not renew
+  certificates by itself; the box only decides whether an expiring or expired certificate counts as a warning.
+  Switched off, the certificate is listed under **Left to Expire** on the Dashboard, and its tree row and badge
+  turn grey in place of red or orange (the stored flag is still named `AutoRenew`)
 - **Overdue CRLs table**: CRLs past NextUpdate, sorted by days overdue
 - **Revoked certificate count**
 - **Deep-linking**: Clickable names navigate to `/trust-domains/{communityId}?thumbprint={thumbprint}` for auto-selection

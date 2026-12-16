@@ -124,7 +124,7 @@ else
                         }
                         @if (trustDomain.NotRenewingCount > 0)
                         {
-                            <span style="color: #9e9e9e;" title="Expired or expiring with auto-renew off: left to expire on purpose">Not renewing</span>
+                            <span style="color: #9e9e9e;" title="Expired or expiring with the expiry warning off: left to expire on purpose">Left to expire</span>
                             <strong style="color: #9e9e9e;">@trustDomain.NotRenewingCount</strong>
                         }
                     </div>
@@ -204,15 +204,15 @@ else
         </FluentCard>
     }
 
-    @* --- Not renewing: auto-renew off, left to expire on purpose --- *@
+    @* --- Left to expire: expiry warning off --- *@
     @if (notRenewingCerts.Count > 0)
     {
         <FluentCard Style="margin-top: 1.5rem;">
             <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">
                 <FluentIcon Value="@(new Icons.Regular.Size16.Info())" Color="Color.Custom" CustomColor="#9e9e9e" Style="margin-right: 0.35rem;" />
-                Not Renewing (@notRenewingCerts.Count)
+                Left to Expire (@notRenewingCerts.Count)
             </FluentLabel>
-            <p style="margin: 0 0 0.5rem; font-size: 0.85rem; color: #9e9e9e;">Auto-renew is off, so these are left to expire on purpose and raise no warning.</p>
+            <p style="margin: 0 0 0.5rem; font-size: 0.85rem; color: #9e9e9e;">The expiry warning is off for these, so they are left to expire on purpose and raise no warning.</p>
             <FluentDataGrid Items="@notRenewingCerts.AsQueryable()" Class="dashboard-grid" Style="width: 100%;" GridTemplateColumns="1fr 0.6fr 0.8fr 0.5fr 0.5fr">
                 <TemplateColumn Title="Name" Align="Align.Start">
                     <a href="/trust-domains/@context.TrustDomainId?thumbprint=@context.Thumbprint" style="color: #1976d2; cursor: pointer;"
