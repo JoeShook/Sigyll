@@ -444,6 +444,12 @@ public partial class CertificateProfiles
         editEkuOids = all.Count > 0 ? string.Join(";", all) : string.Empty;
     }
 
+    // Shown under the picker as soon as the algorithm and the key usages disagree, not at issuance.
+    private string? KeyUsageMismatch => PqcAlgorithms.KeyUsageMismatch(
+        editKeyAlgorithm,
+        (X509KeyUsageFlags)editKeyUsageFlags,
+        editCertType is CertificateType.RootCa or CertificateType.IntermediateCa);
+
     private IReadOnlyList<string> PqcParameterIds =>
         PqcAlgorithms.ForFamily(editKeyAlgorithm).Select(a => a.Id).ToArray();
 

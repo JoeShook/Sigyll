@@ -28,8 +28,63 @@ public static class PqcAlgorithms
     public const string PlatformRequirement =
         "This host cannot use that algorithm. .NET 10 post-quantum cryptography requires OpenSSL 3.5 or newer, or Windows CNG with PQC support.";
 
+    /// <summary>The key algorithms a profile can name: the ones that sign first, the one that cannot last.</summary>
     public static readonly string[] ProfileFamilies =
-        ["RSA", "ECDSA", "ML-DSA", "SLH-DSA", "ML-KEM", "Composite ML-DSA"];
+        ["RSA", "ECDSA", "ML-DSA", "SLH-DSA", "Composite ML-DSA", "ML-KEM"];
+
+    /// <summary>
+    /// What a key of this algorithm is for, in a few words. Takes a family ("ML-DSA") or a parameter set
+    /// ("ML-DSA-87"). The names carry it: DSA is a digital signature algorithm, KEM is a key encapsulation
+    /// mechanism.
+    /// </summary>
+    public static string PurposeOf(string? algorithm)
+    {
+        var family = algorithm is "RSA" or "ECDSA" ? algorithm
+            : IsProfileFamily(algorithm) ? algorithm
+            : TryGet(algorithm, out var info) ? info.Family
+            : null;
+        return family switch
+        {
+            "RSA" => "signing and encryption (classical)",
+            "ECDSA" => "elliptic curve: signing, and encryption by key agreement (classical)",
+            "ML-DSA" => "signing only (post-quantum)",
+            "SLH-DSA" => "signing only (post-quantum, hash-based, large signatures)",
+            "Composite ML-DSA" => "signing only (post-quantum and classical together)",
+            "ML-KEM" => "encryption only, cannot sign (post-quantum)",
+            _ => ""
+        };
+    }
+
+    /// <summary>The name with its purpose, as a picker shows it: "ML-KEM: encryption only, cannot sign (post-quantum)".</summary>
+    public static string FamilyLabel(string family) =>
+        PurposeOf(family) is { Length: > 0 } purpose ? $"{family}: {purpose}" : family;
+
+    /// <summary>
+    /// What is wrong with asking this algorithm for these key usages, or null when they fit. A post-quantum key
+    /// does one job: ML-KEM cannot sign, and the signature algorithms cannot encrypt. RSA and elliptic-curve
+    /// keys can do both, so they are never flagged.
+    /// </summary>
+    public static string? KeyUsageMismatch(string? family, X509KeyUsageFlags keyUsage, bool isCa)
+    {
+        const X509KeyUsageFlags signing = X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.NonRepudiation
+            | X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign;
+        const X509KeyUsageFlags encrypting = X509KeyUsageFlags.KeyEncipherment | X509KeyUsageFlags.DataEncipherment
+            | X509KeyUsageFlags.KeyAgreement | X509KeyUsageFlags.EncipherOnly | X509KeyUsageFlags.DecipherOnly;
+
+        if (family == "ML-KEM")
+        {
+            if (isCa)
+                return "ML-KEM cannot sign, so it cannot be a CA. Pick ML-DSA, SLH-DSA or Composite ML-DSA for a post-quantum CA.";
+            if ((keyUsage & signing) != 0)
+                return "ML-KEM cannot sign. Clear the signing key usages, or pick ML-DSA for a signing certificate.";
+            return null;
+        }
+
+        if (IsProfileFamily(family) && (keyUsage & encrypting) != 0)
+            return $"{family} only signs, so the encryption key usages do nothing on it. Clear them, or pick ML-KEM for an encryption certificate.";
+
+        return null;
+    }
 
     private static readonly PqcAlgorithmInfo[] All =
     [

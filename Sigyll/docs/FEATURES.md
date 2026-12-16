@@ -100,6 +100,14 @@
 - `GET /api/issued/{id}/download/pem` — PEM format (.pem extension)
 - `GET /api/crl/{id}/download` — DER-encoded CRL
 
+### Key algorithm pickers
+- A profile's **Key Algorithm** list says what each one is for ("ML-DSA: signing only (post-quantum)", "ML-KEM:
+  encryption only, cannot sign (post-quantum)"), with the signing algorithms first and ML-KEM last. The CSR
+  pickers show the same line under the selected algorithm
+- A warning appears under the picker as soon as a post-quantum algorithm and the key usages disagree: ML-KEM with a
+  signing usage or on a CA profile, or a signature algorithm with an encryption usage. RSA and elliptic-curve keys
+  do both jobs and are never flagged
+
 ### Telling instances apart
 - The header shows the Sigyll icon beside the name
 - **Instance label**: set `Instance:Label` (for example `GCP demo`) and the header shows it as a coloured pill

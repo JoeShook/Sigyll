@@ -49,6 +49,38 @@ public class PqcAlgorithmTests
     }
 
     [Fact]
+    public void Every_profile_algorithm_says_what_it_is_for()
+    {
+        foreach (var family in PqcAlgorithms.ProfileFamilies)
+            PqcAlgorithms.FamilyLabel(family).ShouldStartWith(family + ": ");
+
+        PqcAlgorithms.PurposeOf("ML-KEM").ShouldContain("cannot sign");
+        PqcAlgorithms.PurposeOf("ML-DSA-87").ShouldBe(PqcAlgorithms.PurposeOf("ML-DSA"));
+        PqcAlgorithms.PurposeOf("ECDSA").ShouldContain("key agreement");
+        // The one that cannot sign is not in among the ones that can.
+        PqcAlgorithms.ProfileFamilies[^1].ShouldBe("ML-KEM");
+    }
+
+    [Theory]
+    [InlineData("ML-KEM", X509KeyUsageFlags.DigitalSignature, false, "cannot sign")]
+    [InlineData("ML-KEM", X509KeyUsageFlags.KeyEncipherment, true, "cannot be a CA")]
+    [InlineData("ML-DSA", X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, false, "only signs")]
+    [InlineData("SLH-DSA", X509KeyUsageFlags.KeyAgreement, false, "only signs")]
+    [InlineData("Composite ML-DSA", X509KeyUsageFlags.DataEncipherment, false, "only signs")]
+    public void A_post_quantum_key_asked_for_the_wrong_job_is_flagged(
+        string family, X509KeyUsageFlags keyUsage, bool isCa, string expected) =>
+        PqcAlgorithms.KeyUsageMismatch(family, keyUsage, isCa).ShouldNotBeNull().ShouldContain(expected);
+
+    [Theory]
+    [InlineData("ML-KEM", X509KeyUsageFlags.KeyEncipherment, false)]
+    [InlineData("ML-KEM", X509KeyUsageFlags.KeyAgreement, false)]
+    [InlineData("ML-DSA", X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true)]
+    [InlineData("RSA", X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, false)]
+    [InlineData("ECDSA", X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyAgreement, false)]
+    public void Key_usages_that_fit_the_algorithm_are_not_flagged(string family, X509KeyUsageFlags keyUsage, bool isCa) =>
+        PqcAlgorithms.KeyUsageMismatch(family, keyUsage, isCa).ShouldBeNull();
+
+    [Fact]
     public void Kem_CannotSignACsr()
     {
         PqcAlgorithms.IsKem("ML-KEM-768").ShouldBeTrue();
