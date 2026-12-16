@@ -10,6 +10,7 @@
 @inject Sigyll.UI.Services.TimeDisplayService TimeDisplay
 @inject SystemStatusService StatusService
 @inject IJSRuntime JS
+@inject Microsoft.Extensions.Configuration.IConfiguration Configuration
 @implements IDisposable
 
 <FluentDesignTheme @bind-Mode="themeMode"
@@ -17,9 +18,18 @@
                    StorageName="sigil-theme" />
 
 <FluentLayout>
-    <FluentHeader>
+    <FluentHeader Style="@(instanceLabel == null ? null : $"border-top: 4px solid {instanceColor};")">
+        <img src="/favicon.png" alt="" width="24" height="24" style="margin-right: 0.5rem;" />
         <span style="font-weight: bold; font-size: 1.1rem;">Sigyll</span>
         <span style="opacity: 0.6; margin-left: 0.5rem; font-size: 0.85rem;">PKI Management</span>
+        @if (instanceLabel != null)
+        {
+            @* Which Sigyll this is, so a deployed one can't be mistaken for a local one. *@
+            <span id="instance-label"
+                  title="This Sigyll's name, set by Instance:Label in its configuration"
+                  style="margin-left: 0.75rem; padding: 0.1rem 0.6rem; border-radius: 999px; background: @instanceColor;
+                         color: white; font-size: 0.8rem; font-weight: 600; letter-spacing: 0.03em;">@instanceLabel</span>
+        }
         <FluentSpacer />
         <AuthorizeView>
             <Authorized>
@@ -202,11 +212,23 @@
     private SystemStatusViewModel? status;
     private OperatorErrorBoundary? errorBoundary;
 
+    // Instance:Label names this Sigyll in the header (for example "GCP demo"); none, and the header
+    // is plain. Instance:Color is its colour, a hex value such as #b45309.
+    private const string DefaultInstanceColor = "#b45309";
+    private string? instanceLabel;
+    private string instanceColor = DefaultInstanceColor;
+
     // A new page starts clean, even if the previous one ended in an error.
     protected override void OnParametersSet() => errorBoundary?.Recover();
 
     protected override void OnInitialized()
     {
+        instanceLabel = Configuration["Instance:Label"] is { } label && !string.IsNullOrWhiteSpace(label) ? label.Trim() : null;
+        var color = Configuration["Instance:Color"];
+        // The colour goes into a style attribute, so only a plain hex colour is taken.
+        instanceColor = color != null && System.Text.RegularExpressions.Regex.IsMatch(color, "^#[0-9a-fA-F]{3,8}$")
+            ? color : DefaultInstanceColor;
+
         TimeDisplay.OnChanged += StateHasChanged;
     }
 
