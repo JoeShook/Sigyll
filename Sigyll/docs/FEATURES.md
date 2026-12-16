@@ -379,9 +379,9 @@
 
 ### Aspire Orchestration (`Sigyll.AppHost`)
 - **Vault container** with Transit engine auto-configured (key creation via lifecycle hook)
-- **Switchable hosting modes** via launch profiles: `project`, `docker`, `docker-gcp`
+- **Switchable hosting modes** via launch profiles: `docker` (the default: Sigyll in a Linux container with OpenSSL 3.5, so every post-quantum algorithm works whatever the desktop is), `docker-gcp`, `project` (Sigyll directly on the machine, for a debugger and hot reload)
 - **Switchable signing providers** via `Sigyll:SigningProvider`: `vault-transit` or `gcp-kms`
-- **Launch profiles**: `https`, `https-docker`, `https-docker-gcp`, `https-docker-gcp-kms`, `http`
+- **Launch profiles**: `https` (container), `https-native` (directly on the machine), `https-docker`, `https-docker-gcp`, `https-docker-gcp-kms`, `http`
 
 ### Unit Tests (`_tests/Sigyll.Signing.Tests`)
 - **LocalSigningProvider**: key generation (RSA/ECDSA), signature verification round-trip, multi-hash support, error handling

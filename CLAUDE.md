@@ -31,8 +31,11 @@ Guidance for Claude Code (claude.ai/code) when working in the **Sigyll** reposit
 ```bash
 dotnet build Sigyll.slnx
 
-# Full stack via Aspire (Vault + Sigyll + cert server) — opens an Aspire dashboard
+# Full stack via Aspire (Vault + Sigyll + cert server) — opens an Aspire dashboard.
+# Sigyll runs in a Linux container by default (OpenSSL 3.5, every post-quantum algorithm); a code change needs the image rebuilt.
 dotnet run --project Sigyll.AppHost/Sigyll.AppHost.csproj
+# The same with Sigyll directly on this machine (debugger, hot reload, only the algorithms this OS has)
+dotnet run --project Sigyll.AppHost/Sigyll.AppHost.csproj --launch-profile https-native
 
 # Standalone app (local signing, no Vault) — https://sigyll.dev.localhost:7200 (portal: https://sigyll-portal.dev.localhost:7124)
 dotnet run --project Sigyll
