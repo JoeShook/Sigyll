@@ -249,6 +249,118 @@ public class CrlGenerationServiceTests
     /// Creates an external root (never stored) and a sub-CA signed by it, then stores only the
     /// sub-CA — with ParentId null, exactly as the importer does when the issuer is unknown.
     /// </summary>
+    [Fact]
+    public async Task ACaWhoseLaterCrlIsAlreadyPublished_ContinuesFromItsNumber_AndKeepsItsRevocations()
+    {
+        var (caId, _) = await SeedImportedSubCaAsync("RSA");
+        var (service, store, objectName) = await PublishingToABucketAsync(caId);
+        using var subCaCert = await LoadCaWithKeyAsync(caId);
+
+        // Whatever published for this CA before Sigyll left CRL #93 there, revoking a certificate Sigyll never saw.
+        store.Objects[objectName] = new FakeBucketStore.Stored(
+            SignCrl(subCaCert, 93, revokedSerial: new BigInteger("ABCDEF0123", 16)), "application/pkix-crl", "");
+
+        var result = await service.GenerateCrlAsync(caId);
+
+        result.IsSuccess.ShouldBeTrue(result.Error);
+        result.CrlNumber.ShouldBe(94);
+        var published = new X509CrlParser().ReadCrl(store.Objects[objectName].Bytes);
+        GetCrlNumber(published).ShouldBe(BigInteger.ValueOf(94));
+        published.GetRevokedCertificate(new BigInteger("ABCDEF0123", 16)).ShouldNotBeNull();
+
+        // From there on Sigyll's own count leads.
+        (await service.GenerateCrlAsync(caId)).CrlNumber.ShouldBe(95);
+    }
+
+    [Fact]
+    public async Task APublishedCrlAnotherKeySigned_DoesNotMoveTheNumber()
+    {
+        var (caId, _) = await SeedImportedSubCaAsync("RSA");
+        var (service, store, objectName) = await PublishingToABucketAsync(caId);
+
+        using var strangerKey = RSA.Create(2048);
+        var strangerReq = new CertificateRequest("CN=Stranger", strangerKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var stranger = strangerReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+        store.Objects[objectName] = new FakeBucketStore.Stored(SignCrl(stranger, 5000), "application/pkix-crl", "");
+
+        (await service.GenerateCrlAsync(caId)).CrlNumber.ShouldBe(1);
+        GetCrlNumber(new X509CrlParser().ReadCrl(store.Objects[objectName].Bytes)).ShouldBe(BigInteger.One);
+    }
+
+    [Fact]
+    public async Task Republishing_DoesNotPutAnOlderCrlOverANewerOne()
+    {
+        var (caId, _) = await SeedImportedSubCaAsync("RSA");
+        var (service, store, objectName) = await PublishingToABucketAsync(caId);
+        using var subCaCert = await LoadCaWithKeyAsync(caId);
+        (await service.GenerateCrlAsync(caId)).CrlNumber.ShouldBe(1);
+
+        var newer = SignCrl(subCaCert, 93);
+        store.Objects[objectName] = new FakeBucketStore.Stored(newer, "application/pkix-crl", "");
+
+        await service.PublishCrlAsync(caId);
+
+        store.Objects[objectName].Bytes.ShouldBe(newer);
+    }
+
+    [Fact]
+    public async Task WhenThePublishedCrlCannotBeRead_NothingIsWrittenOverIt()
+    {
+        var (caId, _) = await SeedImportedSubCaAsync("RSA");
+        var (service, store, _) = await PublishingToABucketAsync(caId);
+        store.RefuseReads = new IOException("the bucket did not answer");
+
+        // The CRL is still signed and stored; it is published once the location can be read again.
+        (await service.GenerateCrlAsync(caId)).IsSuccess.ShouldBeTrue();
+        store.Writes.ShouldBe(0);
+
+        store.RefuseReads = null;
+        await service.PublishCrlAsync(caId);
+        store.Writes.ShouldBe(1);
+    }
+
+    private async Task<(CrlGenerationService Service, FakeBucketStore Store, string ObjectName)> PublishingToABucketAsync(int caId)
+    {
+        string caName;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var ca = await db.CaCertificates.SingleAsync(c => c.Id == caId);
+            caName = ca.Name;
+            db.TrustDomainBaseUrls.Add(new TrustDomainBaseUrl
+            {
+                TrustDomainId = ca.TrustDomainId, Url = "http://ca.example.test", PublishingBasePath = "gs://ca-files/lab"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var store = new FakeBucketStore();
+        var service = new CrlGenerationService(
+            _dbFactory, TestOperators.Full, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider(),
+            publishedFiles: new PublishedFiles(new PublishingPathPolicy(["gs://ca-files"], requireAllowedRoot: true), store));
+        return (service, store, $"gs://ca-files/lab/crls/{caName}.crl");
+    }
+
+    private async Task<X509Certificate2> LoadCaWithKeyAsync(int caId)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        var ca = await db.CaCertificates.SingleAsync(c => c.Id == caId);
+        return X509CertificateLoader.LoadPkcs12(ca.EncryptedPfxBytes!, ca.PfxPassword, X509KeyStorageFlags.Exportable);
+    }
+
+    /// <summary>A CRL as another publisher of the same CA would have signed it.</summary>
+    private static byte[] SignCrl(X509Certificate2 signer, long number, BigInteger? revokedSerial = null)
+    {
+        var generator = new X509V2CrlGenerator();
+        generator.SetIssuerDN(DotNetUtilities.FromX509Certificate(signer).SubjectDN);
+        generator.SetThisUpdate(DateTime.UtcNow.AddDays(-1));
+        generator.SetNextUpdate(DateTime.UtcNow.AddDays(6));
+        if (revokedSerial != null)
+            generator.AddCrlEntry(revokedSerial, DateTime.UtcNow.AddDays(-3), CrlReason.KeyCompromise);
+        generator.AddExtension(X509Extensions.CrlNumber, false, new CrlNumber(BigInteger.ValueOf(number)));
+        var key = DotNetUtilities.GetKeyPair(signer.GetRSAPrivateKey()!).Private;
+        return generator.Generate(new Org.BouncyCastle.Crypto.Operators.Asn1SignatureFactory("SHA256WITHRSA", key)).GetEncoded();
+    }
+
     private async Task<(int CaId, X509Certificate2 SubCaCert)> SeedImportedSubCaAsync(
         string algorithm, bool includePrivateKey = true)
     {

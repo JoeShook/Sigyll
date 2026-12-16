@@ -36,6 +36,13 @@ public sealed class FakeBucketStore : IBucketStore
     /// <summary>When set, every write fails with it, as a bucket the account may not write to would.</summary>
     public Exception? RefuseWrites { get; set; }
 
+    /// <summary>When set, every read fails with it.</summary>
+    public Exception? RefuseReads { get; set; }
+
+    public Task<byte[]?> ReadAsync(BucketLocation location, CancellationToken ct = default) =>
+        RefuseReads != null ? Task.FromException<byte[]?>(RefuseReads)
+            : Task.FromResult(Objects.TryGetValue(location.ToString(), out var stored) ? stored.Bytes : null);
+
     public Task DeleteAsync(BucketLocation location, CancellationToken ct = default)
     {
         Objects.Remove(location.ToString());

@@ -68,6 +68,10 @@
 ### CRL Handling
 - CRL import with signature validation against issuing CA
 - CRL number tracking and next update dates
+- A new CRL is numbered after the highest one already out: before signing, Sigyll reads the CRL at each place the
+  CA publishes. When that CRL is signed by the same CA and is ahead of the stored one (a CA brought in from another
+  system that kept publishing), the new CRL takes the next number after it and keeps its revocations. Publishing
+  never puts an older CRL over a newer one, and leaves a location alone when it can't read what is there
 - Revocation entry parsing with reason codes
 - CRL detail panel with revoked certificate list
 
