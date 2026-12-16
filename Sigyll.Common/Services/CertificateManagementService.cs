@@ -689,6 +689,7 @@ public class CertificateManagementService
             CertificateRole = ca.ParentId == null ? "RootCA" : "IntermediateCA",
             EntityType = "CaCertificate",
             Status = caStatus,
+            LeftToExpire = !ca.AutoRenew,
             IsSuperseded = isSuperseded,
             KeyStorage = !string.IsNullOrEmpty(ca.StoreProviderHint)
                     ? ca.StoreProviderHint[..ca.StoreProviderHint.IndexOf(':')]
@@ -721,6 +722,7 @@ public class CertificateManagementService
                 CertificateRole = "EndEntity",
                 EntityType = "IssuedCertificate",
                 Status = issuedStatus,
+                LeftToExpire = !issued.AutoRenew,
                 KeyStorage = !string.IsNullOrEmpty(issued.StoreProviderHint)
                         ? issued.StoreProviderHint[..issued.StoreProviderHint.IndexOf(':')]
                     : issued.EncryptedPfxBytes != null ? "local"

@@ -43,6 +43,12 @@ public class CertificateChainNodeViewModel
     public bool IsSuperseded { get; set; }
 
     /// <summary>
+    /// True when the certificate's expiry warning is switched off: it is being left to expire on
+    /// purpose, so an expired or expiring status is shown without the alarm colour.
+    /// </summary>
+    public bool LeftToExpire { get; set; }
+
+    /// <summary>
     /// For remote-keyed certificates (Vault Transit, GCP KMS): true when the remote
     /// signing key is missing in the provider (e.g. Vault dev mode was restarted).
     /// null = not checked or not applicable (local key).

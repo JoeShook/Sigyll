@@ -965,11 +965,11 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                         Data="@root"
                                         InitiallyExpanded="@IsExpanded(root)"
                                         ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(root, expanded))"
-                                        Style="@(IsError(root.Status) ? $"color: {NodeColor(root.Status)};" : "")">
+                                        Style="@(IsError(root) ? $"color: {NodeColor(root)};" : "")">
                             <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                                 <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" Color="Color.Custom"
-                                            CustomColor="@(IsError(root.Status) ? NodeColor(root.Status) : "#2d6a4f")" />
-                                <CertBadge Status="@root.Status" />
+                                            CustomColor="@(IsError(root) ? NodeColor(root) : "#2d6a4f")" />
+                                <CertBadge Status="@root.Status" Quiet="@root.LeftToExpire" />
                             </span>
                             <CrlFreshnessIndicator Freshness="@root.LatestCrlFreshness" />
                             <VaultTransitBadge Node="@root" />
@@ -982,11 +982,11 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                                 Data="@intermediate"
                                                 InitiallyExpanded="@IsExpanded(intermediate)"
                                                 ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(intermediate, expanded))"
-                                                Style="@(IsError(intermediate.Status) ? $"color: {NodeColor(intermediate.Status)};" : "")">
+                                                Style="@(IsError(intermediate) ? $"color: {NodeColor(intermediate)};" : "")">
                                     <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                                         <FluentIcon Value="@(new Icons.Regular.Size16.Shield())" Color="Color.Custom"
-                                                    CustomColor="@(IsError(intermediate.Status) ? NodeColor(intermediate.Status) : "#1976d2")" />
-                                        <CertBadge Status="@intermediate.Status" />
+                                                    CustomColor="@(IsError(intermediate) ? NodeColor(intermediate) : "#1976d2")" />
+                                        <CertBadge Status="@intermediate.Status" Quiet="@intermediate.LeftToExpire" />
                                     </span>
                                     <CrlFreshnessIndicator Freshness="@intermediate.LatestCrlFreshness" />
                                     <VaultTransitBadge Node="@intermediate" />
@@ -1001,12 +1001,12 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                                         @key="@($"ee-{child.Id}")"
                                                         Id="@($"tree-{child.Thumbprint}")"
                                                         Data="@child"
-                                                        Style="@(IsError(child.Status) ? $"color: {NodeColor(child.Status)};" : "")">
+                                                        Style="@(IsError(child) ? $"color: {NodeColor(child)};" : "")">
                                             <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                                                 <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" Color="Color.Custom"
-                                                            CustomColor="@(IsError(child.Status) ? NodeColor(child.Status) : "")"
-                                                            Style="@(IsError(child.Status) ? "" : "opacity: 0.7;")" />
-                                                <CertBadge Status="@child.Status" />
+                                                            CustomColor="@(IsError(child) ? NodeColor(child) : "")"
+                                                            Style="@(IsError(child) ? "" : "opacity: 0.7;")" />
+                                                <CertBadge Status="@child.Status" Quiet="@child.LeftToExpire" />
                                             </span>
                                             <VaultTransitBadge Node="@child" />
                                             <PqcChainIndicator Node="@child" />
@@ -1018,11 +1018,11 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                                         @key="@($"crl-{crl.Id}")"
                                                         Id="@($"tree-crl-{crl.Id}")"
                                                         Data="@crl"
-                                                        Style="@(IsError(crl.Status) ? $"color: {NodeColor(crl.Status)};" : "font-style: italic; opacity: 0.8;")">
+                                                        Style="@(IsError(crl) ? $"color: {NodeColor(crl)};" : "font-style: italic; opacity: 0.8;")">
                                             <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                                                 <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Color="Color.Custom"
-                                                            CustomColor="@(IsError(crl.Status) ? NodeColor(crl.Status) : "")"
-                                                            Style="@(IsError(crl.Status) ? "" : "opacity: 0.6;")" />
+                                                            CustomColor="@(IsError(crl) ? NodeColor(crl) : "")"
+                                                            Style="@(IsError(crl) ? "" : "opacity: 0.6;")" />
                                                 <CrlBadge Status="@(crl.Status == CertificateStatus.Expired ? CrlTimeStatus.Expired : crl.Status == CertificateStatus.Expiring ? CrlTimeStatus.ExpiringSoon : CrlTimeStatus.Valid)" />
                                             </span>
                                         </FluentTreeItem>
@@ -1035,12 +1035,12 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                                 @key="@($"ee-{issued.Id}")"
                                                 Id="@($"tree-{issued.Thumbprint}")"
                                                 Data="@issued"
-                                                Style="@(IsError(issued.Status) ? $"color: {NodeColor(issued.Status)};" : "")">
+                                                Style="@(IsError(issued) ? $"color: {NodeColor(issued)};" : "")">
                                     <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                                         <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" Color="Color.Custom"
-                                                    CustomColor="@(IsError(issued.Status) ? NodeColor(issued.Status) : "")"
-                                                    Style="@(IsError(issued.Status) ? "" : "opacity: 0.7;")" />
-                                        <CertBadge Status="@issued.Status" />
+                                                    CustomColor="@(IsError(issued) ? NodeColor(issued) : "")"
+                                                    Style="@(IsError(issued) ? "" : "opacity: 0.7;")" />
+                                        <CertBadge Status="@issued.Status" Quiet="@issued.LeftToExpire" />
                                     </span>
                                     <VaultTransitBadge Node="@issued" />
                                     <PqcChainIndicator Node="@issued" />
@@ -1052,11 +1052,11 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                                 @key="@($"crl-{crl.Id}")"
                                                 Id="@($"tree-crl-{crl.Id}")"
                                                 Data="@crl"
-                                                Style="@(IsError(crl.Status) ? $"color: {NodeColor(crl.Status)};" : "font-style: italic; opacity: 0.8;")">
+                                                Style="@(IsError(crl) ? $"color: {NodeColor(crl)};" : "font-style: italic; opacity: 0.8;")">
                                     <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                                         <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Color="Color.Custom"
-                                                    CustomColor="@(IsError(crl.Status) ? NodeColor(crl.Status) : "")"
-                                                    Style="@(IsError(crl.Status) ? "" : "opacity: 0.6;")" />
+                                                    CustomColor="@(IsError(crl) ? NodeColor(crl) : "")"
+                                                    Style="@(IsError(crl) ? "" : "opacity: 0.6;")" />
                                         <CrlBadge Status="@(crl.Status == CertificateStatus.Expired ? CrlTimeStatus.Expired : crl.Status == CertificateStatus.Expiring ? CrlTimeStatus.ExpiringSoon : CrlTimeStatus.Valid)" />
                                     </span>
                                 </FluentTreeItem>
@@ -1320,7 +1320,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         {
                             <FluentBadge BackgroundColor="#666" Color="white" Style="font-size: 0.75rem;">Trust Only</FluentBadge>
                         }
-                        <CertBadge Status="@(selectedNode?.Status ?? CertificateStatus.Valid)" />
+                        <CertBadge Status="@(selectedNode?.Status ?? CertificateStatus.Valid)" Quiet="@(selectedNode?.LeftToExpire == true)" />
                     </FluentStack>
 
                     <FluentStack Orientation="Orientation.Horizontal" Style="margin-top: 0.5rem; gap: 0.5rem;" Wrap="true">
@@ -1490,12 +1490,13 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                 <span>@GetPublicKeyInfo()</span>
                                 <strong>Private Key</strong>
                                 <span>@(selectedNodeHasPrivateKey ? "Yes (stored locally)" : selectedNodeHasRemoteKey ? "Yes (Vault Transit)" : "No (public cert only)")</span>
-                                <strong>Auto Renew</strong>
+                                <strong title="Sigyll does not renew certificates by itself. This only decides whether an expiring or expired certificate is shown as a warning.">Expiry Warning</strong>
                                 <span>
                                     <FluentCheckbox Value="@selectedNodeAutoRenew"
                                                     ValueChanged="@(v => ToggleAutoRenewAsync(v))"
                                                     Disabled="@(!Access.CanOperate)"
-                                                    Label="@(selectedNodeAutoRenew ? "Enabled" : "Disabled")" />
+                                                    Id="expiry-warning"
+                                                    Label="@(selectedNodeAutoRenew ? "Warn when it expires" : "Off: left to expire")" />
                                 </span>
                                 @if (CanBackUpToVault)
                                 {
@@ -1942,19 +1943,19 @@ else if (TrustDomainId <= 0)
                         Data="@caNode"
                         InitiallyExpanded="@IsExpanded(caNode)"
                         ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(caNode, expanded))"
-                        Style="@(IsError(caNode.Status) ? $"color: {NodeColor(caNode.Status)};" : "")">
+                        Style="@(IsError(caNode) ? $"color: {NodeColor(caNode)};" : "")">
             <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                 @if (caNode.CertificateRole == "RootCA")
                 {
                     <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" Color="Color.Custom"
-                                CustomColor="@(IsError(caNode.Status) ? NodeColor(caNode.Status) : "#2d6a4f")" />
+                                CustomColor="@(IsError(caNode) ? NodeColor(caNode) : "#2d6a4f")" />
                 }
                 else
                 {
                     <FluentIcon Value="@(new Icons.Regular.Size16.Shield())" Color="Color.Custom"
-                                CustomColor="@(IsError(caNode.Status) ? NodeColor(caNode.Status) : "#1976d2")" />
+                                CustomColor="@(IsError(caNode) ? NodeColor(caNode) : "#1976d2")" />
                 }
-                <CertBadge Status="@caNode.Status" />
+                <CertBadge Status="@caNode.Status" Quiet="@caNode.LeftToExpire" />
             </span>
             <CrlFreshnessIndicator Freshness="@caNode.LatestCrlFreshness" />
             <VaultTransitBadge Node="@caNode" />
@@ -1971,12 +1972,12 @@ else if (TrustDomainId <= 0)
                                 @key="@($"ee-{issued.Id}")"
                                 Id="@($"tree-{issued.Thumbprint}")"
                                 Data="@issued"
-                                Style="@(IsError(issued.Status) ? $"color: {NodeColor(issued.Status)};" : "")">
+                                Style="@(IsError(issued) ? $"color: {NodeColor(issued)};" : "")">
                     <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                         <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" Color="Color.Custom"
-                                    CustomColor="@(IsError(issued.Status) ? NodeColor(issued.Status) : "")"
-                                    Style="@(IsError(issued.Status) ? "" : "opacity: 0.7;")" />
-                        <CertBadge Status="@issued.Status" />
+                                    CustomColor="@(IsError(issued) ? NodeColor(issued) : "")"
+                                    Style="@(IsError(issued) ? "" : "opacity: 0.7;")" />
+                        <CertBadge Status="@issued.Status" Quiet="@issued.LeftToExpire" />
                     </span>
                     <VaultTransitBadge Node="@issued" />
                     <PqcChainIndicator Node="@issued" />
@@ -1989,11 +1990,11 @@ else if (TrustDomainId <= 0)
                                 @key="@($"crl-{crl.Id}")"
                                 Id="@($"tree-crl-{crl.Id}")"
                                 Data="@crl"
-                                Style="@(IsError(crl.Status) ? $"color: {NodeColor(crl.Status)};" : "font-style: italic; opacity: 0.8;")">
+                                Style="@(IsError(crl) ? $"color: {NodeColor(crl)};" : "font-style: italic; opacity: 0.8;")">
                     <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                         <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Color="Color.Custom"
-                                    CustomColor="@(IsError(crl.Status) ? NodeColor(crl.Status) : "")"
-                                    Style="@(IsError(crl.Status) ? "" : "opacity: 0.6;")" />
+                                    CustomColor="@(IsError(crl) ? NodeColor(crl) : "")"
+                                    Style="@(IsError(crl) ? "" : "opacity: 0.6;")" />
                         <CrlBadge Status="@(crl.Status == CertificateStatus.Expired ? CrlTimeStatus.Expired : crl.Status == CertificateStatus.Expiring ? CrlTimeStatus.ExpiringSoon : CrlTimeStatus.Valid)" />
                     </span>
                 </FluentTreeItem>

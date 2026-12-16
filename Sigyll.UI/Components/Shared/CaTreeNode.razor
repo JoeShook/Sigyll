@@ -10,19 +10,19 @@
                 Id="@($"tree-{Node.Thumbprint}")"
                 Data="@Node"
                 InitiallyExpanded="true"
-                Style="@(IsError(Node.Status) ? $"color: {NodeColor(Node.Status)};" : "")">
+                Style="@(IsError(Node) ? $"color: {NodeColor(Node)};" : "")">
     <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
         @if (Node.CertificateRole == "RootCA")
         {
             <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" Color="Color.Custom"
-                        CustomColor="@(IsError(Node.Status) ? NodeColor(Node.Status) : "#2d6a4f")" />
+                        CustomColor="@(IsError(Node) ? NodeColor(Node) : "#2d6a4f")" />
         }
         else
         {
             <FluentIcon Value="@(new Icons.Regular.Size16.Shield())" Color="Color.Custom"
-                        CustomColor="@(IsError(Node.Status) ? NodeColor(Node.Status) : "#1976d2")" />
+                        CustomColor="@(IsError(Node) ? NodeColor(Node) : "#1976d2")" />
         }
-        <CertBadge Status="@Node.Status" />
+        <CertBadge Status="@Node.Status" Quiet="@Node.LeftToExpire" />
     </span>
 
     @* Recursive: sub-CA nodes *@
@@ -38,12 +38,12 @@
                         @key="@($"ee-{issued.Id}")"
                         Id="@($"tree-{issued.Thumbprint}")"
                         Data="@issued"
-                        Style="@(IsError(issued.Status) ? $"color: {NodeColor(issued.Status)};" : "")">
+                        Style="@(IsError(issued) ? $"color: {NodeColor(issued)};" : "")">
             <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                 <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" Color="Color.Custom"
-                            CustomColor="@(IsError(issued.Status) ? NodeColor(issued.Status) : "")"
-                            Style="@(IsError(issued.Status) ? "" : "opacity: 0.7;")" />
-                <CertBadge Status="@issued.Status" />
+                            CustomColor="@(IsError(issued) ? NodeColor(issued) : "")"
+                            Style="@(IsError(issued) ? "" : "opacity: 0.7;")" />
+                <CertBadge Status="@issued.Status" Quiet="@issued.LeftToExpire" />
             </span>
         </FluentTreeItem>
     }
@@ -54,11 +54,11 @@
         <FluentTreeItem Text="@crl.Name"
                         @key="@($"crl-{crl.Id}")"
                         Data="@crl"
-                        Style="@(IsError(crl.Status) ? $"color: {NodeColor(crl.Status)};" : "font-style: italic; opacity: 0.8;")">
+                        Style="@(IsError(crl) ? $"color: {NodeColor(crl)};" : "font-style: italic; opacity: 0.8;")">
             <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                 <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Color="Color.Custom"
-                            CustomColor="@(IsError(crl.Status) ? NodeColor(crl.Status) : "")"
-                            Style="@(IsError(crl.Status) ? "" : "opacity: 0.6;")" />
+                            CustomColor="@(IsError(crl) ? NodeColor(crl) : "")"
+                            Style="@(IsError(crl) ? "" : "opacity: 0.6;")" />
                 <CrlBadge Status="@(crl.Status == CertificateStatus.Expired ? CrlTimeStatus.Expired : crl.Status == CertificateStatus.Expiring ? CrlTimeStatus.ExpiringSoon : CrlTimeStatus.Valid)" />
             </span>
         </FluentTreeItem>
@@ -68,8 +68,16 @@
 @code {
     [Parameter, EditorRequired] public CertificateChainNodeViewModel Node { get; set; } = default!;
 
-    private static bool IsError(CertificateStatus status) =>
-        status is CertificateStatus.Expired or CertificateStatus.Revoked or CertificateStatus.Untrusted;
+    private static bool IsError(CertificateChainNodeViewModel node) =>
+        node.Status is CertificateStatus.Expired or CertificateStatus.Revoked or CertificateStatus.Untrusted;
+
+    /// <summary>Expired or expiring, with the expiry warning switched off: shown, but not as an alarm.</summary>
+    private static bool IsQuietExpiry(CertificateChainNodeViewModel node) =>
+        node.LeftToExpire && node.Status is CertificateStatus.Expired or CertificateStatus.Expiring;
+
+    private static string NodeColor(CertificateChainNodeViewModel node) =>
+        IsQuietExpiry(node) ? CertBadge.QuietColor : NodeColor(node.Status);
+
 
     private static string NodeColor(CertificateStatus status) => status switch
     {

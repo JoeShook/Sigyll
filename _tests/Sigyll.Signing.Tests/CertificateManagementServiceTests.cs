@@ -337,6 +337,22 @@ public class CertificateManagementServiceTests
     }
 
     [Fact]
+    public async Task The_tree_says_which_certificates_are_left_to_expire()
+    {
+        var (caId, issuedId) = await SeedCaAndIssuedAsync();
+        var service = CreateService();
+        await service.SetAutoRenewAsync(issuedId, "IssuedCertificate", false);
+
+        await using var db = _dbFactory.CreateDbContext();
+        var ca = await db.CaCertificates.FindAsync(caId);
+        var treeData = await service.GetTrustDomainTreeAsync(ca!.TrustDomainId);
+
+        var caNode = treeData.TreeNodes.ShouldHaveSingleItem();
+        caNode.LeftToExpire.ShouldBeFalse();
+        caNode.Children.Single(c => c.EntityType == "IssuedCertificate").LeftToExpire.ShouldBeTrue();
+    }
+
+    [Fact]
     public void DeriveStatus_Expired_ReturnsExpired()
     {
         var status = CertificateManagementService.DeriveStatus(
