@@ -124,20 +124,16 @@ dotnet run --project Sigyll.AppHost
 
 This starts:
 - **Vault** in dev mode (Docker container) with Transit engine and pre-configured signing keys
-- **Sigyll** with `Signing.Provider=vault-transit` and Vault connection injected via environment variables
+- **Sigyll** in a Linux container, with `Signing.Provider=vault-transit` and Vault connection injected via environment variables
 
 The Aspire dashboard provides observability for both services.
 
-#### Sigyll in a Linux container
+#### Sigyll in a Linux container (the default)
 
-```bash
-dotnet run --project Sigyll.AppHost --launch-profile https-docker
-```
-
-This runs Sigyll from `Sigyll/Dockerfile` (Ubuntu 26.04, OpenSSL 3.5) in place of a process on your machine, at the
-same address and against the same database and Vault. Use it for the post-quantum algorithms your own system
-can't do: Windows can't put a composite ML-DSA key in a certificate, and macOS has none of them. The **System**
-panel in the header shows what the running host supports.
+The AppHost runs Sigyll from `Sigyll/Dockerfile` (Ubuntu 26.04, OpenSSL 3.5), not as a process on your machine.
+That is the default because the container has every algorithm Sigyll offers, and most desktops don't: Windows
+can't put a composite ML-DSA key in a certificate, and macOS has none of the post-quantum algorithms. The
+**System** panel in the header shows what the running host supports.
 
 - It runs as Development, like the project, and reads the Sigyll project's user secrets (mounted read-only).
 - Trust domains that publish to a folder on your machine need that folder mounted. List the folders in the AppHost's
@@ -149,6 +145,16 @@ panel in the header shows what the running host supports.
 
 - A code change needs the image rebuilt (the resource's Rebuild command, or restart the AppHost); there is no hot
   reload and no debugger.
+
+#### Sigyll directly on your machine
+
+```bash
+dotnet run --project Sigyll.AppHost --launch-profile https-native
+```
+
+This runs Sigyll as a project, at the same address and against the same database and Vault, with a debugger and
+hot reload. It publishes to folders on your machine with nothing to mount. The algorithms are the ones your own
+system has, so on Windows and macOS some post-quantum choices are refused.
 
 ## Configuration
 

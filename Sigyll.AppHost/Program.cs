@@ -118,9 +118,13 @@ IResourceBuilder<ContainerResource> AddFlyway(string database, IResourceBuilder<
 var sigilFlyway = AddFlyway("sigil", sigilDb);
 var portalFlyway = AddFlyway("portal", portalDb);
 
-// Sigyll hosting mode: "project" (default), "docker", or "docker-gcp"
-// Set via env var Sigyll__HostMode in launch profile.
-var hostMode = builder.Configuration["Sigyll:HostMode"]?.ToLowerInvariant() ?? "project";
+// Sigyll hosting mode: "docker" (default), "docker-gcp", or "project".
+// The default is the Linux container because it has every algorithm Sigyll offers (OpenSSL 3.5); a process on
+// Windows or macOS does not. "project" runs Sigyll directly on this machine, for a debugger and hot reload.
+// Set via env var Sigyll__HostMode in a launch profile (https-native sets "project").
+var hostMode = builder.Configuration["Sigyll:HostMode"]?.Trim().ToLowerInvariant() is { Length: > 0 } mode
+    ? mode
+    : "docker";
 
 // Signing provider: "vault-transit" (default) or "gcp-kms"
 // When "gcp-kms", Vault is still started (may be used for other keys) but Sigyll signs via GCP Cloud KMS.
@@ -185,7 +189,7 @@ switch (hostMode)
         break;
     }
 
-    default: // "project"
+    case "project":
         var projectResource = builder.AddDotnetProject("Sigyll", "../Sigyll/Sigyll.csproj")
             .WithReference(sigilDb, connectionName: "SigyllDb");
         WithSigyllVault(projectResource, signingProvider);
@@ -208,6 +212,10 @@ switch (hostMode)
         sigil = projectResource.WaitForCompletion(sigilFlyway);
         WithDevHostName(projectResource, DevLocalhostDns.SigyllHost);
         break;
+
+    default:
+        throw new InvalidOperationException(
+            $"Sigyll:HostMode '{hostMode}' is not one of: docker, docker-gcp, project.");
 }
 
 // Certificate request portal (isolated RA). True RA/CA split: the portal holds no CA keys and
