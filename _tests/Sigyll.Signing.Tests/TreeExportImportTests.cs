@@ -93,6 +93,46 @@ public class TreeExportImportTests
         (await sourceDb.AuditEvents.Where(e => e.Action == AuditActions.KeyExported).CountAsync()).ShouldBe(1);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_an_operator_set_on_a_certificate_arrives_as_it_was(bool asCaExport)
+    {
+        var seeded = await SeedAsync();
+        var archivedAt = new DateTime(2026, 3, 4, 5, 6, 7, DateTimeKind.Utc);
+        await using (var sourceDb = _source.CreateDbContext())
+        {
+            var ca = await sourceDb.CaCertificates.SingleAsync(c => c.Id == seeded.IntermediateId);
+            (ca.AutoRenew, ca.Enabled, ca.Version) = (false, false, 3);
+            var leaf = await sourceDb.IssuedCertificates.SingleAsync(c => c.Name == "good leaf");
+            (leaf.AutoRenew, leaf.Enabled, leaf.Version, leaf.IsArchived, leaf.ArchivedAt) = (false, false, 2, true, archivedAt);
+            await sourceDb.SaveChangesAsync();
+        }
+
+        int? target = null;
+        if (asCaExport)
+        {
+            await using var destinationDb = _destination.CreateDbContext();
+            var elsewhere = new TrustDomain { Name = "Elsewhere" };
+            destinationDb.TrustDomains.Add(elsewhere);
+            await destinationDb.SaveChangesAsync();
+            target = elsewhere.Id;
+        }
+        var file = await Exporter().ExportAsync(
+            new TreeExportScope(seeded.TrustDomainId, asCaExport ? seeded.IntermediateId : null), includeKeys: false, null);
+        await Importer().ImportAsync(file.Bytes, null, target);
+
+        await using var db = _destination.CreateDbContext();
+        var arrivedCa = await db.CaCertificates.SingleAsync(c => c.Name == "Intermediate");
+        (arrivedCa.AutoRenew, arrivedCa.Enabled, arrivedCa.Version).ShouldBe((false, false, 3));
+        var arrived = await db.IssuedCertificates.SingleAsync(c => c.Name == "good leaf");
+        (arrived.AutoRenew, arrived.Enabled, arrived.Version, arrived.IsArchived, arrived.ArchivedAt)
+            .ShouldBe((false, false, 2, true, archivedAt));
+        // The one nobody touched keeps the defaults.
+        var untouched = await db.IssuedCertificates.SingleAsync(c => c.Name == "revoked leaf");
+        (untouched.AutoRenew, untouched.Enabled).ShouldBe((true, true));
+    }
+
     [Fact]
     public async Task Without_keys_the_file_holds_none_and_needs_no_key_right()
     {
