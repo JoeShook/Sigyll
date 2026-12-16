@@ -27,7 +27,7 @@ audits CAs are held to (WebTrust for CAs, ETSI EN 319 411, and healthcare framew
 
 ## Features
 
-- **Certificate Explorer** — Hierarchical tree view of Root CA > Intermediate CA > End-entity > CRL chains with detail panel, ASN.1 viewer, and chain validation
+- **Trust Domains** — Hierarchical tree view of Root CA > Intermediate CA > End-entity > CRL chains with detail panel, ASN.1 viewer, and chain validation
 - **Certificate Issuance** — Generate Root CAs, Intermediate CAs, and end-entity certificates from configurable profiles (RSA, ECDSA, and post-quantum ML-DSA, SLH-DSA, composite ML-DSA, and ML-KEM)
 - **Certificate Profiles** — Preset and custom profiles controlling key algorithm, extensions, key usage, EKU, CDP, AIA, SANs, and more (the standards' term, not "template" — see [docs/NAMING.md](Sigyll/docs/NAMING.md))
 - **Import & Auto-Detection** — Drag-and-drop import of .pfx, .cer, .pem, .crl files with automatic role detection and chain matching
@@ -168,8 +168,8 @@ This enables a hybrid workflow: Vault-backed CAs can issue end-entity certificat
 
 ## Quick Start Workflow
 
-1. **Create a Trust Domain** — In Certificate Explorer, click "Add Trust Domain"; it becomes the top node of the tree
-2. **Create a Root CA** — In Certificate Explorer, click "New Root CA", select a Root CA profile
+1. **Create a Trust Domain** — On the Trust Domains page, click "Add Trust Domain"; it becomes the top node of the tree
+2. **Create a Root CA** — On the Trust Domains page, click "New Root CA", select a Root CA profile
 3. **Create an Intermediate CA** — Select the Root CA, click "Issue Certificate", pick an Intermediate CA profile
 4. **Issue End-Entity Certs** — Select the Intermediate CA, issue client or server certificates
 5. **Download** — Use the download buttons for .cer, .pfx, or .pem files

@@ -3,7 +3,7 @@
                             Joseph.Shook@Surescripts.com
    See LICENSE in the project root for license information. *@
 
-@* Imports a zip another Sigyll exported (TreeImportService), opened by the Certificate Explorer when such a file is
+@* Imports a zip another Sigyll exported (TreeImportService), opened by the Trust Domains page when such a file is
    dropped on it: shows what the file holds and whether it can be imported, then writes all of it or none of it. *@
 
 @using Sigyll.Common.Services.Transfer
@@ -120,7 +120,7 @@
 
     private static string Count(int n, string noun) => $"{n} {noun}{(n == 1 ? "" : "s")}";
 
-    /// <summary>A zip is a Sigyll export when the Explorer should hand it here instead of reading it as a certificate.</summary>
+    /// <summary>A zip is a Sigyll export when the Trust Domains page should hand it here instead of reading it as a certificate.</summary>
     public static bool LooksLikeExport(string fileName, byte[] bytes) =>
         fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
         || bytes is [(byte)'P', (byte)'K', 3, 4, ..];

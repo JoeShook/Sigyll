@@ -145,7 +145,7 @@
     <div style="display: flex; height: calc(100vh - 50px); overflow: hidden;">
         <FluentNavMenu Width="220" Collapsible="true" Title="Navigation">
             <FluentNavLink Href="/" Match="NavLinkMatch.All" Icon="@(new Icons.Regular.Size20.Home())">Dashboard</FluentNavLink>
-            <FluentNavLink Href="/explorer" Icon="@(new Icons.Regular.Size20.Certificate())" Tooltip="Trust domains and their CAs, certificates and CRLs">Certificate Explorer</FluentNavLink>
+            <FluentNavLink Href="/trust-domains" Icon="@(new Icons.Regular.Size20.Certificate())" Tooltip="Trust domains and their CAs, certificates and CRLs">Trust Domains</FluentNavLink>
             <FluentNavGroup Title="Certificate Profiles" Tooltip="X.509 certificate profiles (RFC 3647 section 7.1) and SAN lists" Icon="@(new Icons.Regular.Size20.DocumentBulletList())">
                 <FluentNavLink Href="/certificate-profiles" Icon="@(new Icons.Regular.Size20.DocumentBulletList())" Tooltip="What each issued certificate contains: key, validity, key usage, EKU, SANs, CDP/AIA">Certificate Profiles</FluentNavLink>
                 <FluentNavLink Href="/san-lists" Icon="@(new Icons.Regular.Size20.TextBulletListTree())">SAN Lists</FluentNavLink>

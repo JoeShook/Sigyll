@@ -132,8 +132,8 @@ else
                                       OnClick="@(() => ShowP12Dialog(context))" Disabled="@(!Access.CanExportKeys)" title="@(Access.CanExportKeys ? "Download certificate + private key as a .p12 with a password you choose" : OperatorAccess.ExportKeysHint)">
                             .p12
                         </FluentButton>
-                        <FluentAnchor Href="@($"/explorer/{context.TrustDomainId}?thumbprint={context.FulfilledThumbprint}")"
-                                      Appearance="Appearance.Outline" title="Open the imported certificate in the Explorer">
+                        <FluentAnchor Href="@($"/trust-domains/{context.TrustDomainId}?thumbprint={context.FulfilledThumbprint}")"
+                                      Appearance="Appearance.Outline" title="Open the imported certificate on the Trust Domains page">
                             <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" /> Open
                         </FluentAnchor>
                     }
@@ -248,7 +248,7 @@ else
                     @(editingId == null ? "Request saved." : "Request updated and CSR regenerated.")
                     The private key is stored in Sigyll; submit this CSR to the external CA and use
                     <strong>Complete…</strong> when the certificate comes back (or simply drop the returned .cer into the
-                    Explorer — it is recognised automatically).
+                    Trust Domains page — it is recognised automatically).
                 </FluentMessageBar>
                 <FluentTextArea Value="@createResult.CsrPem" ReadOnly="true" Rows="10"
                                 Style="width: 100%; font-family: monospace; font-size: 0.8rem;" />
@@ -342,8 +342,8 @@ else
                 <FluentMessageBar Intent="MessageIntent.Success">
                     Imported <strong>@completeResult.ImportedName</strong> with its private key
                     @(completeResult.ChainCertificatesImported > 0 ? $"(plus {completeResult.ChainCertificatesImported} chain certificate(s))" : "").
-                    <FluentAnchor Href="@($"/explorer/{completeResult.TrustDomainId}?thumbprint={completeResult.Thumbprint}")"
-                                  Appearance="Appearance.Hypertext" Style="margin-left: 0.5rem;">Open in Explorer</FluentAnchor>
+                    <FluentAnchor Href="@($"/trust-domains/{completeResult.TrustDomainId}?thumbprint={completeResult.Thumbprint}")"
+                                  Appearance="Appearance.Hypertext" Style="margin-left: 0.5rem;">Open in Trust Domains</FluentAnchor>
                 </FluentMessageBar>
                 <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem;">
                     <FluentButton Appearance="Appearance.Accent"

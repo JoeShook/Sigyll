@@ -31,7 +31,7 @@ namespace Sigyll.Integration.Tests;
 
 /// <summary>
 /// Moving a CA between trust domains in a real browser: Export… on a CA saves a zip, dropping a zip on the
-/// Certificate Explorer's import area opens the import for the trust domain that is open, and the trust domain's
+/// Trust Domains page's import area opens the import for the trust domain that is open, and the trust domain's
 /// Edit dialog lists where this deployment may publish and tries a location out.
 ///
 /// Runs its own Sigyll over its own PostgreSQL in Docker, like <see cref="PqcChainPolicyUiTests"/>.
@@ -123,7 +123,7 @@ public class TreeTransferUiTests
                 await page.WaitForURLAsync(url => !url.Contains("/Account/", StringComparison.OrdinalIgnoreCase));
 
                 // ---- Export… on a CA's right-click menu saves a zip (without keys here) ----
-                await page.GotoAsync($"/explorer/{sourceId}");
+                await page.GotoAsync($"/trust-domains/{sourceId}");
                 await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
                 var rootNode = page.Locator("fluent-tree-item", new() { HasText = "Transfer Root" }).Last;
                 await rootNode.WaitForAsync();
@@ -154,7 +154,7 @@ public class TreeTransferUiTests
 
                 async Task<ILocator> DropOnTargetAsync()
                 {
-                    await page.GotoAsync($"/explorer/{targetId}");
+                    await page.GotoAsync($"/trust-domains/{targetId}");
                     await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
                     await page.Locator($"#tree-td-{targetId}").WaitForAsync();
                     var fileInput = page.Locator("input[type=file]:not(#folder-input)");

@@ -9,9 +9,9 @@
 
 ### Trust Domains
 - A trust domain (first called a community) is an independent PKI namespace with its own CA tree
-- Trust domains are managed in the Certificate Explorer; there is no separate page. The old `/trust-domains`
-  address redirects to `/explorer`
-- The trust domain picker in the Explorer header switches between them. **Add Trust Domain**, next to
+- The **Trust Domains** page (`/trust-domains`) holds them all: each trust domain is the top node of a tree of its
+  CAs, certificates and CRLs. The page was called Certificate Explorer; its old `/explorer` address still opens it
+- The trust domain picker in the page header switches between them. **Add Trust Domain**, next to
   **New Root CA**, creates one (Admin role) and selects it; it is there with no trust domain selected, which is how
   the first one is made
 - The selected trust domain is the top node of the tree, with its root CAs under it. Selecting it shows its settings
@@ -25,7 +25,7 @@
   asks the operator to confirm it's them first when it holds certificates). The details panel has Edit and Delete
   buttons too
 
-### Certificate Explorer
+### Trust Domains Page
 - **Tree view** with hierarchical display: Trust Domain → Root CA → Intermediate CA → End-entity certs → CRLs
 - **Detail panel** with draggable splitter (FluentSplitter) between tree and details
 - Color-coded status badges: Valid, Expiring, Expired, Revoked, Untrusted
@@ -103,7 +103,7 @@
 - **Expired certificates table**: Most recent 20 expired certs
 - **Overdue CRLs table**: CRLs past NextUpdate, sorted by days overdue
 - **Revoked certificate count**
-- **Deep-linking**: Clickable names navigate to `/explorer/{communityId}?thumbprint={thumbprint}` for auto-selection
+- **Deep-linking**: Clickable names navigate to `/trust-domains/{communityId}?thumbprint={thumbprint}` for auto-selection
 - All tables filter out archived items
 
 ### Certificate Management
@@ -166,8 +166,8 @@
 - **Validity clamping**: NotAfter automatically clamped to issuing CA's NotAfter
 - PFX + PEM export and database storage
 
-### Issue Certificate Flow (Explorer UI)
-- **"New Root CA"** button in Explorer header (self-signed, Root CA profiles only)
+### Issue Certificate Flow (Trust Domains page)
+- **"New Root CA"** button in the page header (self-signed, Root CA profiles only)
 - **"Issue Certificate"** button on CA detail panel (visible when CA has private key)
 - Issuance dialog with:
   - Profile selector (filtered by cert type)
@@ -223,7 +223,7 @@
 - Same rules as a download: P12 needs KeyCustodian; `.cer`/`.crl` need CaOperator or KeyCustodian
 - `VaultExportService` (Sigyll.Common) + `VaultKvClient` (Sigyll.Vault); settings in `VaultExportSettings` and
   `TrustDomains.VaultNamespace` (Flyway V4)
-- **Full backup of a trust domain**: an Admin turns it on per trust domain in Settings; the Certificate Explorer then
+- **Full backup of a trust domain**: an Admin turns it on per trust domain in Settings; the Trust Domains page then
   shows **Back up to Vault** for it. One run writes every certificate's `.cer` to the same secrets single exports
   use, plus each CA's latest CRL when *Include each CA's latest CRL* is ticked (off by default), and the P12 files
   when a KeyCustodian ticks *Include private keys* (optionally with the chain, as `name-chain.p12` below each root).
@@ -236,11 +236,11 @@
   more (deleted or moved certificates; a trust domain sharing the folder counts as using its own), each with a
   checkbox to delete it from Vault for good, all versions included, after a confirmation.
   Last backup time and operator show in Settings (`TrustDomains.VaultBackupEnabled`, Flyway V5)
-- A CaOperator can leave a certificate out of the backup (Explorer details, *Vault Backup*). It covers the whole
+- A CaOperator can leave a certificate out of the backup (certificate details, *Vault Backup*). It covers the whole
   renewal lineage, which shares one secret; leaving out a CA keeps what it issued (`VaultBackupExcluded`, Flyway V6)
 - **Keeping Vault current**: Sigyll records when each certificate was written to Vault (`VaultExportedAt`, Flyway V7,
   backfilled from each trust domain's last backup). When one is renewed or rekeyed (a renewal keeps its first
-  generation's path, even when renamed), the Explorer shows a banner and, right after a change made there, opens
+  generation's path, even when renamed), the Trust Domains page shows a banner and, right after a change made there, opens
   **Update Vault**, asking for the token if the session has none. The update writes the new generation with the same
   kinds of files the secret holds (P12, chain P12, CRL) and removes the earlier generation's; refreshing P12 files
   needs KeyCustodian. Only for trust domains with full backup on, and not for certificates left out of it
@@ -248,9 +248,9 @@
   leave the CA (Settings says so too)
 
 ### Export and Import Between Sigyll Instances
-- **Export** in the Certificate Explorer toolbar, or **Export…** on the trust domain's right-click menu, saves the
+- **Export** in the Trust Domains page toolbar, or **Export…** on the trust domain's right-click menu, saves the
   selected trust domain as one zip; **Export…** on a CA's right-click menu saves that CA with everything under it
-- To bring it in on another Sigyll, drop the zip on the Certificate Explorer's **Import Certificate** zone, the
+- To bring it in on another Sigyll, drop the zip on the Trust Domains page's **Import Certificate** zone, the
   same place a certificate file goes. A dialog shows what the file holds, asks for the password when it carries
   keys, and says why when the import is refused. A CA export goes into the trust domain that is open
 - The zip holds `manifest.json`, each certificate as PEM and each CA's current CRL. The manifest carries the
@@ -283,7 +283,7 @@
   so the record outlives what it describes
 - A private key is never handed over unrecorded: exports write their audit row first and fail if they can't
 - **Audit Trail** page (`/audit`), readable by every role: filter by action, actor and certificate name, subject,
-  thumbprint or detail; certificates still in the Explorer link to it
+  thumbprint or detail; certificates still on the Trust Domains page link to it
 
 ### Renewal Validation
 - **CDP/AIA URL change warning**: When renewing a certificate, if the selected profile would change CDP or AIA URLs compared to the original certificate, a warning banner appears in the issuance dialog listing each added/removed URL
@@ -372,7 +372,7 @@ examples/CA/
 │   ├── Validators/        # IssuanceValidator (pre-issuance business rules, injected into services)
 │   └── ViewModels/        # DTOs for UI and API consumers
 ├── Sigyll.UI/              # Razor Class Library (all components, pages, shared, layout)
-│   ├── Components/Pages/  # Explorer (trust domains, CAs, certificates), Profiles, Import, Home, Jobs
+│   ├── Components/Pages/  # Trust Domains (CAs, certificates), , Profiles, Import, Home, Jobs
 │   ├── Components/Shared/ # Asn1TreeView, CertBadge, CrlBadge, ExtensionTable, CopyableToast, TrustDomainEditor
 │   └── Services/          # Toast extensions
 ├── Sigyll.Vault.Transit/   # ISigningProvider implementation for HashiCorp Vault Transit

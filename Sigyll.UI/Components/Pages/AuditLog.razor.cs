@@ -74,7 +74,7 @@ public partial class AuditLog : IDisposable
     private static string? ExplorerLink(AuditEvent e) =>
         e is { EntityType: "CaCertificate" or "IssuedCertificate", TrustDomainId: { } td, Thumbprint: { Length: > 0 } thumbprint }
             && e.Action is not (AuditActions.CertificateDeleted or AuditActions.TrustDomainDeleted)
-            ? $"/explorer/{td}?thumbprint={Uri.EscapeDataString(thumbprint)}"
+            ? $"/trust-domains/{td}?thumbprint={Uri.EscapeDataString(thumbprint)}"
             : null;
 
     public void Dispose() => TimeDisplay.OnChanged -= StateHasChanged;
