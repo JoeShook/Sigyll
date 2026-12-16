@@ -3407,6 +3407,13 @@ public partial class CertificateExplorer : IDisposable
         }
     }
 
+    // A profile's name and its type, without saying the type twice: "Root CA (ML-DSA-87)" already names it.
+    internal static string ProfileOptionText(CertificateProfile profile)
+    {
+        var type = GetCertTypeLabel(profile.CertificateType);
+        return profile.Name.Contains(type, StringComparison.OrdinalIgnoreCase) ? profile.Name : $"{profile.Name} ({type})";
+    }
+
     private static string GetCertTypeLabel(CertificateType ct) => ct switch
     {
         CertificateType.RootCa => "Root CA",

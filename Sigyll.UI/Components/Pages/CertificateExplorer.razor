@@ -413,7 +413,7 @@
                     <div style="display: flex; flex-direction: column; gap: 0.75rem; padding-top: 0.5rem;">
                         <FluentSelect TOption="CertificateProfile"
                                       Items="@availableProfiles"
-                                      OptionText="@(t => $"{t.Name} ({GetCertTypeLabel(t.CertificateType)})")"
+                                      OptionText="@(t => ProfileOptionText(t))"
                                       SelectedOption="@selectedProfile"
                                       SelectedOptionChanged="OnProfileSelected"
                                       Label="Profile"
@@ -464,16 +464,8 @@
                         @if (selectedProfile != null)
                         {
                             <div style="border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; padding: 0.5rem; font-size: 0.8rem; opacity: 0.7;">
-                                <strong>Profile:</strong> @selectedProfile.KeyAlgorithm
-                                @if (selectedProfile.KeyAlgorithm == "ECDSA")
-                                {
-                                    @($" ({selectedProfile.EcdsaCurve ?? "P-384"})")
-                                }
-                                else
-                                {
-                                    @($" {selectedProfile.KeySize}-bit")
-                                }
-                                | @selectedProfile.HashAlgorithm
+                                <strong>Profile:</strong>
+                                <span id="profile-key-summary">@PqcAlgorithms.DescribeProfileKey(selectedProfile.KeyAlgorithm, selectedProfile.KeySize, selectedProfile.EcdsaCurve, selectedProfile.HashAlgorithm)</span>
                                 | @selectedProfile.ValidityDays days
                                 @if (selectedProfile.IsBasicConstraintsCa)
                                 {
