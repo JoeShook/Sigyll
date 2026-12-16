@@ -108,6 +108,11 @@
   signing usage or on a CA profile, or a signature algorithm with an encryption usage. RSA and elliptic-curve keys
   do both jobs and are never flagged
 
+### What the host can do
+- The **System** panel in the header shows the operating system, the .NET runtime, the cryptography library with
+  its version (OpenSSL on Linux, Windows CNG on Windows), and whether the post-quantum algorithms work on this
+  host. A profile refused as "not available here" is explained there
+
 ### Telling instances apart
 - The header shows the Sigyll icon beside the name
 - **Instance label**: set `Instance:Label` (for example `GCP demo`) and the header shows it as a coloured pill

@@ -99,6 +99,22 @@
                                     <span style="opacity: 0.6; margin-left: 0.25rem;">(@status.GcpProjectId)</span>
                                 }
                             </span>
+
+                            @* What this Sigyll runs on. Post-quantum keys depend on it: OpenSSL 3.5 or newer on Linux. *@
+                            <span style="opacity: 0.7;">Operating system</span>
+                            <span id="host-os">@host.OperatingSystem</span>
+
+                            <span style="opacity: 0.7;">Runtime</span>
+                            <span id="host-runtime">@host.Runtime</span>
+
+                            <span style="opacity: 0.7;">Cryptography</span>
+                            <span id="host-crypto">@host.CryptoLibrary</span>
+
+                            <span style="opacity: 0.7;">Post-quantum</span>
+                            <span id="host-pqc" style="color: @(host.PqcMissing.Count == 0 ? "#4caf50" : "#ff9800");"
+                                  title="@(host.PqcMissing.Count == 0 ? "ML-DSA, SLH-DSA, ML-KEM and composite ML-DSA all work on this host" : $"Not available on this host: {string.Join(", ", host.PqcMissing)}. {Sigyll.Common.Services.Pqc.PqcAlgorithms.PlatformRequirement}")">
+                                @host.PqcSummary
+                            </span>
                         </div>
                         <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 0.75rem;
                                     padding-top: 0.5rem; border-top: 1px solid var(--neutral-stroke-rest);">
@@ -211,6 +227,7 @@
     private bool statusOpen;
     private SystemStatusViewModel? status;
     private OperatorErrorBoundary? errorBoundary;
+    private static readonly Sigyll.Common.Services.Pqc.HostPlatform host = Sigyll.Common.Services.Pqc.HostPlatform.Current;
 
     // Instance:Label names this Sigyll in the header (for example "GCP demo"); none, and the header
     // is plain. Instance:Color is its colour, a hex value such as #b45309.
