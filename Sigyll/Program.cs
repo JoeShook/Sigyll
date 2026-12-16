@@ -790,6 +790,50 @@ static IEnumerable<CertificateProfile> PresetProfiles()
         AllowAutoIssue = true,
     };
 
+    // Mutual TLS: both ends use the key to sign the handshake and, with RSA key exchange, to receive the
+    // session key, so both key usages are set. The extended key usage is critical and names one side only.
+    yield return new CertificateProfile
+    {
+        Name = "mTLS Client",
+        Description = "End-entity TLS client certificate for mutual TLS (client authentication only).",
+        CertificateType = CertificateType.EndEntityClient,
+        KeyAlgorithm = "RSA",
+        KeySize = 2048,
+        ValidityDays = 730,
+        KeyUsageFlags = (int)(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment),
+        IsKeyUsageCritical = true,
+        ExtendedKeyUsageOids = "1.3.6.1.5.5.7.3.2",
+        IsExtendedKeyUsageCritical = true,
+        IsBasicConstraintsCa = false,
+        IsBasicConstraintsCritical = true,
+        HashAlgorithm = "SHA256",
+        IncludeCdp = true,
+        IncludeAia = true,
+        SubjectAltNameTypes = null,
+        IsPreset = true,
+        RequiresRaApproval = true,
+    };
+    yield return new CertificateProfile
+    {
+        Name = "mTLS Server",
+        Description = "End-entity TLS server certificate for an endpoint that asks its clients for a certificate.",
+        CertificateType = CertificateType.EndEntityServer,
+        KeyAlgorithm = "RSA",
+        KeySize = 2048,
+        ValidityDays = 730,
+        KeyUsageFlags = (int)(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment),
+        IsKeyUsageCritical = true,
+        ExtendedKeyUsageOids = "1.3.6.1.5.5.7.3.1",
+        IsExtendedKeyUsageCritical = true,
+        IsBasicConstraintsCa = false,
+        IsBasicConstraintsCritical = true,
+        HashAlgorithm = "SHA256",
+        IncludeCdp = true,
+        IncludeAia = true,
+        SubjectAltNameTypes = "DNS",
+        IsPreset = true,
+    };
+
     // TEFCA FHIR (RCE UDAP): intermediate, plus production and validation client/server leaves.
     foreach (var tefca in TefcaCertificateProfiles.All())
         yield return tefca;
