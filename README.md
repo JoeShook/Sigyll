@@ -128,6 +128,28 @@ This starts:
 
 The Aspire dashboard provides observability for both services.
 
+#### Sigyll in a Linux container
+
+```bash
+dotnet run --project Sigyll.AppHost --launch-profile https-docker
+```
+
+This runs Sigyll from `Sigyll/Dockerfile` (Ubuntu 26.04, OpenSSL 3.5) in place of a process on your machine, at the
+same address and against the same database and Vault. Use it for the post-quantum algorithms your own system
+can't do: Windows can't put a composite ML-DSA key in a certificate, and macOS has none of them. The **System**
+panel in the header shows what the running host supports.
+
+- It runs as Development, like the project, and reads the Sigyll project's user secrets (mounted read-only).
+- Trust domains that publish to a folder on your machine need that folder mounted. List the folders in the AppHost's
+  user secrets, and a publishing path under one keeps working as it is written in the database:
+
+  ```bash
+  dotnet user-secrets set "Sigyll:PublishFolders:0" "C:\Source\certs\wwwroot" --project Sigyll.AppHost
+  ```
+
+- A code change needs the image rebuilt (the resource's Rebuild command, or restart the AppHost); there is no hot
+  reload and no debugger.
+
 ## Configuration
 
 ### appsettings.json

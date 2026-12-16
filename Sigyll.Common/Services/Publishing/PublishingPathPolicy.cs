@@ -14,6 +14,13 @@ namespace Sigyll.Common.Services.Publishing;
 public sealed class PublishingPathException(string message) : Exception(message);
 
 /// <summary>
+/// A folder as a trust domain names it, and where that folder really is for this process. A Sigyll in a Linux
+/// container reaches a Windows host's <c>C:\certs</c> as a mount such as <c>/publish/0</c>; the trust domain keeps
+/// saying <c>C:\certs</c>, so the same database works on the host and in the container.
+/// </summary>
+public sealed record PublishingFolderMapping(string From, string To);
+
+/// <summary>
 /// Where Sigyll may write published certificates and CRLs. A trust domain's publishing location is set by an Admin in
 /// the database: a folder, or a Cloud Storage location written <c>gs://bucket/prefix</c>. The folders and buckets it
 /// may point into are set by the deployment (<c>Publishing:AllowedRoots</c>), so a database change alone can't make
@@ -29,21 +36,54 @@ public sealed class PublishingPathPolicy
     private readonly string[] _roots;
     private readonly BucketLocation[] _bucketRoots;
     private readonly bool _requireAllowedRoot;
+    private readonly PublishingFolderMapping[] _folderMap;
 
     /// <param name="allowedRoots">
     /// Folders and <c>gs://bucket/prefix</c> locations publishing may write into; relative folders resolve against the
     /// current directory.
     /// </param>
     /// <param name="requireAllowedRoot">When true, an empty <paramref name="allowedRoots"/> refuses every folder.</param>
-    public PublishingPathPolicy(IEnumerable<string> allowedRoots, bool requireAllowedRoot)
+    /// <param name="folderMap">
+    /// Folders that are somewhere else for this process (<c>Publishing:FolderMap</c>). Applied to the allowed roots
+    /// and to every folder a trust domain names, before anything is checked. The longest match wins.
+    /// </param>
+    public PublishingPathPolicy(
+        IEnumerable<string> allowedRoots, bool requireAllowedRoot, IEnumerable<PublishingFolderMapping>? folderMap = null)
     {
+        _folderMap = (folderMap ?? [])
+            .Where(m => !string.IsNullOrWhiteSpace(m.From) && !string.IsNullOrWhiteSpace(m.To))
+            .Select(m => new PublishingFolderMapping(Normalize(m.From), m.To.Trim()))
+            .OrderByDescending(m => m.From.Length)
+            .ToArray();
         var roots = allowedRoots.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToArray();
-        _roots = roots.Where(r => !IsBucket(r)).Select(Path.GetFullPath).ToArray();
+        _roots = roots.Where(r => !IsBucket(r)).Select(MapFolder).Select(Path.GetFullPath).ToArray();
         _bucketRoots = roots.Where(IsBucket).Select(ParseBucket).ToArray();
         _requireAllowedRoot = requireAllowedRoot;
     }
 
     /// <summary>False only for <see cref="Unrestricted"/>: any folder may be used, and <see cref="AllowedRoots"/> is empty.</summary>
+    /// <summary>
+    /// Where a folder really is for this process: the folder itself, or its place under a mapped folder. Windows
+    /// and Linux spellings of the same folder match (<c>C:\certs\lab</c>, <c>c:/certs/lab/</c>).
+    /// </summary>
+    public string MapFolder(string folder)
+    {
+        if (_folderMap.Length == 0 || IsBucket(folder)) return folder;
+
+        var normalized = Normalize(folder);
+        foreach (var mapping in _folderMap)
+        {
+            if (normalized.Equals(mapping.From, StringComparison.OrdinalIgnoreCase))
+                return mapping.To;
+            if (normalized.StartsWith(mapping.From + "/", StringComparison.OrdinalIgnoreCase))
+                return Path.Combine([mapping.To, .. normalized[(mapping.From.Length + 1)..].Split('/')]);
+        }
+
+        return folder;
+    }
+
+    private static string Normalize(string folder) => folder.Trim().Replace('\\', '/').TrimEnd('/');
+
     public bool IsRestricted => _requireAllowedRoot || _roots.Length > 0 || _bucketRoots.Length > 0;
 
     public IReadOnlyList<string> AllowedRoots => [.. _roots, .. _bucketRoots.Select(b => b.ToString())];
@@ -63,7 +103,7 @@ public sealed class PublishingPathPolicy
         if (!IsPlainFolder(folder))
             throw new PublishingPathException($"'{folder}' can't be published to: a folder can't contain '..' or path characters.");
 
-        var baseFull = Path.GetFullPath(basePath);
+        var baseFull = Path.GetFullPath(MapFolder(basePath));
         if ((_roots.Length > 0 || _bucketRoots.Length > 0 || _requireAllowedRoot) && !_roots.Any(root => IsUnder(baseFull, root)))
             throw new PublishingPathException(
                 $"Publishing folder '{baseFull}' is outside Publishing:AllowedRoots.");

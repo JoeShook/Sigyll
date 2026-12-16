@@ -153,8 +153,13 @@ switch (hostMode)
                 return Task.CompletedTask;
             })
             .WithEnvironment("ASPNETCORE_URLS", "https://+:7200")
+            // A project gets these from its launch profile; a container has to be told. Without them Sigyll runs
+            // as Production: the passkey site name is not the dev hostname, and the portal's development key is refused.
+            .WithEnvironment("ASPNETCORE_ENVIRONMENT", builder.Environment.EnvironmentName)
+            .WithEnvironment("DOTNET_ENVIRONMENT", builder.Environment.EnvironmentName)
             .WithReference(sigilDb, connectionName: "SigyllDb");
         WithSigyllVault(dockerResource, signingProvider);
+        ContainerDevSettings.Apply(dockerResource, builder.Configuration);
 
         if (hostMode == "docker-gcp")
             dockerResource.WithVolume("sigil-gcloud-config", "/home/app/.config/gcloud");
