@@ -100,6 +100,12 @@
 - `GET /api/issued/{id}/download/pem` — PEM format (.pem extension)
 - `GET /api/crl/{id}/download` — DER-encoded CRL
 
+### Telling instances apart
+- The header shows the Sigyll icon beside the name
+- **Instance label**: set `Instance:Label` (for example `GCP demo`) and the header shows it as a coloured pill
+  with a stripe along the top, so a deployed Sigyll can't be mistaken for a local one. `Instance:Color` is the
+  colour, a hex value; left out, it is amber. With no label the header is plain
+
 ### Dashboard (Home Page)
 - **Quick stats**: Community count, CA count, Issued cert count, Profile count
 - **Community health cards**: Per-community summary with CA/Issued counts, expired/expiring/overdue CRL counts, healthy indicator

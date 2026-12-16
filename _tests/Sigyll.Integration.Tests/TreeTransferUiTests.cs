@@ -62,6 +62,7 @@ public class TreeTransferUiTests
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", "bootstrap@sigyll.test");
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Password", Password);
         Environment.SetEnvironmentVariable("Publishing__AllowedRoots__0", publishRoot);
+        Environment.SetEnvironmentVariable("Instance__Label", "Browser test");
 
         try
         {
@@ -125,6 +126,11 @@ public class TreeTransferUiTests
                 // ---- Export… on a CA's right-click menu saves a zip (without keys here) ----
                 await page.GotoAsync($"/trust-domains/{sourceId}");
                 await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
+
+                // The header names this Sigyll, so a deployed one is not mistaken for a local one.
+                (await page.Locator("#instance-label").InnerTextAsync()).ShouldBe("Browser test");
+                (await page.Locator("img[src='/favicon.png']").IsVisibleAsync()).ShouldBeTrue();
+
                 var rootNode = page.Locator("fluent-tree-item", new() { HasText = "Transfer Root" }).Last;
                 await rootNode.WaitForAsync();
                 await OpenTreeMenuAsync(rootNode);
@@ -268,6 +274,7 @@ public class TreeTransferUiTests
         finally
         {
             Environment.SetEnvironmentVariable("Publishing__AllowedRoots__0", null);
+            Environment.SetEnvironmentVariable("Instance__Label", null);
             try { Directory.Delete(publishRoot, recursive: true); } catch (IOException) { }
         }
     }
