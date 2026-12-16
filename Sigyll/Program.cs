@@ -125,7 +125,8 @@ try
     builder.Services.AddSingleton(new Sigyll.Common.Services.Publishing.PublishingPathPolicy(
         publishingRoots,
         requireAllowedRoot: !(publishingRoots.Length == 0 && builder.Environment.IsDevelopment()),
-        publishingFolderMap));
+        publishingFolderMap,
+        builder.Configuration["Publishing:FolderMapBase"]));
     builder.Services.AddSingleton<Sigyll.Common.Services.Publishing.IBucketStore, GcsBucketStore>();
     builder.Services.AddSingleton<Sigyll.Common.Services.Publishing.PublishedFiles>();
     builder.Services.AddScoped<Sigyll.Common.Services.Publishing.PublishingLocationService>();

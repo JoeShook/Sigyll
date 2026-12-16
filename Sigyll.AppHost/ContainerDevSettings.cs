@@ -24,7 +24,8 @@ internal static class ContainerDevSettings
     /// <summary>The home of the image's unprivileged "app" user.</summary>
     private const string ContainerHome = "/home/app";
 
-    public static void Apply(IResourceBuilder<ContainerResource> sigyll, IConfiguration configuration)
+    public static void Apply(
+        IResourceBuilder<ContainerResource> sigyll, IConfiguration configuration, string sigyllProjectFolder)
     {
         // The same secrets.json a project run reads, read-only, where .NET looks for it on Linux.
         if (Directory.Exists(UserSecretsFolder()))
@@ -37,6 +38,10 @@ internal static class ContainerDevSettings
         // Each is mounted, and Sigyll is told that the host's spelling of the folder is that mount, so a trust
         // domain's publishing path stays as it is in the database.
         var folders = configuration.GetSection("Sigyll:PublishFolders").Get<string[]>() ?? [];
+
+        // A trust domain may name its folder relative to where Sigyll runs, which for a project is the Sigyll
+        // project folder. The container is told that folder, so "..\..\certs" means the same place in both.
+        sigyll.WithEnvironment("Publishing__FolderMapBase", sigyllProjectFolder);
         var index = 0;
         foreach (var folder in folders.Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim()))
         {

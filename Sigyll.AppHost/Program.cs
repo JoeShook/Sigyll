@@ -159,7 +159,8 @@ switch (hostMode)
             .WithEnvironment("DOTNET_ENVIRONMENT", builder.Environment.EnvironmentName)
             .WithReference(sigilDb, connectionName: "SigyllDb");
         WithSigyllVault(dockerResource, signingProvider);
-        ContainerDevSettings.Apply(dockerResource, builder.Configuration);
+        ContainerDevSettings.Apply(dockerResource, builder.Configuration,
+            Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "Sigyll")));
 
         if (hostMode == "docker-gcp")
             dockerResource.WithVolume("sigil-gcloud-config", "/home/app/.config/gcloud");

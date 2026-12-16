@@ -56,6 +56,34 @@ public class PublishingPathPolicyTests
         path.ShouldBe(Path.GetFullPath(Path.Combine(mount, under, "crls", "Lab CA.crl")));
     }
 
+    [Theory]
+    // Five folders up from the project folder is C:\Source; seven is past the root, which stays C:\.
+    [InlineData(@"..\..\..\..\..\UDAP\certs\wwwroot", "source-udap")]
+    [InlineData(@"..\..\..\..\..\..\..\UDAP\certs\wwwroot", "udap")]
+    [InlineData(@"C:\Source\GitHub\..\UDAP\certs\wwwroot\", "source-udap")]
+    public void AFolderWrittenRelativeToTheHostsProjectFolder_FindsItsMount(string asTheTrustDomainSaysIt, string mountName)
+    {
+        var policy = new PublishingPathPolicy([], requireAllowedRoot: false,
+            [
+                new PublishingFolderMapping(@"C:\Source\UDAP\certs\wwwroot", Path.Combine(_root, "source-udap")),
+                new PublishingFolderMapping(@"C:\UDAP\certs\wwwroot", Path.Combine(_root, "udap")),
+            ],
+            relativeFolderBase: @"C:\Source\GitHub\JoeShook\udap-tools\Sigyll\Sigyll");
+
+        policy.Resolve(asTheTrustDomainSaysIt, "crls", "Lab CA.crl")
+            .ShouldBe(Path.GetFullPath(Path.Combine(_root, mountName, "crls", "Lab CA.crl")));
+    }
+
+    [Fact]
+    public void ARelativeFolderWithNoMount_IsLeftAsItIs()
+    {
+        var policy = new PublishingPathPolicy([], requireAllowedRoot: false,
+            [new PublishingFolderMapping(@"C:\Source\UDAP", Path.Combine(_root, "mount"))],
+            relativeFolderBase: @"C:\Source\GitHub\Sigyll\Sigyll");
+
+        policy.MapFolder("published").ShouldBe("published");
+    }
+
     [Fact]
     public void AMappedFolder_IsStillHeldToTheAllowedRoots()
     {
