@@ -118,9 +118,14 @@ try
     // Publishing locations an Admin sets (folders, or gs://bucket/prefix) must sit under the deployment's allowed
     // roots; Development without configured roots allows any of them (warned at startup).
     var publishingRoots = builder.Configuration.GetSection("Publishing:AllowedRoots").Get<string[]>() ?? [];
-    builder.Services.AddSingleton(publishingRoots.Length == 0 && builder.Environment.IsDevelopment()
-        ? Sigyll.Common.Services.Publishing.PublishingPathPolicy.Unrestricted
-        : new Sigyll.Common.Services.Publishing.PublishingPathPolicy(publishingRoots, requireAllowedRoot: true));
+    // Publishing:FolderMap says where a folder a trust domain names really is for this process: in a Linux
+    // container, a Windows host folder is a mount (the AppHost's container mode sets this).
+    var publishingFolderMap = builder.Configuration.GetSection("Publishing:FolderMap")
+        .Get<Sigyll.Common.Services.Publishing.PublishingFolderMapping[]>() ?? [];
+    builder.Services.AddSingleton(new Sigyll.Common.Services.Publishing.PublishingPathPolicy(
+        publishingRoots,
+        requireAllowedRoot: !(publishingRoots.Length == 0 && builder.Environment.IsDevelopment()),
+        publishingFolderMap));
     builder.Services.AddSingleton<Sigyll.Common.Services.Publishing.IBucketStore, GcsBucketStore>();
     builder.Services.AddSingleton<Sigyll.Common.Services.Publishing.PublishedFiles>();
     builder.Services.AddScoped<Sigyll.Common.Services.Publishing.PublishingLocationService>();

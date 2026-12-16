@@ -41,6 +41,45 @@ public class PublishingPathPolicyTests
             () => PublishingPathPolicy.Unrestricted.Resolve(_root, "crls", fileName));
     }
 
+    [Theory]
+    [InlineData(@"C:\Source\certs\wwwroot", "")]
+    [InlineData(@"c:/source/certs/wwwroot/", "")]
+    [InlineData(@"C:\Source\certs\wwwroot\lab", "lab")]
+    public void AFolderThatIsAMountHere_ResolvesUnderTheMount(string asTheTrustDomainSaysIt, string under)
+    {
+        var mount = Path.Combine(_root, "mount");
+        var policy = new PublishingPathPolicy([], requireAllowedRoot: false,
+            [new PublishingFolderMapping(@"C:\Source\certs\wwwroot", mount)]);
+
+        var path = policy.Resolve(asTheTrustDomainSaysIt, "crls", "Lab CA.crl");
+
+        path.ShouldBe(Path.GetFullPath(Path.Combine(mount, under, "crls", "Lab CA.crl")));
+    }
+
+    [Fact]
+    public void AMappedFolder_IsStillHeldToTheAllowedRoots()
+    {
+        var mount = Path.Combine(_root, "mount");
+        var mapping = new PublishingFolderMapping(@"C:\Source\certs", mount);
+
+        // The allowed root is written the host's way too, and is mapped the same.
+        var policy = new PublishingPathPolicy([@"C:\Source\certs\wwwroot"], requireAllowedRoot: true, [mapping]);
+
+        policy.Resolve(@"C:\Source\certs\wwwroot", "crls", "a.crl")
+            .ShouldBe(Path.GetFullPath(Path.Combine(mount, "wwwroot", "crls", "a.crl")));
+        Should.Throw<PublishingPathException>(() => policy.Resolve(@"C:\Source\certs\other", "crls", "a.crl"));
+    }
+
+    [Fact]
+    public void AFolderThatOnlyStartsLikeAMappedOne_IsNotMapped()
+    {
+        var policy = new PublishingPathPolicy([], requireAllowedRoot: false,
+            [new PublishingFolderMapping(@"C:\Source\certs", Path.Combine(_root, "mount"))]);
+
+        policy.MapFolder(@"C:\Source\certs-old").ShouldBe(@"C:\Source\certs-old");
+        policy.MapFolder("gs://ca-files/lab").ShouldBe("gs://ca-files/lab");
+    }
+
     [Fact]
     public void AFolderOutsideTheAllowedRoots_IsRefused()
     {
