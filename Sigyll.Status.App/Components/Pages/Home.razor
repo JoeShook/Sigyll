@@ -1,0 +1,261 @@
+@page "/"
+@inject SignInService SignIn
+@inject StatusClient Status
+@inject AppSettings Settings
+
+<header class="bar">
+    <img src="sigyll.png" alt="" />
+    <span class="name">Sigyll Status</span>
+    <span class="spacer"></span>
+    @if (signedIn)
+    {
+        <button class="quiet" id="refresh" @onclick="LoadAsync" disabled="@busy" title="Read the status again">Refresh</button>
+        <button class="quiet" id="sign-out" @onclick="SignOut" disabled="@busy">Sign out</button>
+    }
+</header>
+
+<main class="screen">
+    @if (problem != null)
+    {
+        <div class="notice" id="problem" role="alert">@problem</div>
+    }
+
+    @if (!signedIn)
+    {
+        <div class="signin">
+            <div>
+                <label for="server">Sigyll address</label>
+                <input id="server" type="url" @bind="server" @bind:event="oninput" placeholder="https://…" disabled="@busy" />
+            </div>
+            <button class="primary" id="sign-in" @onclick="SignInAsync" disabled="@busy">
+                @(busy ? "Waiting for the browser…" : "Sign in")
+            </button>
+            <p class="muted">
+                Your browser opens Sigyll's own sign-in page. This app is then allowed to read status, and nothing else.
+            </p>
+        </div>
+    }
+    else if (report == null)
+    {
+        <p class="muted">@(busy ? "Reading status…" : "No status yet.")</p>
+    }
+    else
+    {
+        <div class="card">
+            <div class="row">
+                <div class="main">
+                    <strong>@Settings.Server</strong>
+                    <small>Sigyll @report.Version@(string.IsNullOrEmpty(report.Revision) ? "" : $" ({Short(report.Revision)})"), started @Ago(report.StartedUtc)</small>
+                </div>
+                <div class="side">
+                    <span class="pill @(report.DatabaseConnected ? "good" : "bad")">@(report.DatabaseConnected ? "Database connected" : "Database unreachable")</span>
+                </div>
+            </div>
+        </div>
+
+        <h2>Counts</h2>
+        <div class="tiles">
+            <div class="card tile"><div class="number">@report.TrustDomainCount</div><div class="label">Trust domains</div></div>
+            <div class="card tile"><div class="number">@report.CaCertificateCount</div><div class="label">CA certificates</div></div>
+            <div class="card tile"><div class="number">@report.IssuedCertificateCount</div><div class="label">Issued certificates</div></div>
+            <div class="card tile"><div class="number">@report.RevokedCertificateCount</div><div class="label">Revoked</div></div>
+        </div>
+
+        <h2>Trust domains</h2>
+        <div class="card rows" id="trust-domains">
+            @if (report.TrustDomains.Count == 0)
+            {
+                <span class="muted">None yet.</span>
+            }
+            @foreach (var domain in report.TrustDomains)
+            {
+                <div class="row">
+                    <div class="main">
+                        @domain.Name
+                        <small>@domain.CaCount CAs, @domain.IssuedCount issued@(domain.ExpiringCount > 0 ? $", {domain.ExpiringCount} expiring" : "")@(domain.ExpiredCount > 0 ? $", {domain.ExpiredCount} expired" : "")@(domain.OverdueCrlCount > 0 ? $", {domain.OverdueCrlCount} CRLs overdue" : "")</small>
+                    </div>
+                    <div class="side"><span class="pill @(domain.Healthy ? "good" : "warn")">@(domain.Healthy ? "Healthy" : "Needs attention")</span></div>
+                </div>
+            }
+        </div>
+
+        <h2>CRLs</h2>
+        <div class="card rows" id="crls">
+            @if (report.Crls.Count == 0)
+            {
+                <span class="muted">No CRL has been published.</span>
+            }
+            @foreach (var crl in report.Crls)
+            {
+                <div class="row">
+                    <div class="main">
+                        @crl.CaName
+                        <small>@crl.TrustDomainName · number @crl.Number · issued @Ago(crl.ThisUpdateUtc)</small>
+                    </div>
+                    <div class="side">
+                        <span class="pill @CrlClass(crl)">@(crl.Overdue ? "Overdue" : "Expires " + Until(crl.NextUpdateUtc))</span>
+                    </div>
+                </div>
+            }
+        </div>
+
+        <h2>Certificates to look at</h2>
+        <div class="card rows" id="certificates">
+            @if (report.ExpiredCertificates.Count == 0 && report.ExpiringCertificates.Count == 0)
+            {
+                <span class="muted">Nothing expired, nothing expiring in the next 60 days.</span>
+            }
+            @foreach (var certificate in report.ExpiredCertificates)
+            {
+                <div class="row">
+                    <div class="main">@certificate.Name<small>@certificate.TrustDomainName · @certificate.Kind</small></div>
+                    <div class="side"><span class="pill bad">Expired @Ago(certificate.NotAfterUtc)</span></div>
+                </div>
+            }
+            @foreach (var certificate in report.ExpiringCertificates)
+            {
+                <div class="row">
+                    <div class="main">@certificate.Name<small>@certificate.TrustDomainName · @certificate.Kind</small></div>
+                    <div class="side"><span class="pill warn">@certificate.DaysRemaining days left</span></div>
+                </div>
+            }
+        </div>
+
+        <h2>Jobs</h2>
+        <div class="card rows" id="jobs">
+            @if (report.Jobs.Count == 0)
+            {
+                <span class="muted">No jobs are registered.</span>
+            }
+            @foreach (var job in report.Jobs)
+            {
+                <div class="row">
+                    <div class="main">
+                        @job.Id
+                        <small>@(job.LastRunUtc is { } last ? "Last ran " + Ago(last) : "Has not run")@(job.NextRunUtc is { } next && job.Enabled ? ", next " + Until(next) : "")</small>
+                    </div>
+                    <div class="side">
+                        @if (!job.Enabled)
+                        {
+                            <span class="pill warn">Off</span>
+                        }
+                        else if (job.LastRunFailed)
+                        {
+                            <span class="pill bad">Failed</span>
+                        }
+                        else if (job.LastRunUtc != null)
+                        {
+                            <span class="pill good">@(job.LastResult ?? "Succeeded")</span>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+
+        <p class="muted" style="margin-top: 1.5rem;">Read @loadedAt.ToLocalTime().ToString("HH:mm:ss"). Signing provider: @report.SigningProvider.</p>
+    }
+</main>
+
+@code {
+    private bool signedIn;
+    private bool busy;
+    private string? problem;
+    private string server = string.Empty;
+    private StatusReport? report;
+    private DateTime loadedAt;
+
+    protected override async Task OnInitializedAsync()
+    {
+        server = Settings.Server;
+        signedIn = await SignIn.IsSignedInAsync();
+        if (signedIn)
+            await LoadAsync();
+    }
+
+    private async Task SignInAsync()
+    {
+        problem = null;
+        if (AppSettings.TryNormalize(server) is not { } address)
+        {
+            problem = "Give the address as https://name, for example " + AppSettings.DefaultServer;
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            Settings.Server = address;
+            server = address;
+            await SignIn.SignInAsync();
+            signedIn = true;
+        }
+        catch (Exception ex) when (ex is SignInException or HttpRequestException or TaskCanceledException)
+        {
+            problem = "Sign-in did not finish. " + ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+
+        if (signedIn)
+            await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        problem = null;
+        busy = true;
+        StateHasChanged();
+        try
+        {
+            var read = await Status.GetAsync();
+            if (read == null)
+            {
+                // The sign-in has run out or was withdrawn.
+                signedIn = false;
+                report = null;
+                problem = "Sign in again to keep reading status.";
+            }
+            else
+            {
+                report = read;
+                loadedAt = DateTime.UtcNow;
+            }
+        }
+        catch (Exception ex) when (ex is StatusException or HttpRequestException or TaskCanceledException)
+        {
+            problem = "The status could not be read. " + ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void SignOut()
+    {
+        SignIn.SignOut();
+        signedIn = false;
+        report = null;
+        problem = null;
+    }
+
+    private static string CrlClass(StatusCrl crl) =>
+        crl.Overdue ? "bad" : crl.NextUpdateUtc - DateTime.UtcNow < TimeSpan.FromHours(24) ? "warn" : "good";
+
+    private static string Short(string revision) => revision.Length > 12 ? revision[..12] : revision;
+
+    private static string Ago(DateTime utc) => Span(DateTime.UtcNow - utc) + " ago";
+
+    private static string Until(DateTime utc) => "in " + Span(utc - DateTime.UtcNow);
+
+    private static string Span(TimeSpan span)
+    {
+        span = span.Duration();
+        if (span.TotalDays >= 2) return $"{(int)span.TotalDays} days";
+        if (span.TotalHours >= 2) return $"{(int)span.TotalHours} hours";
+        if (span.TotalMinutes >= 2) return $"{(int)span.TotalMinutes} minutes";
+        return "a moment";
+    }
+}

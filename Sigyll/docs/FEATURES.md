@@ -128,6 +128,7 @@
 - **Phone-width screens**: at 640 px and narrower the header keeps to icons, the menu is a strip of icons that opens over the page and closes when a link is followed, and the status panel, settings panel and dialogs keep to the screen width
 - **Status API**: `GET /api/status` returns the running version, whether the database is reachable, counts, each trust domain's health, the newest CRL of every CA (number, dates, overdue or not), certificates expiring or expired, and each job's last outcome. Read-only, needs the View permission, and carries no keys or certificate bodies
 - **Sign-in for apps**: a Sigyll app signs an operator in through the system browser (OAuth 2.0 authorization code with PKCE, `/connect/authorize` and `/connect/token`) and is given a 15-minute access token and a refresh token. A token reads the status API and nothing else, whatever the operator's role, and only while the account can still sign in and still has the View permission. Codes and tokens are protected with the database-held sign-in keys, so they outlive a restart. `AppSignIn:Issuer` names the issuer when the sign-in page and the token endpoint are reached by different host names
+- **Status app** (`Sigyll.Status.App`, .NET MAUI): shows the status report on Windows and Android, signing in through the system browser; it reads and does nothing else
   with a stripe along the top, so a deployed Sigyll can't be mistaken for a local one. `Instance:Color` is the
   colour, a hex value; left out, it is amber. With no label the header is plain
 

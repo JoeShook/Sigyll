@@ -25,6 +25,7 @@ Guidance for Claude Code (claude.ai/code) when working in the **Sigyll** reposit
 - **Sigyll.FileSystem** — filesystem CRL/cert publishing
 - **Sigyll.Certificate.Server** — static host for CRLs/certs
 - **Sigyll.AppHost / Sigyll.ServiceDefaults** — Aspire orchestrator + defaults
+- **Sigyll.Status.App** — .NET MAUI status app (read-only; signs in through the browser). Not in `Sigyll.slnx`: it needs the MAUI workloads. See its README
 - **_tests/Sigyll.Signing.Tests** — xUnit + Shouldly
 
 ## Build / Run / Test
