@@ -54,6 +54,9 @@ dotnet test _tests/Sigyll.Signing.Tests
 python tools/sql-lint/check_sql.py
 ```
 
+## Version
+Sigyll's version is `<Version>` in `Directory.Build.props` (semantic versioning, started at 1.10.0 on 2026-12-16) and shows in the System panel as `1.10.0 (commit), built ...`. Raise it in the PR that earns it: last number for a fix, middle for a new feature, first for a change that breaks an upgrade. Docs-only and test-only changes leave it alone.
+
 ## Database
 Under the AppHost, PostgreSQL is an Aspire persistent container (default `sigyll-postgres`; name, volume, image tag and the shared-container Aspire version stamp come from `Sigyll.AppHost/appsettings.json`, overridable in the AppHost's user secrets to share an existing container, e.g. one other AppHosts use). Aspire creates the `sigil` and `portal` databases and injects `ConnectionStrings__SigyllDb` / `ConnectionStrings__PortalDb`. Sigyll.AppHost must stay on the same Aspire version as any AppHost it shares the container with (`SharedPostgresGuard.cs`).
 Standalone runs use `Sigyll/appsettings.json` (key **`SigyllDb`**): `Host=localhost;Database=sigil;Username=sigil;Password=sigil_pass;Search Path=sigil`.

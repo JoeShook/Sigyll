@@ -13,11 +13,12 @@ using System.Globalization;
 namespace Sigyll.Common.Services;
 
 /// <summary>
-/// Which build of Sigyll is running, so an operator can tell whether a deployment has landed. The revision is the
+/// Which build of Sigyll is running, so an operator can tell whether a deployment has landed. The version is the
+/// one in <c>Directory.Build.props</c>, compiled into the assembly. The revision is the
 /// source commit the image was built from (environment variable <c>SIGYLL_REVISION</c>, set by the Dockerfile's
 /// <c>SOURCE_REVISION</c> build argument); a build without one, such as a project run from an IDE, has none.
 /// </summary>
-public sealed record BuildInfo(string? Revision, DateTime? BuiltUtc, DateTime StartedUtc)
+public sealed record BuildInfo(string Version, string? Revision, DateTime? BuiltUtc, DateTime StartedUtc)
 {
     public const string RevisionVariable = "SIGYLL_REVISION";
 
@@ -28,8 +29,21 @@ public sealed record BuildInfo(string? Revision, DateTime? BuiltUtc, DateTime St
         ? "local build"
         : Revision.Trim() is { Length: > 12 } full && full.All(Uri.IsHexDigit) ? full[..12] : Revision.Trim();
 
-    /// <summary>For example "9e0643c2a1b4, built 2026-12-17 00:07 UTC".</summary>
-    public string Summary => BuiltUtc is { } built ? $"{RevisionText}, built {Stamp(built)}" : RevisionText;
+    /// <summary>For example "1.10.0 (9e0643c2a1b4), built 2026-12-17 00:07 UTC".</summary>
+    public string Summary =>
+        $"{Version} ({RevisionText})" + (BuiltUtc is { } built ? $", built {Stamp(built)}" : string.Empty);
+
+    /// <summary>
+    /// The version without build metadata: the SDK appends "+commit" to the informational version when it builds
+    /// inside a git checkout, and the revision is shown separately.
+    /// </summary>
+    public static string VersionOf(string? informationalVersion)
+    {
+        var text = informationalVersion?.Trim();
+        if (string.IsNullOrEmpty(text)) return "unknown";
+        var plus = text.IndexOf('+');
+        return plus < 0 ? text : text[..plus];
+    }
 
     public string StartedText => Stamp(StartedUtc);
 
@@ -60,6 +74,10 @@ public sealed record BuildInfo(string? Revision, DateTime? BuiltUtc, DateTime St
             started = DateTime.UtcNow;
         }
 
-        return new BuildInfo(Environment.GetEnvironmentVariable(RevisionVariable), built, started);
+        var version = VersionOf(System.Reflection.CustomAttributeExtensions
+            .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(BuildInfo).Assembly)
+            ?.InformationalVersion);
+
+        return new BuildInfo(version, Environment.GetEnvironmentVariable(RevisionVariable), built, started);
     }
 }
