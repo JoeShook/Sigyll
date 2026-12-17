@@ -9,6 +9,11 @@ window.sigilCopyText = function(text) {
 
 // The browser's IANA time zone (e.g. "America/Los_Angeles"), so "Local" times
 // follow the operator, not the server. Empty when the browser can't tell.
+// True on a phone-width screen; the same width as the narrow-screen rules in site.css.
+window.sigilIsNarrowScreen = function() {
+    return window.matchMedia('(max-width: 640px)').matches;
+};
+
 window.sigilTimeZone = function() {
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; }
 };
