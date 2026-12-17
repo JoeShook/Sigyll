@@ -205,7 +205,10 @@
             <div style="padding: 1.5rem; padding-bottom: 4rem;">
                 <OperatorErrorBoundary @ref="errorBoundary">
                     <ChildContent>
-                        @Body
+                        @* A page that lays itself out differently on a phone-width screen reads this. *@
+                        <CascadingValue Value="@narrowScreen" Name="NarrowScreen">
+                            @Body
+                        </CascadingValue>
                     </ChildContent>
                     <ErrorContent>
                         <FluentMessageBar Intent="@(context is Sigyll.Common.Security.OperatorVerificationRequiredException ? MessageIntent.Info : MessageIntent.Error)" AllowDismiss="false" Style="margin-bottom: 1rem;">

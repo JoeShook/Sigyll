@@ -44,6 +44,9 @@ public partial class CertificateExplorer : IDisposable
     /// </summary>
     [SupplyParameterFromQuery(Name = "then")] public string? ThenAction { get; set; }
 
+    // Set by the layout: a phone-width screen, where the tree goes above the details.
+    [CascadingParameter(Name = "NarrowScreen")] public bool NarrowScreen { get; set; }
+
     [Inject] private IDbContextFactory<SigyllDbContext> DbFactory { get; set; } = null!;
     [Inject] private CertificateParsingService ParsingService { get; set; } = null!;
     [Inject] private IToastService ToastService { get; set; } = null!;

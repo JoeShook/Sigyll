@@ -16,7 +16,7 @@
 
 <PageTitle>Sigyll - Trust Domains</PageTitle>
 
-<FluentStack Orientation="Orientation.Horizontal" Style="align-items: center; gap: 0.75rem;">
+<FluentStack Orientation="Orientation.Horizontal" Style="align-items: center; gap: 0.75rem;" Wrap="true">
     <FluentLabel Typo="Typography.PageTitle">Trust Domains</FluentLabel>
     @if (trustDomainList.Count > 0)
     {
@@ -908,12 +908,15 @@
 }
 else if (TrustDomainId > 0 && trustDomainDetails != null)
 {
-    <FluentSplitter Orientation="Orientation.Horizontal"
-                    Panel1Size="33%"
-                    Panel1MinSize="200px"
-                    Panel2MinSize="300px"
-                    BarSize="6"
+    @* On a phone-width screen the tree sits above the details, each at the full width. *@
+    <FluentSplitter @key="NarrowScreen"
+                    Orientation="@(NarrowScreen ? Orientation.Vertical : Orientation.Horizontal)"
+                    Panel1Size="@(NarrowScreen ? "36%" : "33%")"
+                    Panel1MinSize="@(NarrowScreen ? "120px" : "200px")"
+                    Panel2MinSize="@(NarrowScreen ? "200px" : "300px")"
+                    BarSize="@(NarrowScreen ? 12 : 6)"
                     BarHandle="true"
+                    Class="explorer-split"
                     Style="margin-top: 1rem; height: calc(100vh - 200px);">
         <Panel1>
             <FluentCard Style="height: 100%; display: flex; flex-direction: column;">
