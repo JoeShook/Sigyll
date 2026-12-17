@@ -31,5 +31,8 @@ public class SigyllAuthDbContext(DbContextOptions<SigyllAuthDbContext> options)
     {
         builder.HasDefaultSchema(Schema);
         base.OnModelCreating(builder);
+
+        // Sign-in for apps: the four OpenIddict tables, in this schema (V15__app_sign_in.sql).
+        builder.UseOpenIddict();
     }
 }
