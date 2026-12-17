@@ -64,6 +64,10 @@ FROM base AS final
 WORKDIR /app
 COPY --from=build /app/publish .
 
+# The source commit this image was built from, shown in the System panel (docker build --build-arg SOURCE_REVISION=...).
+ARG SOURCE_REVISION=""
+ENV SIGYLL_REVISION=$SOURCE_REVISION
+
 # Run as the image's unprivileged "app" user, not root.
 USER $APP_UID
 

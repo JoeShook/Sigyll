@@ -117,6 +117,9 @@
 - The **System** panel in the header shows the operating system, the .NET runtime, the cryptography library with
   its version (OpenSSL on Linux, Windows CNG on Windows), and whether the post-quantum algorithms work on this
   host. A profile refused as "not available here" is explained there
+- The same panel shows the **Build** (the source commit the image was built from and when it was compiled) and
+  when the process **Started**, so a deployment can be confirmed from the page. A container image gets the commit
+  from the `SOURCE_REVISION` build argument; without one it reads "local build"
 
 ### Telling instances apart
 - The header shows the Sigyll icon beside the name
