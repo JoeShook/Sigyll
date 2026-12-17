@@ -86,6 +86,9 @@ try
 
     builder.Services.AddAuthorization(options => options.AddSigyllPolicies());
 
+    // Sign-in for Sigyll's own apps: the operator signs in in the browser and the app gets a token.
+    builder.Services.AddAppSignIn(builder.Configuration);
+
     // Who is acting, for the services' own permission checks: the signed-in operator in a
     // circuit or request, or a system identity (scheduler, RA client) set with RunAs.
     builder.Services.AddHttpContextAccessor();
@@ -400,15 +403,22 @@ try
     // ── Status API ─────────────────────────────────────────────────────────────────
     // What this Sigyll is doing, for a client that only reads (a status app). Counts, dates and names
     // only: no keys and no certificate bodies. The caller needs the View permission, as the dashboard does.
+    // An operator's browser session reads it, and so does an app the operator signed in (AppSignIn).
+    app.MapAppSignIn();
     app.MapGet("/api/status", async (
+        HttpContext http, OperatorContext operatorContext,
+        UserManager<SigyllUser> users, SignInManager<SigyllUser> signIn,
         StatusReportService statusReports, SystemStatusService systemStatus, CancellationToken ct) =>
     {
+        if (await AppSignIn.EnterAsync(http, operatorContext, users, signIn) is { } refusal)
+            return refusal;
+
         var report = await statusReports.GetAsync(ct);
         var system = await systemStatus.GetStatusAsync();
         report.DatabaseConnected = system.DatabaseConnected;
         report.SigningProvider = system.DefaultProvider;
         return Results.Ok(report);
-    }).RequireAuthorization(SigyllPolicies.View);
+    }).RequireAuthorization(AppSignIn.SessionOrTokenPolicy);
 
     // ── Job trigger ──────────────────────────────────────────────────────────────
     // Off unless Jobs:Trigger is set. An outside scheduler calls it on a timer where the host only runs while it
