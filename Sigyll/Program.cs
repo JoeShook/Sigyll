@@ -112,6 +112,7 @@ try
     builder.Services.AddScoped<Sigyll.Common.Services.Transfer.TreeExportService>();
     builder.Services.AddScoped<Sigyll.Common.Services.Transfer.TreeImportService>();
     builder.Services.AddScoped<DashboardService>();
+    builder.Services.AddScoped<StatusReportService>();
     builder.Services.AddScoped<CertificateProfileService>();
     builder.Services.AddScoped<TrustDomainService>();
     builder.Services.AddScoped<CertificateManagementService>();
@@ -394,6 +395,19 @@ try
 
         var pemBytes = Encoding.UTF8.GetBytes(cert.X509CertificatePem);
         return Results.File(pemBytes, "application/x-pem-file", $"{cert.Name}.pem");
+    }).RequireAuthorization(SigyllPolicies.View);
+
+    // ── Status API ─────────────────────────────────────────────────────────────────
+    // What this Sigyll is doing, for a client that only reads (a status app). Counts, dates and names
+    // only: no keys and no certificate bodies. The caller needs the View permission, as the dashboard does.
+    app.MapGet("/api/status", async (
+        StatusReportService statusReports, SystemStatusService systemStatus, CancellationToken ct) =>
+    {
+        var report = await statusReports.GetAsync(ct);
+        var system = await systemStatus.GetStatusAsync();
+        report.DatabaseConnected = system.DatabaseConnected;
+        report.SigningProvider = system.DefaultProvider;
+        return Results.Ok(report);
     }).RequireAuthorization(SigyllPolicies.View);
 
     // ── Job trigger ──────────────────────────────────────────────────────────────

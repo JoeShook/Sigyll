@@ -126,6 +126,7 @@
 - The header shows the Sigyll icon beside the name
 - **Instance label**: set `Instance:Label` (for example `GCP demo`) and the header shows it as a coloured pill
 - **Phone-width screens**: at 640 px and narrower the header keeps to icons, the menu is a strip of icons that opens over the page and closes when a link is followed, and the status panel, settings panel and dialogs keep to the screen width
+- **Status API**: `GET /api/status` returns the running version, whether the database is reachable, counts, each trust domain's health, the newest CRL of every CA (number, dates, overdue or not), certificates expiring or expired, and each job's last outcome. Read-only, needs the View permission, and carries no keys or certificate bodies
   with a stripe along the top, so a deployed Sigyll can't be mistaken for a local one. `Instance:Color` is the
   colour, a hex value; left out, it is amber. With no label the header is plain
 
