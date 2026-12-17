@@ -23,17 +23,18 @@ namespace Sigyll.Common.Services;
 public static class SubjectAltNameText
 {
     /// <summary>
-    /// Describes each name in the SAN extension, one line per name.
+    /// Describes each name in the SAN extension, one entry per name, in the same <c>Type:value</c>
+    /// form Sigyll stores for certificates it issues (e.g. <c>Npi:1234567893</c>, <c>Dns:example.com</c>).
     ///
-    /// .NET's <c>X509Extension.Format</c> is used as before, except when the extension holds an
-    /// otherName: the platform formatters render those as hex or "&lt;unsupported&gt;", so the
-    /// whole extension is described here instead, in the same <c>Type:value</c> form Sigyll
-    /// stores for certificates it issues (e.g. <c>Npi:1234567893</c>, <c>Dns:example.com</c>).
-    /// Returns an empty list when the extension cannot be read.
+    /// The names are decoded here and not taken from .NET's <c>X509Extension.Format</c>, which differs
+    /// by platform: Windows gives a line per name, OpenSSL gives every name on one line separated by
+    /// commas (so two DNS names read as one), and both render an otherName as hex or
+    /// "&lt;unsupported&gt;". The platform text is only the fallback for an extension that cannot be
+    /// decoded. Returns an empty list when the extension cannot be read at all.
     /// </summary>
     public static List<string> Describe(X509Extension sanExtension)
     {
-        var decoded = TryDescribeOtherNames(sanExtension.RawData);
+        var decoded = TryDescribeNames(sanExtension.RawData);
         if (decoded != null) return decoded;
 
         try
@@ -49,10 +50,9 @@ public static class SubjectAltNameText
     }
 
     /// <summary>
-    /// Returns the BouncyCastle-decoded description when the extension contains at least one
-    /// otherName; null otherwise (or when it cannot be decoded).
+    /// Returns the decoded description of every name, or null when the extension cannot be decoded.
     /// </summary>
-    private static List<string>? TryDescribeOtherNames(byte[] rawData)
+    private static List<string>? TryDescribeNames(byte[] rawData)
     {
         GeneralName[] names;
         try
@@ -63,8 +63,6 @@ public static class SubjectAltNameText
         {
             return null;
         }
-
-        if (!names.Any(n => n.TagNo == GeneralName.OtherName)) return null;
 
         var lines = new List<string>();
         foreach (var gn in names)
