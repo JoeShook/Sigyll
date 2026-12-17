@@ -74,3 +74,65 @@ fluent-dialog .fluent-dialog-header :is(button, a, input, fluent-button, fluent-
     outline-offset: -2px;
     background: rgba(33, 150, 243, 0.15);
 }
+
+/* Phone-width screens. sigilIsNarrowScreen (sigyll.js) uses the same width. */
+@media (max-width: 640px) {
+    /* The header keeps to the screen: no tagline, and icons alone for the account and status. */
+    .app-header .header-gutters {
+        margin: 0.5rem 0.5rem;
+        min-width: 0;
+    }
+    .app-tagline,
+    .app-account-name,
+    .app-status-word {
+        display: none;
+    }
+    #instance-label {
+        flex-shrink: 1;
+    }
+
+    /* The status and settings panels span the screen instead of hanging off its edge. */
+    .app-header-panel {
+        position: fixed !important;
+        top: 3.5rem !important;
+        left: 0.5rem;
+        right: 0.5rem !important;
+        min-width: 0 !important;
+        max-height: calc(100dvh - 4.5rem);
+        overflow: auto;
+    }
+
+    /* The menu is a strip of icons beside the page, and opens over the page, not beside it. */
+    .app-body {
+        position: relative;
+        height: calc(100dvh - 50px) !important;
+    }
+    .app-nav {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 20;
+        overflow-y: auto;
+        background: var(--neutral-layer-1);
+    }
+    .app-nav:not(.collapsed) {
+        box-shadow: 4px 0 12px rgba(0, 0, 0, 0.35);
+    }
+    .app-nav.collapsed .fluent-nav-text {
+        display: none !important;
+    }
+    .app-body > main {
+        margin-left: 44px;
+        overflow-x: auto;
+    }
+    .app-body > main > div {
+        padding: 0.75rem !important;
+        padding-bottom: 4rem !important;
+    }
+
+    /* A dialog is never wider than the screen. */
+    fluent-dialog {
+        --dialog-width: calc(100vw - 1rem) !important;
+    }
+}

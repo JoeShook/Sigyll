@@ -18,17 +18,18 @@
                    StorageName="sigil-theme" />
 
 <FluentLayout>
-    <FluentHeader Style="@(instanceLabel == null ? null : $"border-top: 4px solid {instanceColor};")">
+    <FluentHeader Class="app-header" Style="@(instanceLabel == null ? null : $"border-top: 4px solid {instanceColor};")">
         <img src="/favicon.png" alt="" width="24" height="24" style="margin-right: 0.5rem;" />
         <span style="font-weight: bold; font-size: 1.1rem;">Sigyll</span>
-        <span style="opacity: 0.6; margin-left: 0.5rem; font-size: 0.85rem;">PKI Management</span>
+        <span class="app-tagline" style="opacity: 0.6; margin-left: 0.5rem; font-size: 0.85rem;">PKI Management</span>
         @if (instanceLabel != null)
         {
             @* Which Sigyll this is, so a deployed one can't be mistaken for a local one. *@
             <span id="instance-label"
                   title="This Sigyll's name, set by Instance:Label in its configuration"
                   style="margin-left: 0.75rem; padding: 0.1rem 0.6rem; border-radius: 999px; background: @instanceColor;
-                         color: white; font-size: 0.8rem; font-weight: 600; letter-spacing: 0.03em;">@instanceLabel</span>
+                         color: white; font-size: 0.8rem; font-weight: 600; letter-spacing: 0.03em;
+                         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;">@instanceLabel</span>
         }
         <FluentSpacer />
         <AuthorizeView>
@@ -37,7 +38,7 @@
                     <FluentAnchor Href="/Account/Manage" Appearance="Appearance.Stealth" title="Account settings">
                         <span style="display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem;">
                             <FluentIcon Value="@(new Icons.Regular.Size16.Person())" />
-                            @context.User.Identity?.Name
+                            <span class="app-account-name">@context.User.Identity?.Name</span>
                         </span>
                     </FluentAnchor>
                     <form action="/Account/Logout" method="post" style="display: inline; margin: 0;">
@@ -56,14 +57,14 @@
                           Title="System status">
                 <span style="display: inline-flex; align-items: center; gap: 0.4rem;">
                     <span style="width: 10px; height: 10px; border-radius: 50%; background: @StatusDotColor(); display: inline-block;"></span>
-                    <span style="font-size: 0.85rem; opacity: 0.8;">System</span>
+                    <span class="app-status-word" style="font-size: 0.85rem; opacity: 0.8;">System</span>
                 </span>
             </FluentButton>
             @if (statusOpen)
             {
                 <div style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 999;"
                      @onclick="@(() => statusOpen = false)"></div>
-                <div style="position: absolute; right: 0; top: 100%; z-index: 1000;
+                <div class="app-header-panel" style="position: absolute; right: 0; top: 100%; z-index: 1000;
                             background: var(--neutral-layer-floating); color: var(--neutral-foreground-rest);
                             border: 1px solid var(--neutral-stroke-rest);
                             border-radius: 8px; padding: 1rem; min-width: 320px; box-shadow: 0 4px 12px rgba(0,0,0,0.3);">
@@ -151,7 +152,7 @@
             {
                 <div style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 999;"
                      @onclick="@(() => settingsOpen = false)"></div>
-                <div style="position: absolute; right: 0; top: 100%; z-index: 1000;
+                <div class="app-header-panel" style="position: absolute; right: 0; top: 100%; z-index: 1000;
                             background: var(--neutral-layer-floating); color: var(--neutral-foreground-rest);
                             border: 1px solid var(--neutral-stroke-rest);
                             border-radius: 8px; padding: 1rem; min-width: 220px; box-shadow: 0 4px 12px rgba(0,0,0,0.3);">
@@ -175,8 +176,8 @@
             }
         </div>
     </FluentHeader>
-    <div style="display: flex; height: calc(100vh - 50px); overflow: hidden;">
-        <FluentNavMenu Width="220" Collapsible="true" Title="Navigation">
+    <div class="app-body" style="display: flex; height: calc(100vh - 50px); overflow: hidden;">
+        <FluentNavMenu Class="app-nav" Width="220" Collapsible="true" @bind-Expanded="navExpanded" Title="Navigation">
             <FluentNavLink Href="/" Match="NavLinkMatch.All" Icon="@(new Icons.Regular.Size20.Home())">Dashboard</FluentNavLink>
             <FluentNavLink Href="/trust-domains" Icon="@(new Icons.Regular.Size20.Certificate())" Tooltip="Trust domains and their CAs, certificates and CRLs">Trust Domains</FluentNavLink>
             <FluentNavGroup Title="Certificate Profiles" Tooltip="X.509 certificate profiles (RFC 3647 section 7.1) and SAN lists" Icon="@(new Icons.Regular.Size20.DocumentBulletList())">
@@ -200,7 +201,7 @@
                 <FluentNavLink Href="/admin/pkcs11" Icon="@(new Icons.Regular.Size20.WindowConsole())" Tooltip="See what an HSM or token offers and check that it signs">PKCS #11 Terminal</FluentNavLink>
             </AuthorizeView>
         </FluentNavMenu>
-        <main style="flex: 1; overflow-y: auto;">
+        <main style="flex: 1; min-width: 0; overflow-y: auto;">
             <div style="padding: 1.5rem; padding-bottom: 4rem;">
                 <OperatorErrorBoundary @ref="errorBoundary">
                     <ChildContent>
@@ -243,8 +244,18 @@
     private string? instanceLabel;
     private string instanceColor = DefaultInstanceColor;
 
-    // A new page starts clean, even if the previous one ended in an error.
-    protected override void OnParametersSet() => errorBoundary?.Recover();
+    // On a phone-width screen the menu starts closed and opens over the page.
+    private bool navExpanded = true;
+    private bool narrowScreen;
+
+    // A new page starts clean, even if the previous one ended in an error. On a narrow screen
+    // the open menu covers the page, so it closes once a link has been followed.
+    protected override void OnParametersSet()
+    {
+        errorBoundary?.Recover();
+        if (narrowScreen)
+            navExpanded = false;
+    }
 
     protected override void OnInitialized()
     {
@@ -298,6 +309,20 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender)
+        {
+            try
+            {
+                narrowScreen = await JS.InvokeAsync<bool>("sigilIsNarrowScreen");
+                if (narrowScreen)
+                {
+                    navExpanded = false;
+                    StateHasChanged();
+                }
+            }
+            catch { }
+        }
+
         if (firstRender && !hasLoadedTimeZone)
         {
             hasLoadedTimeZone = true;
