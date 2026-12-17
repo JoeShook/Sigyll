@@ -10,6 +10,7 @@
 
 using Microsoft.EntityFrameworkCore;
 using Sigyll.Common.Data;
+using Sigyll.Common.Security;
 using Sigyll.Contracts;
 
 namespace Sigyll.Common.Services;
@@ -22,16 +23,20 @@ public class StatusReportService
 {
     private readonly IDbContextFactory<SigyllDbContext> _dbFactory;
     private readonly DashboardService _dashboard;
+    private readonly IOperatorContext _operator;
 
-    public StatusReportService(IDbContextFactory<SigyllDbContext> dbFactory, DashboardService dashboard)
+    public StatusReportService(
+        IDbContextFactory<SigyllDbContext> dbFactory, DashboardService dashboard, IOperatorContext operatorContext)
     {
         _dbFactory = dbFactory;
         _dashboard = dashboard;
+        _operator = operatorContext;
     }
 
     public async Task<StatusReport> GetAsync(CancellationToken ct = default)
     {
-        // The dashboard checks the caller may view; nothing is read before it has.
+        await _operator.DemandAsync(Permission.View);
+
         var dashboard = await _dashboard.GetDashboardAsync(ct);
         var now = DateTime.UtcNow;
         var build = BuildInfo.Current;

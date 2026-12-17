@@ -22,7 +22,8 @@ public class StatusReportServiceTests
     private readonly IDbContextFactory<SigyllDbContext> _dbFactory = new TestDbContextFactory();
 
     private StatusReportService CreateService() =>
-        new(_dbFactory, new DashboardService(_dbFactory, TestOperators.Full, NullLogger<DashboardService>.Instance));
+        new(_dbFactory, new DashboardService(_dbFactory, TestOperators.Full, NullLogger<DashboardService>.Instance),
+            TestOperators.Full);
 
     [Fact]
     public async Task AnEmptySigyll_ReportsItsBuildAndNothingElse()
@@ -86,9 +87,10 @@ public class StatusReportServiceTests
     public async Task AnOperatorWhoMayNotView_GetsNoReport()
     {
         var service = new StatusReportService(_dbFactory,
-            new DashboardService(_dbFactory, TestOperators.Anonymous, NullLogger<DashboardService>.Instance));
+            new DashboardService(_dbFactory, TestOperators.Full, NullLogger<DashboardService>.Instance),
+            TestOperators.Anonymous);
 
-        await Should.ThrowAsync<Exception>(() => service.GetAsync());
+        await Should.ThrowAsync<Sigyll.Common.Security.OperatorAccessDeniedException>(() => service.GetAsync());
     }
 
     private async Task<int> SeedCaAsync()
