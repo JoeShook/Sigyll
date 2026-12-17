@@ -115,14 +115,19 @@ public class NpiSanTests
     }
 
     [Fact]
-    public void Describe_WithoutOtherName_KeepsPlatformFormatting()
+    public void Describe_GivesOneEntryPerName_OnEveryPlatform()
     {
-        using var cert = SelfSigned([new SanEntry(SanType.Dns, "api.example.com")]);
+        // OpenSSL's own text puts both names on one line ("DNS:a, DNS:b"), which read back as a single name.
+        using var cert = SelfSigned(
+        [
+            new SanEntry(SanType.Dns, "mtls.example.com"),
+            new SanEntry(SanType.Dns, "localhost"),
+            new SanEntry(SanType.Email, "ops@example.com"),
+        ]);
         var ext = cert.Extensions[SanExtensionBuilder.SubjectAltNameOid]!;
 
-        var expected = ext.Format(multiLine: true)
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        SubjectAltNameText.Describe(ext).ShouldBe(expected);
+        SubjectAltNameText.Describe(ext)
+            .ShouldBe(["Dns:mtls.example.com", "Dns:localhost", "Email:ops@example.com"]);
     }
 
     [Fact]

@@ -881,16 +881,16 @@ public partial class CertificateExplorer : IDisposable
             catch { }
         }
 
-        if (!string.IsNullOrEmpty(details.SubjectAltNames))
+        // The certificate is the record of its own names. The stored text is only used without it: a row imported
+        // on Linux before names were decoded holds every name in one entry ("DNS:a, DNS:b").
+        if (selectedCert?.Extensions["2.5.29.17"] is { } sanExt)
+        {
+            subjectAltNames = SubjectAltNameText.Describe(sanExt);
+        }
+        else if (!string.IsNullOrEmpty(details.SubjectAltNames))
         {
             subjectAltNames = details.SubjectAltNames.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToList();
-        }
-        else if (selectedCert != null)
-        {
-            var sanExt = selectedCert.Extensions["2.5.29.17"];
-            if (sanExt != null)
-                subjectAltNames = SubjectAltNameText.Describe(sanExt);
         }
 
         await UpdateTreeHighlightsAsync();
