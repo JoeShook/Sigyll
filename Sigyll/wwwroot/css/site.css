@@ -131,6 +131,22 @@ fluent-dialog .fluent-dialog-header :is(button, a, input, fluent-button, fluent-
         padding-bottom: 4rem !important;
     }
 
+    /* A row of things wraps instead of running off the edge. */
+    .app-body > main .stack-horizontal {
+        flex-wrap: wrap !important;
+    }
+
+    /* A label-and-value list gives the value the larger share, and a long value breaks. */
+    .app-body > main [style*="px 1fr"] {
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) !important;
+        overflow-wrap: anywhere;
+    }
+
+    /* The Trust Domains tree and details, one above the other, fill what is left of the screen. */
+    .explorer-split {
+        height: calc(100dvh - 190px) !important;
+    }
+
     /* A dialog is never wider than the screen. */
     fluent-dialog {
         --dialog-width: calc(100vw - 1rem) !important;

@@ -9,7 +9,7 @@
       Sigyll's version (semantic versioning), shown in the System panel. Raise it in the change that earns it:
       the last number for a fix, the middle one for a new feature, the first for a change that breaks an upgrade.
     -->
-    <Version>1.11.0</Version>
+    <Version>1.11.1</Version>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <!-- MLDsa, SlhDsa and CompositeMLDsa are still marked experimental (SYSLIB5006). Sigyll calls them on purpose. -->
