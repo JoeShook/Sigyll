@@ -100,6 +100,13 @@
                                 }
                             </span>
 
+                            @* Which build is running: the way to tell that a deployment has landed. *@
+                            <span style="opacity: 0.7;">Build</span>
+                            <span id="build-revision">@build.Summary</span>
+
+                            <span style="opacity: 0.7;">Started</span>
+                            <span id="build-started">@build.StartedText</span>
+
                             @* What this Sigyll runs on. Post-quantum keys depend on it: OpenSSL 3.5 or newer on Linux. *@
                             <span style="opacity: 0.7;">Operating system</span>
                             <span id="host-os">@host.OperatingSystem</span>
@@ -228,6 +235,7 @@
     private SystemStatusViewModel? status;
     private OperatorErrorBoundary? errorBoundary;
     private static readonly Sigyll.Common.Services.Pqc.HostPlatform host = Sigyll.Common.Services.Pqc.HostPlatform.Current;
+    private static readonly Sigyll.Common.Services.BuildInfo build = Sigyll.Common.Services.BuildInfo.Current;
 
     // Instance:Label names this Sigyll in the header (for example "GCP demo"); none, and the header
     // is plain. Instance:Color is its colour, a hex value such as #b45309.
