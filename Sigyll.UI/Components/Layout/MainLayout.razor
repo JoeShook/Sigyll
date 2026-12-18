@@ -14,14 +14,14 @@
 @implements IDisposable
 
 <FluentDesignTheme @bind-Mode="themeMode"
-                   CustomColor="#2d6a4f"
+                   CustomColor="#3d35b8"
                    StorageName="sigil-theme" />
 
 <FluentLayout>
     <FluentHeader Class="app-header" Style="@(instanceLabel == null ? null : $"border-top: 4px solid {instanceColor};")">
         <img src="/favicon.png" alt="" width="24" height="24" style="margin-right: 0.5rem;" />
-        <span style="font-weight: bold; font-size: 1.1rem;">Sigyll</span>
-        <span class="app-tagline" style="opacity: 0.6; margin-left: 0.5rem; font-size: 0.85rem;">PKI Management</span>
+        <span class="app-wordmark">Sigyll</span>
+        <span class="app-tagline" style="opacity: 0.6; margin-left: 0.6rem; font-size: 0.85rem; font-weight: 400;">PKI management</span>
         @if (instanceLabel != null)
         {
             @* Which Sigyll this is, so a deployed one can't be mistaken for a local one. *@

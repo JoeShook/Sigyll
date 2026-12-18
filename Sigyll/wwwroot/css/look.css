@@ -1,4 +1,4 @@
-/* The look of the overview page: colours, type and the CRL renewal runway.
+/* Sigyll's look: colours and type for every page, the header, and the dashboard.
    Fonts are served from /fonts (SIL Open Font License, see /fonts/LICENSE.txt). */
 
 @font-face {
@@ -32,7 +32,7 @@
     font-display: swap;
 }
 
-.sg-overview {
+:root {
     --sg-ink: #101b2d;
     --sg-ink-soft: #1b2942;
     --sg-on-ink: #eef2f8;
@@ -45,7 +45,83 @@
     --sg-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
     --sg-text: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
     --sg-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --sg-link: var(--accent-foreground-rest, #3d35b8);
+}
 
+/* -- Every page -- */
+
+/* FluentUI components take their font from --body-font, which the theme sets on the body itself. */
+body {
+    --body-font: var(--sg-text) !important;
+    font-family: var(--sg-text);
+}
+
+code, pre, kbd, samp {
+    font-family: var(--sg-mono);
+}
+
+/* Page and section headings. */
+.fluent-typography[typo='page-title'],
+.fluent-typography[typo='hero-title'] {
+    font-family: var(--sg-display);
+    font-weight: 650;
+    letter-spacing: -0.015em;
+}
+.fluent-typography[typo='subject'],
+.fluent-typography[typo='header'],
+.fluent-typography[typo='pane-header'] {
+    font-family: var(--sg-display);
+    font-weight: 600;
+}
+fluent-dialog .fluent-dialog-header .fluent-typography {
+    font-family: var(--sg-display);
+    font-weight: 600;
+}
+
+fluent-card {
+    border-radius: 10px;
+}
+
+/* -- Header: the same ink in the light and the dark theme -- */
+
+.app-header.header {
+    background-color: var(--sg-ink);
+    color: var(--sg-on-ink);
+    font-weight: 500;
+}
+.app-wordmark {
+    font-family: var(--sg-display);
+    font-weight: 700;
+    font-size: 1.2rem;
+    letter-spacing: -0.01em;
+}
+/* The account, status and settings controls sit on the ink, so they take its foreground. The panels they
+   open are not stealth buttons and keep the theme's own colours. */
+.app-header fluent-button[appearance="stealth"],
+.app-header fluent-anchor[appearance="stealth"] {
+    --neutral-foreground-rest: var(--sg-on-ink);
+    --neutral-foreground-hover: #fff;
+    --neutral-foreground-active: #fff;
+    --neutral-fill-stealth-rest: transparent;
+    --neutral-fill-stealth-hover: rgba(238, 242, 248, 0.12);
+    --neutral-fill-stealth-active: rgba(238, 242, 248, 0.2);
+    color: var(--sg-on-ink);
+}
+.app-header fluent-button[appearance="stealth"] svg,
+.app-header fluent-anchor[appearance="stealth"] svg {
+    fill: var(--sg-on-ink) !important;
+}
+
+/* -- Navigation -- */
+
+.app-nav .fluent-nav-link.active .fluent-nav-text,
+.app-nav a.active .fluent-nav-text {
+    font-weight: 600;
+}
+
+/* -- Dashboard -- */
+
+.sg-overview {
     font-family: var(--sg-text);
     max-width: 1240px;
     min-width: 0;
