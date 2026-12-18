@@ -265,6 +265,26 @@ fluent-dialog fluent-accordion-item::part(button) {
     font-size: 1rem;
 }
 
+/* The button that confirms something permanent: red for a deletion, the revoked colour for a revocation. */
+fluent-button.sg-danger::part(control) {
+    background: var(--sg-bad);
+    border-color: var(--sg-bad);
+    color: #fff;
+}
+fluent-button.sg-danger:not([disabled]):hover::part(control) {
+    background: #bf3a44;
+    border-color: #bf3a44;
+}
+fluent-button.sg-revoke::part(control) {
+    background: #9c27b0;
+    border-color: #9c27b0;
+    color: #fff;
+}
+fluent-button.sg-revoke:not([disabled]):hover::part(control) {
+    background: #86219a;
+    border-color: #86219a;
+}
+
 /* -- Navigation: ink, like the header -- */
 
 :root .app-nav {

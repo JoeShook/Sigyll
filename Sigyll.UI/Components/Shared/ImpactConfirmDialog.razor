@@ -32,8 +32,8 @@
         }
     </FluentDialogBody>
     <FluentDialogFooter>
-        <FluentButton Appearance="@(IsCritical() ? Appearance.Accent : Appearance.Accent)"
-                      Style="@(IsCritical() ? "background-color: #e94560;" : "")"
+        @* What this dialog confirms cannot be undone, so its button is red (look.css). *@
+        <FluentButton Appearance="Appearance.Accent" Class="sg-danger"
                       OnClick="ConfirmAsync"
                       Disabled="@IsBusy">
             @(IsBusy ? "Working..." : ConfirmLabel)
