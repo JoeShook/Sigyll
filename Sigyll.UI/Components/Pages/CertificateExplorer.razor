@@ -887,9 +887,8 @@
         </div>
     </FluentDialogBody>
     <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="RevokeCertificateAsync"
-                      Disabled="@(isRevoking || !Access.CanOperate)"
-                      Style="background: #9c27b0;">
+        <FluentButton Appearance="Appearance.Accent" Class="sg-revoke" OnClick="RevokeCertificateAsync"
+                      Disabled="@(isRevoking || !Access.CanOperate)">
             @(isRevoking ? "Revoking..." : "Revoke Certificate")
         </FluentButton>
         <FluentButton Appearance="Appearance.Outline" OnClick="@(() => revokeDialogHidden = true)"

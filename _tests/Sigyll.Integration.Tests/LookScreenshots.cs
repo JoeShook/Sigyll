@@ -72,6 +72,7 @@ public class LookScreenshots
     [
         ("dialog-new-root-ca", "/trust-domains/{id}", "New Root CA"),
         ("dialog-add-trust-domain", "/trust-domains/{id}", "Add Trust Domain"),
+        ("dialog-edit-trust-domain", "/trust-domains/{id}", "Edit"),
         ("dialog-add-profile", "/certificate-profiles", "Add Profile"),
         ("dialog-new-operator", "/admin/operators", "New Operator"),
     ];
@@ -84,6 +85,17 @@ public class LookScreenshots
         ("detail-certificate", "fhir.lakeside.test"),
         ("detail-revoked", "retired-gateway.lakeside.test"),
         ("detail-crl", "CRL #97"),
+    ];
+
+    // A row of the Trust Domains tree to select, and the button in its details that opens the dialog to picture.
+    private static readonly (string Name, string Row, string Button)[] RowDialogs =
+    [
+        ("dialog-issue-certificate", "Lakeside Health Issuing CA 1", "Issue Certificate"),
+        ("dialog-revoke", "fhir.lakeside.test", "Revoke"),
+        ("dialog-move", "fhir.lakeside.test", "Move"),
+        ("dialog-delete", "fhir.lakeside.test", "Delete"),
+        ("dialog-rekey", "Lakeside Health Issuing CA 1", "Re-key"),
+        ("dialog-p12", "Lakeside Health Issuing CA 1", ".p12"),
     ];
 
     [LookFact]
@@ -187,6 +199,20 @@ public class LookScreenshots
                     await page.WaitForTimeoutAsync(2000);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
                     await page.SetViewportSizeAsync(width, height);
+                }
+
+                foreach (var (name, row, button) in RowDialogs)
+                {
+                    if (!Wanted($"{shape}-{theme}-{name}")) continue;
+                    await page.GotoAsync($"/trust-domains/{trustDomainId}");
+                    try { await page.WaitForFunctionAsync("() => window.Blazor !== undefined", null, new() { Timeout = 15_000 }); }
+                    catch (TimeoutException) { }
+                    await page.WaitForTimeoutAsync(2500);
+                    await page.Locator("fluent-tree-item").GetByText(row).Last.ClickAsync(new() { Force = true });
+                    await page.WaitForTimeoutAsync(1500);
+                    await page.Locator(".sg-toolbar fluent-button", new() { HasText = button }).First.ClickAsync(new() { Force = true });
+                    await page.WaitForTimeoutAsync(1500);
+                    await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
                 }
 
                 if (shape == "phone" && Wanted($"{shape}-{theme}-menu"))
