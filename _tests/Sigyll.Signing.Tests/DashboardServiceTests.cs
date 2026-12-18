@@ -16,6 +16,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Services;
+using Sigyll.Common.Services.Jobs;
 
 namespace Sigyll.Signing.Tests;
 
@@ -184,6 +185,56 @@ public class DashboardServiceTests
         data.TrustDomainSummaries[0].ExpiringIssuedCount.ShouldBe(0);
         data.ExpiringCerts.ShouldBeEmpty();
         data.NotRenewingCerts.ShouldHaveSingleItem().IsExpired.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task GetDashboard_ReportsTheNewestCrlAndWhenItIsRenewed()
+    {
+        await SeedTrustDomainWithCertsAsync();
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            // A key Sigyll can sign with, here one held in a key store.
+            (await db.CaCertificates.SingleAsync()).StoreProviderHint = "test-store";
+            await db.SaveChangesAsync();
+        }
+        var nextUpdate = DateTime.UtcNow.AddDays(3);
+        await AddCrlsAsync(
+            (DateTime.UtcNow.AddDays(-11), DateTime.UtcNow.AddDays(-4)),
+            (DateTime.UtcNow.AddDays(-4), nextUpdate));
+        var service = CreateService();
+
+        var summary = (await service.GetDashboardAsync()).TrustDomainSummaries[0];
+
+        summary.CrlCount.ShouldBe(1);
+        summary.NextCrlExpiry!.Value.ShouldBe(nextUpdate, TimeSpan.FromSeconds(1));
+        summary.NextCrlCaName.ShouldBe("Test-CA");
+        summary.NextCrlRenewal!.Value.ShouldBe(nextUpdate - CrlAutoRenewalJob.RenewalLead, TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public async Task GetDashboard_CaWithoutItsKey_HasNoRenewalTime()
+    {
+        await SeedTrustDomainWithCertsAsync();
+        await AddCrlsAsync((DateTime.UtcNow.AddDays(-4), DateTime.UtcNow.AddDays(3)));
+        var service = CreateService();
+
+        var summary = (await service.GetDashboardAsync()).TrustDomainSummaries[0];
+
+        summary.NextCrlExpiry.ShouldNotBeNull();
+        summary.NextCrlRenewal.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task GetDashboard_NoCrl_LeavesTheRunwayEmpty()
+    {
+        await SeedTrustDomainWithCertsAsync();
+        var service = CreateService();
+
+        var summary = (await service.GetDashboardAsync()).TrustDomainSummaries[0];
+
+        summary.CrlCount.ShouldBe(0);
+        summary.NextCrlExpiry.ShouldBeNull();
+        summary.NextCrlRenewal.ShouldBeNull();
     }
 
     private async Task AddCrlsAsync(params (DateTime ThisUpdate, DateTime NextUpdate)[] crls)

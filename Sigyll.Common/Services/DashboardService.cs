@@ -91,6 +91,37 @@ public class DashboardService
             .OrderBy(c => c.Name)
             .ToListAsync(ct);
 
+        // The newest CRL of each CA, for the renewal runway: which CRL in a trust domain runs out first, and
+        // when the renewal job will replace it. The job signs only for a CA whose key Sigyll can use.
+        var newestCrls = await db.CaCertificates
+            .Where(ca => !ca.IsArchived)
+            .Select(ca => new
+            {
+                ca.TrustDomainId,
+                ca.Name,
+                CanSign = ca.EncryptedPfxBytes != null || (ca.StoreProviderHint != null && ca.StoreProviderHint != ""),
+                NextUpdate = ca.Crls
+                    .Where(crl => !crl.IsArchived)
+                    .OrderByDescending(crl => crl.ThisUpdate)
+                    .Select(crl => (DateTime?)crl.NextUpdate)
+                    .FirstOrDefault(),
+            })
+            .ToListAsync(ct);
+
+        foreach (var summary in data.TrustDomainSummaries)
+        {
+            var crls = newestCrls
+                .Where(c => c.TrustDomainId == summary.Id && c.NextUpdate != null)
+                .OrderBy(c => c.NextUpdate)
+                .ToList();
+            summary.CrlCount = crls.Count;
+            if (crls.Count == 0)
+                continue;
+            summary.NextCrlExpiry = crls[0].NextUpdate;
+            summary.NextCrlCaName = crls[0].Name;
+            summary.NextCrlRenewal = crls[0].CanSign ? crls[0].NextUpdate!.Value - Jobs.CrlAutoRenewalJob.RenewalLead : null;
+        }
+
         // Every live certificate that has expired or expires within the warning window, split in
         // memory: auto-renew on is expiring or expired, auto-renew off is not renewing.
         var dueCas = await db.CaCertificates

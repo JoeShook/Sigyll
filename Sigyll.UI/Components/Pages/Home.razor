@@ -14,139 +14,157 @@
     }
 </style>
 
-<FluentLabel Typo="Typography.PageTitle">Dashboard</FluentLabel>
-
 @if (isLoading)
 {
     <FluentProgressRing Style="margin: 2rem auto; display: block;" />
 }
 else
 {
-    @* --- Quick Stats Row --- *@
-    <FluentStack Orientation="Orientation.Horizontal" Wrap="true" Style="margin-top: 1rem; gap: 1rem;">
-        <FluentCard Style="min-width: 160px; flex: 1; text-align: center;">
-            <div style="font-size: 2rem; font-weight: 700; color: #1976d2; margin-bottom: 0.35rem;">@trustDomainCount</div>
-            <FluentLabel Typo="Typography.Body" Style="opacity: 0.7;">Trust Domains</FluentLabel>
-        </FluentCard>
-        <FluentCard Style="min-width: 160px; flex: 1; text-align: center;">
-            <div style="font-size: 2rem; font-weight: 700; color: #2d6a4f; margin-bottom: 0.35rem;">@caCertCount</div>
-            <FluentLabel Typo="Typography.Body" Style="opacity: 0.7;">CA Certificates</FluentLabel>
-        </FluentCard>
-        <FluentCard Style="min-width: 160px; flex: 1; text-align: center;">
-            <div style="font-size: 2rem; font-weight: 700; color: #1976d2; margin-bottom: 0.35rem;">@issuedCertCount</div>
-            <FluentLabel Typo="Typography.Body" Style="opacity: 0.7;">Issued Certificates</FluentLabel>
-        </FluentCard>
-        <FluentCard Style="min-width: 160px; flex: 1; text-align: center;">
-            <div style="font-size: 2rem; font-weight: 700; color: #666; margin-bottom: 0.35rem;">@profileCount</div>
-            <FluentLabel Typo="Typography.Body" Style="opacity: 0.7;">Certificate Profiles</FluentLabel>
-        </FluentCard>
-        @if (revokedCertCount > 0)
+<div class="sg-overview">
+
+    @* --- What needs the operator, and the next seven days of CRLs --- *@
+    <section class="sg-hero" aria-labelledby="overview-headline">
+        <h1 id="overview-headline">@Headline</h1>
+        <p class="sg-hero-sub">@Inventory</p>
+
+        @if (needs.Count > 0)
         {
-            <FluentCard Style="min-width: 160px; flex: 1; text-align: center;">
-                <div style="font-size: 2rem; font-weight: 700; color: #9c27b0; margin-bottom: 0.35rem;">@revokedCertCount</div>
-                <FluentLabel Typo="Typography.Body" Style="opacity: 0.7;">Revoked</FluentLabel>
-            </FluentCard>
+            <ul class="sg-needs">
+                @foreach (var need in needs)
+                {
+                    <li><span class="sg-dot @need.Tone" aria-hidden="true"></span><a href="@need.Href">@need.Text</a></li>
+                }
+            </ul>
         }
-    </FluentStack>
 
-    @* --- Quick Actions --- *@
-    <FluentCard Style="margin-top: 1.5rem;">
-        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">Quick Actions</FluentLabel>
-        <FluentStack Orientation="Orientation.Horizontal" Wrap="true" Style="gap: 0.5rem;">
-            <FluentButton Appearance="Appearance.Accent"
-                          IconStart="@(new Icons.Regular.Size16.Organization())"
-                          OnClick="@(() => Navigation.NavigateTo("/trust-domains?then=add-trust-domain"))">
-                Create Trust Domain
-            </FluentButton>
-            <FluentButton Appearance="Appearance.Outline"
-                          IconStart="@(new Icons.Regular.Size16.ArrowImport())"
-                          OnClick="@(() => Navigation.NavigateTo("/trust-domains"))">
-                Import Certificate
-            </FluentButton>
-            <FluentButton Appearance="Appearance.Outline"
-                          IconStart="@(new Icons.Regular.Size16.ShieldKeyhole())"
-                          OnClick="@(() => Navigation.NavigateTo("/trust-domains"))">
-                New Root CA
-            </FluentButton>
-            <FluentButton Appearance="Appearance.Outline"
-                          IconStart="@(new Icons.Regular.Size16.DocumentBulletList())"
-                          OnClick="@(() => Navigation.NavigateTo("/certificate-profiles?action=new"))">
-                New Profile
-            </FluentButton>
-        </FluentStack>
-    </FluentCard>
-
-    @* --- Trust Domain Health --- *@
-    @if (trustDomainSummaries.Count > 0)
-    {
-        <FluentLabel Typo="Typography.Subject" Style="margin-top: 1.5rem;">Trust Domain Health</FluentLabel>
-        <FluentStack Orientation="Orientation.Horizontal" Wrap="true" Style="margin-top: 0.5rem; gap: 1rem;">
-            @foreach (var trustDomain in trustDomainSummaries)
-            {
-                <FluentCard Style="min-width: 280px; flex: 1; cursor: pointer;"
-                            @onclick="() => NavigateToTrustDomain(trustDomain.Id)">
-                    <FluentStack Orientation="Orientation.Horizontal" Style="align-items: center; gap: 0.5rem; margin-bottom: 0.5rem;">
-                        <FluentLabel Typo="Typography.Subject">@trustDomain.Name</FluentLabel>
-                        <FluentSpacer />
-                        @if (trustDomain.IsHealthy)
+        @if (trustDomainSummaries.Count > 0)
+        {
+            <div class="sg-runway">
+                <div class="sg-runway-head">
+                    <h2>CRLs over the next seven days</h2>
+                    <div class="sg-runway-key" aria-hidden="true">
+                        <span><i class="sg-key-bar"></i>current CRL is valid</span>
+                        <span><i class="sg-key-diamond"></i>Sigyll renews it</span>
+                    </div>
+                </div>
+                @if (lanes.Count == 0)
+                {
+                    <p class="sg-runway-empty">No CA has published a CRL yet.</p>
+                }
+                else
+                {
+                    <div class="sg-lanes">
+                        @foreach (var lane in lanes)
                         {
-                            <FluentBadge BackgroundColor="#4caf50" Color="white" Style="font-size: 0.7rem;">Healthy</FluentBadge>
+                            <div class="sg-lane">
+                                <a class="sg-lane-name" href="/trust-domains/@lane.TrustDomainId" title="@lane.Title">@lane.Name</a>
+                                <div class="sg-track" role="img" aria-label="@lane.Title">
+                                    <div class="sg-bar @lane.BarClass" style="width: @Percent(lane.BarEnd);"></div>
+                                    @if (lane.Diamond is { } diamond)
+                                    {
+                                        <div class="sg-diamond" style="left: @Percent(diamond);"></div>
+                                    }
+                                </div>
+                                <span class="sg-lane-note @lane.NoteClass">@lane.Note</span>
+                            </div>
                         }
-                        else if (trustDomain.TotalExpired > 0)
+                        <div class="sg-ticks" aria-hidden="true">
+                            @foreach (var tick in ticks)
+                            {
+                                <span>@tick</span>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </section>
+
+    @* --- Actions --- *@
+    <div class="sg-actions">
+        <FluentButton Appearance="Appearance.Accent"
+                      IconStart="@(new Icons.Regular.Size16.Organization())"
+                      OnClick="@(() => Navigation.NavigateTo("/trust-domains?then=add-trust-domain"))">
+            Create trust domain
+        </FluentButton>
+        <FluentButton Appearance="Appearance.Outline"
+                      IconStart="@(new Icons.Regular.Size16.ArrowImport())"
+                      OnClick="@(() => Navigation.NavigateTo("/trust-domains"))">
+            Import certificate
+        </FluentButton>
+        <FluentButton Appearance="Appearance.Outline"
+                      IconStart="@(new Icons.Regular.Size16.ShieldKeyhole())"
+                      OnClick="@(() => Navigation.NavigateTo("/trust-domains"))">
+            New root CA
+        </FluentButton>
+        <FluentButton Appearance="Appearance.Outline"
+                      IconStart="@(new Icons.Regular.Size16.DocumentBulletList())"
+                      OnClick="@(() => Navigation.NavigateTo("/certificate-profiles?action=new"))">
+            New profile
+        </FluentButton>
+    </div>
+
+    @* --- Trust domains --- *@
+    <section class="sg-section">
+        <h2>Trust domains</h2>
+        @if (trustDomainSummaries.Count > 0)
+        {
+            <div class="sg-domains">
+                @foreach (var trustDomain in trustDomainSummaries)
+                {
+                    <a class="sg-domain" href="/trust-domains/@trustDomain.Id">
+                        <span class="sg-domain-name">@trustDomain.Name</span>
+                        <span class="sg-domain-facts">
+                            @Count(trustDomain.CaCount, "CA", "CAs"), @Count(trustDomain.IssuedCount, "certificate", "certificates"), @Count(trustDomain.CrlCount, "CRL", "CRLs")
+                            @if (trustDomain.TotalExpired > 0)
+                            {
+                                <span class="bad">@trustDomain.TotalExpired expired</span>
+                            }
+                            @if (trustDomain.OverdueCrlCount > 0)
+                            {
+                                <span class="bad">@Count(trustDomain.OverdueCrlCount, "CRL", "CRLs") overdue</span>
+                            }
+                            @if (trustDomain.TotalExpiring > 0)
+                            {
+                                <span class="warn">@trustDomain.TotalExpiring expiring</span>
+                            }
+                            @if (trustDomain.NotRenewingCount > 0)
+                            {
+                                <span title="Expired or expiring with the expiry warning off: left to expire on purpose">@trustDomain.NotRenewingCount left to expire</span>
+                            }
+                        </span>
+                        @if (trustDomain.TotalExpired > 0 || trustDomain.OverdueCrlCount > 0)
                         {
-                            <FluentBadge BackgroundColor="#e94560" Color="white" Style="font-size: 0.7rem;">Action Needed</FluentBadge>
+                            <span class="sg-tag bad">Action needed</span>
+                        }
+                        else if (!trustDomain.IsHealthy)
+                        {
+                            <span class="sg-tag warn">Expiring</span>
                         }
                         else
                         {
-                            <FluentBadge BackgroundColor="#ff9800" Color="white" Style="font-size: 0.7rem;">Warning</FluentBadge>
+                            <span class="sg-tag">Healthy</span>
                         }
-                    </FluentStack>
+                    </a>
+                }
+            </div>
+        }
+        else
+        {
+            <FluentCard>
+                <p style="margin: 0;">
+                    There are no trust domains yet. <a href="/trust-domains?then=add-trust-domain">Create a trust domain</a>,
+                    then import certificates or generate a root CA in it.
+                </p>
+            </FluentCard>
+        }
+    </section>
 
-                    <div style="display: grid; grid-template-columns: 1fr auto; gap: 0.25rem 1rem; font-size: 0.85rem;">
-                        <span>CA Certificates</span>
-                        <strong>@trustDomain.CaCount</strong>
-                        <span>Issued Certificates</span>
-                        <strong>@trustDomain.IssuedCount</strong>
-                        @if (trustDomain.TotalExpiring > 0)
-                        {
-                            <span style="color: #ff9800;">Expiring Soon</span>
-                            <strong style="color: #ff9800;">@trustDomain.TotalExpiring</strong>
-                        }
-                        @if (trustDomain.TotalExpired > 0)
-                        {
-                            <span style="color: #e94560;">Expired</span>
-                            <strong style="color: #e94560;">@trustDomain.TotalExpired</strong>
-                        }
-                        @if (trustDomain.OverdueCrlCount > 0)
-                        {
-                            <span style="color: #e94560;">Overdue CRLs</span>
-                            <strong style="color: #e94560;">@trustDomain.OverdueCrlCount</strong>
-                        }
-                        @if (trustDomain.NotRenewingCount > 0)
-                        {
-                            <span style="color: #9e9e9e;" title="Expired or expiring with the expiry warning off: left to expire on purpose">Left to expire</span>
-                            <strong style="color: #9e9e9e;">@trustDomain.NotRenewingCount</strong>
-                        }
-                    </div>
-                </FluentCard>
-            }
-        </FluentStack>
-    }
-    else
-    {
-        <FluentCard Style="margin-top: 1rem;">
-            <FluentLabel Typo="Typography.Subject">Getting Started</FluentLabel>
-            <p style="margin-top: 0.5rem;">
-                No trust domains found. <a href="/trust-domains?then=add-trust-domain">Create a trust domain</a>
-                on the Trust Domains page, and then import certificates or generate a new Root CA to get started.
-            </p>
-        </FluentCard>
-    }
-
+    <section class="sg-section">
     @* --- Expiring Certificates --- *@
     @if (expiringCerts.Count > 0)
     {
-        <FluentCard Style="margin-top: 1.5rem;">
+        <FluentCard id="expiring">
             <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">
                 <FluentIcon Value="@(new Icons.Regular.Size16.Warning())" Color="Color.Custom" CustomColor="#ff9800" Style="margin-right: 0.35rem;" />
                 Expiring Soon (@expiringCerts.Count)
@@ -178,7 +196,7 @@ else
     @* --- Expired Certificates --- *@
     @if (expiredCerts.Count > 0)
     {
-        <FluentCard Style="margin-top: 1.5rem;">
+        <FluentCard id="expired">
             <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">
                 <FluentIcon Value="@(new Icons.Regular.Size16.ErrorCircle())" Color="Color.Custom" CustomColor="#e94560" Style="margin-right: 0.35rem;" />
                 Expired Certificates (@expiredCerts.Count)
@@ -207,7 +225,7 @@ else
     @* --- Left to expire: expiry warning off --- *@
     @if (notRenewingCerts.Count > 0)
     {
-        <FluentCard Style="margin-top: 1.5rem;">
+        <FluentCard id="left-to-expire">
             <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">
                 <FluentIcon Value="@(new Icons.Regular.Size16.Info())" Color="Color.Custom" CustomColor="#9e9e9e" Style="margin-right: 0.35rem;" />
                 Left to Expire (@notRenewingCerts.Count)
@@ -237,7 +255,7 @@ else
     @* --- Overdue CRLs --- *@
     @if (overdueCrls.Count > 0)
     {
-        <FluentCard Style="margin-top: 1.5rem;">
+        <FluentCard id="overdue-crls">
             <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">
                 <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Color="Color.Custom" CustomColor="#e94560" Style="margin-right: 0.35rem;" />
                 Overdue CRLs (@overdueCrls.Count)
@@ -262,14 +280,6 @@ else
             </FluentDataGrid>
         </FluentCard>
     }
-
-    @* --- All Clear --- *@
-    @if (trustDomainSummaries.Count > 0 && expiringCerts.Count == 0 && expiredCerts.Count == 0 && overdueCrls.Count == 0)
-    {
-        <FluentCard Style="margin-top: 1.5rem; text-align: center; padding: 2rem;">
-            <FluentIcon Value="@(new Icons.Regular.Size24.CheckmarkCircle())" Color="Color.Custom" CustomColor="#4caf50" />
-            <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.5rem;">All certificates are current</FluentLabel>
-            <p style="opacity: 0.7; margin-top: 0.25rem;">No expiring certificates or overdue CRLs.</p>
-        </FluentCard>
-    }
+    </section>
+</div>
 }

@@ -71,14 +71,102 @@ public partial class Home : IDisposable
         notRenewingCerts = data.NotRenewingCerts;
         overdueCrls = data.OverdueCrls;
 
+        BuildHero(DateTime.UtcNow);
+
         isLoading = false;
         StateHasChanged();
     }
 
-    private void NavigateToTrustDomain(int trustDomainId)
+    // -- The hero: what needs the operator, and the CRL runway ----------------------
+
+    private static readonly TimeSpan RunwaySpan = TimeSpan.FromDays(7);
+
+    /// <summary>One thing that needs the operator, linking to its list further down the page.</summary>
+    private sealed record Need(string Tone, string Text, string Href);
+
+    /// <summary>One trust domain on the runway: its CRL that runs out first.</summary>
+    /// <param name="BarEnd">Where the current CRL stops being valid, as a fraction of the seven days.</param>
+    /// <param name="Diamond">Where Sigyll renews it, as a fraction of the seven days; null when it will not.</param>
+    private sealed record Lane(
+        int TrustDomainId, string Name, double BarEnd, double? Diamond, string BarClass, string Note, string NoteClass,
+        string Title);
+
+    private List<Need> needs = new();
+    private List<Lane> lanes = new();
+    private List<string> ticks = new();
+
+    private string Headline => needs.Count switch
     {
-        Navigation.NavigateTo($"/trust-domains/{trustDomainId}");
+        0 => "Nothing needs you today",
+        1 => "One thing needs you",
+        _ => $"{needs.Count} things need you",
+    };
+
+    private string Inventory => trustDomainCount == 0
+        ? "Sigyll has no trust domains yet."
+        : $"{Count(trustDomainCount, "trust domain", "trust domains")}, {Count(caCertCount, "CA", "CAs")}, "
+          + $"{Count(issuedCertCount, "issued certificate", "issued certificates")} "
+          + (revokedCertCount > 0 ? $"({revokedCertCount} revoked) " : "")
+          + $"and {Count(profileCount, "certificate profile", "certificate profiles")}.";
+
+    private void BuildHero(DateTime now)
+    {
+        needs = new();
+        if (overdueCrls.Count > 0)
+            needs.Add(new("bad", $"{Count(overdueCrls.Count, "CRL is", "CRLs are")} past the next update time", "#overdue-crls"));
+        if (expiredCerts.Count > 0)
+            needs.Add(new("bad", $"{Count(expiredCerts.Count, "certificate has", "certificates have")} expired", "#expired"));
+        if (expiringCerts.Count > 0)
+            needs.Add(new("warn", $"{Count(expiringCerts.Count, "certificate expires", "certificates expire")} within 60 days", "#expiring"));
+
+        lanes = new();
+        foreach (var domain in trustDomainSummaries.Where(d => d.NextCrlExpiry is not null).OrderBy(d => d.NextCrlExpiry))
+        {
+            var expiry = domain.NextCrlExpiry!.Value;
+            var ca = domain.NextCrlCaName;
+            var when = TimeDisplay.FormatMedium(expiry);
+
+            if (expiry <= now)
+            {
+                lanes.Add(new(domain.Id, domain.Name, 1, null, "overdue", $"ran out {when}", "bad",
+                    $"{domain.Name}: the CRL of {ca} ran out {when}"));
+                continue;
+            }
+
+            var end = Fraction(expiry, now);
+            var beyond = expiry > now + RunwaySpan;
+            if (domain.NextCrlRenewal is { } renewal)
+            {
+                var renews = renewal <= now ? "at the next run" : TimeDisplay.FormatMedium(renewal);
+                lanes.Add(new(domain.Id, domain.Name, end, Fraction(renewal, now), beyond ? "beyond" : "",
+                    $"renews {renews}", "", $"{domain.Name}: the CRL of {ca} is valid until {when}; Sigyll renews it {renews}"));
+            }
+            else
+            {
+                // Sigyll has no key for this CA: someone has to bring a new CRL before the bar ends.
+                var urgent = !beyond;
+                lanes.Add(new(domain.Id, domain.Name, end, null, urgent ? "manual" : "beyond",
+                    $"by hand before {when}", urgent ? "warn" : "",
+                    $"{domain.Name}: the CRL of {ca} is valid until {when}; Sigyll does not hold this CA's key, "
+                    + "so a new CRL has to be imported"));
+                if (urgent)
+                    needs.Add(new("warn", $"The CRL of {ca} needs replacing by hand before {when}", $"/trust-domains/{domain.Id}"));
+            }
+        }
+
+        ticks = Enumerable.Range(0, 7)
+            .Select(day => day == 0 ? "now" : TimeDisplay.Format(now.AddDays(day), "MMM d"))
+            .ToList();
     }
+
+    private static double Fraction(DateTime at, DateTime now) =>
+        Math.Clamp((at - now).TotalSeconds / RunwaySpan.TotalSeconds, 0, 1);
+
+    private static string Percent(double fraction) =>
+        (fraction * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "%";
+
+    private static string Count(int number, string one, string many) => $"{number} {(number == 1 ? one : many)}";
+
 
     private void NavigateToCert(int trustDomainId, string thumbprint)
     {

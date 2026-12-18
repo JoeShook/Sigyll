@@ -1,0 +1,275 @@
+/* The look of the overview page: colours, type and the CRL renewal runway.
+   Fonts are served from /fonts (SIL Open Font License, see /fonts/LICENSE.txt). */
+
+@font-face {
+    font-family: "Bricolage Grotesque";
+    src: url("/fonts/bricolage-grotesque-latin-wght.woff2") format("woff2");
+    font-weight: 200 800;
+    font-display: swap;
+}
+@font-face {
+    font-family: "IBM Plex Sans";
+    src: url("/fonts/ibm-plex-sans-latin-400.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+}
+@font-face {
+    font-family: "IBM Plex Sans";
+    src: url("/fonts/ibm-plex-sans-latin-500.woff2") format("woff2");
+    font-weight: 500;
+    font-display: swap;
+}
+@font-face {
+    font-family: "IBM Plex Sans";
+    src: url("/fonts/ibm-plex-sans-latin-600.woff2") format("woff2");
+    font-weight: 600;
+    font-display: swap;
+}
+@font-face {
+    font-family: "IBM Plex Mono";
+    src: url("/fonts/ibm-plex-mono-latin-400.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+}
+
+.sg-overview {
+    --sg-ink: #101b2d;
+    --sg-ink-soft: #1b2942;
+    --sg-on-ink: #eef2f8;
+    --sg-on-ink-dim: #9fb0c8;
+    --sg-accent: #3d35b8;
+    --sg-accent-on-ink: #b3aeff;
+    --sg-good: #2e9e6b;
+    --sg-warn: #d98a1f;
+    --sg-bad: #d64550;
+    --sg-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+    --sg-text: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --sg-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+
+    font-family: var(--sg-text);
+    max-width: 1240px;
+    min-width: 0;
+}
+
+/* -- Hero: what needs the operator, and the next seven days of CRLs -- */
+
+.sg-hero {
+    background: var(--sg-ink);
+    color: var(--sg-on-ink);
+    border-radius: 14px;
+    padding: 1.75rem 2rem 1.5rem;
+}
+.sg-hero h1 {
+    font-family: var(--sg-display);
+    font-weight: 650;
+    font-size: clamp(1.7rem, 1.2rem + 2vw, 2.5rem);
+    line-height: 1.1;
+    letter-spacing: -0.015em;
+    margin: 0;
+}
+.sg-hero-sub {
+    color: var(--sg-on-ink-dim);
+    margin: 0.5rem 0 0;
+    font-size: 0.95rem;
+    max-width: 68ch;
+}
+.sg-needs {
+    list-style: none;
+    padding: 0;
+    margin: 0.9rem 0 0;
+    display: grid;
+    gap: 0.3rem;
+    font-size: 0.95rem;
+}
+.sg-needs li {
+    display: flex;
+    gap: 0.6rem;
+    align-items: baseline;
+}
+.sg-needs a {
+    color: var(--sg-on-ink);
+    text-decoration: underline;
+    text-decoration-color: rgba(238, 242, 248, 0.4);
+    text-underline-offset: 3px;
+}
+.sg-needs a:hover { text-decoration-color: currentColor; }
+.sg-dot {
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    flex: none;
+    transform: translateY(-1px);
+    background: var(--sg-good);
+}
+.sg-dot.warn { background: var(--sg-warn); }
+.sg-dot.bad { background: var(--sg-bad); }
+
+.sg-runway {
+    margin-top: 1.5rem;
+    border-top: 1px solid rgba(238, 242, 248, 0.14);
+    padding-top: 1rem;
+}
+.sg-runway-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.6rem;
+}
+.sg-runway-head h2 {
+    font-family: var(--sg-display);
+    font-size: 1.05rem;
+    font-weight: 600;
+    margin: 0;
+}
+.sg-runway-key {
+    color: var(--sg-on-ink-dim);
+    font-size: 0.8rem;
+    display: flex;
+    gap: 1rem;
+    align-items: center;
+}
+.sg-runway-key span { display: inline-flex; align-items: center; gap: 0.4rem; }
+.sg-key-bar { width: 1.4rem; height: 0.45rem; border-radius: 3px; background: var(--sg-accent-on-ink); }
+.sg-key-diamond { width: 0.55rem; height: 0.55rem; background: #fff; transform: rotate(45deg); }
+
+.sg-lanes {
+    display: grid;
+    grid-template-columns: minmax(9rem, 15rem) 1fr minmax(10rem, auto);
+    column-gap: 1rem;
+    row-gap: 0.55rem;
+    align-items: center;
+}
+.sg-lane { display: contents; }
+.sg-lane-name {
+    font-weight: 500;
+    font-size: 0.92rem;
+    color: var(--sg-on-ink);
+    text-decoration: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.sg-lane-name:hover { text-decoration: underline; }
+.sg-track {
+    position: relative;
+    height: 1.5rem;
+    border-radius: 4px;
+    background:
+        repeating-linear-gradient(to right, rgba(238, 242, 248, 0.16) 0 1px, transparent 1px calc(100% / 7)),
+        rgba(238, 242, 248, 0.05);
+}
+.sg-bar {
+    position: absolute;
+    left: 0;
+    top: 0.45rem;
+    height: 0.6rem;
+    border-radius: 3px;
+    background: var(--sg-accent-on-ink);
+}
+.sg-bar.manual { background: var(--sg-warn); }
+.sg-bar.overdue {
+    background: repeating-linear-gradient(135deg, var(--sg-bad) 0 6px, rgba(214, 69, 80, 0.45) 6px 12px);
+}
+.sg-bar.beyond { border-radius: 3px 0 0 3px; }
+.sg-diamond {
+    position: absolute;
+    top: 50%;
+    width: 0.7rem;
+    height: 0.7rem;
+    margin: -0.35rem 0 0 -0.35rem;
+    background: #fff;
+    transform: rotate(45deg);
+    box-shadow: 0 0 0 2px var(--sg-ink);
+}
+.sg-lane-note {
+    font-family: var(--sg-mono);
+    font-size: 0.78rem;
+    color: var(--sg-on-ink-dim);
+    white-space: nowrap;
+}
+.sg-lane-note.warn { color: #f0b964; }
+.sg-lane-note.bad { color: #ff8c95; }
+.sg-ticks {
+    grid-column: 2;
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    font-family: var(--sg-mono);
+    font-size: 0.72rem;
+    color: var(--sg-on-ink-dim);
+}
+.sg-runway-empty { color: var(--sg-on-ink-dim); font-size: 0.9rem; margin: 0; }
+
+/* -- Actions -- */
+
+.sg-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 1rem;
+}
+
+/* -- Sections under the hero -- */
+
+.sg-section { margin-top: 2rem; }
+.sg-section > h2 {
+    font-family: var(--sg-display);
+    font-size: 1.2rem;
+    font-weight: 600;
+    margin: 0 0 0.6rem;
+    color: var(--neutral-foreground-rest);
+}
+
+.sg-domains {
+    border: 1px solid var(--neutral-stroke-layer-rest, rgba(128, 128, 128, 0.3));
+    border-radius: 10px;
+    background: var(--neutral-layer-1);
+    overflow: hidden;
+}
+.sg-domain {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) auto;
+    gap: 0.25rem 1.25rem;
+    align-items: center;
+    padding: 0.8rem 1.1rem;
+    color: var(--neutral-foreground-rest);
+    text-decoration: none;
+    border-top: 1px solid var(--neutral-stroke-layer-rest, rgba(128, 128, 128, 0.3));
+}
+.sg-domain:first-child { border-top: 0; }
+.sg-domain:hover { background: var(--neutral-layer-2); }
+.sg-domain:focus-visible { outline: 2px solid var(--sg-accent); outline-offset: -2px; }
+.sg-domain-name { font-weight: 600; overflow-wrap: anywhere; }
+.sg-domain-facts { font-size: 0.88rem; opacity: 0.8; }
+.sg-domain-facts span { margin-left: 0.75rem; white-space: nowrap; }
+.sg-domain-facts .warn { color: var(--sg-warn); opacity: 1; font-weight: 500; }
+.sg-domain-facts .bad { color: var(--sg-bad); opacity: 1; font-weight: 500; }
+.sg-tag {
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 0.15rem 0.6rem;
+    border-radius: 999px;
+    white-space: nowrap;
+    color: #fff;
+    background: var(--sg-good);
+}
+.sg-tag.warn { background: var(--sg-warn); }
+.sg-tag.bad { background: var(--sg-bad); }
+
+.sg-section fluent-card { margin-top: 0.75rem; }
+
+/* -- Narrow screens: one column, the runway bar under its name -- */
+
+@media (max-width: 720px) {
+    .sg-hero { padding: 1.25rem 1.1rem 1.1rem; border-radius: 10px; }
+    .sg-lanes { grid-template-columns: minmax(0, 1fr); row-gap: 0.15rem; }
+    .sg-lane-name { white-space: normal; }
+    .sg-lane-name { margin-top: 0.6rem; }
+    .sg-lane-note { white-space: normal; }
+    .sg-ticks { grid-column: 1; margin-top: 0.4rem; }
+    .sg-ticks span:nth-child(even) { visibility: hidden; }
+    .sg-runway-key { display: none; }
+    .sg-domain { grid-template-columns: 1fr auto; }
+    .sg-domain-facts { grid-column: 1 / -1; grid-row: 2; }
+}
