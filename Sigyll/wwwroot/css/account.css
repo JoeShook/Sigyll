@@ -1,16 +1,17 @@
 /* (c) 2026 Joseph Shook. All rights reserved.
    Styles for the SSR /Account pages. The markup comes from the ASP.NET Identity template
    (bootstrap class names), but this implements just the classes those pages use, in Sigyll's
-   design language (dark theme, #2d6a4f accent) — bootstrap itself is not shipped. */
+   design language (dark ink, indigo accent) — bootstrap itself is not shipped. */
 
 :root {
-    --acct-bg: #1a1a2e;
+    --acct-bg: #101b2d;
     --acct-card: rgba(255, 255, 255, 0.035);
-    --acct-border: #34345c;
+    --acct-border: #2c3b57;
     --acct-text: #e0e0e0;
     --acct-muted: #9a9ab0;
-    --acct-accent: #2d6a4f;
-    --acct-accent-hover: #38845f;
+    --acct-accent: #4a41d1;
+    --acct-accent-hover: #5c54e0;
+    --acct-link: #b3aeff;
     --acct-danger: #e94560;
     --acct-warning: #ff9800;
     --acct-success: #4caf50;
@@ -38,12 +39,12 @@ html, body {
 .mb-3 { margin-bottom: 1rem; }
 .mt-2 { margin-top: 0.5rem; }
 
-h1, h2, h3 { font-weight: 600; }
+h1, h2, h3 { font-weight: 600; font-family: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif; }
 h1 { font-size: 1.6rem; margin: 0 0 1rem; }
 h2 { font-size: 1.15rem; margin: 0.75rem 0; opacity: 0.9; }
 h3 { font-size: 1.05rem; margin: 0.75rem 0; opacity: 0.9; }
 hr { border: none; border-top: 1px solid var(--acct-border); margin: 1rem 0; }
-a { color: var(--acct-accent-hover); }
+a { color: var(--acct-link); }
 
 /* ---- forms ---- */
 .form-floating { display: flex; flex-direction: column-reverse; }
@@ -89,7 +90,7 @@ a { color: var(--acct-accent-hover); }
 .btn-primary { background: var(--acct-accent); border-color: var(--acct-accent); color: #fff; }
 .btn-primary:hover { background: var(--acct-accent-hover); border-color: var(--acct-accent-hover); filter: none; }
 .btn-danger { background: var(--acct-danger); border-color: var(--acct-danger); color: #fff; }
-.btn-link { background: transparent; color: var(--acct-accent-hover); }
+.btn-link { background: transparent; color: var(--acct-link); }
 .btn-outline-secondary { background: transparent; border-color: var(--acct-border); color: var(--acct-text); }
 
 /* ---- text + alerts ---- */
@@ -153,8 +154,8 @@ details[open] > summary { margin-bottom: 0.5rem; }
 /* ---- page chrome (used by AccountLayout) ---- */
 .account-shell { max-width: 880px; margin: 0 auto; padding: 2.5rem 1.5rem; }
 .account-header { display: flex; align-items: baseline; gap: 0.75rem; margin-bottom: 1.5rem; }
-.account-header a { font-size: 1.35rem; font-weight: 600; color: var(--acct-text); text-decoration: none; }
-.account-header a.account-back { margin-left: auto; font-size: 0.95rem; font-weight: 500; color: var(--acct-accent-hover); }
+.account-header a { font-family: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif; font-size: 1.35rem; font-weight: 700; color: var(--acct-text); text-decoration: none; }
+.account-header a.account-back { margin-left: auto; font-size: 0.95rem; font-weight: 500; color: var(--acct-link); }
 .account-header a.account-back:hover { text-decoration: underline; }
 .account-signout { margin: 0; }
 .account-signout button {

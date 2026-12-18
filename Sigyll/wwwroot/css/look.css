@@ -46,6 +46,11 @@
     --sg-text: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
     --sg-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
     --sg-link: var(--accent-foreground-rest, #3d35b8);
+    /* A selected row or a details heading: a wash of the accent with a line of it down the left edge. */
+    --sg-band: color-mix(in srgb, var(--accent-fill-rest, #3d35b8) 16%, transparent);
+    --sg-accent-line: var(--accent-fill-rest, #3d35b8);
+    /* A tag that names what a thing is (Root, Preset), as opposed to reporting a state. */
+    --sg-tag: #4a5872;
 }
 
 /* -- Every page -- */

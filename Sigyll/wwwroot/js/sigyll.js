@@ -190,8 +190,8 @@ window.sigilHighlightTree = function(selectedId, issuerId) {
         if (sel) {
             var pr = sel.shadowRoot && sel.shadowRoot.querySelector('.positioning-region');
             if (pr) {
-                pr.style.backgroundColor = 'rgba(45, 106, 79, 0.4)';
-                pr.style.borderLeft = '3px solid #2d6a4f';
+                pr.style.backgroundColor = 'var(--sg-band)';
+                pr.style.borderLeft = '3px solid var(--sg-accent-line)';
                 pr.style.borderRadius = '0 4px 4px 0';
             }
         }
