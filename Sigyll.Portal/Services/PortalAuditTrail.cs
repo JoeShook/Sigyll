@@ -25,6 +25,11 @@ public static class PortalAuditActions
     public const string ExchangePurposeAuthorized = "organization.exchange-purpose-authorized";
     public const string ExchangePurposeWithdrawn = "organization.exchange-purpose-withdrawn";
     public const string CertificatesRevokedByExchangePurpose = "certificate.bulk-revoked";
+    public const string AcmeExternalAccountKeyCreated = "acme.external-account-key-created";
+    public const string AcmeExternalAccountKeyRevoked = "acme.external-account-key-revoked";
+    public const string AcmeAccountCreated = "acme.account-created";
+    public const string AcmeAccountDeactivated = "acme.account-deactivated";
+    public const string AcmeCertificateIssued = "acme.certificate-issued";
 }
 
 /// <summary>

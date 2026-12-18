@@ -10,6 +10,7 @@ using Sigyll.Portal.Components;
 using Sigyll.Portal.Components.Account;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Services;
+using Sigyll.Portal.Services.Acme;
 using Sigyll.ServiceDefaults;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -123,6 +124,9 @@ builder.Services.AddScoped<DomainValidationService>();
 builder.Services.AddScoped<ExchangePurposeService>();
 builder.Services.AddScoped<RequestWorkflowService>();
 
+// The ACME server (RFC 8555). Registered always; its endpoints answer only while Acme:Enabled is true.
+builder.Services.AddAcmeServer(builder.Configuration);
+
 builder.Services.AddSingleton<IEmailSender<PortalUser>, IdentityNoOpEmailSender>();
 
 builder.Services.AddHsts(options => options.MaxAge = TimeSpan.FromDays(365));
@@ -228,6 +232,9 @@ app.MapRazorComponents<App>()
 
 // Add additional endpoints required by the Identity /Account Razor components.
 app.MapAdditionalIdentityEndpoints();
+
+// ACME clients authenticate with their account key (a signed request), never with a portal session.
+app.MapAcmeServer();
 
 // Authenticated download of an issued certificate / chain (requester-owned only).
 app.MapGet("/requests/{id:int}/download/cert", async (int id, HttpContext http, PortalDbContext db) =>

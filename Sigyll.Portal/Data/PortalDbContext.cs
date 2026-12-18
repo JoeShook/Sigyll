@@ -35,6 +35,14 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<OrganizationExchangePurpose> OrganizationExchangePurposes => Set<OrganizationExchangePurpose>();
 
+    // The ACME server (V7__acme_server.sql).
+    public DbSet<AcmeExternalAccountKey> AcmeExternalAccountKeys => Set<AcmeExternalAccountKey>();
+    public DbSet<AcmeAccount> AcmeAccounts => Set<AcmeAccount>();
+    public DbSet<AcmeOrder> AcmeOrders => Set<AcmeOrder>();
+    public DbSet<AcmeAuthorization> AcmeAuthorizations => Set<AcmeAuthorization>();
+    public DbSet<AcmeChallenge> AcmeChallenges => Set<AcmeChallenge>();
+    public DbSet<AcmeNonce> AcmeNonces => Set<AcmeNonce>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         builder.HasDefaultSchema(Schema);
@@ -95,6 +103,60 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
             e.Property(ev => ev.Actor).HasMaxLength(256).IsRequired();
             e.Property(ev => ev.Action).HasMaxLength(64).IsRequired();
             e.Property(ev => ev.Account).HasMaxLength(256);
+        });
+
+        builder.Entity<AcmeExternalAccountKey>(e =>
+        {
+            e.HasIndex(k => k.KeyId).IsUnique();
+            e.HasIndex(k => k.UserId);
+            e.Property(k => k.KeyId).HasMaxLength(64).IsRequired();
+            e.Property(k => k.UserId).IsRequired();
+            e.Property(k => k.CreatedBy).HasMaxLength(256).IsRequired();
+            e.HasOne<PortalUser>().WithMany().HasForeignKey(k => k.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(k => k.Organization).WithMany().HasForeignKey(k => k.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<AcmeAccount>(e =>
+        {
+            e.HasIndex(a => a.KeyThumbprint).IsUnique();
+            e.HasIndex(a => a.ExternalAccountKeyId);
+            e.Property(a => a.KeyThumbprint).HasMaxLength(64).IsRequired();
+            e.Property(a => a.KeyJson).IsRequired();
+            e.HasOne(a => a.ExternalAccountKey).WithMany().HasForeignKey(a => a.ExternalAccountKeyId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<AcmeOrder>(e =>
+        {
+            e.HasIndex(o => new { o.AccountId, o.Status });
+            e.Property(o => o.ProfileName).HasMaxLength(256).IsRequired();
+            e.Property(o => o.TrustDomainName).HasMaxLength(256).IsRequired();
+            e.Property(o => o.SerialNumber).HasMaxLength(128);
+            e.HasOne(o => o.Account).WithMany().HasForeignKey(o => o.AccountId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<AcmeAuthorization>(e =>
+        {
+            e.HasIndex(a => a.OrderId);
+            e.Property(a => a.Identifier).HasMaxLength(253).IsRequired();
+            e.HasOne(a => a.Order).WithMany(o => o.Authorizations).HasForeignKey(a => a.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<AcmeChallenge>(e =>
+        {
+            e.HasIndex(c => c.AuthorizationId);
+            e.Property(c => c.Type).HasMaxLength(32).IsRequired();
+            e.Property(c => c.Token).HasMaxLength(64).IsRequired();
+            e.HasOne(c => c.Authorization).WithMany(a => a.Challenges).HasForeignKey(c => c.AuthorizationId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<AcmeNonce>(e =>
+        {
+            e.HasKey(n => n.Value);
+            e.HasIndex(n => n.ExpiresAt);
+            e.Property(n => n.Value).HasMaxLength(64);
         });
     }
 }

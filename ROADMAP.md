@@ -185,16 +185,26 @@ CA and where a private key is held — design to be agreed with Joe before build
 - [ ] Tests: no certificate, wrong CA, expired, revoked and wrong-EKU callers are refused; the portal's calls succeed
 
 ### 12b: ACME Server (RFC 8555)
-- [ ] ACME directory + newNonce endpoints
+The first slice runs in the portal (`Sigyll.Portal/Services/Acme`, off unless `Acme:Enabled`) and issues through the RA API. See FEATURES.md, "ACME Server".
+- [x] ACME directory + newNonce endpoints
 - [ ] Account management (newAccount, JWS-signed requests, key rollover)
-- [ ] Order flow: newOrder → authz → challenge → finalize → certificate
+  - [x] newAccount, account lookup, contact update and deactivation; requests signed with ES256, ES384 or RS256
+  - [ ] Key rollover (keyChange)
+- [x] Order flow: newOrder → authz → challenge → finalize → certificate (DNS names; no wildcards yet)
 - [ ] Challenge validation: http-01, dns-01, tls-alpn-01 (RFC 8737)
+  - [x] http-01
+  - [ ] dns-01 and tls-alpn-01
+  - [ ] Wildcard names (need dns-01)
+  - [ ] Authorization reuse across orders, and authorization deactivation
   - [ ] **DNSSEC-validated lookups** for CAA + DNS-based DCV — CA/B Forum Ballot SC-085v2, mandatory for publicly-trusted CAs since **March 2026**
 - [ ] **CAA enforcement (RFC 8659 baseline)** at issuance — check `issue`/`issuewild` before signing (applies to *all* issuance, see Phase 9)
 - [ ] **ACME CAA extensions (RFC 8657)** — honor `accounturi` (lock issuance to a named ACME account; maps to EAB-vetted accounts) and `validationmethods` (restrict accepted challenge types). CA/B Forum Ballot SC-098v2 → mandatory for publicly-trusted CAs **March 2027**; Chrome Root Program already requires it for ACME-supporting CAs (**Feb 2026**). *Scope note: Baseline Requirements bind publicly-trusted CAs, not private UDAP trust — implement for UDAP server certs that may need public trust and as an EJBCA differentiator.*
-- [ ] CSR-driven issuance applying Sigyll certificate profiles
+- [x] CSR-driven issuance applying Sigyll certificate profiles (one profile and trust domain, set in `Acme:ProfileName` / `Acme:TrustDomainName`)
 - [ ] Revocation (revokeCert)
-- [ ] **External Account Binding (EAB)** (RFC 8555 §7.3.4) — bind ACME accounts to portal-vetted accounts so automated issuance stays scoped to vetted identities
+- [x] **External Account Binding (EAB)** (RFC 8555 §7.3.4) — bind ACME accounts to portal-vetted accounts so automated issuance stays scoped to vetted identities
+  - [ ] Portal pages for RA staff to create and revoke external account keys (the service exists; there is no UI yet)
+  - [ ] List ACME-issued certificates on the requester's dashboard
+- [ ] Rate limits on newNonce and newAccount per client address
 - [ ] **ARI (RFC 9773)** — renewalInfo endpoint advising clients on renewal windows / load staggering
 - [ ] ACME profiles (draft-ietf-acme-profiles) — let clients request a named cert profile (e.g. `udap-server`)
 - [ ] Test against Certes / certbot
