@@ -1,0 +1,66 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@* The "More" button at the end of a row of actions: the ones used less often, and the permanent ones, open
+   from it as a menu instead of standing in the row. The content is FluentMenuItem elements; a
+   div.sg-menu-heading names a group of them. *@
+
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+
+<FluentButton Id="@anchorId" Class="sg-more" Appearance="Appearance.Outline"
+              IconEnd="@(new Icons.Regular.Size16.ChevronDown())"
+              OnClick="Toggle" aria-haspopup="menu" title="@Title">
+    @Label
+</FluentButton>
+@if (rendered)
+{
+    <FluentMenu Anchor="@anchorId" Class="sg-more-menu" @bind-Open="@open" VerticalThreshold="400">
+        @ChildContent
+    </FluentMenu>
+}
+
+@code {
+    private const string MenuScript = "./_content/Microsoft.FluentUI.AspNetCore.Components/Components/Menu/FluentMenu.razor.js";
+
+    private readonly string anchorId = $"more-{Guid.NewGuid():N}";
+    private bool open;
+
+    // The menu is made on the first click, closed, and opened once it is ready. FluentMenu loads two scripts
+    // after its first render, one after the other, and fails the whole page if it is opened or closed before
+    // both are in. Two requests of our own, sent after the menu's first, come back after both of its.
+    private bool rendered;
+    private bool settling;
+    private bool settled;
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public string Label { get; set; } = "More";
+    [Parameter] public string? Title { get; set; } = "More actions";
+
+    private void Toggle()
+    {
+        if (!rendered)
+            rendered = true;
+        else if (settled)
+            open = !open;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!rendered || settling) return;
+        settling = true;
+        try
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                await using var module = await JS.InvokeAsync<IJSObjectReference>("import", MenuScript);
+            }
+        }
+        catch (JSDisconnectedException) { return; }
+        settled = true;
+        open = true;
+        StateHasChanged();
+    }
+}

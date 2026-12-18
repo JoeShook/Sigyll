@@ -138,6 +138,8 @@ public class TreeTransferUiTests
 
                 var exportDialog = page.Locator("fluent-dialog", new() { HasText = "as one zip file that another Sigyll can import" }).Last;
                 await exportDialog.GetByText("The file will hold").WaitForAsync();
+                // The switch draws its label a moment after the rest of the dialog.
+                await exportDialog.GetByText("Include private keys (2)").WaitForAsync();
                 var exportText = await exportDialog.InnerTextAsync();
                 exportText.ShouldContain("1 CA, 1 certificate and 1 CRL");
                 exportText.ShouldContain("Include private keys (2)");

@@ -1108,11 +1108,27 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             Edit
                         </FluentButton>
                         <FluentButton Appearance="Appearance.Outline"
-                                      IconStart="@(new Icons.Regular.Size16.Delete())"
-                                      OnClick="DeleteTrustDomainAsync" Disabled="@(!Access.CanAdminister)"
-                                      title="Delete this trust domain and every certificate and CRL in it">
-                            Delete
+                                      IconStart="@(new Icons.Regular.Size16.ArrowExportUp())"
+                                      OnClick="@(() => treeExportDialog.ShowAsync(TrustDomainId))" Disabled="@(!Access.CanOperate)"
+                                      title="Export this trust domain as one zip file that another Sigyll can import">
+                            Export
                         </FluentButton>
+                        <MoreActions>
+                            @if (CanBackUpToVault)
+                            {
+                                <FluentMenuItem OnClick="@(() => vaultBackupDialog.ShowAsync(TrustDomainId))" Disabled="@(!CanExportToVault)">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.CloudArrowUp())" slot="start" />
+                                    Back up to Vault
+                                </FluentMenuItem>
+                                <FluentDivider />
+                            }
+                            <div class="sg-menu-heading">Permanent</div>
+                            <FluentMenuItem Class="sg-menu-danger" OnClick="DeleteTrustDomainAsync" Disabled="@(!Access.CanAdminister)"
+                                            title="Delete this trust domain and every certificate and CRL in it">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="var(--sg-bad)" slot="start" />
+                                Delete…
+                            </FluentMenuItem>
+                        </MoreActions>
                     </FluentStack>
 
                     @if (treeNodes.Count == 0)
@@ -1222,20 +1238,20 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                       OnVault="@(() => ExportToVaultAsync("Crl", selectedCrl.Id, VaultExportArtifact.Crl, selectedCrl.FileName ?? $"CRL #{selectedCrl.CrlNumber}"))">
                             .crl
                         </ExportButton>
-                        <FluentButton Appearance="Appearance.Outline"
-                                      IconStart="@(new Icons.Regular.Size16.Archive())"
-                                      OnClick="ArchiveSelectedAsync" Disabled="@(!Access.CanOperate)"
-                                      title="Archive this CRL (hidden but preserved)"
-                                      Style="color: #ff9800;">
-                            Archive
-                        </FluentButton>
-                        <FluentButton Appearance="Appearance.Outline"
-                                      IconStart="@(new Icons.Regular.Size16.Delete())"
-                                      OnClick="DeleteSelectedAsync" Disabled="@(!Access.CanAdminister)"
-                                      title="Permanently delete this CRL"
-                                      Style="color: #e94560;">
-                            Delete
-                        </FluentButton>
+                        <MoreActions>
+                            <FluentMenuItem OnClick="ArchiveSelectedAsync" Disabled="@(!Access.CanOperate)"
+                                            title="Archive this CRL (hidden but preserved)">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Archive())" slot="start" />
+                                Archive
+                            </FluentMenuItem>
+                            <FluentDivider />
+                            <div class="sg-menu-heading">Permanent</div>
+                            <FluentMenuItem Class="sg-menu-danger" OnClick="DeleteSelectedAsync" Disabled="@(!Access.CanAdminister)"
+                                            title="Permanently delete this CRL">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="var(--sg-bad)" slot="start" />
+                                Delete…
+                            </FluentMenuItem>
+                        </MoreActions>
                     </FluentStack>
 
                     <FluentAccordion Style="margin-top: 1rem;">
@@ -1332,18 +1348,24 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                     </FluentStack>
 
                     <FluentStack Class="sg-toolbar" Orientation="Orientation.Horizontal" Style="margin-top: 0.5rem; gap: 0.5rem;" Wrap="true">
+                        @{
+                            var isSigningCa = selectedNodeCanSign && selectedNode?.CertificateRole is "RootCA" or "IntermediateCA";
+                        }
+                        @if (isSigningCa)
+                        {
+                            <FluentButton Appearance="Appearance.Accent"
+                                          IconStart="@(new Icons.Regular.Size16.Add())"
+                                          OnClick="@(() => ShowIssuanceDialog(selectedNode!.Id, selectedNode.Name))" Disabled="@(!Access.CanOperate)"
+                                          title="Issue a new certificate signed by this CA">
+                                Issue Certificate
+                            </FluentButton>
+                        }
                         <ExportButton Title="Download public certificate (.cer PEM)" VaultEnabled="@vaultExportEnabled"
                                       VaultDisabled="@(!CanExportToVault)" VaultTitle="@VaultExportTitle"
                                       OnFile="@(() => DownloadAsync(GetCerDownloadUrl()))"
                                       OnVault="@(() => ExportSelectedToVaultAsync(VaultExportArtifact.Cer))">
                             .cer
                         </ExportButton>
-                        <FluentButton Appearance="Appearance.Outline"
-                                      IconStart="@(new Icons.Regular.Size16.Certificate())"
-                                      OnClick="CopyCertBase64Async"
-                                      title="Copy certificate as base64-encoded DER (for x5c header)">
-                            Copy Cert
-                        </FluentButton>
                         @if (selectedNodeHasPrivateKey)
                         {
                             <ExportButton Disabled="@(!Access.CanExportKeys)" VaultEnabled="@vaultExportEnabled"
@@ -1352,119 +1374,124 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                           OnVault="@(() => ExportSelectedToVaultAsync(VaultExportArtifact.P12))">
                                 .p12
                             </ExportButton>
-                            @if (selectedNode?.EntityType != "CaCertificate")
-                            {
-                                <FluentButton Appearance="Appearance.Outline"
-                                              IconStart="@(new Icons.Regular.Size16.Key())"
-                                              OnClick="CopyPrivateKeyAsync" Disabled="@(!Access.CanExportKeys)"
-                                              title="@(Access.CanExportKeys ? "Copy private key as PKCS#8 PEM to clipboard" : OperatorAccess.ExportKeysHint)">
-                                    Copy Key
-                                </FluentButton>
-                            }
                         }
                         <FluentButton Appearance="Appearance.Outline"
-                                      IconStart="@(new Icons.Regular.Size16.ArrowForward())"
-                                      OnClick="ShowMoveDialog" Disabled="@(!Access.CanOperate)"
-                                      title="Move to another trustDomain">
-                            Move
+                                      IconStart="@(new Icons.Regular.Size16.Certificate())"
+                                      OnClick="CopyCertBase64Async"
+                                      title="Copy certificate as base64-encoded DER (for x5c header)">
+                            Copy Cert
                         </FluentButton>
-                        @if (selectedNode?.Status != CertificateStatus.Revoked)
+                        @if (isSigningCa)
                         {
-                            <FluentButton Appearance="Appearance.Outline"
-                                          IconStart="@(new Icons.Regular.Size16.ShieldDismiss())"
-                                          OnClick="ShowRevokeDialog" Disabled="@(!Access.CanOperate)"
-                                          title="Revoke this certificate"
-                                          Style="color: #9c27b0;">
-                                Revoke
-                            </FluentButton>
-                        }
-                        <FluentButton Appearance="Appearance.Outline"
-                                      IconStart="@(new Icons.Regular.Size16.Archive())"
-                                      OnClick="ArchiveSelectedAsync" Disabled="@(!Access.CanOperate)"
-                                      title="Archive this certificate (hidden but preserved)"
-                                      Style="color: #ff9800;">
-                            Archive
-                        </FluentButton>
-                        <FluentButton Appearance="Appearance.Outline"
-                                      IconStart="@(new Icons.Regular.Size16.Delete())"
-                                      OnClick="DeleteSelectedAsync" Disabled="@(!Access.CanAdminister)"
-                                      title="Permanently delete this certificate"
-                                      Style="color: #e94560;">
-                            Delete
-                        </FluentButton>
-                        @if (selectedNodeCanSign && selectedNode?.CertificateRole is "RootCA" or "IntermediateCA")
-                        {
-                            <FluentButton Appearance="Appearance.Accent"
-                                          IconStart="@(new Icons.Regular.Size16.Add())"
-                                          OnClick="@(() => ShowIssuanceDialog(selectedNode.Id, selectedNode.Name))" Disabled="@(!Access.CanOperate)"
-                                          title="Issue a new certificate signed by this CA">
-                                Issue Certificate
-                            </FluentButton>
-                            <FluentButton Appearance="Appearance.Outline"
-                                          IconStart="@(new Icons.Regular.Size16.MailShield())"
-                                          OnClick="@(() => ShowDirectPairDialog(selectedNode.Id, selectedNode.Name))" Disabled="@(!Access.CanOperate)"
-                                          title="Issue the two post-quantum certificates a Direct address or domain needs: ML-DSA signing + ML-KEM encryption">
-                                Issue Direct PQC Pair
-                            </FluentButton>
-                        }
-                        <FluentButton Appearance="Appearance.Outline"
-                                      IconStart="@(new Icons.Regular.Size16.Copy())"
-                                      OnClick="ShowSimilarDialog" Disabled="@(!Access.CanOperate)"
-                                      title="Issue a new certificate pre-populated with this certificate's metadata">
-                            Similar
-                        </FluentButton>
-                        <FluentButton Appearance="Appearance.Outline"
-                                      IconStart="@(new Icons.Regular.Size16.ArrowRepeatAll())"
-                                      OnClick="ShowRenewDialog" Disabled="@(!Access.CanOperate)"
-                                      title="Re-key: new key pair, new serial, new validity. Downstream certs need re-issuance.">
-                            Re-key
-                        </FluentButton>
-                        <FluentButton Appearance="Appearance.Outline"
-                                      IconStart="@(new Icons.Regular.Size16.DocumentBulletList())"
-                                      OnClick="ShowCsrDialog" Disabled="@(!Access.CanOperate)"
-                                      title="Create a PKCS#10 certificate signing request modeled on this certificate, to submit to an external CA">
-                            Create CSR
-                        </FluentButton>
-                        @if (selectedNodeCanSign && selectedNode?.CertificateRole is "RootCA" or "IntermediateCA")
-                        {
-                            <FluentButton Appearance="Appearance.Outline"
-                                          IconStart="@(new Icons.Regular.Size16.ArrowRepeatAll())"
-                                          OnClick="ShowResignDialog" Disabled="@(!Access.CanOperate)"
-                                          title="Re-sign: same key, new serial and validity. Downstream certs remain valid.">
-                                Re-sign
-                            </FluentButton>
-                            <FluentButton Appearance="Appearance.Outline"
-                                          IconStart="@(new Icons.Regular.Size16.ShieldKeyhole())"
-                                          OnClick="GenerateCrlForSelectedAsync"
-                                          Disabled="@(isGeneratingCrl || !Access.CanOperate)"
-                                          title="@(SelectedCaHasCrl ? "Regenerate CRL signed by this certificate, using the trust domain validity setting" : "Generate the first CRL signed by this certificate, using the trust domain validity setting")">
-                                @(isGeneratingCrl ? "Generating..." : SelectedCaHasCrl ? "Regen CRL" : "Generate CRL")
-                            </FluentButton>
                             <FluentButton Appearance="Appearance.Outline"
                                           IconStart="@(new Icons.Regular.Size16.DocumentArrowRight())"
                                           OnClick="ShowPublishCrlDialog"
                                           Disabled="@(isGeneratingCrl || !Access.CanOperate)"
                                           title="Generate and publish a new CRL">
-                                Publish CRL
-                            </FluentButton>
-                            @if (GetLatestCrlNode() is { } latestCrlNode)
-                            {
-                                <ExportButton Title="@($"Download the latest CRL ({latestCrlNode.Name}) to hand to an external CA or CDP host")"
-                                              VaultEnabled="@vaultExportEnabled"
-                                              VaultDisabled="@(!CanExportToVault)" VaultTitle="@VaultExportTitle"
-                                              OnFile="@(() => DownloadAsync($"/api/crl/{latestCrlNode.Id}/download"))"
-                                              OnVault="@(() => ExportToVaultAsync("Crl", latestCrlNode.Id, VaultExportArtifact.Crl, latestCrlNode.Name))">
-                                    Download CRL
-                                </ExportButton>
-                            }
-                            <FluentButton Appearance="Appearance.Outline"
-                                          IconStart="@(new Icons.Regular.Size16.Certificate())"
-                                          OnClick="PublishAiaForSelectedAsync"
-                                          Disabled="@(isPublishingAia || !Access.CanOperate)"
-                                          title="Publish this CA's public certificate to AIA endpoints">
-                                @(isPublishingAia ? "Publishing..." : "Publish AIA")
+                                @(isGeneratingCrl ? "Generating..." : "Publish CRL")
                             </FluentButton>
                         }
+                        <MoreActions>
+                            <div class="sg-menu-heading">Issue and renew</div>
+                            @if (isSigningCa)
+                            {
+                                <FluentMenuItem OnClick="@(() => ShowDirectPairDialog(selectedNode!.Id, selectedNode.Name))" Disabled="@(!Access.CanOperate)"
+                                                title="Issue the two post-quantum certificates a Direct address or domain needs: ML-DSA signing + ML-KEM encryption">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.MailShield())" slot="start" />
+                                    Issue Direct PQC Pair
+                                </FluentMenuItem>
+                            }
+                            <FluentMenuItem OnClick="ShowSimilarDialog" Disabled="@(!Access.CanOperate)"
+                                            title="Issue a new certificate pre-populated with this certificate's metadata">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" slot="start" />
+                                Issue Similar
+                            </FluentMenuItem>
+                            <FluentMenuItem OnClick="ShowRenewDialog" Disabled="@(!Access.CanOperate)"
+                                            title="Re-key: new key pair, new serial, new validity. Downstream certs need re-issuance.">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" slot="start" />
+                                Re-key
+                            </FluentMenuItem>
+                            @if (isSigningCa)
+                            {
+                                <FluentMenuItem OnClick="ShowResignDialog" Disabled="@(!Access.CanOperate)"
+                                                title="Re-sign: same key, new serial and validity. Downstream certs remain valid.">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" slot="start" />
+                                    Re-sign
+                                </FluentMenuItem>
+                            }
+                            <FluentMenuItem OnClick="ShowCsrDialog" Disabled="@(!Access.CanOperate)"
+                                            title="Create a PKCS#10 certificate signing request modeled on this certificate, to submit to an external CA">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" slot="start" />
+                                Create CSR
+                            </FluentMenuItem>
+                            @if (isSigningCa)
+                            {
+                                <FluentDivider />
+                                <div class="sg-menu-heading">CRL and AIA</div>
+                                <FluentMenuItem OnClick="GenerateCrlForSelectedAsync" Disabled="@(isGeneratingCrl || !Access.CanOperate)"
+                                                title="@(SelectedCaHasCrl ? "Regenerate CRL signed by this certificate, using the trust domain validity setting" : "Generate the first CRL signed by this certificate, using the trust domain validity setting")">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" slot="start" />
+                                    @(SelectedCaHasCrl ? "Regen CRL" : "Generate CRL")
+                                </FluentMenuItem>
+                                @if (GetLatestCrlNode() is { } latestCrlNode)
+                                {
+                                    <FluentMenuItem OnClick="@(() => DownloadAsync($"/api/crl/{latestCrlNode.Id}/download"))"
+                                                    title="@($"Download the latest CRL ({latestCrlNode.Name}) to hand to an external CA or CDP host")">
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.ArrowDownload())" slot="start" />
+                                        Download CRL
+                                    </FluentMenuItem>
+                                    @if (vaultExportEnabled)
+                                    {
+                                        <FluentMenuItem OnClick="@(() => ExportToVaultAsync("Crl", latestCrlNode.Id, VaultExportArtifact.Crl, latestCrlNode.Name))"
+                                                        Disabled="@(!CanExportToVault)" title="@VaultExportTitle">
+                                            <FluentIcon Value="@(new Icons.Regular.Size16.CloudArrowUp())" slot="start" />
+                                            Export CRL to Vault
+                                        </FluentMenuItem>
+                                    }
+                                }
+                                <FluentMenuItem OnClick="PublishAiaForSelectedAsync" Disabled="@(isPublishingAia || !Access.CanOperate)"
+                                                title="Publish this CA's public certificate to AIA endpoints">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" slot="start" />
+                                    @(isPublishingAia ? "Publishing..." : "Publish AIA")
+                                </FluentMenuItem>
+                            }
+                            <FluentDivider />
+                            @if (selectedNodeHasPrivateKey && selectedNode?.EntityType != "CaCertificate")
+                            {
+                                <div class="sg-menu-heading">Export</div>
+                                <FluentMenuItem OnClick="CopyPrivateKeyAsync" Disabled="@(!Access.CanExportKeys)"
+                                                title="@(Access.CanExportKeys ? "Copy private key as PKCS#8 PEM to clipboard" : OperatorAccess.ExportKeysHint)">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.Key())" slot="start" />
+                                    Copy Key
+                                </FluentMenuItem>
+                                <FluentDivider />
+                            }
+                            <div class="sg-menu-heading">Organize</div>
+                            <FluentMenuItem OnClick="ShowMoveDialog" Disabled="@(!Access.CanOperate)" title="Move to another trust domain">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowForward())" slot="start" />
+                                Move…
+                            </FluentMenuItem>
+                            <FluentMenuItem OnClick="ArchiveSelectedAsync" Disabled="@(!Access.CanOperate)"
+                                            title="Archive this certificate (hidden but preserved)">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Archive())" slot="start" />
+                                Archive
+                            </FluentMenuItem>
+                            <FluentDivider />
+                            <div class="sg-menu-heading">Permanent</div>
+                            @if (selectedNode?.Status != CertificateStatus.Revoked)
+                            {
+                                <FluentMenuItem Class="sg-menu-revoke" OnClick="ShowRevokeDialog" Disabled="@(!Access.CanOperate)"
+                                                title="Revoke this certificate">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.ShieldDismiss())" Color="Color.Custom" CustomColor="#9c27b0" slot="start" />
+                                    Revoke…
+                                </FluentMenuItem>
+                            }
+                            <FluentMenuItem Class="sg-menu-danger" OnClick="DeleteSelectedAsync" Disabled="@(!Access.CanAdminister)"
+                                            title="Permanently delete this certificate">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="var(--sg-bad)" slot="start" />
+                                Delete…
+                            </FluentMenuItem>
+                        </MoreActions>
                     </FluentStack>
 
                     <FluentAccordion Style="margin-top: 1rem;">

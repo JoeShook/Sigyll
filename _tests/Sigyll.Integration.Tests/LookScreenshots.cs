@@ -210,7 +210,18 @@ public class LookScreenshots
                     await page.WaitForTimeoutAsync(2500);
                     await page.Locator("fluent-tree-item").GetByText(row).Last.ClickAsync(new() { Force = true });
                     await page.WaitForTimeoutAsync(1500);
-                    await page.Locator(".sg-toolbar fluent-button", new() { HasText = button }).First.ClickAsync(new() { Force = true });
+                    var inRow = page.Locator(".sg-toolbar fluent-button", new() { HasText = button });
+                    if (await inRow.CountAsync() > 0)
+                        await inRow.First.ClickAsync(new() { Force = true });
+                    else
+                    {
+                        // Not in the row: it is behind the "More" button. Take a picture of the open menu once.
+                        await page.Locator(".sg-toolbar fluent-button.sg-more").First.ClickAsync(new() { Force = true });
+                        await page.WaitForTimeoutAsync(600);
+                        var menuPicture = Path.Combine(folder, $"{shape}-{theme}-more-{row.Replace(' ', '-').ToLowerInvariant()}.png");
+                        if (!File.Exists(menuPicture)) await page.ScreenshotAsync(new() { Path = menuPicture });
+                        await page.Locator(".sg-more-menu fluent-menu-item", new() { HasText = button }).First.ClickAsync(new() { Force = true });
+                    }
                     await page.WaitForTimeoutAsync(1500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
                 }
