@@ -59,6 +59,9 @@ public class TrustDomainSummary
     /// </summary>
     public DateTime? NextCrlRenewal { get; set; }
 
+    /// <summary>The trust domain's CAs that Sigyll can sign a CRL for: the ones "Renew now" renews.</summary>
+    public List<int> SignableCaIds { get; set; } = new();
+
     /// <summary>Expired or expiring certificates with auto-renew off; informational only.</summary>
     public int NotRenewingCount { get; set; }
     public int TotalCerts => CaCount + IssuedCount;

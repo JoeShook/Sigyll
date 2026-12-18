@@ -66,6 +66,17 @@ else
                                     }
                                 </div>
                                 <span class="sg-lane-note @lane.NoteClass">@lane.Note</span>
+                                <span class="sg-lane-act">
+                                    @if (lane.SignableCaIds.Count > 0 && Access.CanOperate)
+                                    {
+                                        <button type="button" class="sg-renew"
+                                                disabled="@(renewingTrustDomainId is not null)"
+                                                title="Sign and publish a new CRL for @Count(lane.SignableCaIds.Count, "CA", "CAs") in @lane.Name"
+                                                @onclick="() => RenewNowAsync(lane)">
+                                            @(renewingTrustDomainId == lane.TrustDomainId ? "Renewing" : "Renew now")
+                                        </button>
+                                    }
+                                </span>
                             </div>
                         }
                         <div class="sg-ticks" aria-hidden="true">

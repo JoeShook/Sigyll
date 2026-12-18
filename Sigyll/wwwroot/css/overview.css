@@ -136,7 +136,7 @@
 
 .sg-lanes {
     display: grid;
-    grid-template-columns: minmax(9rem, 15rem) 1fr minmax(10rem, auto);
+    grid-template-columns: minmax(9rem, 15rem) 1fr minmax(10rem, auto) auto;
     column-gap: 1rem;
     row-gap: 0.55rem;
     align-items: center;
@@ -191,6 +191,19 @@
 }
 .sg-lane-note.warn { color: #f0b964; }
 .sg-lane-note.bad { color: #ff8c95; }
+.sg-renew {
+    font: 500 0.8rem var(--sg-text);
+    color: var(--sg-on-ink);
+    background: transparent;
+    border: 1px solid rgba(238, 242, 248, 0.35);
+    border-radius: 6px;
+    padding: 0.2rem 0.65rem;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.sg-renew:hover:not(:disabled) { background: rgba(238, 242, 248, 0.12); border-color: var(--sg-on-ink); }
+.sg-renew:focus-visible { outline: 2px solid var(--sg-accent-on-ink); outline-offset: 2px; }
+.sg-renew:disabled { opacity: 0.5; cursor: default; }
 .sg-ticks {
     grid-column: 2;
     display: grid;
@@ -267,6 +280,8 @@
     .sg-lane-name { white-space: normal; }
     .sg-lane-name { margin-top: 0.6rem; }
     .sg-lane-note { white-space: normal; }
+    .sg-lane-act:empty { display: none; }
+    .sg-lane-act { margin-top: 0.25rem; }
     .sg-ticks { grid-column: 1; margin-top: 0.4rem; }
     .sg-ticks span:nth-child(even) { visibility: hidden; }
     .sg-runway-key { display: none; }
