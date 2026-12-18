@@ -1078,7 +1078,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
     </text>;
 
     RenderFragment detailPanel = @<text>
-            <div style="height: 100%; overflow-y: auto; overflow-x: hidden;">
+            <div class="sg-detail" style="height: 100%; overflow-y: auto; overflow-x: hidden;">
             @if (trustDomainSelected)
             {
                 @* Trust Domain Detail Panel *@
@@ -1101,7 +1101,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         }
                     </FluentStack>
 
-                    <FluentStack Orientation="Orientation.Horizontal" Style="margin-top: 0.5rem; gap: 0.5rem;" Wrap="true">
+                    <FluentStack Class="sg-toolbar" Orientation="Orientation.Horizontal" Style="margin-top: 0.5rem; gap: 0.5rem;" Wrap="true">
                         <FluentButton Appearance="Appearance.Outline"
                                       IconStart="@(new Icons.Regular.Size16.Edit())"
                                       OnClick="EditTrustDomain"
@@ -1216,7 +1216,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         }
                     </FluentStack>
 
-                    <FluentStack Orientation="Orientation.Horizontal" Style="margin-top: 0.5rem; gap: 0.5rem;" Wrap="true">
+                    <FluentStack Class="sg-toolbar" Orientation="Orientation.Horizontal" Style="margin-top: 0.5rem; gap: 0.5rem;" Wrap="true">
                         <ExportButton Title="Download .crl" VaultEnabled="@vaultExportEnabled"
                                       VaultDisabled="@(!CanExportToVault)" VaultTitle="@VaultExportTitle"
                                       OnFile="@(() => DownloadAsync($"/api/crl/{selectedCrl.Id}/download"))"
@@ -1332,7 +1332,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         <CertBadge Status="@(selectedNode?.Status ?? CertificateStatus.Valid)" Quiet="@(selectedNode?.LeftToExpire == true)" />
                     </FluentStack>
 
-                    <FluentStack Orientation="Orientation.Horizontal" Style="margin-top: 0.5rem; gap: 0.5rem;" Wrap="true">
+                    <FluentStack Class="sg-toolbar" Orientation="Orientation.Horizontal" Style="margin-top: 0.5rem; gap: 0.5rem;" Wrap="true">
                         <ExportButton Title="Download public certificate (.cer PEM)" VaultEnabled="@vaultExportEnabled"
                                       VaultDisabled="@(!CanExportToVault)" VaultTitle="@VaultExportTitle"
                                       OnFile="@(() => DownloadAsync(GetCerDownloadUrl()))"

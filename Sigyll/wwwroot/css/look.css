@@ -239,6 +239,32 @@ body[data-theme="dark"] fluent-card {
     border-color: var(--neutral-stroke-rest);
 }
 
+/* -- Details of a trust domain, a certificate or a CRL -- */
+
+/* The row of actions: soft chips instead of a wall of outlined boxes. The one filled button is the usual next step. */
+.sg-toolbar fluent-button[appearance="outline"]::part(control) {
+    border-color: transparent;
+    background: color-mix(in srgb, var(--neutral-foreground-rest) 6%, transparent);
+}
+.sg-toolbar fluent-button[appearance="outline"]:not([disabled]):hover::part(control) {
+    background: color-mix(in srgb, var(--neutral-foreground-rest) 12%, transparent);
+}
+.sg-toolbar fluent-button[appearance="outline"]:focus-within::part(control) {
+    border-color: var(--sg-accent-line);
+}
+/* A list of names and values: the name is quiet, the value is what is read. */
+.sg-detail [style*="grid-template-columns"] > strong {
+    font-weight: 500;
+    color: var(--neutral-foreground-hint);
+}
+/* A folding section's heading. */
+.sg-detail fluent-accordion-item::part(button),
+fluent-dialog fluent-accordion-item::part(button) {
+    font-family: var(--sg-display);
+    font-weight: 600;
+    font-size: 1rem;
+}
+
 /* -- Navigation: ink, like the header -- */
 
 :root .app-nav {
