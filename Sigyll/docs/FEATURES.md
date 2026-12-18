@@ -140,7 +140,8 @@
 - **CRL runway**: the next seven days, one line per trust domain. The bar ends when the trust domain's
   soonest-ending CRL stops being valid, and a diamond marks when the renewal job replaces it (24 hours before).
   A CA whose key Sigyll does not hold gets an amber bar and no diamond; a CRL already past its next update time
-  gets a red striped bar
+  gets a red striped bar. **Renew now** on a line signs and publishes a new CRL for every CA of that trust
+  domain whose key Sigyll holds; it needs the Operate permission
 - **Trust domain list**: one row per trust domain with its CA, certificate and CRL counts, anything expired,
   overdue or expiring, and a Healthy / Expiring / Action needed tag. The row opens the trust domain
 - **Phone widths**: below 720 px the runway and the rows stack into one column

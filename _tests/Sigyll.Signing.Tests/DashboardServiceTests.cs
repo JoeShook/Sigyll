@@ -208,6 +208,7 @@ public class DashboardServiceTests
         summary.CrlCount.ShouldBe(1);
         summary.NextCrlExpiry!.Value.ShouldBe(nextUpdate, TimeSpan.FromSeconds(1));
         summary.NextCrlCaName.ShouldBe("Test-CA");
+        summary.SignableCaIds.ShouldHaveSingleItem();
         summary.NextCrlRenewal!.Value.ShouldBe(nextUpdate - CrlAutoRenewalJob.RenewalLead, TimeSpan.FromSeconds(1));
     }
 
@@ -222,6 +223,7 @@ public class DashboardServiceTests
 
         summary.NextCrlExpiry.ShouldNotBeNull();
         summary.NextCrlRenewal.ShouldBeNull();
+        summary.SignableCaIds.ShouldBeEmpty();
     }
 
     [Fact]

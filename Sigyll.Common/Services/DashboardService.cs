@@ -97,6 +97,7 @@ public class DashboardService
             .Where(ca => !ca.IsArchived)
             .Select(ca => new
             {
+                ca.Id,
                 ca.TrustDomainId,
                 ca.Name,
                 CanSign = ca.EncryptedPfxBytes != null || (ca.StoreProviderHint != null && ca.StoreProviderHint != ""),
@@ -110,6 +111,10 @@ public class DashboardService
 
         foreach (var summary in data.TrustDomainSummaries)
         {
+            summary.SignableCaIds = newestCrls
+                .Where(c => c.TrustDomainId == summary.Id && c.CanSign)
+                .Select(c => c.Id)
+                .ToList();
             var crls = newestCrls
                 .Where(c => c.TrustDomainId == summary.Id && c.NextUpdate != null)
                 .OrderBy(c => c.NextUpdate)

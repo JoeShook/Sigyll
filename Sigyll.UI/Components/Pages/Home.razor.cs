@@ -9,8 +9,12 @@
 #endregion
 
 using Microsoft.AspNetCore.Components;
+using Microsoft.FluentUI.AspNetCore.Components;
 using Sigyll.Common.Services;
+using Sigyll.Common.Services.Jobs;
 using Sigyll.Common.ViewModels;
+using Sigyll.UI.Security;
+using Sigyll.UI.Services;
 
 namespace Sigyll.UI.Components.Pages;
 
@@ -18,6 +22,9 @@ public partial class Home : IDisposable
 {
     [Inject] private DashboardService DashboardService { get; set; } = null!;
     [Inject] private NavigationManager Navigation { get; set; } = null!;
+    [Inject] private CrlGenerationService CrlGeneration { get; set; } = null!;
+    [Inject] private OperatorAccess Access { get; set; } = null!;
+    [Inject] private IToastService ToastService { get; set; } = null!;
     [Inject] private Services.TimeDisplayService TimeDisplay { get; set; } = null!;
 
     private bool isLoading = true;
@@ -45,6 +52,7 @@ public partial class Home : IDisposable
     protected override async Task OnInitializedAsync()
     {
         TimeDisplay.OnChanged += StateHasChanged;
+        await Access.LoadAsync();
         await LoadDashboardAsync();
     }
 
@@ -89,7 +97,49 @@ public partial class Home : IDisposable
     /// <param name="Diamond">Where Sigyll renews it, as a fraction of the seven days; null when it will not.</param>
     private sealed record Lane(
         int TrustDomainId, string Name, double BarEnd, double? Diamond, string BarClass, string Note, string NoteClass,
-        string Title);
+        string Title, IReadOnlyList<int> SignableCaIds);
+
+    // The trust domain whose CRLs are being renewed, so its button shows progress and the others wait.
+    private int? renewingTrustDomainId;
+
+    /// <summary>
+    /// Signs and publishes a new CRL for every CA of the trust domain that Sigyll holds the key for, the same
+    /// work the renewal job does when a CRL is within a day of running out.
+    /// </summary>
+    private async Task RenewNowAsync(Lane lane)
+    {
+        if (renewingTrustDomainId is not null || !Access.CanOperate)
+            return;
+        renewingTrustDomainId = lane.TrustDomainId;
+        StateHasChanged();
+
+        var renewed = 0;
+        var failures = new List<string>();
+        try
+        {
+            foreach (var caId in lane.SignableCaIds)
+            {
+                var result = await CrlGeneration.GenerateCrlAsync(caId);
+                if (result.IsSuccess)
+                    renewed++;
+                else
+                    failures.Add(result.Error ?? "no reason given");
+            }
+        }
+        catch (Exception ex)
+        {
+            failures.Add(ex.Message);
+        }
+
+        if (renewed > 0)
+            ToastService.ShowSuccess($"{lane.Name}: {Count(renewed, "CRL", "CRLs")} renewed and published.");
+        if (failures.Count > 0)
+            ToastService.ShowCopyableError($"{lane.Name}: {Count(failures.Count, "CRL was", "CRLs were")} not renewed. "
+                + string.Join(" ", failures));
+
+        renewingTrustDomainId = null;
+        await LoadDashboardAsync();
+    }
 
     private List<Need> needs = new();
     private List<Lane> lanes = new();
@@ -129,7 +179,7 @@ public partial class Home : IDisposable
             if (expiry <= now)
             {
                 lanes.Add(new(domain.Id, domain.Name, 1, null, "overdue", $"ran out {when}", "bad",
-                    $"{domain.Name}: the CRL of {ca} ran out {when}"));
+                    $"{domain.Name}: the CRL of {ca} ran out {when}", domain.SignableCaIds));
                 continue;
             }
 
@@ -139,7 +189,8 @@ public partial class Home : IDisposable
             {
                 var renews = renewal <= now ? "at the next run" : TimeDisplay.FormatMedium(renewal);
                 lanes.Add(new(domain.Id, domain.Name, end, Fraction(renewal, now), beyond ? "beyond" : "",
-                    $"renews {renews}", "", $"{domain.Name}: the CRL of {ca} is valid until {when}; Sigyll renews it {renews}"));
+                    $"renews {renews}", "", $"{domain.Name}: the CRL of {ca} is valid until {when}; Sigyll renews it {renews}",
+                    domain.SignableCaIds));
             }
             else
             {
@@ -148,7 +199,7 @@ public partial class Home : IDisposable
                 lanes.Add(new(domain.Id, domain.Name, end, null, urgent ? "manual" : "beyond",
                     $"by hand before {when}", urgent ? "warn" : "",
                     $"{domain.Name}: the CRL of {ca} is valid until {when}; Sigyll does not hold this CA's key, "
-                    + "so a new CRL has to be imported"));
+                    + "so a new CRL has to be imported", domain.SignableCaIds));
                 if (urgent)
                     needs.Add(new("warn", $"The CRL of {ca} needs replacing by hand before {when}", $"/trust-domains/{domain.Id}"));
             }
