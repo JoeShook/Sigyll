@@ -5,9 +5,11 @@
 
 @using Sigyll.Common.ViewModels
 
-<FluentBadge BackgroundColor="@GetBackgroundColor()" Color="white" Style="font-size: 0.75rem;">
-    @GetLabel()
-</FluentBadge>
+<span role="img" aria-label="@($"CRL status: {GetLabel()}")">
+    <FluentBadge BackgroundColor="@GetBackgroundColor()" Color="white" Style="font-size: 0.75rem;">
+        @GetLabel()
+    </FluentBadge>
+</span>
 
 @code {
     [Parameter] public CrlTimeStatus Status { get; set; }

@@ -29,6 +29,7 @@
                       SelectedOptionChanged="OnTrustDomainSelected"
                       SelectedOption="@selectedTrustDomain"
                       Position="SelectPosition.Below"
+                      AriaLabel="Trust domain"
                       Placeholder="Select a trust domain..."
                       Style="min-width: 250px;" />
     }
@@ -93,7 +94,7 @@
             <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
                           IconStart="@(new Icons.Regular.Size16.Dismiss())"
                           OnClick="@(() => showDropZone = false)"
-                          title="Close import area" />
+                          Title="Close import area" />
         </FluentStack>
         <p style="font-size: 0.85rem; opacity: 0.7; margin: 0.25rem 0 0.5rem;">
             Drop <code>.pfx</code>, <code>.cer</code>, <code>.pem</code>, or <code>.crl</code> files below.
@@ -192,7 +193,7 @@
 }
 
 @* Password dialog for PFX files *@
-<FluentDialog @bind-Hidden="@passwordDialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.Password" @bind-Hidden="@passwordDialogHidden" Modal="true" TrapFocus="true"
               Style="min-width: 400px; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>PFX Password Required</FluentDialogHeader>
@@ -224,7 +225,7 @@
 </FluentDialog>
 
 @* Confirm import dialog showing parsed cert details *@
-<FluentDialog @bind-Hidden="@confirmDialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.Import" @bind-Hidden="@confirmDialogHidden" Modal="true" TrapFocus="true"
               Style="min-width: 500px; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>Confirm Import</FluentDialogHeader>
@@ -280,7 +281,7 @@
                    OnUpdated="@(() => RefreshPendingVaultUpdatesAsync(TrustDomainId, prompt: false))" />
 
 @* .p12 download options dialog *@
-<FluentDialog @bind-Hidden="@p12DialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.P12" @bind-Hidden="@p12DialogHidden" Modal="true" TrapFocus="true"
               Style="min-width: 440px; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>Download .p12</FluentDialogHeader>
@@ -325,7 +326,7 @@
 </FluentDialog>
 
 @* Move to trust domain dialog *@
-<FluentDialog @bind-Hidden="@moveDialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.Move" @bind-Hidden="@moveDialogHidden" Modal="true" TrapFocus="true"
               Style="min-width: 400px; overflow: visible; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>Move to Trust Domain</FluentDialogHeader>
@@ -349,7 +350,7 @@
 </FluentDialog>
 
 @* CA selection dialog for unmatched certs *@
-<FluentDialog @bind-Hidden="@caSelectDialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.CaSelect" @bind-Hidden="@caSelectDialogHidden" Modal="true" TrapFocus="true"
               Style="min-width: 500px; overflow: visible; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>Select Issuing CA</FluentDialogHeader>
@@ -393,7 +394,7 @@
 </FluentDialog>
 
 @* Issue Certificate dialog *@
-<FluentDialog @bind-Hidden="@issuanceDialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.Issue" @bind-Hidden="@issuanceDialogHidden" Modal="true" TrapFocus="true"
               Style="--dialog-width: 900px; min-width: 700px; max-width: 95vw; max-height: 80vh; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>
@@ -670,7 +671,7 @@
 </FluentDialog>
 
 @* Issue Direct PQC Pair dialog *@
-<FluentDialog @bind-Hidden="@directPairDialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.DirectPair" @bind-Hidden="@directPairDialogHidden" Modal="true" TrapFocus="true"
               Style="--dialog-width: 760px; max-width: 95vw; max-height: 85vh; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>
@@ -798,7 +799,7 @@
 </FluentDialog>
 
 @* Re-sign Certificate dialog *@
-<FluentDialog @bind-Hidden="@resignDialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.Resign" @bind-Hidden="@resignDialogHidden" Modal="true" TrapFocus="true"
               Style="min-width: 500px; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>Re-sign Certificate (Same Key)</FluentDialogHeader>
@@ -843,7 +844,7 @@
     </FluentDialogFooter>
 </FluentDialog>
 
-<FluentDialog @bind-Hidden="@revokeDialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.Revoke" @bind-Hidden="@revokeDialogHidden" Modal="true" TrapFocus="true"
               Style="min-width: 450px; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>Revoke Certificate</FluentDialogHeader>
@@ -950,7 +951,14 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         Showing @visibleNodeCount of @totalNodeCount certificates
                     </div>
                 }
-                <div id="@TreeScrollId" style="flex: 1; overflow-y: auto; min-height: 0;">
+                <p id="@TrustDomainTree.HintId" class="sg-key-hint">
+                    Arrow keys move and open or close a branch. Enter or Space selects. Shift+F10 opens the menu.
+                    Alt+Right moves to the details, and Alt+Left returns.
+                </p>
+                <div id="@TreeScrollId" class="sg-tree-scroll" tabindex="-1"
+                     aria-label="Trust domain tree" aria-describedby="@TrustDomainTree.HintId"
+                     aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Enter Space Shift+F10 Alt+ArrowRight"
+                     style="flex: 1; overflow-y: auto; min-height: 0;">
                 <FluentTreeView @key="@treeVersion"
                                 CurrentSelected="@selectedTreeItem"
                                 CurrentSelectedChanged="OnTreeItemSelected">
@@ -959,7 +967,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                     @key="@($"td-{trustDomainDetails.Id}")"
                                     Id="@TrustDomainNodeId"
                                     Data="@trustDomainDetails"
-                                    InitiallyExpanded="@IsExpanded(TrustDomainNodeKey(trustDomainDetails.Id))"
+                                    Expanded="@IsExpanded(TrustDomainNodeKey(trustDomainDetails.Id))"
                                     ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(TrustDomainNodeKey(trustDomainDetails.Id), expanded))">
                         <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                             <FluentIcon Value="@(new Icons.Regular.Size16.Organization())" />
@@ -970,7 +978,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                         @key="@($"ca-{root.Id}")"
                                         Id="@($"tree-{root.Thumbprint}")"
                                         Data="@root"
-                                        InitiallyExpanded="@IsExpanded(root)"
+                                        Expanded="@IsExpanded(root)"
                                         ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(root, expanded))"
                                         Style="@(IsError(root) ? $"color: {NodeColor(root)};" : "")">
                             <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
@@ -987,7 +995,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                                 @key="@($"ca-{intermediate.Id}")"
                                                 Id="@($"tree-{intermediate.Thumbprint}")"
                                                 Data="@intermediate"
-                                                InitiallyExpanded="@IsExpanded(intermediate)"
+                                                Expanded="@IsExpanded(intermediate)"
                                                 ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(intermediate, expanded))"
                                                 Style="@(IsError(intermediate) ? $"color: {NodeColor(intermediate)};" : "")">
                                     <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
@@ -1077,7 +1085,9 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
     </text>;
 
     RenderFragment detailPanel = @<text>
-            <div class="sg-detail" style="height: 100%; overflow-y: auto; overflow-x: hidden;">
+            <div id="@TrustDomainTree.DetailId" class="sg-detail" tabindex="-1"
+                 aria-label="Details" aria-keyshortcuts="Alt+ArrowLeft" title="Alt+Left returns to the tree"
+                 style="height: 100%; overflow-y: auto; overflow-x: hidden;">
             @if (trustDomainSelected)
             {
                 @* Trust Domain Detail Panel *@
@@ -1314,12 +1324,12 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
                                           IconStart="@(new Icons.Regular.Size16.Checkmark())"
                                           OnClick="SaveRenameAsync" Disabled="@(!Access.CanOperate)"
-                                          title="Save name"
+                                          Title="Save name"
                                           Style="min-width: 24px; padding: 2px;" />
                             <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
                                           IconStart="@(new Icons.Regular.Size16.Dismiss())"
                                           OnClick="CancelRename"
-                                          title="Cancel"
+                                          Title="Cancel rename"
                                           Style="min-width: 24px; padding: 2px;" />
                         }
                         else
@@ -1328,7 +1338,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
                                           IconStart="@(new Icons.Regular.Size16.Edit())"
                                           OnClick="StartRename" Disabled="@(!Access.CanOperate)"
-                                          title="Rename certificate"
+                                          Title="Rename certificate"
                                           Style="min-width: 24px; padding: 2px;" />
                         }
                         <FluentSpacer />
@@ -1507,7 +1517,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                         <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
                                                       IconStart="@(new Icons.Regular.Size16.Link())"
                                                       OnClick="LoadIssuerDetailsAsync"
-                                                      title="View issuer certificate details"
+                                                      Title="View issuer certificate details"
                                                       Style="min-width: 24px; padding: 2px;" />
                                     }
                                 </span>
@@ -1754,7 +1764,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
                                           IconStart="@(new Icons.Regular.Size16.Dismiss())"
                                           OnClick="CloseIssuerDetailsAsync"
-                                          title="Close issuer details" />
+                                          Title="Close issuer details" />
                         </FluentStack>
 
                         <FluentAccordion Style="margin-top: 0.75rem;">
@@ -1770,7 +1780,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                             <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
                                                           IconStart="@(new Icons.Regular.Size16.Link())"
                                                           OnClick="LoadIssuerOfIssuerDetailsAsync"
-                                                          title="View this issuer's issuer"
+                                                          Title="View this issuer's issuer"
                                                           Style="min-width: 24px; padding: 2px;" />
                                         }
                                     </span>
@@ -1862,11 +1872,24 @@ else if (TrustDomainId <= 0)
                      OnConfirm="OnImpactDialogConfirmAsync"
                      OnCancel="OnImpactDialogCancel" />
 
+@* Escape in an editing dialog with unsaved changes asks before closing. *@
+<FluentDialog Id="@TrustDomainDialogs.Discard" @bind-Hidden="@discardDialogHidden" Modal="true" TrapFocus="true"
+              Style="min-width: 420px; position: relative;">
+    <FluentDialogHeader>Discard unsaved changes?</FluentDialogHeader>
+    <FluentDialogBody>
+        <p style="margin: 0;">This dialog has changes that have not been saved. Discard them, or keep editing.</p>
+    </FluentDialogBody>
+    <FluentDialogFooter>
+        <FluentButton Appearance="Appearance.Accent" OnClick="DiscardChangesAsync">Discard changes</FluentButton>
+        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => discardDialogHidden = true)">Keep editing</FluentButton>
+    </FluentDialogFooter>
+</FluentDialog>
+
 @* Tree right-click context menu (single shared instance, anchored at cursor) *@
-<div id="tree-context-anchor"
+<div id="@TrustDomainTree.ContextAnchorId" tabindex="-1"
      style="@($"position: fixed; left: {contextMenuX}px; top: {contextMenuY}px; width: 1px; height: 1px; pointer-events: none;")"></div>
 
-<FluentMenu Anchor="tree-context-anchor" @bind-Open="@contextMenuOpen" VerticalThreshold="170">
+<FluentMenu Id="@TrustDomainTree.ContextMenuId" Anchor="@TrustDomainTree.ContextAnchorId" @bind-Open="@contextMenuOpen" VerticalThreshold="170">
     @if (contextMenuOnTrustDomain)
     {
         <FluentMenuItem OnClick="EditTrustDomain">
@@ -2002,7 +2025,7 @@ else if (TrustDomainId <= 0)
                         @key="@($"ca-{caNode.Id}")"
                         Id="@($"tree-{caNode.Thumbprint}")"
                         Data="@caNode"
-                        InitiallyExpanded="@IsExpanded(caNode)"
+                        Expanded="@IsExpanded(caNode)"
                         ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(caNode, expanded))"
                         Style="@(IsError(caNode) ? $"color: {NodeColor(caNode)};" : "")">
             <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
@@ -2065,7 +2088,7 @@ else if (TrustDomainId <= 0)
 }
 
 @* SAN List Picker Dialog *@
-<FluentDialog @bind-Hidden="@sanPickerDialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.San" @bind-Hidden="@sanPickerDialogHidden" Modal="true" TrapFocus="true"
               Style="min-width: 600px; max-height: 80vh; overflow: auto; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>@(sanListForPicker?.Name ?? "Select SANs")</FluentDialogHeader>
@@ -2098,7 +2121,7 @@ else if (TrustDomainId <= 0)
 </FluentDialog>
 
 @* Create CSR dialog — form lives in the shared CsrBuilder component *@
-<FluentDialog @bind-Hidden="@csrDialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.Csr" @bind-Hidden="@csrDialogHidden" Modal="true" TrapFocus="true"
               Style="--dialog-width: 780px; min-width: 560px; max-width: 95vw; max-height: 85vh; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>Create Certificate Signing Request</FluentDialogHeader>
@@ -2115,7 +2138,7 @@ else if (TrustDomainId <= 0)
 </FluentDialog>
 
 @* Publish CRL Dialog *@
-<FluentDialog @bind-Hidden="@crlOverrideDialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.Crl" @bind-Hidden="@crlOverrideDialogHidden" Modal="true" TrapFocus="true"
               Style="min-width: 400px; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>Publish CRL</FluentDialogHeader>

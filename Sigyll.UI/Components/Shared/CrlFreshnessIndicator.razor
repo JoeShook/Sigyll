@@ -7,7 +7,7 @@
 
 @if (Freshness != CrlFreshness.Fresh || ShowFresh)
 {
-    <span slot="end" title="@Tooltip()" style="display: inline-flex; align-items: center;">
+    <span slot="end" role="img" aria-label="@Tooltip()" title="@Tooltip()" style="display: inline-flex; align-items: center;">
         <FluentIcon Value="@GetIcon()" Color="Color.Custom" CustomColor="@GetColor()" />
     </span>
 }

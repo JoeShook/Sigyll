@@ -10,7 +10,7 @@
 @inject TreeImportService TreeImport
 @inject IToastService ToastService
 
-<FluentDialog @bind-Hidden="@hidden" Modal="true" TrapFocus="true" Style="min-width: 560px; max-width: 760px; position: relative;">
+<FluentDialog Id="@TrustDomainDialogs.ZipImport" @bind-Hidden="@hidden" Modal="true" TrapFocus="true" Style="min-width: 560px; max-width: 760px; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>Import a Sigyll export</FluentDialogHeader>
     <FluentDialogBody>
