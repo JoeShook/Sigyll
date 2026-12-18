@@ -76,6 +76,16 @@ public class LookScreenshots
         ("dialog-new-operator", "/admin/operators", "New Operator"),
     ];
 
+    // A row of the Trust Domains tree to select, for a picture of its details on a tall screen.
+    private static readonly (string Name, string Row)[] Details =
+    [
+        ("detail-root-ca", "Lakeside Health Root CA"),
+        ("detail-issuing-ca", "Lakeside Health Issuing CA 1"),
+        ("detail-certificate", "fhir.lakeside.test"),
+        ("detail-revoked", "retired-gateway.lakeside.test"),
+        ("detail-crl", "CRL #97"),
+    ];
+
     [LookFact]
     public async Task EveryPage_AtDesktopAndPhoneWidths_InBothThemes()
     {
@@ -163,6 +173,20 @@ public class LookScreenshots
                     await page.Locator("fluent-button", new() { HasText = button }).First.ClickAsync();
                     await page.WaitForTimeoutAsync(1500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
+                }
+
+                foreach (var (name, row) in Details)
+                {
+                    if (!Wanted($"{shape}-{theme}-{name}")) continue;
+                    await page.SetViewportSizeAsync(width, 2400);
+                    await page.GotoAsync($"/trust-domains/{trustDomainId}");
+                    try { await page.WaitForFunctionAsync("() => window.Blazor !== undefined", null, new() { Timeout = 15_000 }); }
+                    catch (TimeoutException) { }
+                    await page.WaitForTimeoutAsync(2500);
+                    await page.Locator("fluent-tree-item").GetByText(row).Last.ClickAsync(new() { Force = true });
+                    await page.WaitForTimeoutAsync(2000);
+                    await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
+                    await page.SetViewportSizeAsync(width, height);
                 }
 
                 if (shape == "phone" && Wanted($"{shape}-{theme}-menu"))
