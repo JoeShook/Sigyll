@@ -61,15 +61,15 @@ code, pre, kbd, samp {
 }
 
 /* Page and section headings. */
-.fluent-typography[typo='page-title'],
-.fluent-typography[typo='hero-title'] {
+:root .fluent-typography[typo='page-title'],
+:root .fluent-typography[typo='hero-title'] {
     font-family: var(--sg-display);
     font-weight: 650;
     letter-spacing: -0.015em;
 }
-.fluent-typography[typo='subject'],
-.fluent-typography[typo='header'],
-.fluent-typography[typo='pane-header'] {
+:root .fluent-typography[typo='subject'],
+:root .fluent-typography[typo='header'],
+:root .fluent-typography[typo='pane-header'] {
     font-family: var(--sg-display);
     font-weight: 600;
 }
@@ -84,7 +84,7 @@ fluent-card {
 
 /* -- Header: the same ink in the light and the dark theme -- */
 
-.app-header.header {
+:root .app-header.header {
     background-color: var(--sg-ink);
     color: var(--sg-on-ink);
     font-weight: 500;

@@ -206,7 +206,7 @@ public partial class Home : IDisposable
         }
 
         ticks = Enumerable.Range(0, 7)
-            .Select(day => day == 0 ? "now" : TimeDisplay.Format(now.AddDays(day), "MMM d"))
+            .Select(day => day == 0 ? "now" : TimeDisplay.FormatShort(now.AddDays(day))[5..])
             .ToList();
     }
 
