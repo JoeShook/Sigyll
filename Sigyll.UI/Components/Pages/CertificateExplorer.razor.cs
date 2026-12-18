@@ -2163,7 +2163,7 @@ public partial class CertificateExplorer : IDisposable
 
     private static string GetRoleBadgeColor(DetectedCertRole role) => role switch
     {
-        DetectedCertRole.RootCa => "#2d6a4f",
+        DetectedCertRole.RootCa => "var(--sg-tag)",
         DetectedCertRole.IntermediateCa => "#1976d2",
         DetectedCertRole.EndEntity => "#666",
         _ => "#666"

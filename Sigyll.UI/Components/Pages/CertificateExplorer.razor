@@ -986,7 +986,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                         Style="@(IsError(root) ? $"color: {NodeColor(root)};" : "")">
                             <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                                 <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" Color="Color.Custom"
-                                            CustomColor="@(IsError(root) ? NodeColor(root) : "#2d6a4f")" />
+                                            CustomColor="@(IsError(root) ? NodeColor(root) : "var(--sg-accent-line)")" />
                                 <CertBadge Status="@root.Status" Quiet="@root.LeftToExpire" />
                             </span>
                             <CrlFreshnessIndicator Freshness="@root.LatestCrlFreshness" />
@@ -1095,11 +1095,11 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                 <FluentCard Style="height: auto;">
                     <div id="trust-domain-details">
                     <FluentStack Orientation="Orientation.Horizontal"
-                                 Style="align-items: center; gap: 0.5rem; background-color: rgba(45, 106, 79, 0.4); border-left: 3px solid #2d6a4f; border-radius: 0 4px 4px 0; margin: -0.5rem -0.5rem 0 -0.5rem; padding: 0.5rem;">
+                                 Style="align-items: center; gap: 0.5rem; background-color: var(--sg-band); border-left: 3px solid var(--sg-accent-line); border-radius: 0 4px 4px 0; margin: -0.5rem -0.5rem 0 -0.5rem; padding: 0.5rem;">
                         <FluentIcon Value="@(new Icons.Regular.Size20.Organization())" />
                         <FluentLabel Typo="Typography.Subject">@td.Name</FluentLabel>
                         <FluentSpacer />
-                        <FluentBadge BackgroundColor="#2d6a4f" Color="white">Trust Domain</FluentBadge>
+                        <FluentBadge BackgroundColor="var(--sg-tag)" Color="white">Trust Domain</FluentBadge>
                         @if (td.Enabled)
                         {
                             <FluentBadge BackgroundColor="#4caf50" Color="white">Enabled</FluentBadge>
@@ -1298,7 +1298,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                 @* Certificate Detail Panel *@
                 <FluentCard Style="height: auto;">
                     <FluentStack Orientation="Orientation.Horizontal"
-                                 Style="align-items: center; gap: 0.5rem; background-color: rgba(45, 106, 79, 0.4); border-left: 3px solid #2d6a4f; border-radius: 0 4px 4px 0; margin: -0.5rem -0.5rem 0 -0.5rem; padding: 0.5rem;">
+                                 Style="align-items: center; gap: 0.5rem; background-color: var(--sg-band); border-left: 3px solid var(--sg-accent-line); border-radius: 0 4px 4px 0; margin: -0.5rem -0.5rem 0 -0.5rem; padding: 0.5rem;">
                         @if (isRenaming)
                         {
                             <FluentTextField @bind-Value="renamingValue"
@@ -1328,7 +1328,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         <FluentSpacer />
                         @if (selectedNodeHasPrivateKey)
                         {
-                            <FluentBadge BackgroundColor="#2d6a4f" Color="white" Style="font-size: 0.75rem;">Operational</FluentBadge>
+                            <FluentBadge BackgroundColor="var(--sg-good)" Color="white" Style="font-size: 0.75rem;">Operational</FluentBadge>
                         }
                         else if (selectedNodeHasRemoteKey)
                         {
@@ -1612,7 +1612,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                     }
                                     @if (chainValidation.ReachedTrustAnchor)
                                     {
-                                        <FluentBadge BackgroundColor="#2d6a4f" Color="white">Trust Anchor Found</FluentBadge>
+                                        <FluentBadge BackgroundColor="var(--sg-good)" Color="white">Trust Anchor Found</FluentBadge>
                                     }
                                     else
                                     {
@@ -1647,7 +1647,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                             }
                                             @if (link.IsTrustAnchor)
                                             {
-                                                <FluentBadge BackgroundColor="#2d6a4f" Color="white" Style="font-size: 0.7rem;">Root</FluentBadge>
+                                                <FluentBadge BackgroundColor="var(--sg-tag)" Color="white" Style="font-size: 0.7rem;">Root</FluentBadge>
                                             }
                                             @if (link.SignatureValid == true)
                                             {
@@ -1966,7 +1966,7 @@ else if (TrustDomainId <= 0)
                 @if (caNode.CertificateRole == "RootCA")
                 {
                     <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" Color="Color.Custom"
-                                CustomColor="@(IsError(caNode) ? NodeColor(caNode) : "#2d6a4f")" />
+                                CustomColor="@(IsError(caNode) ? NodeColor(caNode) : "var(--sg-accent-line)")" />
                 }
                 else
                 {

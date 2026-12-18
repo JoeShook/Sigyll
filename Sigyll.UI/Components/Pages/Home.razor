@@ -194,7 +194,7 @@ else
                     </span>
                 </TemplateColumn>
                 <TemplateColumn Title="Days Left" Align="Align.Start">
-                    <FluentBadge BackgroundColor="@(context.DaysRemaining <= 7 ? "#e94560" : context.DaysRemaining <= 30 ? "#ff9800" : "#2d6a4f")"
+                    <FluentBadge BackgroundColor="@(context.DaysRemaining <= 7 ? "#e94560" : context.DaysRemaining <= 30 ? "#ff9800" : "var(--sg-good)")"
                                  Color="white" Style="font-size: 0.75rem;">
                         @context.DaysRemaining d
                     </FluentBadge>

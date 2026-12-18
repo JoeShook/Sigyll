@@ -15,7 +15,7 @@
         @if (Node.CertificateRole == "RootCA")
         {
             <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" Color="Color.Custom"
-                        CustomColor="@(IsError(Node) ? NodeColor(Node) : "#2d6a4f")" />
+                        CustomColor="@(IsError(Node) ? NodeColor(Node) : "var(--sg-accent-line)")" />
         }
         else
         {
