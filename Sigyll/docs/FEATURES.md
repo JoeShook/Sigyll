@@ -133,8 +133,17 @@
   colour, a hex value; left out, it is amber. With no label the header is plain
 
 ### Dashboard (Home Page)
-- **Quick stats**: Community count, CA count, Issued cert count, Profile count
-- **Community health cards**: Per-community summary with CA/Issued counts, expired/expiring/overdue CRL counts, healthy indicator
+- **What needs you**: the page opens with one line, "Nothing needs you today" or a count, followed by each thing
+  that does: overdue CRLs, expired certificates, certificates expiring within 60 days, and a CRL that someone has
+  to replace by hand within seven days. Each links to its list or trust domain. Under it, one sentence gives the
+  number of trust domains, CAs, issued certificates and certificate profiles
+- **CRL runway**: the next seven days, one line per trust domain. The bar ends when the trust domain's
+  soonest-ending CRL stops being valid, and a diamond marks when the renewal job replaces it (24 hours before).
+  A CA whose key Sigyll does not hold gets an amber bar and no diamond; a CRL already past its next update time
+  gets a red striped bar
+- **Trust domain list**: one row per trust domain with its CA, certificate and CRL counts, anything expired,
+  overdue or expiring, and a Healthy / Expiring / Action needed tag. The row opens the trust domain
+- **Phone widths**: below 720 px the runway and the rows stack into one column
 - **Expiring certificates table**: Certs within 60 days of expiry (not yet expired), sorted by NotAfter
 - **Expired certificates table**: Most recent 20 expired certs
 - **Expiry Warning (per certificate)**: a box in the certificate's details, on by default. Sigyll does not renew

@@ -41,6 +41,24 @@ public class TrustDomainSummary
     public int ExpiringIssuedCount { get; set; }
     public int OverdueCrlCount { get; set; }
 
+    /// <summary>How many of the trust domain's CAs have a CRL.</summary>
+    public int CrlCount { get; set; }
+
+    /// <summary>
+    /// The NextUpdate (UTC) of the trust domain's CRL that runs out first, counting only the newest CRL of
+    /// each CA. Null when no CA has a CRL.
+    /// </summary>
+    public DateTime? NextCrlExpiry { get; set; }
+
+    /// <summary>The CA whose CRL runs out first.</summary>
+    public string? NextCrlCaName { get; set; }
+
+    /// <summary>
+    /// When the renewal job replaces that CRL (UTC). Null when Sigyll cannot sign for the CA (an imported
+    /// certificate without its key), so the CRL has to be replaced by hand.
+    /// </summary>
+    public DateTime? NextCrlRenewal { get; set; }
+
     /// <summary>Expired or expiring certificates with auto-renew off; informational only.</summary>
     public int NotRenewingCount { get; set; }
     public int TotalCerts => CaCount + IssuedCount;

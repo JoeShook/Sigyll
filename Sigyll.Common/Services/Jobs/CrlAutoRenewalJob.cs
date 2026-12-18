@@ -29,6 +29,9 @@ public class CrlAutoRenewalJob : IRecurringJobDefinition
     private readonly IDbContextFactory<SigyllDbContext> _dbFactory;
     private readonly IOperatorContext _operator;
     private readonly CrlGenerationService _crlGenerationService;
+    /// <summary>How long before a CRL's NextUpdate the job replaces it.</summary>
+    public static readonly TimeSpan RenewalLead = TimeSpan.FromHours(24);
+
     private readonly ILogger<CrlAutoRenewalJob> _logger;
 
     public CrlAutoRenewalJob(
@@ -66,7 +69,7 @@ public class CrlAutoRenewalJob : IRecurringJobDefinition
 
             // Renew if no CRL exists or NextUpdate is within 24 hours
             var needsRenewal = latestCrl == null
-                || latestCrl.NextUpdate <= DateTime.UtcNow.AddHours(24);
+                || latestCrl.NextUpdate <= DateTime.UtcNow.Add(RenewalLead);
 
             if (!needsRenewal)
             {
