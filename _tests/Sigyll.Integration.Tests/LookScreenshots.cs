@@ -1,0 +1,272 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Playwright;
+using Sigyll.Common.Data;
+using Sigyll.Common.Data.Entities;
+using Sigyll.Common.Security;
+using Sigyll.Common.Services;
+using Sigyll.Data;
+using Sigyll.Tests;
+using Testcontainers.PostgreSql;
+
+namespace Sigyll.Integration.Tests;
+
+/// <summary>Skipped unless <c>SIGYLL_LOOK_SHOTS</c> names a folder to write the pictures into.</summary>
+public sealed class LookFactAttribute : FactAttribute
+{
+    public LookFactAttribute()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SIGYLL_LOOK_SHOTS")))
+            Skip = "Takes pictures of every page; set SIGYLL_LOOK_SHOTS to a folder (needs Docker and Playwright Chromium).";
+    }
+}
+
+/// <summary>
+/// Takes a picture of every page of the admin site, at a desktop and a phone width, in the light and the dark
+/// theme, so a change to how Sigyll looks can be seen before it ships. It asserts little: the pictures are the
+/// result. Runs its own Sigyll over its own PostgreSQL in Docker with made-up certificates, like the browser tests.
+/// </summary>
+[Collection(UiTestCollection.Name)]
+public class LookScreenshots
+{
+    private const string AdminEmail = "look-admin@sigyll.test";
+    private const string Password = "Look-horse-battery-staple-1";
+    private const string StoredPassword = "look-key-pw";
+
+    private static readonly (string Name, string Path)[] Pages =
+    [
+        ("dashboard", "/"),
+        ("trust-domains", "/trust-domains"),
+        ("trust-domain", "/trust-domains/{id}"),
+        ("certificate-profiles", "/certificate-profiles"),
+        ("san-lists", "/san-lists"),
+        ("dids", "/dids"),
+        ("jobs", "/jobs"),
+        ("audit", "/audit"),
+        ("import", "/import"),
+        ("csr", "/csr"),
+        ("external-requests", "/external-requests"),
+        ("operators", "/admin/operators"),
+        ("settings", "/admin/settings"),
+        ("account", "/Account/Manage"),
+    ];
+
+    [LookFact]
+    public async Task EveryPage_AtDesktopAndPhoneWidths_InBothThemes()
+    {
+        var folder = Environment.GetEnvironmentVariable("SIGYLL_LOOK_SHOTS")!;
+        Directory.CreateDirectory(folder);
+
+        await using var postgres = new PostgreSqlBuilder("postgres:18.7").WithDatabase("sigil").Build();
+        await postgres.StartAsync();
+        await FlywaySchema.ApplyAsync(postgres.GetConnectionString(), "sigil");
+
+        var port = FreePort();
+        Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Production");
+        Environment.SetEnvironmentVariable("ConnectionStrings__SigyllDb", postgres.GetConnectionString());
+        Environment.SetEnvironmentVariable("KeyProtection__MasterKey", Convert.ToBase64String(new byte[32]));
+        Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", "bootstrap@sigyll.test");
+        Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Password", Password);
+        Environment.SetEnvironmentVariable("Instance__Label", "Look test");
+
+        await using var host = new WebApplicationFactory<Program>();
+        await using var factory = host.WithWebHostBuilder(builder => builder.UseStaticWebAssets());
+        factory.UseKestrel(options => options.ListenLocalhost(port, listen => listen.UseHttps()));
+        factory.StartServer();
+        var totpKey = await CreateAdminAsync(factory.Services);
+        var trustDomainId = await SeedAsync(factory.Services);
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+
+        var signedIn = false;
+        string? session = null;
+        foreach (var (shape, width, height) in new[] { ("desktop", 1440, 900), ("phone", 390, 844) })
+        {
+            foreach (var theme in new[] { "light", "dark" })
+            {
+                var context = await browser.NewContextAsync(new BrowserNewContextOptions
+                {
+                    BaseURL = $"https://localhost:{port}",
+                    IgnoreHTTPSErrors = true,
+                    ViewportSize = new ViewportSize { Width = width, Height = height },
+                    ColorScheme = theme == "dark" ? ColorScheme.Dark : ColorScheme.Light,
+                    StorageState = session,
+                });
+                var page = await context.NewPageAsync();
+                page.SetDefaultTimeout(60_000);
+
+                if (!signedIn)
+                {
+                    await page.GotoAsync("/Account/Login");
+                    await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-sign-in.png"), FullPage = true });
+                    await page.Locator("input[name='Input.Email']").FillAsync(AdminEmail);
+                    await page.Locator("input[name='Input.Password']").FillAsync(Password);
+                    await page.Locator("input[name='Input.Password']").PressAsync("Enter");
+                    await page.Locator("input[name='Input.TwoFactorCode']").WaitForAsync();
+                    await page.Locator("input[name='Input.TwoFactorCode']").FillAsync(Totp.Code(totpKey));
+                    await page.Locator("input[name='Input.TwoFactorCode']").PressAsync("Enter");
+                    await page.WaitForURLAsync(url => !url.Contains("/Account/", StringComparison.OrdinalIgnoreCase));
+                    session = await context.StorageStateAsync();
+                    signedIn = true;
+                }
+
+                foreach (var (name, path) in Pages)
+                {
+                    await page.GotoAsync(path.Replace("{id}", trustDomainId.ToString()));
+                    // The saved theme wins over the system one; set it, then load the page again in it.
+                    await page.EvaluateAsync("mode => localStorage.setItem('sigil-theme', JSON.stringify({ mode }))", theme);
+                    await page.ReloadAsync();
+                    try { await page.WaitForFunctionAsync("() => window.Blazor !== undefined", null, new() { Timeout = 15_000 }); }
+                    catch (TimeoutException) { }
+                    await page.WaitForTimeoutAsync(2500);
+                    await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
+                }
+
+                await context.CloseAsync();
+            }
+        }
+
+        Directory.GetFiles(folder, "*.png").Length.ShouldBeGreaterThanOrEqualTo(Pages.Length * 4);
+    }
+
+    // A trust domain with a root, an intermediate, a few certificates in different states, and CRLs; and a second
+    // trust domain whose root came without its key, so its CRL has to be replaced by hand.
+    private static async Task<int> SeedAsync(IServiceProvider services)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<SigyllDbContext>>().CreateDbContextAsync();
+        var now = DateTimeOffset.UtcNow;
+
+        using var rootKey = RSA.Create(2048);
+        var rootRequest = new CertificateRequest("CN=Lakeside Health Root CA, O=Lakeside Health, C=US", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var rootCert = rootRequest.CreateSelfSigned(now.AddDays(-400), now.AddYears(9));
+
+        using var intKey = RSA.Create(2048);
+        var intRequest = new CertificateRequest("CN=Lakeside Health Issuing CA 1, O=Lakeside Health, C=US", intKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        intRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
+        using var intPublic = intRequest.Create(rootCert.SubjectName, X509SignatureGenerator.CreateForRSA(rootKey, RSASignaturePadding.Pkcs1),
+            now.AddDays(-300), now.AddYears(4), RandomNumberGenerator.GetBytes(12));
+        using var intCert = intPublic.CopyWithPrivateKey(intKey);
+
+        var lakeside = new TrustDomain
+        {
+            Name = "Lakeside Health",
+            BaseUrls = [new TrustDomainBaseUrl { Url = "http://crl.lakeside.test", SortOrder = 0 }]
+        };
+        var root = Ca(lakeside, null, "Lakeside Health Root CA", rootCert, withKey: true);
+        var intermediate = Ca(lakeside, root, "Lakeside Health Issuing CA 1", intCert, withKey: true);
+        db.CaCertificates.AddRange(root, intermediate);
+
+        (string Name, int Days, bool Revoked)[] leaves =
+        [
+            ("fhir.lakeside.test", 300, false),
+            ("portal.lakeside.test", 21, false),
+            ("udap-client.lakeside.test", 180, false),
+            ("retired-gateway.lakeside.test", 120, true),
+            ("old-interface-engine.lakeside.test", -12, false),
+        ];
+        foreach (var (name, days, revoked) in leaves)
+        {
+            using var key = RSA.Create(2048);
+            using var cert = new CertificateRequest($"CN={name}, O=Lakeside Health, C=US", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+                .Create(intCert.SubjectName, X509SignatureGenerator.CreateForRSA(intKey, RSASignaturePadding.Pkcs1),
+                    now.AddDays(Math.Min(days, 0) - 200), now.AddDays(days), RandomNumberGenerator.GetBytes(12));
+            db.IssuedCertificates.Add(new IssuedCertificate
+            {
+                IssuingCaCertificate = intermediate,
+                Name = name,
+                Subject = cert.Subject,
+                X509CertificatePem = cert.ExportCertificatePem(),
+                Thumbprint = cert.Thumbprint,
+                SerialNumber = cert.SerialNumber,
+                KeyAlgorithm = "RSA",
+                KeySize = 2048,
+                NotBefore = cert.NotBefore.ToUniversalTime(),
+                NotAfter = cert.NotAfter.ToUniversalTime(),
+                IsRevoked = revoked,
+                RevokedAt = revoked ? DateTime.UtcNow.AddDays(-3) : null,
+                RevocationReason = revoked ? 4 : 0,
+            });
+        }
+        db.Crls.Add(Crl(root, 41, TimeSpan.FromDays(5)));
+        db.Crls.Add(Crl(intermediate, 97, TimeSpan.FromHours(40)));
+
+        using var partnerKey = RSA.Create(2048);
+        var partnerRequest = new CertificateRequest("CN=Northfield Partner Root, O=Northfield Exchange, C=US", partnerKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        partnerRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var partnerCert = partnerRequest.CreateSelfSigned(now.AddDays(-700), now.AddYears(6));
+        var partners = new TrustDomain { Name = "Partner anchors" };
+        var partnerRoot = Ca(partners, null, "Northfield Partner Root", partnerCert, withKey: false);
+        db.CaCertificates.Add(partnerRoot);
+        db.Crls.Add(Crl(partnerRoot, 12, TimeSpan.FromDays(3)));
+
+        await db.SaveChangesAsync();
+        return lakeside.Id;
+    }
+
+    private static CaCertificate Ca(TrustDomain trustDomain, CaCertificate? parent, string name, X509Certificate2 cert, bool withKey) => new()
+    {
+        TrustDomain = trustDomain,
+        Parent = parent,
+        Name = name,
+        Subject = cert.Subject,
+        X509CertificatePem = cert.ExportCertificatePem(),
+        EncryptedPfxBytes = withKey ? Pkcs12Writer.Write(cert, StoredPassword) : null,
+        PfxPassword = withKey ? StoredPassword : null,
+        Thumbprint = cert.Thumbprint,
+        SerialNumber = cert.SerialNumber,
+        KeyAlgorithm = "RSA",
+        KeySize = 2048,
+        NotBefore = cert.NotBefore.ToUniversalTime(),
+        NotAfter = cert.NotAfter.ToUniversalTime(),
+    };
+
+    private static Crl Crl(CaCertificate ca, long number, TimeSpan validFor) => new()
+    {
+        CaCertificate = ca,
+        CrlNumber = number,
+        ThisUpdate = DateTime.UtcNow.AddDays(-2),
+        NextUpdate = DateTime.UtcNow.Add(validFor),
+        SignatureAlgorithm = "SHA256withRSA",
+        RawBytes = [4, 5, 6],
+        SignatureValid = true,
+    };
+
+    private static async Task<string> CreateAdminAsync(IServiceProvider services)
+    {
+        using var scope = services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<SigyllUser>>();
+        var user = new SigyllUser { UserName = AdminEmail, Email = AdminEmail, EmailConfirmed = true };
+        (await users.CreateAsync(user, Password)).Succeeded.ShouldBeTrue();
+        (await users.AddToRoleAsync(user, SigyllRoles.Admin)).Succeeded.ShouldBeTrue();
+        (await users.AddToRoleAsync(user, SigyllRoles.KeyCustodian)).Succeeded.ShouldBeTrue();
+        await users.ResetAuthenticatorKeyAsync(user);
+        await users.SetTwoFactorEnabledAsync(user, true);
+        return (await users.GetAuthenticatorKeyAsync(user))!;
+    }
+
+    private static int FreePort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+}
