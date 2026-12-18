@@ -229,7 +229,7 @@ public class PqcChainPolicyUiTests
             var deleteDialog = page.Locator("fluent-dialog", new() { HasText = "Delete trust domain 'PQC UI Added'?" });
             await deleteDialog.Locator("fluent-button", new() { HasText = "Delete Trust Domain" }).ClickAsync();
             await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/trust-domains");
-            await page.GetByText("Select a trust domain above").WaitForAsync();
+            await page.Locator(".sg-domains").WaitForAsync();   // back at the list of trust domains
             (await TrustDomainIdAsync(factory.Services, "PQC UI Added")).ShouldBeNull();
             await Shot("7-after-delete");
 

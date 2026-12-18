@@ -102,7 +102,7 @@ fluent-dialog .fluent-dialog-header :is(button, a, input, fluent-button, fluent-
         overflow: auto;
     }
 
-    /* The menu is a strip of icons beside the page, and opens over the page, not beside it. */
+    /* The menu opens over the page, not beside it (look.css hides it while it is closed). */
     .app-body {
         position: relative;
         height: calc(100dvh - 50px) !important;
@@ -114,16 +114,11 @@ fluent-dialog .fluent-dialog-header :is(button, a, input, fluent-button, fluent-
         left: 0;
         z-index: 20;
         overflow-y: auto;
-        background: var(--neutral-layer-1);
     }
     .app-nav:not(.collapsed) {
         box-shadow: 4px 0 12px rgba(0, 0, 0, 0.35);
     }
-    .app-nav.collapsed .fluent-nav-text {
-        display: none !important;
-    }
     .app-body > main {
-        margin-left: 44px;
         overflow-x: auto;
     }
     .app-body > main > div {
@@ -142,9 +137,25 @@ fluent-dialog .fluent-dialog-header :is(button, a, input, fluent-button, fluent-
         overflow-wrap: anywhere;
     }
 
-    /* The Trust Domains tree and details, one above the other, fill what is left of the screen. */
-    .explorer-split {
-        height: calc(100dvh - 190px) !important;
+    /* The Trust Domains tree, no taller than half the screen, with the details under it. */
+    .explorer-stack {
+        margin-top: 0.75rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+    }
+    .explorer-stack-tree {
+        display: flex;
+        flex-direction: column;
+        max-height: 50dvh;
+    }
+    .explorer-stack-tree > fluent-card {
+        height: auto !important;
+        min-height: 0;
+        flex: 0 1 auto;
+    }
+    .explorer-stack-detail > div {
+        height: auto !important;
     }
 
     /* A dialog is never wider than the screen. */

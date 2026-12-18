@@ -120,45 +120,7 @@ else
         <h2>Trust domains</h2>
         @if (trustDomainSummaries.Count > 0)
         {
-            <div class="sg-domains">
-                @foreach (var trustDomain in trustDomainSummaries)
-                {
-                    <a class="sg-domain" href="/trust-domains/@trustDomain.Id">
-                        <span class="sg-domain-name">@trustDomain.Name</span>
-                        <span class="sg-domain-facts">
-                            @Count(trustDomain.CaCount, "CA", "CAs"), @Count(trustDomain.IssuedCount, "certificate", "certificates"), @Count(trustDomain.CrlCount, "CRL", "CRLs")
-                            @if (trustDomain.TotalExpired > 0)
-                            {
-                                <span class="bad">@trustDomain.TotalExpired expired</span>
-                            }
-                            @if (trustDomain.OverdueCrlCount > 0)
-                            {
-                                <span class="bad">@Count(trustDomain.OverdueCrlCount, "CRL", "CRLs") overdue</span>
-                            }
-                            @if (trustDomain.TotalExpiring > 0)
-                            {
-                                <span class="warn">@trustDomain.TotalExpiring expiring</span>
-                            }
-                            @if (trustDomain.NotRenewingCount > 0)
-                            {
-                                <span title="Expired or expiring with the expiry warning off: left to expire on purpose">@trustDomain.NotRenewingCount left to expire</span>
-                            }
-                        </span>
-                        @if (trustDomain.TotalExpired > 0 || trustDomain.OverdueCrlCount > 0)
-                        {
-                            <span class="sg-tag bad">Action needed</span>
-                        }
-                        else if (!trustDomain.IsHealthy)
-                        {
-                            <span class="sg-tag warn">Expiring</span>
-                        }
-                        else
-                        {
-                            <span class="sg-tag">Healthy</span>
-                        }
-                    </a>
-                }
-            </div>
+            <TrustDomainRows Summaries="@trustDomainSummaries" />
         }
         else
         {

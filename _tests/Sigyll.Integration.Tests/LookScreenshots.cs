@@ -67,11 +67,24 @@ public class LookScreenshots
         ("account", "/Account/Manage"),
     ];
 
+    // A page, and the button on it that opens the dialog to picture.
+    private static readonly (string Name, string Path, string Button)[] Dialogs =
+    [
+        ("dialog-new-root-ca", "/trust-domains/{id}", "New Root CA"),
+        ("dialog-add-trust-domain", "/trust-domains/{id}", "Add Trust Domain"),
+        ("dialog-add-profile", "/certificate-profiles", "Add Profile"),
+        ("dialog-new-operator", "/admin/operators", "New Operator"),
+    ];
+
     [LookFact]
     public async Task EveryPage_AtDesktopAndPhoneWidths_InBothThemes()
     {
         var folder = Environment.GetEnvironmentVariable("SIGYLL_LOOK_SHOTS")!;
         Directory.CreateDirectory(folder);
+        // SIGYLL_LOOK_ONLY=dark-dialog,phone-light-jobs takes only the pictures whose names hold one of those.
+        var only = (Environment.GetEnvironmentVariable("SIGYLL_LOOK_ONLY") ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        bool Wanted(string picture) => only.Length == 0 || only.Any(picture.Contains);
 
         await using var postgres = new PostgreSqlBuilder("postgres:18.7").WithDatabase("sigil").Build();
         await postgres.StartAsync();
@@ -129,6 +142,7 @@ public class LookScreenshots
 
                 foreach (var (name, path) in Pages)
                 {
+                    if (!Wanted($"{shape}-{theme}-{name}")) continue;
                     await page.GotoAsync(path.Replace("{id}", trustDomainId.ToString()));
                     // The saved theme wins over the system one; set it, then load the page again in it.
                     await page.EvaluateAsync("mode => localStorage.setItem('sigil-theme', JSON.stringify({ mode }))", theme);
@@ -139,11 +153,36 @@ public class LookScreenshots
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
                 }
 
+                foreach (var (name, path, button) in Dialogs)
+                {
+                    if (!Wanted($"{shape}-{theme}-{name}")) continue;
+                    await page.GotoAsync(path.Replace("{id}", trustDomainId.ToString()));
+                    try { await page.WaitForFunctionAsync("() => window.Blazor !== undefined", null, new() { Timeout = 15_000 }); }
+                    catch (TimeoutException) { }
+                    await page.WaitForTimeoutAsync(2500);
+                    await page.Locator("fluent-button", new() { HasText = button }).First.ClickAsync();
+                    await page.WaitForTimeoutAsync(1500);
+                    await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
+                }
+
+                if (shape == "phone" && Wanted($"{shape}-{theme}-menu"))
+                {
+                    // The menu, opened over the dashboard by the header's button.
+                    await page.GotoAsync("/");
+                    try { await page.WaitForFunctionAsync("() => window.Blazor !== undefined", null, new() { Timeout = 15_000 }); }
+                    catch (TimeoutException) { }
+                    await page.WaitForTimeoutAsync(2500);
+                    await page.Locator(".app-menu-button").ClickAsync();
+                    await page.WaitForTimeoutAsync(800);
+                    await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-menu.png") });
+                }
+
                 await context.CloseAsync();
             }
         }
 
-        Directory.GetFiles(folder, "*.png").Length.ShouldBeGreaterThanOrEqualTo(Pages.Length * 4);
+        if (only.Length == 0)
+            Directory.GetFiles(folder, "*.png").Length.ShouldBeGreaterThanOrEqualTo(Pages.Length * 4);
     }
 
     // A trust domain with a root, an intermediate, a few certificates in different states, and CRLs; and a second

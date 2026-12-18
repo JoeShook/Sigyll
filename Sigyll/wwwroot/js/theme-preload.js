@@ -8,6 +8,6 @@ try {
     var saved = JSON.parse(localStorage.getItem('sigil-theme') || 'null');
     var mode = saved && saved.mode;
     var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    document.documentElement.style.backgroundColor = dark ? '#272727' : '#fbfbfb';
+    document.documentElement.style.backgroundColor = dark ? '#0b1220' : '#f3f4f8';
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
 } catch (e) { }

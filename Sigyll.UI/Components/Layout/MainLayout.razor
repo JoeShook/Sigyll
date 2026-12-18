@@ -19,6 +19,13 @@
 
 <FluentLayout>
     <FluentHeader Class="app-header" Style="@(instanceLabel == null ? null : $"border-top: 4px solid {instanceColor};")">
+        @* Phone-width screens only (look.css): the menu is closed until this opens it over the page. *@
+        <button type="button" class="app-menu-button" aria-label="Menu" aria-expanded="@(navExpanded ? "true" : "false")"
+                @onclick="@(() => navExpanded = !navExpanded)">
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" />
+            </svg>
+        </button>
         <img src="/favicon.png" alt="" width="24" height="24" style="margin-right: 0.5rem;" />
         <span class="app-wordmark">Sigyll</span>
         <span class="app-tagline" style="opacity: 0.6; margin-left: 0.6rem; font-size: 0.85rem; font-weight: 400;">PKI management</span>
@@ -177,7 +184,7 @@
         </div>
     </FluentHeader>
     <div class="app-body" style="display: flex; height: calc(100vh - 50px); overflow: hidden;">
-        <FluentNavMenu Class="app-nav" Width="220" Collapsible="true" @bind-Expanded="navExpanded" Title="Navigation">
+        <FluentNavMenu Class="app-nav" Width="240" Collapsible="true" @bind-Expanded="navExpanded" Title="Navigation">
             <FluentNavLink Href="/" Match="NavLinkMatch.All" Icon="@(new Icons.Regular.Size20.Home())">Dashboard</FluentNavLink>
             <FluentNavLink Href="/trust-domains" Icon="@(new Icons.Regular.Size20.Certificate())" Tooltip="Trust domains and their CAs, certificates and CRLs">Trust Domains</FluentNavLink>
             <FluentNavGroup Title="Certificate Profiles" Tooltip="X.509 certificate profiles (RFC 3647 section 7.1) and SAN lists" Icon="@(new Icons.Regular.Size20.DocumentBulletList())">
@@ -201,6 +208,10 @@
                 <FluentNavLink Href="/admin/pkcs11" Icon="@(new Icons.Regular.Size20.WindowConsole())" Tooltip="See what an HSM or token offers and check that it signs">PKCS #11 Terminal</FluentNavLink>
             </AuthorizeView>
         </FluentNavMenu>
+        @if (narrowScreen && navExpanded)
+        {
+            <div class="app-nav-backdrop" @onclick="@(() => navExpanded = false)"></div>
+        }
         <main style="flex: 1; min-width: 0; overflow-y: auto;">
             <div style="padding: 1.5rem; padding-bottom: 4rem;">
                 <OperatorErrorBoundary @ref="errorBoundary">

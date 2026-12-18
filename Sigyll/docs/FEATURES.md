@@ -27,7 +27,8 @@
 
 ### Trust Domains Page
 - **Tree view** with hierarchical display: Trust Domain → Root CA → Intermediate CA → End-entity certs → CRLs
-- **Detail panel** with draggable splitter (FluentSplitter) between tree and details
+- **Detail panel** with draggable splitter (FluentSplitter) between tree and details; on a phone-width screen the tree sits above the details, no taller than half the screen, and the page scrolls
+- With no trust domain chosen, the page lists every trust domain with what it holds and whether anything in it needs attention; a row opens that trust domain
 - Color-coded status badges: Valid, Expiring, Expired, Revoked, Untrusted
 - CRL time status badges: Valid, Expiring Soon, Expired
 - Collapsible tree items (InitiallyExpanded)
@@ -125,7 +126,7 @@
 ### Telling instances apart
 - The header shows the Sigyll icon beside the name
 - **Instance label**: set `Instance:Label` (for example `GCP demo`) and the header shows it as a coloured pill
-- **Phone-width screens**: at 640 px and narrower the header keeps to icons, the menu is a strip of icons that opens over the page and closes when a link is followed, and the status panel, settings panel and dialogs keep to the screen width
+- **Phone-width screens**: at 640 px and narrower the header keeps to icons, the menu is hidden until the header's menu button opens it over the page, and closes when a link is followed or the page behind it is tapped; a wide table scrolls inside its card; and the status panel, settings panel and dialogs keep to the screen width
 - **Status API**: `GET /api/status` returns the running version, whether the database is reachable, counts, each trust domain's health, the newest CRL of every CA (number, dates, overdue or not), certificates expiring or expired, and each job's last outcome. Read-only, needs the View permission, and carries no keys or certificate bodies
 - **Sign-in for apps**: a Sigyll app signs an operator in through the system browser (OAuth 2.0 authorization code with PKCE, `/connect/authorize` and `/connect/token`) and is given a 15-minute access token and a refresh token. A token reads the status API and nothing else, whatever the operator's role, and only while the account can still sign in and still has the View permission. Codes and tokens are protected with the database-held sign-in keys, so they outlive a restart. `AppSignIn:Issuer` names the issuer when the sign-in page and the token endpoint are reached by different host names
 - **Status app** (`Sigyll.Status.App`, .NET MAUI): shows the status report on Windows and Android, signing in through the system browser; it reads and does nothing else
@@ -177,6 +178,7 @@
 
 ### UI
 - Dark/light theme toggle with FluentDesignTheme
+- **One frame in both themes**: the header and the side menu are ink navy; the page is light paper with white cards in the light theme, and deeper navy with raised cards in the dark theme
 - Collapsible navigation menu (FluentNavMenu)
 - Draggable splitter between tree and detail panels
 - Copyable toast notifications (icon-only copy button on error/warning toasts, 15s timeout)
