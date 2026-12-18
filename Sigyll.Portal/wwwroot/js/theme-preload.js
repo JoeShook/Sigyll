@@ -14,7 +14,7 @@
             var mode = saved && saved.mode;
             var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
             var root = document.documentElement;
-            root.style.backgroundColor = dark ? '#272727' : '#fbfbfb';
+            root.style.backgroundColor = dark ? '#0b1220' : '#f3f4f8';
             root.style.colorScheme = dark ? 'dark' : 'light';
             if (document.body) document.body.dataset.theme = dark ? 'dark' : 'light';
         } catch (e) { }

@@ -75,3 +75,10 @@ document.addEventListener('click', function (e) {
     document.addEventListener('submit', function (e) { hideAll(e.target); }, true);
     window.addEventListener('pageshow', function () { hideAll(document); });
 })();
+
+// The phone menu (MainLayout.razor) is a ticked checkbox; following one of its links closes it.
+document.addEventListener('click', function (e) {
+    if (!(e.target && e.target.closest && e.target.closest('.app-nav a'))) return;
+    var toggle = document.getElementById('app-nav-toggle');
+    if (toggle) toggle.checked = false;
+});

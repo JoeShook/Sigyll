@@ -1,0 +1,151 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//                    Joseph.Shook@Surescripts.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Playwright;
+using Sigyll.Tests;
+
+namespace Sigyll.Portal.Integration.Tests;
+
+/// <summary>Skipped unless <c>SIGYLL_LOOK_SHOTS</c> names a folder to write the pictures into.</summary>
+public sealed class PortalLookFactAttribute : FactAttribute
+{
+    public PortalLookFactAttribute()
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SIGYLL_LOOK_SHOTS")))
+            Skip = "Takes pictures of the portal's pages; set SIGYLL_LOOK_SHOTS to a folder (needs Docker and Playwright Chromium).";
+    }
+}
+
+/// <summary>
+/// Pictures of the portal's pages, at a desktop and a phone width, in the light and the dark theme, for looking at
+/// after a change to its styles. Not a check of behaviour: it passes when the pictures were taken.
+/// </summary>
+[Collection(PortalAppCollection.Name)]
+public class PortalLookScreenshots(PortalApp app)
+{
+    private static readonly (string Name, string Path)[] Anonymous =
+    [
+        ("landing", "/"),
+        ("sign-in", "/Account/Login"),
+        ("register", "/Account/Register"),
+    ];
+
+    private static readonly (string Name, string Path)[] SignedIn =
+    [
+        ("home", "/"),
+        ("new-request", "/requests/new"),
+        ("my-requests", "/requests"),
+        ("ra-queue", "/ra/queue"),
+        ("exchange-purposes", "/ra/exchange-purposes"),
+        ("account", "/Account/Manage"),
+    ];
+
+    [PortalLookFact]
+    public async Task EveryPage_AtDesktopAndPhoneWidths_InBothThemes()
+    {
+        var folder = Environment.GetEnvironmentVariable("SIGYLL_LOOK_SHOTS")!;
+        Directory.CreateDirectory(folder);
+        var only = (Environment.GetEnvironmentVariable("SIGYLL_LOOK_ONLY") ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        bool Wanted(string picture) => only.Length == 0 || only.Any(picture.Contains);
+
+        var email = $"look-{Guid.NewGuid():N}@example.test";
+        var totpKey = (await app.CreateUserAsync(email, authenticator: true, passkeys: 0, "RA", "PortalAdmin"))!;
+
+        var port = FreePort();
+        await using var factory = app.Factory.WithWebHostBuilder(builder => builder.UseStaticWebAssets());
+        factory.UseKestrel(options => options.ListenLocalhost(port, listen => listen.UseHttps()));
+        factory.StartServer();
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+
+        string? session = null;
+        foreach (var (shape, width, height) in new[] { ("desktop", 1440, 900), ("phone", 390, 844) })
+        {
+            foreach (var theme in new[] { "light", "dark" })
+            {
+                async Task<IPage> OpenAsync(string? state)
+                {
+                    var context = await browser.NewContextAsync(new BrowserNewContextOptions
+                    {
+                        BaseURL = $"https://localhost:{port}",
+                        IgnoreHTTPSErrors = true,
+                        ViewportSize = new ViewportSize { Width = width, Height = height },
+                        ColorScheme = theme == "dark" ? ColorScheme.Dark : ColorScheme.Light,
+                        StorageState = state,
+                    });
+                    var page = await context.NewPageAsync();
+                    page.SetDefaultTimeout(60_000);
+                    return page;
+                }
+
+                async Task ShootAsync(IPage page, string name, string path)
+                {
+                    if (!Wanted($"{shape}-{theme}-{name}")) return;
+                    await page.GotoAsync(path);
+                    // The saved theme wins over the system one; set it, then load the page again in it.
+                    await page.EvaluateAsync("mode => localStorage.setItem('sigyll-portal-theme', JSON.stringify({ mode }))", theme);
+                    await page.ReloadAsync();
+                    await page.WaitForTimeoutAsync(2500);
+                    await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-{name}.png") });
+                }
+
+                var visitor = await OpenAsync(null);
+                foreach (var (name, path) in Anonymous)
+                    await ShootAsync(visitor, name, path);
+                await visitor.Context.CloseAsync();
+
+                if (session is null)
+                {
+                    var signIn = await OpenAsync(null);
+                    await signIn.GotoAsync("/Account/Login");
+                    await signIn.Locator("[id='Input.Email']").FillAsync(email);
+                    await signIn.Locator("[id='Input.Password']").FillAsync(PortalApp.Password);
+                    await signIn.Locator("[id='Input.Password']").PressAsync("Enter");
+                    await signIn.Locator("[id='Input.TwoFactorCode']").WaitForAsync();
+                    await signIn.Locator("[id='Input.TwoFactorCode']").FillAsync(Totp.Code(totpKey));
+                    await signIn.Locator("[id='Input.TwoFactorCode']").PressAsync("Enter");
+                    await signIn.WaitForURLAsync(url => !url.Contains("/Account/", StringComparison.OrdinalIgnoreCase));
+                    session = await signIn.Context.StorageStateAsync();
+                    await signIn.Context.CloseAsync();
+                }
+
+                var member = await OpenAsync(session);
+                foreach (var (name, path) in SignedIn)
+                    await ShootAsync(member, name, path);
+                if (shape == "phone" && Wanted($"{shape}-{theme}-menu"))
+                {
+                    // The menu, opened over a page by the header's button.
+                    await member.GotoAsync("/requests");
+                    await member.WaitForTimeoutAsync(2000);
+                    await member.Locator(".app-menu-button").ClickAsync();
+                    await member.WaitForTimeoutAsync(500);
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-menu.png") });
+                }
+                await member.Context.CloseAsync();
+            }
+        }
+
+        if (only.Length == 0)
+            Directory.GetFiles(folder, "portal-*.png").Length.ShouldBeGreaterThanOrEqualTo((Anonymous.Length + SignedIn.Length) * 4);
+    }
+
+    private static int FreePort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+}

@@ -10,6 +10,8 @@
     <link href="_content/Microsoft.FluentUI.AspNetCore.Components/css/reboot.css" rel="stylesheet" />
     <link rel="stylesheet" href="@Assets["app.css"]" />
     <link rel="stylesheet" href="@Assets["Sigyll.Portal.styles.css"]" />
+    @* After the component styles: it restyles FluentUI's own header, menu and headings. *@
+    <link rel="stylesheet" href="@Assets["css/look.css"]" />
     @* No <ImportMap />: it is an inline script, which the content security policy refuses. Modules load by their
        plain names, which static assets also serve. *@
     <link rel="icon" type="image/png" href="favicon.png" />

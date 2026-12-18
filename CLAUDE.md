@@ -54,6 +54,8 @@ dotnet test _tests/Sigyll.Signing.Tests
 # Pictures of every admin page, a few dialogs and the phone menu (desktop and phone, light and dark) from a throwaway Sigyll; look at them after a UI change
 SIGYLL_LOOK_SHOTS=<folder> dotnet test _tests/Sigyll.Integration.Tests --filter FullyQualifiedName~LookScreenshots
 # Only some of them: SIGYLL_LOOK_ONLY=dark-dialog,phone-light-jobs (parts of the picture names)
+# The same for the portal's pages
+SIGYLL_LOOK_SHOTS=<folder> dotnet test _tests/Sigyll.Portal.Integration.Tests --filter FullyQualifiedName~PortalLookScreenshots
 
 # SQL style check for Flyway migrations
 python tools/sql-lint/check_sql.py
