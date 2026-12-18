@@ -134,6 +134,8 @@ public class PqcChainPolicyUiTests
             await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
             var domainNode = page.Locator($"#tree-td-{refuse.TrustDomainId}");
             await domainNode.WaitForAsync();
+            // The live page redraws the tree once; wait for the root under the trust domain before counting.
+            await domainNode.Locator("fluent-tree-item", new() { HasText = "PQC UI Refuse RSA Root" }).First.WaitForAsync();
             (await domainNode.Locator("fluent-tree-item", new() { HasText = "PQC UI Refuse RSA Root" }).CountAsync()).ShouldBe(1);
             var details = page.Locator("#trust-domain-details");
             await details.WaitForAsync();

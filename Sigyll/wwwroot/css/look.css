@@ -252,6 +252,16 @@ body[data-theme="dark"] fluent-card {
 .sg-toolbar fluent-button[appearance="outline"]:focus-within::part(control) {
     border-color: var(--sg-accent-line);
 }
+/* The menu behind a row's "More" button: groups with a small heading, the permanent actions last and coloured. */
+.sg-more-menu { min-width: 15rem; }
+.sg-menu-heading {
+    padding: 0.45rem 0.85rem 0.15rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--neutral-foreground-hint);
+}
+fluent-menu-item.sg-menu-danger:not([disabled]) { color: var(--sg-bad); }
+fluent-menu-item.sg-menu-revoke:not([disabled]) { color: #b04cc4; }
 /* A list of names and values: the name is quiet, the value is what is read. */
 .sg-detail [style*="grid-template-columns"] > strong {
     font-weight: 500;
@@ -340,6 +350,8 @@ fluent-button.sg-revoke:not([disabled]):hover::part(control) {
 .app-nav-backdrop { display: none; }
 
 @media (max-width: 640px) {
+    /* A row of actions: the main one takes the full width, the others share the next line. */
+    .sg-toolbar > fluent-button[appearance="accent"] { flex: 1 1 100%; }
     .app-menu-button { display: inline-flex; }
     /* Closed, the menu is gone; open, it lies over the page with the page dimmed behind it. */
     :root .app-nav.collapsed { display: none; }

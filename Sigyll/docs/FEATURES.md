@@ -34,6 +34,7 @@
 - Collapsible tree items (InitiallyExpanded)
 
 ### Certificate Detail Panel
+- **Action row**: the main action (Issue Certificate on a CA that can sign), the downloads, Copy Cert and Publish CRL stand in the row; everything else opens from **More**, grouped as Issue and renew, CRL and AIA, Export, Organize and Permanent, with Revoke and Delete last and coloured. The trust domain and CRL panels use the same menu
 - General information: Subject, Issuer, Serial, Thumbprint, Validity, Algorithm, Key info, Private key status
 - Subject Alternative Names display
 - Chain validation with trust anchor detection
