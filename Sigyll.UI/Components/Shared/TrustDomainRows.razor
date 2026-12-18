@@ -1,0 +1,68 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@* One row for each trust domain: what it holds, what is wrong with it, and a link into it.
+   Given no list, it loads the same summaries the dashboard shows. *@
+
+@using Sigyll.Common.Services
+@using Sigyll.Common.ViewModels
+@inject DashboardService Dashboard
+
+@if (rows is { Count: > 0 })
+{
+    <div class="sg-domains">
+        @foreach (var trustDomain in rows)
+        {
+            <a class="sg-domain" href="/trust-domains/@trustDomain.Id">
+                <span class="sg-domain-name">@trustDomain.Name</span>
+                <span class="sg-domain-facts">
+                    @Count(trustDomain.CaCount, "CA", "CAs"), @Count(trustDomain.IssuedCount, "certificate", "certificates"), @Count(trustDomain.CrlCount, "CRL", "CRLs")
+                    @if (trustDomain.TotalExpired > 0)
+                    {
+                        <span class="bad">@trustDomain.TotalExpired expired</span>
+                    }
+                    @if (trustDomain.OverdueCrlCount > 0)
+                    {
+                        <span class="bad">@Count(trustDomain.OverdueCrlCount, "CRL", "CRLs") overdue</span>
+                    }
+                    @if (trustDomain.TotalExpiring > 0)
+                    {
+                        <span class="warn">@trustDomain.TotalExpiring expiring</span>
+                    }
+                    @if (trustDomain.NotRenewingCount > 0)
+                    {
+                        <span title="Expired or expiring with the expiry warning off: left to expire on purpose">@trustDomain.NotRenewingCount left to expire</span>
+                    }
+                </span>
+                @if (trustDomain.TotalExpired > 0 || trustDomain.OverdueCrlCount > 0)
+                {
+                    <span class="sg-tag bad">Action needed</span>
+                }
+                else if (!trustDomain.IsHealthy)
+                {
+                    <span class="sg-tag warn">Expiring</span>
+                }
+                else
+                {
+                    <span class="sg-tag">Healthy</span>
+                }
+            </a>
+        }
+    </div>
+}
+
+@code {
+    /// <summary>The trust domains to list. Left out, the component loads them itself.</summary>
+    [Parameter] public IReadOnlyList<TrustDomainSummary>? Summaries { get; set; }
+
+    private IReadOnlyList<TrustDomainSummary>? rows;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        rows = Summaries ?? rows ?? (await Dashboard.GetDashboardAsync()).TrustDomainSummaries;
+    }
+
+    private static string Count(int number, string one, string many) => $"{number} {(number == 1 ? one : many)}";
+}

@@ -908,17 +908,7 @@
 }
 else if (TrustDomainId > 0 && trustDomainDetails != null)
 {
-    @* On a phone-width screen the tree sits above the details, each at the full width. *@
-    <FluentSplitter @key="NarrowScreen"
-                    Orientation="@(NarrowScreen ? Orientation.Vertical : Orientation.Horizontal)"
-                    Panel1Size="@(NarrowScreen ? "36%" : "33%")"
-                    Panel1MinSize="@(NarrowScreen ? "120px" : "200px")"
-                    Panel2MinSize="@(NarrowScreen ? "200px" : "300px")"
-                    BarSize="@(NarrowScreen ? 12 : 6)"
-                    BarHandle="true"
-                    Class="explorer-split"
-                    Style="margin-top: 1rem; height: calc(100vh - 200px);">
-        <Panel1>
+    RenderFragment treePanel = @<text>
             <FluentCard Style="height: 100%; display: flex; flex-direction: column;">
                 <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem;">
                     <FluentLabel Typo="Typography.Subject" Style="flex: 1; min-width: 0;">
@@ -1085,8 +1075,9 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                 </FluentTreeView>
                 </div>
             </FluentCard>
-        </Panel1>
-        <Panel2>
+    </text>;
+
+    RenderFragment detailPanel = @<text>
             <div style="height: 100%; overflow-y: auto; overflow-x: hidden;">
             @if (trustDomainSelected)
             {
@@ -1790,24 +1781,50 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                 </FluentCard>
             }
             </div>
-        </Panel2>
-    </FluentSplitter>
+    </text>;
+
+    @if (NarrowScreen)
+    {
+        @* On a phone-width screen there is no divider to drag: the tree, as tall as it needs up to half the
+           screen, then the details, and the page scrolls. *@
+        <div class="explorer-stack">
+            <div class="explorer-stack-tree">@treePanel</div>
+            <div class="explorer-stack-detail">@detailPanel</div>
+        </div>
+    }
+    else
+    {
+        <FluentSplitter Orientation="Orientation.Horizontal"
+                        Panel1Size="33%"
+                        Panel1MinSize="200px"
+                        Panel2MinSize="300px"
+                        BarSize="6"
+                        BarHandle="true"
+                        Class="explorer-split"
+                        Style="margin-top: 1rem; height: calc(100vh - 200px);">
+            <Panel1>@treePanel</Panel1>
+            <Panel2>@detailPanel</Panel2>
+        </FluentSplitter>
+    }
 }
 else if (TrustDomainId <= 0)
 {
-    <FluentCard Style="margin-top: 1rem;">
-        @if (trustDomainList.Count == 0)
-        {
+    @if (trustDomainList.Count == 0)
+    {
+        <FluentCard Style="margin-top: 1rem;">
             <p>
                 No trust domains yet. A trust domain groups CA hierarchies that share where their certificates and CRLs are published.
                 @(Access.CanAdminister ? "Use Add Trust Domain to create the first one." : "An Admin can add the first one here.")
             </p>
-        }
-        else
-        {
-            <p>Select a trust domain above to see its settings, CAs and certificates.</p>
-        }
-    </FluentCard>
+        </FluentCard>
+    }
+    else
+    {
+        @* Keyed on the list, so a trust domain added or deleted here shows at once. *@
+        <div class="sg-overview" style="margin-top: 1rem;">
+            <TrustDomainRows @key="@trustDomainListVersion" />
+        </div>
+    }
 }
 
 <ImpactConfirmDialog Hidden="@impactDialogHidden"
