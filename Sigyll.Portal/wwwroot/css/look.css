@@ -1,0 +1,445 @@
+/* The portal's look: the same colours, type and ink frame as the Sigyll admin app.
+   Everything down to "The portal's own" is Sigyll/wwwroot/css/look.css, down to its dashboard: keep the two in step.
+   Fonts are served from /fonts (SIL Open Font License, see /fonts/LICENSE.txt). */
+
+@font-face {
+    font-family: "Bricolage Grotesque";
+    src: url("../fonts/bricolage-grotesque-latin-wght.woff2") format("woff2");
+    font-weight: 200 800;
+    font-display: swap;
+}
+@font-face {
+    font-family: "IBM Plex Sans";
+    src: url("../fonts/ibm-plex-sans-latin-400.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+}
+@font-face {
+    font-family: "IBM Plex Sans";
+    src: url("../fonts/ibm-plex-sans-latin-500.woff2") format("woff2");
+    font-weight: 500;
+    font-display: swap;
+}
+@font-face {
+    font-family: "IBM Plex Sans";
+    src: url("../fonts/ibm-plex-sans-latin-600.woff2") format("woff2");
+    font-weight: 600;
+    font-display: swap;
+}
+@font-face {
+    font-family: "IBM Plex Mono";
+    src: url("../fonts/ibm-plex-mono-latin-400.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+}
+
+:root {
+    --sg-ink: #101b2d;
+    --sg-ink-soft: #1b2942;
+    --sg-on-ink: #eef2f8;
+    --sg-on-ink-dim: #9fb0c8;
+    --sg-accent: #3d35b8;
+    --sg-accent-on-ink: #b3aeff;
+    --sg-good: #2e9e6b;
+    --sg-warn: #d98a1f;
+    --sg-bad: #d64550;
+    --sg-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+    --sg-text: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --sg-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --sg-link: var(--accent-foreground-rest, #3d35b8);
+    /* A selected row or a details heading: a wash of the accent with a line of it down the left edge. */
+    --sg-band: color-mix(in srgb, var(--accent-fill-rest, #3d35b8) 16%, transparent);
+    --sg-accent-line: var(--accent-fill-rest, #3d35b8);
+    /* A tag that names what a thing is (Root, Preset), as opposed to reporting a state. */
+    --sg-tag: #4a5872;
+    /* The page behind the cards, a card, and the line around one. */
+    --sg-canvas: #f3f4f8;
+    --sg-card: #ffffff;
+    --sg-line: #e1e4ec;
+}
+body[data-theme="dark"] {
+    --sg-canvas: #0b1220;
+    --sg-card: #142036;
+    --sg-line: #26344e;
+    --sg-tag: #3b4a66;
+}
+
+/* -- Every page -- */
+
+/* FluentUI components take their font from --body-font, which the theme sets on the body itself. */
+body {
+    --body-font: var(--sg-text) !important;
+    font-family: var(--sg-text);
+}
+
+code, pre, kbd, samp {
+    font-family: var(--sg-mono);
+}
+
+/* Page and section headings. */
+:root .fluent-typography[typo='page-title'],
+:root .fluent-typography[typo='hero-title'] {
+    font-family: var(--sg-display);
+    font-weight: 650;
+    letter-spacing: -0.015em;
+}
+:root .fluent-typography[typo='subject'],
+:root .fluent-typography[typo='header'],
+:root .fluent-typography[typo='pane-header'] {
+    font-family: var(--sg-display);
+    font-weight: 600;
+}
+fluent-dialog .fluent-dialog-header,
+fluent-dialog .fluent-dialog-header .fluent-typography {
+    font-family: var(--sg-display);
+    font-size: 1.3rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+/* A dialog taller than the screen scrolls inside itself instead of running off the top and bottom. */
+fluent-dialog::part(control) {
+    max-height: calc(100dvh - 2rem);
+    border-radius: 12px;
+}
+fluent-dialog .fluent-dialog-body {
+    min-height: 0;
+    overflow-y: auto;
+}
+
+fluent-card {
+    border-radius: 10px;
+}
+
+/* -- Header: the same ink in the light and the dark theme -- */
+
+:root .app-header.header {
+    background-color: var(--sg-ink);
+    color: var(--sg-on-ink);
+    font-weight: 500;
+}
+.app-wordmark {
+    font-family: var(--sg-display);
+    font-weight: 700;
+    font-size: 1.2rem;
+    letter-spacing: -0.01em;
+}
+/* The account, status and settings controls sit on the ink, so they take its foreground. The panels they
+   open are not stealth buttons and keep the theme's own colours. */
+.app-header fluent-button[appearance="stealth"],
+.app-header fluent-anchor[appearance="stealth"] {
+    --neutral-foreground-rest: var(--sg-on-ink);
+    --neutral-foreground-hover: #fff;
+    --neutral-foreground-active: #fff;
+    --neutral-fill-stealth-rest: transparent;
+    --neutral-fill-stealth-hover: rgba(238, 242, 248, 0.12);
+    --neutral-fill-stealth-active: rgba(238, 242, 248, 0.2);
+    color: var(--sg-on-ink);
+}
+.app-header fluent-button[appearance="stealth"] svg,
+.app-header fluent-anchor[appearance="stealth"] svg {
+    fill: var(--sg-on-ink) !important;
+}
+
+/* -- The dark theme: FluentUI's greys, moved onto the ink -- */
+
+/* Some components set these again for themselves or for what is inside them, so they are named here too. */
+body[data-theme="dark"],
+body[data-theme="dark"] :is(fluent-card, fluent-dialog, fluent-tree-view, fluent-tree-item, fluent-accordion,
+    fluent-accordion-item, fluent-select, fluent-listbox, fluent-option, fluent-menu, fluent-menu-item, fluent-tabs) {
+    --fill-color: var(--sg-card) !important;
+    --neutral-fill-layer-rest: #142036 !important;
+    --neutral-fill-layer-hover: #1a2842 !important;
+    --neutral-fill-layer-active: #1a2842 !important;
+    --neutral-fill-input-alt-rest: #0f192b !important;
+    --neutral-fill-input-alt-hover: #132038 !important;
+    --neutral-fill-input-alt-active: #0f192b !important;
+    --neutral-fill-input-alt-focus: #0f192b !important;
+    --neutral-fill-secondary-active: #1a2842 !important;
+    --neutral-fill-layer-alt-rest: #0f192b !important;
+    --neutral-fill-stealth-rest: transparent !important;
+    --neutral-fill-stealth-hover: rgba(238, 242, 248, 0.08) !important;
+    --neutral-fill-stealth-active: rgba(238, 242, 248, 0.13) !important;
+    --neutral-fill-rest: #1d2c48 !important;
+    --neutral-fill-hover: #25365a !important;
+    --neutral-fill-active: #1a2740 !important;
+    --neutral-fill-input-rest: #0f192b !important;
+    --neutral-fill-input-hover: #132038 !important;
+    --neutral-layer-1: #142036 !important;
+    --neutral-layer-2: #0f192b !important;
+    --neutral-layer-3: #0b1220 !important;
+    --neutral-layer-4: #080e19 !important;
+    --neutral-layer-floating: #1a2842 !important;
+    --neutral-layer-card-container: #142036 !important;
+    --neutral-fill-input-rest: #0f192b !important;
+    --neutral-fill-input-hover: #132038 !important;
+    --neutral-fill-input-active: #0f192b !important;
+    --neutral-fill-input-focus: #0f192b !important;
+    --neutral-fill-rest: #1d2c48 !important;
+    --neutral-fill-hover: #25365a !important;
+    --neutral-fill-active: #1a2740 !important;
+    --neutral-fill-secondary-rest: #1a2842 !important;
+    --neutral-fill-secondary-hover: #22335a !important;
+    --neutral-fill-stealth-rest: transparent !important;
+    --neutral-fill-stealth-hover: rgba(238, 242, 248, 0.08) !important;
+    --neutral-fill-stealth-active: rgba(238, 242, 248, 0.13) !important;
+    --neutral-stroke-rest: #3a4b6b !important;
+    --neutral-stroke-hover: #50638a !important;
+    --neutral-stroke-divider-rest: #26344e !important;
+    --neutral-stroke-layer-rest: #26344e !important;
+    --neutral-stroke-input-rest: #3a4b6b !important;
+}
+
+/* A folding section, in a dialog or on a page, is a well a shade deeper than what it sits on. */
+body[data-theme="dark"] fluent-accordion-item {
+    background: #0f192b;
+    border-color: var(--sg-line);
+}
+body[data-theme="dark"] fluent-accordion-item::part(icon) {
+    background: transparent;
+}
+
+/* -- The page: paper behind, cards on it -- */
+
+.app-body > main {
+    background: var(--sg-canvas);
+}
+:root fluent-card {
+    --fill-color: var(--sg-card) !important;
+    background: var(--sg-card);
+    border: 1px solid var(--sg-line);
+    box-shadow: 0 1px 2px rgba(16, 27, 45, 0.05);
+}
+body[data-theme="dark"] fluent-card {
+    box-shadow: none;
+}
+
+/* A note on a page: tinted paper in the light theme, raised ink in the dark one. */
+:root .fluent-messagebar.intent-info {
+    background-color: #eef0f7;
+    border-color: var(--sg-line);
+}
+:root .fluent-messagebar.dark.intent-info {
+    background-color: #1a2842;
+    border-color: #33435f;
+}
+
+/* A table's column names are quieter than its rows. */
+.fluent-data-grid th {
+    font-size: 0.8rem;
+    color: var(--neutral-foreground-hint);
+}
+
+/* A button in a table row stays out of the way until the pointer or the keyboard reaches it. */
+.fluent-data-grid td fluent-button[appearance="outline"]::part(control) {
+    border-color: transparent;
+    background: transparent;
+}
+.fluent-data-grid td fluent-button[appearance="outline"]:not([disabled]):hover::part(control),
+.fluent-data-grid td fluent-button[appearance="outline"]:focus-within::part(control) {
+    background: var(--neutral-fill-secondary-hover);
+    border-color: var(--neutral-stroke-rest);
+}
+
+/* -- Navigation: ink, like the header -- */
+
+:root .app-nav {
+    background: var(--sg-ink);
+    padding: 0.5rem 0.4rem;
+    box-sizing: border-box;
+}
+:root .app-nav .fluent-nav-item .positioning-region {
+    background: transparent !important;
+    border-radius: 8px;
+}
+:root .app-nav .fluent-nav-item:not(.disabled) .positioning-region:hover {
+    background: rgba(238, 242, 248, 0.08) !important;
+}
+:root .app-nav .fluent-nav-link,
+:root .app-nav .fluent-nav-text {
+    color: #c9d4e6;
+}
+:root .app-nav svg {
+    fill: var(--sg-on-ink-dim) !important;
+}
+:root .app-nav a.active .positioning-region {
+    background: rgba(179, 174, 255, 0.16) !important;
+}
+:root .app-nav a.active .fluent-nav-text {
+    color: #fff;
+    font-weight: 600;
+}
+:root .app-nav a.active svg {
+    fill: var(--sg-accent-on-ink) !important;
+}
+:root .app-nav .fluent-nav-item .active .positioning-region::before {
+    background: var(--sg-accent-on-ink);
+}
+
+/* The header's menu button, for phone-width screens. */
+.app-menu-button {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    margin-right: 0.4rem;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--sg-on-ink);
+    cursor: pointer;
+}
+.app-menu-button:hover { background: rgba(238, 242, 248, 0.12); }
+.app-menu-button:focus-visible { outline: 2px solid var(--sg-accent-on-ink); outline-offset: 1px; }
+.app-nav-backdrop { display: none; }
+
+@media (max-width: 640px) {
+    .app-menu-button { display: inline-flex; }
+    /* Closed, the menu is gone; open, it lies over the page with the page dimmed behind it. */
+    :root .app-nav.collapsed { display: none; }
+    :root .app-nav { width: min(280px, 84vw) !important; }
+    .app-nav-backdrop {
+        display: block;
+        position: absolute;
+        inset: 0;
+        z-index: 19;
+        background: rgba(8, 14, 25, 0.55);
+    }
+    /* A wide table scrolls inside its card instead of squeezing its columns shut. */
+    fluent-card { overflow-x: auto; }
+    /* A long name in a table breaks onto a second line instead of being cut short. */
+    .fluent-data-grid td,
+    .fluent-data-grid td * {
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+    }
+    :root .fluent-typography[typo='page-title'] {
+        font-size: 1.7rem;
+        line-height: 1.2;
+    }
+}
+
+/* -- The portal's own -- */
+
+.portal-brand {
+    font-family: var(--sg-display);
+    font-weight: 700;
+    font-size: 1.2rem;
+    letter-spacing: -0.01em;
+}
+
+/* The menu on a phone-width screen: a hidden checkbox, ticked by the header's button, opens it. */
+.app-nav-toggle {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+.app-nav-toggle:focus-visible ~ .app-header .app-menu-button {
+    outline: 2px solid var(--sg-accent-on-ink);
+    outline-offset: 1px;
+}
+
+/* Pages written in plain HTML: headings, links, forms and buttons. The landing page has its own. */
+.portal-main:not(.is-landing) h1 {
+    font-family: var(--sg-display);
+    font-weight: 650;
+    font-size: 2rem;
+    letter-spacing: -0.015em;
+}
+.portal-main:not(.is-landing) h2,
+.portal-main:not(.is-landing) h3 {
+    font-family: var(--sg-display);
+    font-weight: 600;
+    font-size: 1.25rem;
+}
+.portal-main:not(.is-landing) a:not(.btn):not(.fluent-nav-link),
+.portal-main:not(.is-landing) .btn-link {
+    color: var(--sg-link);
+}
+.portal-main:not(.is-landing) .btn-primary {
+    background-color: var(--sg-accent);
+    border-color: var(--sg-accent);
+    color: #fff;
+}
+.portal-main:not(.is-landing) .btn-primary:hover,
+.portal-main:not(.is-landing) .btn-primary:focus {
+    background-color: #4a41d1;
+    border-color: #4a41d1;
+}
+.portal-main:not(.is-landing) .form-control,
+.portal-main:not(.is-landing) .form-select {
+    background-color: var(--sg-card);
+    border-color: var(--sg-line);
+    color: inherit;
+}
+.portal-main:not(.is-landing) .form-control:focus,
+.portal-main:not(.is-landing) .form-select:focus {
+    background-color: var(--sg-card);
+    border-color: var(--sg-accent-line);
+    color: inherit;
+}
+.portal-main:not(.is-landing) .form-floating > label,
+.portal-main:not(.is-landing) .form-floating > .form-control:focus ~ label,
+.portal-main:not(.is-landing) .form-floating > .form-control:not(:placeholder-shown) ~ label {
+    color: var(--neutral-foreground-hint, #6b7890);
+}
+.portal-main:not(.is-landing) .form-floating > .form-control:focus ~ label::after,
+.portal-main:not(.is-landing) .form-floating > .form-control:not(:placeholder-shown) ~ label::after {
+    background-color: transparent;
+}
+.portal-main:not(.is-landing) hr {
+    border-color: var(--sg-line);
+    opacity: 1;
+}
+/* An account form is a card on the page. */
+.portal-main:not(.is-landing) .row > [class*="col-"]:is(:has(> form), :has(> section > form)) {
+    background: var(--sg-card);
+    border: 1px solid var(--sg-line);
+    border-radius: 12px;
+    padding: 1.5rem;
+    max-width: 34rem;
+}
+
+/* The account pages' own menu: the current page is washed in the accent, like the side menu. */
+.portal-main .nav-pills .nav-link {
+    color: inherit;
+    border-radius: 8px;
+}
+.portal-main .nav-pills .nav-link.active {
+    background: var(--sg-band);
+    color: inherit;
+    font-weight: 600;
+    box-shadow: inset 3px 0 0 var(--sg-accent-line);
+}
+
+/* An icon on an accent button takes the button's text colour. */
+.portal-main fluent-button[appearance="accent"] svg {
+    fill: currentColor !important;
+}
+
+@media (max-width: 640px) {
+    .app-header .header-gutters {
+        margin: 0.5rem 0.5rem;
+        min-width: 0;
+    }
+    .portal-account-name,
+    .portal-logout-word {
+        display: none;
+    }
+    .app-body { position: relative; }
+    :root .app-nav {
+        display: none;
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 20;
+        overflow-y: auto;
+    }
+    .app-nav-toggle:checked ~ .app-body .app-nav { display: block; }
+    .app-nav-backdrop { display: none; }
+    .app-nav-toggle:checked ~ .app-body .app-nav-backdrop { display: block; }
+    .portal-frame { padding: 1rem 0.9rem 4rem; }
+    .portal-main:not(.is-landing) h1 { font-size: 1.6rem; }
+}

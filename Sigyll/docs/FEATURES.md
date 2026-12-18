@@ -179,6 +179,7 @@
 ### UI
 - Dark/light theme toggle with FluentDesignTheme
 - **One frame in both themes**: the header and the side menu are ink navy; the page is light paper with white cards in the light theme, and deeper navy with raised cards in the dark theme
+- **The portal wears the same look**: the same fonts, ink frame, indigo accent and dark theme as the admin app (`Sigyll.Portal/wwwroot/css/look.css`); its account forms sit on a card; on a phone-width screen its menu opens from a header button, and the header keeps to icons. The offer to sign in with another service shows only when one is set up
 - Collapsible navigation menu (FluentNavMenu)
 - Draggable splitter between tree and detail panels
 - Copyable toast notifications (icon-only copy button on error/warning toasts, 15s timeout)

@@ -3,7 +3,17 @@
 @inject NavigationManager Navigation
 
 <FluentLayout>
-    <FluentHeader>
+    @* Phone-width screens: ticked by the header's menu button, it opens the menu over the page (look.css). *@
+    <input type="checkbox" id="app-nav-toggle" class="app-nav-toggle" aria-label="Menu" />
+    <FluentHeader Class="app-header">
+        @if (!IsLanding)
+        {
+            <label for="app-nav-toggle" class="app-menu-button" title="Menu">
+                <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+                    <path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" />
+                </svg>
+            </label>
+        }
         <a class="portal-brand" href="/">
             <img src="@Assets["favicon.png"]" alt="" width="28" height="28" />
             Sigyll
@@ -15,14 +25,14 @@
                 <Authorized>
                     <FluentAnchor Href="Account/Manage" Appearance="Appearance.Stealth"
                                   IconStart="@(new Icons.Regular.Size20.Person())">
-                        @context.User.Identity?.Name
+                        <span class="portal-account-name">@context.User.Identity?.Name</span>
                     </FluentAnchor>
                     <form action="Account/Logout" method="post" style="display: inline; margin: 0;">
                         <AntiforgeryToken />
                         <input type="hidden" name="ReturnUrl" value="" />
                         <FluentButton Type="ButtonType.Submit" Appearance="Appearance.Stealth"
                                       IconStart="@(new Icons.Regular.Size20.SignOut())" Title="Sign out">
-                            Logout
+                            <span class="portal-logout-word">Sign out</span>
                         </FluentButton>
                     </form>
                 </Authorized>
@@ -35,10 +45,10 @@
         </div>
     </FluentHeader>
 
-    <div class="portal-body">
+    <div class="portal-body app-body">
         @if (!IsLanding)
         {
-            <FluentNavMenu Width="240" Collapsible="true" Title="Navigation">
+            <FluentNavMenu Class="app-nav" Width="240" Collapsible="true" Title="Navigation">
                 <FluentNavLink Href="/" Match="NavLinkMatch.All" Icon="@(new Icons.Regular.Size20.Home())">Home</FluentNavLink>
                 <AuthorizeView>
                     <Authorized>
@@ -55,6 +65,7 @@
             </FluentNavMenu>
         }
 
+        <label for="app-nav-toggle" class="app-nav-backdrop" aria-hidden="true"></label>
         <main class="@MainClass">
             <div class="portal-frame">
                 @Body

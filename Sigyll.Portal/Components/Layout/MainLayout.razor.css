@@ -122,7 +122,6 @@ main {
     flex: 1;
     min-width: 0;
     overflow-y: auto;
-    background: var(--neutral-layer-1);
     color: var(--neutral-foreground-rest);
 }
 
