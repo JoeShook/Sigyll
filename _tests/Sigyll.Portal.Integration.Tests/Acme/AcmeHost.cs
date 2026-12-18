@@ -1,0 +1,231 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Sigyll.Contracts;
+using Sigyll.Portal.Data;
+using Sigyll.Portal.Data.Entities;
+using Sigyll.Portal.Services;
+using Sigyll.Portal.Services.Acme;
+using CertificateRequest = System.Security.Cryptography.X509Certificates.CertificateRequest;
+
+namespace Sigyll.Portal.Integration.Tests.Acme;
+
+/// <summary>
+/// The portal with its ACME server on, over the shared test database. The CA's RA API and the web servers that
+/// answer http-01 fetches are stand-ins held here, so a test can see what the portal asked of each.
+/// </summary>
+public sealed class AcmeHost : IAsyncDisposable
+{
+    public const string TrustDomain = "Test Trust";
+    public const string ServerProfile = "TLS Server";
+    public const string ClientProfile = "Client";
+
+    private readonly WebApplicationFactory<Program> _factory;
+
+    public AcmeHost(PortalApp app, Action<AcmeOptions>? configure = null)
+    {
+        _factory = app.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.Configure<AcmeOptions>(options =>
+            {
+                options.Enabled = true;
+                options.TrustDomainName = TrustDomain;
+                options.ProfileName = ServerProfile;
+                configure?.Invoke(options);
+            });
+            services.AddHttpClient<CaApiClient>().ConfigurePrimaryHttpMessageHandler(() => Ca);
+            services.AddHttpClient(AcmeHttp01Validator.ClientName).ConfigurePrimaryHttpMessageHandler(() => Web);
+        }));
+        _ = _factory.Server;
+    }
+
+    public FakeCa Ca { get; } = new();
+    public FakeWeb Web { get; } = new();
+
+    public HttpClient Http() => _factory.CreateClient(new WebApplicationFactoryClientOptions
+    {
+        BaseAddress = new Uri("https://localhost"),
+        AllowAutoRedirect = false,
+        HandleCookies = false,
+    });
+
+    public Task<TestAcmeClient> ClientAsync(AsymmetricAlgorithm? key = null) => TestAcmeClient.ConnectAsync(Http(), key);
+
+    public async Task<T> WithServicesAsync<T>(Func<IServiceProvider, Task<T>> work)
+    {
+        using var scope = _factory.Services.CreateScope();
+        return await work(scope.ServiceProvider);
+    }
+
+    public Task<T> WithDbAsync<T>(Func<PortalDbContext, Task<T>> work) =>
+        WithServicesAsync(services => work(services.GetRequiredService<PortalDbContext>()));
+
+    /// <summary>Someone signed in with <paramref name="roles"/>.</summary>
+    public static ClaimsPrincipal Principal(string name, params string[] roles) => new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Name, name), .. roles.Select(r => new Claim(ClaimTypes.Role, r))], "test"));
+
+    /// <summary>An external account credential for the portal account <paramref name="email"/>, created by RA staff.</summary>
+    public Task<AcmeExternalAccountCredential> CreateCredentialAsync(
+        string email, int? organizationId = null, TimeSpan? lifetime = null) => WithServicesAsync(async services =>
+    {
+        var userId = services.GetRequiredService<PortalDbContext>().Users.Single(u => u.Email == email).Id;
+        return await services.GetRequiredService<AcmeExternalAccountService>()
+            .CreateAsync(Principal("ra@example.test", "RA"), userId, organizationId, lifetime);
+    });
+
+    /// <summary>An organization with <paramref name="email"/> as a member.</summary>
+    public Task<int> CreateOrganizationAsync(string name, string email, string? validatedDomains) => WithDbAsync(async db =>
+    {
+        var organization = new Organization { Name = name, ValidatedDomains = validatedDomains };
+        organization.Memberships.Add(new OrganizationMembership { UserId = db.Users.Single(u => u.Email == email).Id });
+        db.Organizations.Add(organization);
+        await db.SaveChangesAsync();
+        return organization.Id;
+    });
+
+    public ValueTask DisposeAsync() => _factory.DisposeAsync();
+}
+
+/// <summary>One <see cref="AcmeHost"/> with default settings for a test class.</summary>
+public sealed class AcmeHostFixture(PortalApp app) : IAsyncLifetime
+{
+    public AcmeHost Host { get; } = new(app);
+    public Task InitializeAsync() => Task.CompletedTask;
+    public async Task DisposeAsync() => await Host.DisposeAsync();
+}
+
+/// <summary>
+/// Stands in for the CA's RA API: a catalog with one trust domain, a server profile that auto-issues and a client
+/// profile that needs RA approval; and issuance from a CSR under a root and an intermediate made for the test run.
+/// Like the CA, it refuses a DNS name that is not among the validated identifiers.
+/// </summary>
+public sealed class FakeCa : HttpMessageHandler
+{
+    private readonly X509Certificate2 _intermediate;
+
+    public FakeCa()
+    {
+        using var rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var rootRequest = new CertificateRequest("CN=Test Root", rootKey, HashAlgorithmName.SHA256);
+        rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        Root = rootRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(5));
+
+        var intermediateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var intermediateRequest = new CertificateRequest("CN=Test Issuing CA", intermediateKey, HashAlgorithmName.SHA256);
+        intermediateRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
+        using var publicOnly = intermediateRequest.Create(Root, DateTimeOffset.UtcNow.AddDays(-1),
+            DateTimeOffset.UtcNow.AddYears(2), RandomNumberGenerator.GetBytes(12));
+        _intermediate = publicOnly.CopyWithPrivateKey(intermediateKey);
+    }
+
+    public X509Certificate2 Root { get; }
+    public X509Certificate2 Intermediate => _intermediate;
+
+    /// <summary>Every issuance request received, oldest first.</summary>
+    public ConcurrentQueue<IssuanceApiRequest> Requests { get; } = new();
+
+    /// <summary>When set, issuance is refused with this reason.</summary>
+    public string? RefuseWith { get; set; }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        switch (request.RequestUri!.AbsolutePath)
+        {
+            case "/api/ra/catalog":
+                return Json(HttpStatusCode.OK, new CatalogResponse
+                {
+                    TrustDomains = [new CatalogTrustDomain { Name = AcmeHost.TrustDomain, Enabled = true }],
+                    Profiles =
+                    [
+                        new CatalogProfile { Name = AcmeHost.ServerProfile, CertificateType = "EndEntityServer", AllowAutoIssue = true },
+                        new CatalogProfile { Name = AcmeHost.ClientProfile, CertificateType = "EndEntityClient", RequiresRaApproval = true },
+                    ],
+                });
+
+            case "/api/ra/issue":
+                var issue = (await request.Content!.ReadFromJsonAsync<IssuanceApiRequest>(ct))!;
+                Requests.Enqueue(issue);
+                if (RefuseWith is not null)
+                    return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure(RefuseWith));
+
+                var dnsNames = issue.RequestedSans.Where(s => s.Type == "Dns").Select(s => s.Value).ToList();
+                if (issue.RaApprovalRef is null && dnsNames.Except(issue.ValidatedIdentifiers).Any())
+                    return Json(HttpStatusCode.Forbidden, IssuanceApiResult.Failure("Identifiers are not domain-validated."));
+
+                var csr = CertificateRequest.LoadSigningRequestPem(issue.CsrPem, HashAlgorithmName.SHA256,
+                    CertificateRequestLoadOptions.UnsafeLoadCertificateExtensions);
+                var leafRequest = new CertificateRequest(csr.SubjectName, csr.PublicKey, HashAlgorithmName.SHA256);
+                var san = new SubjectAlternativeNameBuilder();
+                dnsNames.ForEach(san.AddDnsName);
+                leafRequest.CertificateExtensions.Add(san.Build());
+                using (var leaf = leafRequest.Create(_intermediate, DateTimeOffset.UtcNow.AddMinutes(-5),
+                    DateTimeOffset.UtcNow.AddDays(30), RandomNumberGenerator.GetBytes(12)))
+                {
+                    return Json(HttpStatusCode.OK, new IssuanceApiResult
+                    {
+                        Success = true,
+                        CertificatePem = leaf.ExportCertificatePem(),
+                        ChainPem = _intermediate.ExportCertificatePem() + "\n" + Root.ExportCertificatePem(),
+                        SerialNumber = leaf.SerialNumber,
+                        Thumbprint = leaf.Thumbprint,
+                    });
+                }
+
+            default:
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+    }
+
+    private static HttpResponseMessage Json<T>(HttpStatusCode status, T body) => new(status) { Content = JsonContent.Create(body) };
+}
+
+/// <summary>
+/// Stands in for the web servers http-01 fetches reach: what each host serves at each path, and every URL that was
+/// asked for. It sits where the real connection would be made, so the validator's own rules still run.
+/// </summary>
+public sealed class FakeWeb : HttpMessageHandler
+{
+    private readonly ConcurrentDictionary<string, Func<HttpResponseMessage>> _pages = new();
+
+    /// <summary>Every URL fetched, oldest first.</summary>
+    public ConcurrentQueue<Uri> Fetched { get; } = new();
+
+    public void Serve(string host, string path, string body) =>
+        _pages[$"http://{host}{path}"] = () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.ASCII) };
+
+    public void Redirect(string host, string path, string location, HttpStatusCode status = HttpStatusCode.Found) =>
+        _pages[$"http://{host}{path}"] = () =>
+        {
+            var response = new HttpResponseMessage(status);
+            response.Headers.TryAddWithoutValidation("Location", location);
+            return response;
+        };
+
+    /// <summary>Serves the key authorization of <paramref name="token"/> on <paramref name="host"/>, as a client would.</summary>
+    public void ServeChallenge(string host, string token, string keyAuthorization) =>
+        Serve(host, AcmeHttp01Validator.WellKnownPath + token, keyAuthorization);
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        Fetched.Enqueue(request.RequestUri!);
+        return Task.FromResult(_pages.TryGetValue(request.RequestUri!.GetLeftPart(UriPartial.Path), out var page)
+            ? page()
+            : new HttpResponseMessage(HttpStatusCode.NotFound));
+    }
+}

@@ -42,6 +42,9 @@ public sealed class PortalApp : IAsyncLifetime
 
     private WebApplicationFactory<Program> _factory = null!;
 
+    /// <summary>The portal's host, for tests that start a variant of it with other settings or stand-in services.</summary>
+    public WebApplicationFactory<Program> Factory => _factory;
+
     public async Task InitializeAsync()
     {
         await _postgres.StartAsync();
