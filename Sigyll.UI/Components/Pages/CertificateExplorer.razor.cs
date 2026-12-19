@@ -1512,6 +1512,38 @@ public partial class CertificateExplorer : IDisposable
 
     private static bool IsError(CertificateChainNodeViewModel node) => IsError(node.Status);
 
+    /// <summary>
+    /// The end-entity certificates under a CA, at any depth, and how many of them have expired or are
+    /// about to. One whose expiry warning is off is counted but not as expired or expiring.
+    /// </summary>
+    private static (int Count, int Expired, int Expiring) SummarizeIssued(CertificateChainNodeViewModel ca)
+    {
+        int count = 0, expired = 0, expiring = 0;
+        foreach (var child in ca.Children)
+        {
+            if (child.CertificateRole == "EndEntity")
+            {
+                count++;
+                if (child.LeftToExpire) continue;
+                if (child.Status == CertificateStatus.Expired) expired++;
+                else if (child.Status == CertificateStatus.Expiring) expiring++;
+            }
+            else if (child.CertificateRole is "IntermediateCA" or "RootCA")
+            {
+                var under = SummarizeIssued(child);
+                count += under.Count;
+                expired += under.Expired;
+                expiring += under.Expiring;
+            }
+        }
+        return (count, expired, expiring);
+    }
+
+    private static string SummaryTitle((int Count, int Expired, int Expiring) held) =>
+        $"{held.Count} {(held.Count == 1 ? "certificate" : "certificates")} issued under this CA"
+        + (held.Expired > 0 ? $", {held.Expired} expired" : "")
+        + (held.Expiring > 0 ? $", {held.Expiring} expiring" : "");
+
     /// <summary>Expired or expiring, with the expiry warning switched off: shown, but not as an alarm.</summary>
     private static bool IsQuietExpiry(CertificateChainNodeViewModel node) =>
         node.LeftToExpire && node.Status is CertificateStatus.Expired or CertificateStatus.Expiring;

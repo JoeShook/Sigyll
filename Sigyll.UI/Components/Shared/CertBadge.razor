@@ -5,13 +5,21 @@
 
 @using Sigyll.Common.ViewModels
 
-<span role="img" aria-label="@AccessibleName()">
-    <FluentBadge BackgroundColor="@GetBackgroundColor()" Color="white" Style="font-size: 0.75rem;">
-        @GetLabel()
-    </FluentBadge>
-</span>
+@if (!(HideValid && Status == CertificateStatus.Valid))
+{
+    <span role="img" aria-label="@AccessibleName()">
+        <FluentBadge BackgroundColor="@GetBackgroundColor()" Color="white" Style="font-size: 0.75rem;">
+            @GetLabel()
+        </FluentBadge>
+    </span>
+}
 
 @code {
+    /// <summary>
+    /// Show nothing for a valid one. In a long list only the exceptions need a mark.
+    /// </summary>
+    [Parameter] public bool HideValid { get; set; }
+
     /// <summary>The grey used for an expiry that is expected, in place of the alarm colour.</summary>
     public const string QuietColor = "#9e9e9e";
 

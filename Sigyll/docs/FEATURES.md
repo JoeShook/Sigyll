@@ -27,6 +27,7 @@
 
 ### Trust Domains Page
 - **Tree view** with hierarchical display: Trust Domain → Root CA → Intermediate CA → End-entity certs → CRLs
+- **Tree rows** mark only the exceptions: a valid certificate or CRL carries no badge, an expired, expiring or revoked one does. A name is in the row's tooltip in full. A CA's row ends with how many certificates are under it and how many have expired (or, with none expired, are about to)
 - **Detail panel** with draggable splitter (FluentSplitter) between tree and details; on a phone-width screen the tree sits above the details, no taller than half the screen, and the page scrolls
 - With no trust domain chosen, the page lists every trust domain with what it holds and whether anything in it needs attention; a row opens that trust domain
 - Color-coded status badges: Valid, Expiring, Expired, Revoked, Untrusted

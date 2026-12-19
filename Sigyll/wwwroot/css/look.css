@@ -264,6 +264,19 @@ body[data-theme="dark"] fluent-card {
 }
 fluent-menu-item.sg-menu-danger:not([disabled]) { color: var(--sg-bad); }
 fluent-menu-item.sg-menu-revoke:not([disabled]) { color: #b04cc4; }
+/* The count at the end of a CA's row in the tree, with what under it has expired or is about to. */
+.sg-tree-sum {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin-left: 0.5rem;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--neutral-foreground-hint);
+    white-space: nowrap;
+}
+.sg-tree-sum-bad { color: var(--sg-bad); font-weight: 600; }
+.sg-tree-sum-warn { color: var(--sg-warn); font-weight: 600; }
 /* A list of names and values: the name is quiet, the value is what is read. */
 .sg-detail [style*="grid-template-columns"] > strong {
     font-weight: 500;
