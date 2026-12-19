@@ -25,7 +25,7 @@
     <PackageReference Include="OpenIddict.AspNetCore" Version="7.10.1" />
     <PackageReference Include="OpenIddict.EntityFrameworkCore" Version="7.10.1" />
     <!-- Microsoft.IdentityModel brings Microsoft.Bcl.Cryptography 10.0.2, which has a known flaw; 10.0.16 fixes it. -->
-    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <PackageReference Include="QRCoder" Version="1.9.0" />
     <PackageReference Include="Serilog.AspNetCore" Version="11.0.1" />
     <!-- Serilog brings System.Text.Json 11.0.0, which has a known DoS flaw; 11.0.1 fixes it. -->
