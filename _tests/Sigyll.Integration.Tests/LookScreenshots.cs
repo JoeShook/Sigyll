@@ -98,6 +98,23 @@ public class LookScreenshots
         ("dialog-p12", "Lakeside Health Issuing CA 1", ".p12"),
     ];
 
+    // A CA is a row of the tree. A certificate or CRL is in the details of the CA that issued it.
+    private const string IssuingCa = "Lakeside Health Issuing CA 1";
+
+    private static async Task OpenRowAsync(IPage page, string row)
+    {
+        var inTree = page.Locator("fluent-tree-item").GetByText(row);
+        if (await inTree.CountAsync() > 0)
+        {
+            await inTree.Last.ClickAsync(new() { Force = true });
+            return;
+        }
+        await page.Locator("fluent-tree-item").GetByText(IssuingCa).Last.ClickAsync(new() { Force = true });
+        var held = page.Locator(".sg-issued .sg-row-open, .sg-issued .sg-crl", new() { HasText = row });
+        await held.First.WaitForAsync();
+        await held.First.ClickAsync();
+    }
+
     [LookFact]
     public async Task EveryPage_AtDesktopAndPhoneWidths_InBothThemes()
     {
@@ -195,7 +212,7 @@ public class LookScreenshots
                     try { await page.WaitForFunctionAsync("() => window.Blazor !== undefined", null, new() { Timeout = 15_000 }); }
                     catch (TimeoutException) { }
                     await page.WaitForTimeoutAsync(2500);
-                    await page.Locator("fluent-tree-item").GetByText(row).Last.ClickAsync(new() { Force = true });
+                    await OpenRowAsync(page, row);
                     await page.WaitForTimeoutAsync(2000);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
                     await page.SetViewportSizeAsync(width, height);
@@ -208,7 +225,7 @@ public class LookScreenshots
                     try { await page.WaitForFunctionAsync("() => window.Blazor !== undefined", null, new() { Timeout = 15_000 }); }
                     catch (TimeoutException) { }
                     await page.WaitForTimeoutAsync(2500);
-                    await page.Locator("fluent-tree-item").GetByText(row).Last.ClickAsync(new() { Force = true });
+                    await OpenRowAsync(page, row);
                     await page.WaitForTimeoutAsync(1500);
                     var inRow = page.Locator(".sg-toolbar fluent-button", new() { HasText = button });
                     if (await inRow.CountAsync() > 0)

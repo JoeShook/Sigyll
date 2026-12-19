@@ -94,14 +94,30 @@ window.sigilInitTreeContextMenu = function(dotnetRef) {
     window.sigilTreeMenuRef = dotnetRef;
 };
 document.addEventListener('contextmenu', function(e) {
-    var item = e.target && e.target.closest && e.target.closest('fluent-tree-item');
+    // A tree row, or a certificate row or CRL in a CA's details (those carry the id a tree row would have).
+    var item = e.target && e.target.closest && e.target.closest('fluent-tree-item, [data-node-id]');
     if (!item) return;
+    var nodeId = item.getAttribute('data-node-id') || item.id;
     e.preventDefault();
     var ref = window.sigilTreeMenuRef;
-    if (ref && item.id) {
+    if (ref && nodeId) {
         try {
-            ref.invokeMethodAsync('OnTreeContextMenuAsync', item.id, e.clientX, e.clientY, false);
+            ref.invokeMethodAsync('OnTreeContextMenuAsync', nodeId, e.clientX, e.clientY, false);
         } catch (err) { /* page navigated away; ref is stale */ }
+    }
+});
+// A click on the tree row that is already the current one changes nothing in the tree, so the page is told:
+// it is how to get back to a CA from one of its certificates. Not for the arrow that opens or closes a branch.
+document.addEventListener('click', function(e) {
+    var item = e.target && e.target.closest && e.target.closest('fluent-tree-item');
+    if (!item || !item.id) return;
+    var path = e.composedPath ? e.composedPath() : [];
+    for (var i = 0; i < path.length && path[i] !== item; i++) {
+        if (path[i].classList && path[i].classList.contains('expand-collapse-button')) return;
+    }
+    var ref = window.sigilTreeMenuRef;
+    if (ref) {
+        try { ref.invokeMethodAsync('OnTreeRowClicked', item.id); } catch (err) { /* stale ref */ }
     }
 });
 
