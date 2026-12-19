@@ -306,7 +306,9 @@
         return Array.from(dialog.querySelectorAll(tabSelector)).filter(function (el) {
             if (el.closest('[hidden]')) return false;
             if (isDisabled(el)) return false;
-            if (el.tabIndex < 0) return false;
+            // A FluentUI control's own tabIndex is -1 (the focus goes to an element inside it), so only an
+            // explicit tabindex="-1" takes a control out of the Tab order.
+            if (el.getAttribute('tabindex') === '-1') return false;
             var style = window.getComputedStyle(el);
             return style.display !== 'none' && style.visibility !== 'hidden';
         });
