@@ -95,5 +95,14 @@ public static class OperatorMfa
         || path.StartsWithSegments("/alive")
         || path.StartsWithSegments(Sigyll.ServiceDefaults.SecurityHeaders.CspReportPath)
         || path.StartsWithSegments("/Error")
-        || path.Value is "/favicon.png" or "/Sigyll.styles.css";
+        || path.Value is "/favicon.png" or "/Sigyll.styles.css"
+        || IsStampedScopedStyles(path.Value);
+
+    // The scoped stylesheet is linked with a content stamp in its name (Sigyll.<stamp>.styles.css), so a new build
+    // is never hidden by a copy the browser kept.
+    private static bool IsStampedScopedStyles(string? path) =>
+        path is not null
+        && path.StartsWith("/Sigyll.", StringComparison.Ordinal)
+        && path.EndsWith(".styles.css", StringComparison.Ordinal)
+        && path.IndexOf('/', 1) < 0;
 }

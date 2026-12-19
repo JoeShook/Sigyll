@@ -22,13 +22,13 @@
         <script src="/_content/Microsoft.FluentUI.AspNetCore.Components/js/loading-theme.js" type="text/javascript"></script>
         @* Paint the first frame in the theme the page will open in (same rule as loading-theme.js: the saved
            mode, else the system preference), so a light-theme user doesn't see one dark frame. *@
-        <script src="/js/theme-preload.js"></script>
+        <script src="@Assets["js/theme-preload.js"]"></script>
     }
-    <link rel="stylesheet" href="/css/site.css" />
+    <link rel="stylesheet" href="@Assets["css/site.css"]" />
     <link href="/_content/Microsoft.FluentUI.AspNetCore.Components/css/reboot.css" rel="stylesheet" />
-    <link href="/Sigyll.styles.css" rel="stylesheet" />
+    <link href="@Assets["Sigyll.styles.css"]" rel="stylesheet" />
     @* After the component styles: it restyles FluentUI's own header and headings. *@
-    <link rel="stylesheet" href="/css/look.css" />
+    <link rel="stylesheet" href="@Assets["css/look.css"]" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     @if (HttpContext.User.Identity?.IsAuthenticated == true)
     {
@@ -43,10 +43,10 @@
         <loading-theme storage-name="sigil-theme"></loading-theme>
     }
     <Routes @rendermode="PageRenderMode" />
-    <script src="/_framework/blazor.web.js"></script>
-    <script src="Components/Account/Shared/PasskeySubmit.razor.js" type="module"></script>
-    <script src="/js/sigyll.js"></script>
-    <script src="/js/explorer-keys.js"></script>
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
+    <script src="@Assets["Components/Account/Shared/PasskeySubmit.razor.js"]" type="module"></script>
+    <script src="@Assets["js/sigyll.js"]"></script>
+    <script src="@Assets["js/explorer-keys.js"]"></script>
 </body>
 </html>
 
