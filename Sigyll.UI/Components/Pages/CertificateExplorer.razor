@@ -959,6 +959,44 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                      aria-label="Trust domain tree" aria-describedby="@TrustDomainTree.HintId"
                      aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Enter Space Shift+F10 Alt+ArrowRight"
                      style="flex: 1; overflow-y: auto; min-height: 0;">
+                @if (IsTreeFilterActive)
+                {
+                    @* A filter asks "which ones": the answer is the matches themselves, each with the CA it is under,
+                       not the tree with the CAs that hold them. *@
+                    var hits = FilterHits();
+                    @if (hits.Count == 0)
+                    {
+                        <p class="sg-issued-none">Nothing matches.</p>
+                    }
+                    else
+                    {
+                        <ul class="sg-hits" aria-label="Matches">
+                            @foreach (var hit in hits)
+                            {
+                                var node = hit.Node;
+                                <li @key="@($"{node.EntityType}-{node.Id}")">
+                                    <button type="button" class="sg-hit" title="@node.Subject"
+                                            aria-current="@(ReferenceEquals(node, selectedNode) ? "true" : null)"
+                                            data-node-id="@(node.CertificateRole == "CRL" ? $"tree-crl-{node.Id}" : $"tree-{node.Thumbprint}")"
+                                            @onclick="@(() => SelectNode(node))">
+                                        <span class="sg-hit-name">@node.Name</span>
+                                        @if (node.CertificateRole == "CRL")
+                                        {
+                                            <CrlBadge Status="@(node.Status == CertificateStatus.Expired ? CrlTimeStatus.Expired : node.Status == CertificateStatus.Expiring ? CrlTimeStatus.ExpiringSoon : CrlTimeStatus.Valid)" HideValid="true" />
+                                        }
+                                        else
+                                        {
+                                            <CertBadge Status="@node.Status" Quiet="@node.LeftToExpire" HideValid="true" />
+                                        }
+                                        <span class="sg-hit-under">@HitKind(node)@(hit.Under == null ? "" : $", under {hit.Under.Name}")</span>
+                                    </button>
+                                </li>
+                            }
+                        </ul>
+                    }
+                }
+                else
+                {
                 <FluentTreeView @key="@treeVersion"
                                 CurrentSelected="@selectedTreeItem"
                                 CurrentSelectedChanged="OnTreeItemSelected">
@@ -1016,6 +1054,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                     }
                     </FluentTreeItem>
                 </FluentTreeView>
+                }
                 </div>
             </FluentCard>
     </text>;
@@ -1989,7 +2028,7 @@ else if (TrustDomainId <= 0)
         var all = ca.Children.Where(c => c.CertificateRole == "EndEntity" && IsNodeVisible(c)).ToList();
         var shown = IssuedRows(all);
 
-        <section class="sg-issued" aria-label="Issued by this CA">
+        <section class="sg-issued @(IssuedSearching ? "sg-issued-searching" : null)" aria-label="Issued by this CA">
             <div class="sg-crls">
                 <span class="sg-issued-label">CRLs</span>
                 @if (crls.Count == 0)

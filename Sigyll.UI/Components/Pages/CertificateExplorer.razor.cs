@@ -3823,6 +3823,37 @@ public partial class CertificateExplorer : IDisposable
         new("revoked", "Revoked", "bad", false, c => c.Status == CertificateStatus.Revoked),
     ];
 
+    /// <summary>Text in the table's search box: what is wanted is a certificate, so the CA's own details step aside.</summary>
+    private bool IssuedSearching => !string.IsNullOrWhiteSpace(issuedSearch);
+
+    /// <summary>What the tree's filter matches, itself and not what holds it, with the CA each is under.</summary>
+    private List<(CertificateChainNodeViewModel Node, CertificateChainNodeViewModel? Under)> FilterHits()
+    {
+        var hits = new List<(CertificateChainNodeViewModel, CertificateChainNodeViewModel?)>();
+        foreach (var root in treeNodes)
+            Collect(root, null);
+        return hits
+            .OrderBy(h => h.Item1.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(h => h.Item1.NotAfter)
+            .ToList();
+
+        void Collect(CertificateChainNodeViewModel node, CertificateChainNodeViewModel? under)
+        {
+            if (MatchesFilter(node))
+                hits.Add((node, under));
+            foreach (var child in node.Children)
+                Collect(child, node);
+        }
+    }
+
+    private static string HitKind(CertificateChainNodeViewModel node) => node.CertificateRole switch
+    {
+        "RootCA" => "Root CA",
+        "IntermediateCA" => "CA",
+        "CRL" => "CRL",
+        _ => "Certificate"
+    };
+
     private static bool IsCaNode(CertificateChainNodeViewModel node) =>
         node.CertificateRole is "RootCA" or "IntermediateCA";
 
