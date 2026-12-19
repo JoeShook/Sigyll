@@ -6,7 +6,7 @@
 @* The Add and Edit dialogs for a trust domain, with the folder browser for its publishing paths. The Certificate
    Trust Domains page opens them with ShowAdd / ShowEdit and reloads when OnAdded / OnSaved fires. *@
 
-<FluentDialog @bind-Hidden="@addDialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.AddDomain" @bind-Hidden="@addDialogHidden" Modal="true" TrapFocus="true"
               Style="min-width: 600px; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>Add Trust Domain</FluentDialogHeader>
@@ -24,6 +24,7 @@
                                      Placeholder="http://host.docker.internal:5033" />
                     <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.Delete())"
+                                  Title="Remove base URL"
                                   OnClick="@(() => newTrustDomainBaseUrls.Remove(url))" />
                 </FluentStack>
                 <PublishingPathField @bind-Value="url.PublishingBasePath" OnBrowse="@(() => ShowFolderBrowser(url))" />
@@ -51,7 +52,7 @@
     </FluentDialogFooter>
 </FluentDialog>
 
-<FluentDialog @bind-Hidden="@editDialogHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.EditDomain" @bind-Hidden="@editDialogHidden" Modal="true" TrapFocus="true"
               Style="min-width: 600px; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>Edit Trust Domain</FluentDialogHeader>
@@ -95,6 +96,7 @@
                                      Placeholder="http://host.docker.internal:5033" />
                     <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.Delete())"
+                                  Title="Remove base URL"
                                   OnClick="@(() => editTrustDomainBaseUrls.Remove(url))" />
                 </FluentStack>
                 <PublishingPathField @bind-Value="url.PublishingBasePath" OnBrowse="@(() => ShowFolderBrowser(url))" />
@@ -122,7 +124,7 @@
     </FluentDialogFooter>
 </FluentDialog>
 
-<FluentDialog @bind-Hidden="@folderBrowserHidden" Modal="true" TrapFocus="true"
+<FluentDialog Id="@TrustDomainDialogs.Folder" @bind-Hidden="@folderBrowserHidden" Modal="true" TrapFocus="true"
               Style="min-width: 600px; max-height: 80vh; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>Select Folder</FluentDialogHeader>

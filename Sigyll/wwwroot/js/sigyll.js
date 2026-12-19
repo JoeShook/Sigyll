@@ -100,7 +100,7 @@ document.addEventListener('contextmenu', function(e) {
     var ref = window.sigilTreeMenuRef;
     if (ref && item.id) {
         try {
-            ref.invokeMethodAsync('OnTreeContextMenuAsync', item.id, e.clientX, e.clientY);
+            ref.invokeMethodAsync('OnTreeContextMenuAsync', item.id, e.clientX, e.clientY, false);
         } catch (err) { /* page navigated away; ref is stale */ }
     }
 });

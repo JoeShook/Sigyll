@@ -5,9 +5,11 @@
 
 @using Sigyll.Common.ViewModels
 
-<FluentBadge BackgroundColor="@GetBackgroundColor()" Color="white" Style="font-size: 0.75rem;">
-    @GetLabel()
-</FluentBadge>
+<span role="img" aria-label="@AccessibleName()">
+    <FluentBadge BackgroundColor="@GetBackgroundColor()" Color="white" Style="font-size: 0.75rem;">
+        @GetLabel()
+    </FluentBadge>
+</span>
 
 @code {
     /// <summary>The grey used for an expiry that is expected, in place of the alarm colour.</summary>
@@ -33,6 +35,10 @@
         CertificateStatus.Stale => "#2196f3",
         _ => "#666"
     };
+
+    private string AccessibleName() => Quiet && Status is CertificateStatus.Expired or CertificateStatus.Expiring
+        ? $"Certificate status: {GetLabel()}, expiry warning off"
+        : $"Certificate status: {GetLabel()}";
 
     private string GetLabel() => Status switch
     {

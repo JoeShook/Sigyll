@@ -25,6 +25,7 @@ using Sigyll.Common.Services.Jobs;
 using Sigyll.Common.Services.Signing;
 using Sigyll.Common.Validators;
 using Sigyll.Common.ViewModels;
+using Sigyll.UI.Keyboard;
 using Sigyll.UI.Services;
 using Sigyll.Vault;
 using Sigyll.Common.Security;
@@ -288,6 +289,10 @@ public partial class CertificateExplorer : IDisposable
     private int contextMenuY;
     private CertificateChainNodeViewModel? contextMenuNode;
     private bool contextMenuOnTrustDomain;
+    private bool pendingContextMenuFocus;
+    private string? pendingKeyboardFocusId;
+    private bool discardDialogHidden = true;
+    private string? discardTargetId;
 
     // Re-sign dialog
     private bool resignDialogHidden = true;
@@ -369,7 +374,15 @@ public partial class CertificateExplorer : IDisposable
         {
             dotNetRef ??= DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("sigilInitTreeContextMenu", dotNetRef);
+            await JS.InvokeVoidAsync("sigilExplorerKeys.init", dotNetRef);
         }
+
+        try
+        {
+            await JS.InvokeVoidAsync("sigilExplorerKeys.watchTree");
+        }
+        catch (JSException) { }
+        catch (JSDisconnectedException) { return; }
 
         if (pendingAddTrustDomain)
         {
@@ -404,10 +417,26 @@ public partial class CertificateExplorer : IDisposable
             pendingScrollTracking = false;
             await JS.InvokeVoidAsync("sigilExplorerState.trackScroll", TreeScrollId, loadedTreeTrustDomainId);
         }
+
+        if (pendingKeyboardFocusId is { } focusId)
+        {
+            pendingKeyboardFocusId = null;
+            try { await JS.InvokeVoidAsync("sigilExplorerKeys.focusTreeItem", focusId); }
+            catch (JSException) { }
+            catch (JSDisconnectedException) { return; }
+        }
+
+        if (pendingContextMenuFocus)
+        {
+            pendingContextMenuFocus = false;
+            try { await JS.InvokeVoidAsync("sigilExplorerKeys.focusMenu", TrustDomainTree.ContextMenuId); }
+            catch (JSException) { }
+            catch (JSDisconnectedException) { }
+        }
     }
 
     [JSInvokable]
-    public async Task OnTreeContextMenuAsync(string elementId, int x, int y)
+    public async Task OnTreeContextMenuAsync(string elementId, int x, int y, bool fromKeyboard = false)
     {
         if (elementId.StartsWith(TrustDomainNodeIdPrefix, StringComparison.Ordinal))
         {
@@ -418,6 +447,7 @@ public partial class CertificateExplorer : IDisposable
             contextMenuY = y;
             await SelectTrustDomainNodeAsync();
             contextMenuOpen = true;
+            if (fromKeyboard) pendingContextMenuFocus = true;
             StateHasChanged();
             return;
         }
@@ -444,7 +474,89 @@ public partial class CertificateExplorer : IDisposable
         contextMenuY = y;
         await SelectNode(node);
         contextMenuOpen = true;
+        if (fromKeyboard) pendingContextMenuFocus = true;
         StateHasChanged();
+    }
+
+    [JSInvokable]
+    public async Task OnTreeKeyboardActivate(string elementId, bool expand)
+    {
+        if (expand)
+            await SetKeyboardExpandedAsync(elementId, true);
+        if (!TrustDomainTree.TryParse(elementId, out var parsed))
+            return;
+
+        if (parsed.Kind == TreeNodeKind.TrustDomain)
+        {
+            if (elementId == TrustDomainNodeId)
+                await SelectTrustDomainNodeAsync();
+        }
+        else if (FindNodeByElementId(elementId) is { } node)
+        {
+            await SelectNode(node);
+        }
+
+        pendingKeyboardFocusId = elementId;
+    }
+
+    [JSInvokable]
+    public Task OnTreeKeyboardExpanded(string elementId, bool expanded) =>
+        SetKeyboardExpandedAsync(elementId, expanded);
+
+    [JSInvokable]
+    public void PromptDiscard(string dialogId)
+    {
+        if (!TrustDomainDialogs.IsEntry(dialogId))
+            return;
+        discardTargetId = dialogId;
+        discardDialogHidden = false;
+        StateHasChanged();
+    }
+
+    private async Task DiscardChangesAsync()
+    {
+        var id = discardTargetId;
+        discardTargetId = null;
+        discardDialogHidden = true;
+        if (!string.IsNullOrEmpty(id))
+        {
+            try { await JS.InvokeVoidAsync("sigilExplorerKeys.clickDismiss", id); }
+            catch (JSException) { }
+            catch (JSDisconnectedException) { }
+        }
+    }
+
+    private async Task SetKeyboardExpandedAsync(string elementId, bool expanded)
+    {
+        if (!TrustDomainTree.TryParse(elementId, out var parsed))
+            return;
+
+        if (parsed.Kind == TreeNodeKind.TrustDomain)
+        {
+            if (elementId != TrustDomainNodeId)
+                return;
+            await OnNodeExpandedChangedAsync(TrustDomainNodeKey(TrustDomainId), expanded);
+            pendingKeyboardFocusId = elementId;
+            return;
+        }
+
+        var node = FindNodeByElementId(elementId);
+        if (node == null || node.Children.Count == 0)
+            return;
+        await OnNodeExpandedChangedAsync(node, expanded);
+        pendingKeyboardFocusId = elementId;
+    }
+
+    private CertificateChainNodeViewModel? FindNodeByElementId(string elementId)
+    {
+        if (!TrustDomainTree.TryParse(elementId, out var parsed))
+            return null;
+        return parsed.Kind switch
+        {
+            TreeNodeKind.Crl => FindNodeById(treeNodes, parsed.Id, "Crl"),
+            TreeNodeKind.Certificate => FindNodeByThumbprint(treeNodes, parsed.Thumbprint),
+            _ => null,
+        };
     }
 
     private async Task InitDragDropAsync()
@@ -849,6 +961,7 @@ public partial class CertificateExplorer : IDisposable
                 asn1Root = Asn1Parser.Parse(crl.RawBytes);
             }
 
+            await UpdateTreeHighlightsAsync();
             return;
         }
 
