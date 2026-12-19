@@ -239,30 +239,34 @@ public class PqcChainPolicyUiTests
             var leafThumbprint = await ThumbprintAsync(factory.Services, mixedLeaf.EntityId!.Value);
             await page.GotoAsync($"/trust-domains/{warn.TrustDomainId}");
             await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
-            var leafNode = page.Locator($"#tree-{leafThumbprint}");
-            await leafNode.WaitForAsync();
-
-            // The tree row is flagged too, with the reason in its tooltip; the RSA root itself is not.
-            (await leafNode.Locator(".pqc-mixed-chain").GetAttributeAsync("title")).ShouldNotBeNull().ShouldContain("'PQC UI Warn RSA Root'");
             var warnDomainNode = page.Locator($"#tree-td-{warn.TrustDomainId}");
             var warnRootNode = warnDomainNode.Locator(":scope > fluent-tree-item");
-            (await warnRootNode.CountAsync()).ShouldBe(1);
+            // The tree is drawn twice, once before the page is live: wait for the one root, not a moment between.
+            await Microsoft.Playwright.Assertions.Expect(warnRootNode).ToHaveCountAsync(1);
+            // The tree holds CAs only: the leaf is a row in its CA's details, not a row of the tree.
+            (await page.Locator($"#tree-{leafThumbprint}").CountAsync()).ShouldBe(0);
+            var leafRow = page.Locator($"#row-{leafThumbprint}");
             (await warnRootNode.InnerTextAsync()).ShouldContain("PQC UI Warn RSA Root");
             (await warnRootNode.Locator(":scope > .pqc-mixed-chain").CountAsync()).ShouldBe(0);
             (await page.Locator("#trust-domain-details").InnerTextAsync()).ShouldContain("issued with a warning");
             await page.WaitForTimeoutAsync(1000);
-            // The tree is prerendered; click until the live circuit selects the certificate.
-            var warning = page.Locator(".chain-warning");
-            for (var attempt = 0; attempt < 10 && !await warning.First.IsVisibleAsync(); attempt++)
+            // The tree is prerendered; click until the live circuit shows the root's certificates.
+            for (var attempt = 0; attempt < 10 && !await leafRow.IsVisibleAsync(); attempt++)
             {
                 // Selecting the selected item again raises no change, so go through the trust domain node.
                 // Each click lands on the row's name: one on its badge selects nothing.
                 await warnDomainNode.ClickAsync(new() { Position = new Position { X = 120, Y = 10 } });
                 await page.WaitForTimeoutAsync(500);
-                await leafNode.ClickAsync(new() { Position = new Position { X = 200, Y = 10 } });
-                try { await warning.First.WaitForAsync(new() { Timeout = 5000 }); }
+                await warnRootNode.ClickAsync(new() { Position = new Position { X = 200, Y = 10 } });
+                try { await leafRow.WaitForAsync(new() { Timeout = 5000 }); }
                 catch (TimeoutException) { }
             }
+            await leafRow.WaitForAsync();
+
+            // The leaf's row is flagged, with the reason in its tooltip; the RSA root itself is not.
+            (await leafRow.Locator(".pqc-mixed-chain").GetAttributeAsync("title")).ShouldNotBeNull().ShouldContain("'PQC UI Warn RSA Root'");
+            await leafRow.Locator(".sg-row-open").ClickAsync();
+            var warning = page.Locator(".chain-warning");
             await warning.First.WaitForAsync();
             (await warning.First.InnerTextAsync()).ShouldContain("'PQC UI Warn RSA Root'");
             await page.GetByText("Mixed chain: classical CA").First.WaitForAsync();
@@ -271,6 +275,22 @@ public class PqcChainPolicyUiTests
             await page.GetByText("Mixed chain: classical CA").First.ScrollIntoViewIfNeededAsync();
             await page.WaitForTimeoutAsync(1000);
             await Shot("8-explorer-mixed-chain");
+
+            // ---- The certificate is reached from its CA, and the CA is one click back ----
+            (await page.Locator(".sg-path").InnerTextAsync()).ShouldContain("PQC UI Warn RSA Root");
+            await leafRow.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+            // The root is still the tree's current row, so the tree reports no change: the click itself goes back.
+            await warnRootNode.ClickAsync(new() { Position = new Position { X = 200, Y = 10 } });
+            await leafRow.WaitForAsync();
+            // A row of the table has the menu a tree row had, and like it a right-click opens the certificate too.
+            (await OpenTreeMenuAsync(leafRow)).ShouldContain(item => item.Contains("Issue Similar"));
+            await page.Mouse.ClickAsync(900, 900);
+            await menuItems.First.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+            // And the path above a certificate leads back up as well.
+            await page.Locator(".sg-path-step", new() { HasText = "PQC UI Warn RSA Root" }).ClickAsync();
+            await leafRow.WaitForAsync();
+            await leafRow.Locator(".sg-row-open").ClickAsync();
+            await warning.First.WaitForAsync();
 
             // ---- Downloading the leaf's .p12 asks the Admin to confirm it's them first ----
             // Straight to the confirm page, with no "your role does not allow" on the way: watch for it across the navigation.

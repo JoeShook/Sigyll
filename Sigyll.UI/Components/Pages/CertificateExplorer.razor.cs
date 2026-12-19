@@ -499,6 +499,22 @@ public partial class CertificateExplorer : IDisposable
         pendingKeyboardFocusId = elementId;
     }
 
+    /// <summary>
+    /// A click on a tree row. The tree itself reports a change of row; a click on the row it already holds says
+    /// nothing, and that is the way back to a CA from one of its certificates or CRLs.
+    /// </summary>
+    [JSInvokable]
+    public async Task OnTreeRowClicked(string elementId)
+    {
+        if (selectedNode == null || IsCaNode(selectedNode))
+            return;
+        if (FindNodeByElementId(elementId) is { } node && IsCaNode(node))
+        {
+            await SelectNode(node);
+            StateHasChanged();
+        }
+    }
+
     [JSInvokable]
     public Task OnTreeKeyboardExpanded(string elementId, bool expanded) =>
         SetKeyboardExpandedAsync(elementId, expanded);
@@ -903,6 +919,14 @@ public partial class CertificateExplorer : IDisposable
     private async Task SelectNode(CertificateChainNodeViewModel node)
     {
         trustDomainSelected = false;
+        // The search and status choice belong to one CA's table: they stay while its certificates are looked at
+        // and start afresh under another CA.
+        if (IsCaNode(node) && node.Id != issuedForCaId)
+        {
+            issuedForCaId = node.Id;
+            issuedSearch = string.Empty;
+            issuedStatus = "all";
+        }
         selectedNode = node;
         KeepSelectionInAddress();
         selectedCert?.Dispose();
@@ -2473,8 +2497,12 @@ public partial class CertificateExplorer : IDisposable
     {
         try
         {
+            // A certificate or CRL has no row of its own: the CA that holds it is the one marked.
+            var marked = selectedNode == null || IsCaNode(selectedNode)
+                ? selectedNode
+                : AncestorsOf(selectedNode).LastOrDefault();
             var selectedId = trustDomainSelected ? TrustDomainNodeId
-                : selectedNode != null ? $"tree-{selectedNode.Thumbprint}" : null;
+                : marked != null ? $"tree-{marked.Thumbprint}" : null;
             var issuerId = issuerNode != null ? $"tree-{issuerNode.Thumbprint}" : null;
             await JS.InvokeVoidAsync("sigilHighlightTree", selectedId, issuerId);
         }
@@ -3734,6 +3762,102 @@ public partial class CertificateExplorer : IDisposable
         var match = System.Text.RegularExpressions.Regex.Match(
             subjectDn, @"CN\s*=\s*([^,]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         return match.Success ? match.Groups[1].Value.Trim() : subjectDn.Trim();
+    }
+
+    // --- What a CA has issued (the table in its details) ---
+
+    private const int ShownCrls = 2;
+    private int issuedForCaId;
+    private string issuedSearch = string.Empty;
+    private string issuedStatus = "all";
+    private string issuedSort = "name";
+    private bool issuedSortDescending;
+
+    private sealed record IssuedStatusChoice(
+        string Key, string Label, string Tone, bool Always, Func<CertificateChainNodeViewModel, bool> Matches)
+    {
+        public int Count(IEnumerable<CertificateChainNodeViewModel> certs) => certs.Count(Matches);
+    }
+
+    // A certificate left to expire on purpose counts as valid here, as it does in the tree's counts.
+    private static readonly IssuedStatusChoice[] IssuedStatusChoices =
+    [
+        new("all", "All", "", true, _ => true),
+        new("expiring", "Expiring", "warn", false, c => c.Status == CertificateStatus.Expiring && !c.LeftToExpire),
+        new("expired", "Expired", "bad", false, c => c.Status == CertificateStatus.Expired),
+        new("revoked", "Revoked", "bad", false, c => c.Status == CertificateStatus.Revoked),
+    ];
+
+    private static bool IsCaNode(CertificateChainNodeViewModel node) =>
+        node.CertificateRole is "RootCA" or "IntermediateCA";
+
+    private List<CertificateChainNodeViewModel> IssuedRows(List<CertificateChainNodeViewModel> all)
+    {
+        var choice = IssuedStatusChoices.FirstOrDefault(c => c.Key == issuedStatus) ?? IssuedStatusChoices[0];
+        // A status no certificate here has any more (the last expired one was deleted) shows everything.
+        if (!choice.Always && choice.Count(all) == 0)
+            choice = IssuedStatusChoices[0];
+
+        IEnumerable<CertificateChainNodeViewModel> rows = all.Where(choice.Matches);
+        var text = issuedSearch?.Trim();
+        if (!string.IsNullOrEmpty(text))
+        {
+            rows = rows.Where(c =>
+                c.Name.Contains(text, StringComparison.OrdinalIgnoreCase)
+                || c.Subject.Contains(text, StringComparison.OrdinalIgnoreCase)
+                || c.Thumbprint.Contains(text, StringComparison.OrdinalIgnoreCase));
+        }
+
+        rows = issuedSort == "expires"
+            ? rows.OrderBy(c => c.NotAfter).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
+            : rows.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.NotAfter);
+        var list = rows.ToList();
+        if (issuedSortDescending)
+            list.Reverse();
+        return list;
+    }
+
+    private void SortIssuedBy(string column)
+    {
+        if (issuedSort == column)
+        {
+            issuedSortDescending = !issuedSortDescending;
+        }
+        else
+        {
+            issuedSort = column;
+            issuedSortDescending = false;
+        }
+    }
+
+    private string SortState(string column) =>
+        issuedSort != column ? "none" : issuedSortDescending ? "descending" : "ascending";
+
+    /// <summary>The CAs above a node, from the root down to the one that holds it.</summary>
+    private List<CertificateChainNodeViewModel> AncestorsOf(CertificateChainNodeViewModel node)
+    {
+        var path = new List<CertificateChainNodeViewModel>();
+        foreach (var root in treeNodes)
+        {
+            if (FindPath(root, node, path))
+                break;
+        }
+        return path;
+
+        static bool FindPath(CertificateChainNodeViewModel from, CertificateChainNodeViewModel target,
+            List<CertificateChainNodeViewModel> path)
+        {
+            if (ReferenceEquals(from, target))
+                return true;
+            path.Add(from);
+            foreach (var child in from.Children)
+            {
+                if (FindPath(child, target, path))
+                    return true;
+            }
+            path.RemoveAt(path.Count - 1);
+            return false;
+        }
     }
 
     private IEnumerable<CertificateChainNodeViewModel> VisibleRoots() =>

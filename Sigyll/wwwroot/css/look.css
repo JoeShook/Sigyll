@@ -277,6 +277,132 @@ fluent-menu-item.sg-menu-revoke:not([disabled]) { color: #b04cc4; }
 }
 .sg-tree-sum-bad { color: var(--sg-bad); font-weight: 600; }
 .sg-tree-sum-warn { color: var(--sg-warn); font-weight: 600; }
+/* The way back up from a certificate or CRL, which has no row in the tree. */
+.sg-path {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.15rem 0.35rem;
+    margin: 0 0 0.5rem;
+    font-size: 0.8rem;
+}
+.sg-path-step {
+    border: 0;
+    background: none;
+    padding: 0.15rem 0.1rem;
+    font: inherit;
+    color: var(--sg-accent-line);
+    cursor: pointer;
+    border-radius: 4px;
+}
+.sg-path-step:hover { text-decoration: underline; }
+.sg-path-sep { color: var(--neutral-foreground-hint); }
+.sg-path-here { color: var(--neutral-foreground-rest); font-weight: 600; overflow-wrap: anywhere; }
+
+/* What a CA has issued: its CRLs in a line, then its certificates as a table. */
+.sg-issued { margin-top: 1rem; }
+.sg-issued-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--neutral-foreground-hint);
+}
+.sg-issued-none { font-size: 0.85rem; color: var(--neutral-foreground-hint); margin: 0.35rem 0 0; }
+.sg-issued-count { font-size: 0.75rem; color: var(--neutral-foreground-hint); margin: 0.35rem 0 0; }
+.sg-crls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.5rem;
+    padding: 0.5rem 0.65rem;
+    border: 1px solid var(--sg-line);
+    border-radius: 8px;
+}
+.sg-crl {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    max-width: 100%;
+    border: 1px solid var(--sg-line);
+    border-radius: 999px;
+    background: none;
+    padding: 0.15rem 0.6rem;
+    font: inherit;
+    font-size: 0.8rem;
+    color: inherit;
+    cursor: pointer;
+}
+.sg-crl:hover { border-color: var(--sg-accent-line); }
+.sg-crl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg-crls-more > summary { font-size: 0.8rem; color: var(--sg-accent-line); cursor: pointer; }
+.sg-crls-earlier { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+.sg-crls-more[open] { flex-basis: 100%; }
+.sg-issued-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin-top: 0.9rem;
+}
+.sg-issued-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; flex: 1; }
+.sg-issued-search { flex: 0 1 16rem; min-width: 10rem; }
+.sg-chip {
+    border: 1px solid var(--sg-line);
+    border-radius: 999px;
+    background: none;
+    padding: 0.1rem 0.6rem;
+    font: inherit;
+    font-size: 0.8rem;
+    color: inherit;
+    cursor: pointer;
+}
+.sg-chip-n { font-variant-numeric: tabular-nums; color: var(--neutral-foreground-hint); margin-left: 0.2rem; }
+.sg-chip.warn .sg-chip-n { color: var(--sg-warn); font-weight: 600; }
+.sg-chip.bad .sg-chip-n { color: var(--sg-bad); font-weight: 600; }
+.sg-chip[aria-pressed="true"] { border-color: var(--sg-accent-line); background: var(--sg-band); }
+.sg-table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; font-size: 0.875rem; }
+.sg-table th {
+    text-align: left;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--neutral-foreground-hint);
+    padding: 0.3rem 0.5rem;
+    border-bottom: 1px solid var(--sg-line);
+    white-space: nowrap;
+}
+.sg-table td { padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--sg-line); vertical-align: middle; }
+.sg-table tbody tr:hover { background: var(--sg-band); }
+.sg-table td:first-child { width: 100%; overflow-wrap: anywhere; }
+.sg-sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+th[aria-sort="ascending"] .sg-sort::after { content: " \2191"; }
+th[aria-sort="descending"] .sg-sort::after { content: " \2193"; }
+.sg-row-open {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: var(--sg-accent-line);
+    text-align: left;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+.sg-row-open:hover { text-decoration: underline; }
+.sg-row-old .sg-row-open { color: inherit; opacity: 0.7; }
+.sg-row-note { font-size: 0.75rem; color: var(--neutral-foreground-hint); margin-left: 0.35rem; }
+.sg-row-date { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sg-path-step:focus-visible,
+.sg-crl:focus-visible,
+.sg-chip:focus-visible,
+.sg-sort:focus-visible,
+.sg-row-open:focus-visible,
+.sg-crls-more > summary:focus-visible {
+    outline: 2px solid var(--sg-focus);
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+@media (max-width: 640px) {
+    .sg-issued-search { flex: 1 1 100%; }
+    .sg-table th:nth-child(3), .sg-table td:nth-child(3) { display: none; }
+}
 /* A list of names and values: the name is quiet, the value is what is read. */
 .sg-detail [style*="grid-template-columns"] > strong {
     font-weight: 500;
