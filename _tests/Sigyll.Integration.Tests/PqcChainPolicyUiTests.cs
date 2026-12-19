@@ -292,6 +292,21 @@ public class PqcChainPolicyUiTests
             await leafRow.Locator(".sg-row-open").ClickAsync();
             await warning.First.WaitForAsync();
 
+            // ---- The tree's filter answers with the matches themselves, not the CAs that hold them ----
+            await page.Locator("fluent-button[title='Filter certificates and CRLs']").ClickAsync();
+            var filter = page.Locator("fluent-search[placeholder='Filter by CN, subject, thumbprint...'] input");
+            await filter.FillAsync("mixed-leaf");
+            var hit = page.Locator(".sg-hit");
+            await hit.First.WaitForAsync();
+            (await hit.CountAsync()).ShouldBe(1);
+            (await hit.InnerTextAsync()).ShouldContain("under PQC UI Warn RSA Root");
+            (await page.Locator("#explorer-tree-scroll fluent-tree-item").CountAsync()).ShouldBe(0);
+            await page.Locator("fluent-button[title='Clear filter']").ClickAsync();
+            await warnRootNode.First.WaitForAsync();
+            (await hit.CountAsync()).ShouldBe(0);
+            await hit.First.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+            await warning.First.WaitForAsync();
+
             // ---- A window made narrow puts the tree on top, and side by side again when widened ----
             var wide = page.ViewportSize!;
             await page.Locator(".explorer-split").WaitForAsync();

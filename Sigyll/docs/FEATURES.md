@@ -28,6 +28,7 @@
 ### Trust Domains Page
 - **Tree view** of the certificate authorities only: Trust Domain → Root CA → Intermediate CA. A tree with every certificate in it stops being readable at a few dozen
 - **A CA's details hold what it issued**: its CRLs in one line (the latest two, earlier ones behind "N earlier"), then its certificates as a table with name, status and expiry. The table sorts by name or expiry, narrows to expiring, expired or revoked with one click, and has a search box once there are more than six. A name opens the certificate; right-click gives the menu
+- **Searching shows what was asked for**: the filter above the tree lists the matching certificates, CAs and CRLs themselves, each with the CA it is under, in place of the tree; text in a CA's table search hides that CA's own details below the table until the box is cleared
 - **A certificate or CRL shows the path to it** (trust domain / root / issuing CA) above its details; each step is a way back, and so is a click on the CA in the tree
 - **Tree rows** mark only the exceptions: a valid CA carries no badge, an expired, expiring or revoked one does. A name is in the row's tooltip in full. A CA's row ends with how many certificates are under it and how many have expired (or, with none expired, are about to)
 - **Detail panel** with draggable splitter (FluentSplitter) between tree and details; in a window narrower than 1100 pixels (a phone, or a window made small) the tree moves above the details as the window is resized, no taller than half the screen, and the page scrolls

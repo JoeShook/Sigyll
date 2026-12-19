@@ -403,6 +403,32 @@ th[aria-sort="descending"] .sg-sort::after { content: " \2193"; }
     .sg-issued-search { flex: 1 1 100%; }
     .sg-table th:nth-child(3), .sg-table td:nth-child(3) { display: none; }
 }
+/* While the table is being searched, the CA's own details below it are out of the way. */
+.sg-issued-searching ~ fluent-accordion { display: none; }
+
+/* What the tree's filter found: the matches themselves, in place of the tree. */
+.sg-hits { list-style: none; margin: 0; padding: 0; }
+.sg-hit {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.1rem 0.4rem;
+    width: 100%;
+    border: 0;
+    border-left: 3px solid transparent;
+    border-radius: 0 4px 4px 0;
+    background: none;
+    padding: 0.35rem 0.5rem;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.sg-hit:hover, .sg-hit[aria-current="true"] { background: var(--sg-band); }
+.sg-hit[aria-current="true"] { border-left-color: var(--sg-accent-line); }
+.sg-hit:focus-visible { outline: 2px solid var(--sg-focus); outline-offset: -2px; }
+.sg-hit-name { font-size: 0.875rem; overflow-wrap: anywhere; }
+.sg-hit-under { flex-basis: 100%; font-size: 0.75rem; color: var(--neutral-foreground-hint); }
 /* A list of names and values: the name is quiet, the value is what is read. */
 .sg-detail [style*="grid-template-columns"] > strong {
     font-weight: 500;
