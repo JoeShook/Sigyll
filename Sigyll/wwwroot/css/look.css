@@ -55,12 +55,14 @@
     --sg-canvas: #f3f4f8;
     --sg-card: #ffffff;
     --sg-line: #e1e4ec;
+    --sg-focus: var(--sg-accent-line);
 }
 body[data-theme="dark"] {
     --sg-canvas: #0b1220;
     --sg-card: #142036;
     --sg-line: #26344e;
     --sg-tag: #3b4a66;
+    --sg-focus: var(--sg-accent-on-ink);
 }
 
 /* -- Every page -- */
@@ -605,6 +607,41 @@ fluent-button.sg-revoke:not([disabled]):hover::part(control) {
 .sg-tag.bad { background: var(--sg-bad); }
 
 .sg-section fluent-card { margin-top: 0.75rem; }
+
+/* Trust Domains: a keyboard focus ring in the same indigo as the rest of the page. */
+.sg-key-hint {
+    margin: 0 0 0.45rem;
+    font-size: 0.75rem;
+    line-height: 1.35;
+    color: var(--neutral-foreground-hint);
+}
+.sg-tree-scroll:focus-visible,
+#cert-detail-panel:focus-visible {
+    outline: 2px solid var(--sg-focus);
+    outline-offset: 2px;
+}
+#explorer-tree-scroll fluent-tree-item:focus-visible {
+    outline: 2px solid var(--sg-focus);
+    outline-offset: 2px;
+    border-radius: 6px;
+}
+.sg-toolbar fluent-button:focus-visible,
+.sg-more:focus-visible,
+fluent-dialog fluent-button:focus-visible,
+.sg-detail fluent-button:focus-visible {
+    outline: 2px solid var(--sg-focus);
+    outline-offset: 2px;
+    border-radius: 6px;
+}
+fluent-menu-item:focus-visible {
+    outline: 2px solid var(--sg-focus);
+    outline-offset: -2px;
+}
+.sg-detail fluent-accordion-item::part(button):focus-visible,
+fluent-dialog fluent-accordion-item::part(button):focus-visible {
+    outline: 2px solid var(--sg-focus);
+    outline-offset: -2px;
+}
 
 /* -- Narrow screens: one column, the runway bar under its name -- */
 

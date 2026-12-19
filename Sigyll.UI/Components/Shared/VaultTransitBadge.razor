@@ -9,13 +9,13 @@
 {
     @if (Node.RemoteKeyMissing == true)
     {
-        <span slot="end" title="Vault Transit key is MISSING — re-create this certificate">
+        <span slot="end" role="img" aria-label="Vault Transit key is missing" title="Vault Transit key is MISSING — re-create this certificate">
             <FluentIcon Value="@(new Icons.Regular.Size16.Warning())" Color="Color.Custom" CustomColor="#e94560" />
         </span>
     }
     else
     {
-        <span slot="end" title="Vault Transit">
+        <span slot="end" role="img" aria-label="Key held in Vault Transit" title="Vault Transit">
             <FluentIcon Value="@(new Icons.Regular.Size16.LockShield())" Color="Color.Custom" CustomColor="#1565c0" />
         </span>
     }

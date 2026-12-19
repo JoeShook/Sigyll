@@ -12,7 +12,7 @@
 @inject Microsoft.JSInterop.IJSRuntime JS
 @inject IToastService ToastService
 
-<FluentDialog @bind-Hidden="@hidden" Modal="true" TrapFocus="true" Style="min-width: 560px; max-width: 720px; position: relative;">
+<FluentDialog Id="@TrustDomainDialogs.Export" @bind-Hidden="@hidden" Modal="true" TrapFocus="true" Style="min-width: 560px; max-width: 720px; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>@(scope.CaCertificateId != null ? "Export CA" : "Export trust domain")</FluentDialogHeader>
     <FluentDialogBody>

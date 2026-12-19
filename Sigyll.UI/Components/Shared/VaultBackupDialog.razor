@@ -13,7 +13,7 @@
 @inject IToastService ToastService
 @inject KeyActionConfirmation KeyConfirmation
 
-<FluentDialog @bind-Hidden="@hidden" Modal="true" TrapFocus="true" Style="min-width: 600px; position: relative;">
+<FluentDialog Id="@TrustDomainDialogs.VaultBackup" @bind-Hidden="@hidden" Modal="true" TrapFocus="true" Style="min-width: 600px; position: relative;">
     <div class="sigil-resize-handle"></div>
     <FluentDialogHeader>Back up to Vault</FluentDialogHeader>
     <FluentDialogBody>

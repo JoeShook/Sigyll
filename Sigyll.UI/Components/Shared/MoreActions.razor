@@ -12,12 +12,13 @@
 
 <FluentButton Id="@anchorId" Class="sg-more" Appearance="Appearance.Outline"
               IconEnd="@(new Icons.Regular.Size16.ChevronDown())"
-              OnClick="Toggle" aria-haspopup="menu" title="@Title">
+              OnClick="Toggle" aria-haspopup="menu" aria-expanded="@(open ? "true" : "false")"
+              aria-controls="@menuId" Title="@Title">
     @Label
 </FluentButton>
 @if (rendered)
 {
-    <FluentMenu Anchor="@anchorId" Class="sg-more-menu" @bind-Open="@open" VerticalThreshold="400">
+    <FluentMenu Id="@menuId" Anchor="@anchorId" Class="sg-more-menu" @bind-Open="@open" VerticalThreshold="400">
         @ChildContent
     </FluentMenu>
 }
@@ -26,6 +27,7 @@
     private const string MenuScript = "./_content/Microsoft.FluentUI.AspNetCore.Components/Components/Menu/FluentMenu.razor.js";
 
     private readonly string anchorId = $"more-{Guid.NewGuid():N}";
+    private readonly string menuId = $"more-menu-{Guid.NewGuid():N}";
     private bool open;
 
     // The menu is made on the first click, closed, and opened once it is ready. FluentMenu loads two scripts
@@ -37,7 +39,7 @@
 
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public string Label { get; set; } = "More";
-    [Parameter] public string? Title { get; set; } = "More actions";
+    [Parameter] public string? Title { get; set; } = "More actions. Down arrow, Enter, or Space opens the menu.";
 
     private void Toggle()
     {
