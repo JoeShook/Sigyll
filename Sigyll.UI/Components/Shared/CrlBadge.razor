@@ -5,13 +5,21 @@
 
 @using Sigyll.Common.ViewModels
 
-<span role="img" aria-label="@($"CRL status: {GetLabel()}")">
-    <FluentBadge BackgroundColor="@GetBackgroundColor()" Color="white" Style="font-size: 0.75rem;">
-        @GetLabel()
-    </FluentBadge>
-</span>
+@if (!(HideValid && Status == CrlTimeStatus.Valid))
+{
+    <span role="img" aria-label="@($"CRL status: {GetLabel()}")">
+        <FluentBadge BackgroundColor="@GetBackgroundColor()" Color="white" Style="font-size: 0.75rem;">
+            @GetLabel()
+        </FluentBadge>
+    </span>
+}
 
 @code {
+    /// <summary>
+    /// Show nothing for a valid one. In a long list only the exceptions need a mark.
+    /// </summary>
+    [Parameter] public bool HideValid { get; set; }
+
     [Parameter] public CrlTimeStatus Status { get; set; }
 
     private string GetBackgroundColor() => Status switch

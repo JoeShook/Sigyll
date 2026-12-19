@@ -912,7 +912,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
             <FluentCard Style="height: 100%; display: flex; flex-direction: column;">
                 <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem;">
                     <FluentLabel Typo="Typography.Subject" Style="flex: 1; min-width: 0;">
-                        Trust Domain
+                        Certificates
                     </FluentLabel>
                     <FluentButton Appearance="@(IsTreeFilterActive ? Appearance.Accent : Appearance.Stealth)"
                                   Size="ButtonSize.Small"
@@ -963,7 +963,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                 CurrentSelected="@selectedTreeItem"
                                 CurrentSelectedChanged="OnTreeItemSelected">
                     @* The trust domain is the top node; its root CAs hang under it. *@
-                    <FluentTreeItem Text="@trustDomainDetails.Name"
+                    <FluentTreeItem Text="@trustDomainDetails.Name" title="@trustDomainDetails.Name"
                                     @key="@($"td-{trustDomainDetails.Id}")"
                                     Id="@TrustDomainNodeId"
                                     Data="@trustDomainDetails"
@@ -974,54 +974,53 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         </span>
                     @foreach (var root in VisibleRoots())
                     {
-                        <FluentTreeItem Text="@root.Name"
+                        <FluentTreeItem Text="@root.Name" title="@root.Name"
                                         @key="@($"ca-{root.Id}")"
                                         Id="@($"tree-{root.Thumbprint}")"
                                         Data="@root"
                                         Expanded="@IsExpanded(root)"
-                                        ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(root, expanded))"
-                                        Style="@(IsError(root) ? $"color: {NodeColor(root)};" : "")">
+                                        ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(root, expanded))">
                             <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                                 <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" Color="Color.Custom"
                                             CustomColor="@(IsError(root) ? NodeColor(root) : "var(--sg-accent-line)")" />
-                                <CertBadge Status="@root.Status" Quiet="@root.LeftToExpire" />
+                                <CertBadge Status="@root.Status" Quiet="@root.LeftToExpire" HideValid="true" />
                             </span>
                             <CrlFreshnessIndicator Freshness="@root.LatestCrlFreshness" />
                             <VaultTransitBadge Node="@root" />
                             <PqcChainIndicator Node="@root" />
+                            @CaSummary(root)
                             @foreach (var intermediate in root.Children.Where(c => c.CertificateRole == "IntermediateCA" && IsNodeVisible(c)))
                             {
-                                <FluentTreeItem Text="@intermediate.Name"
+                                <FluentTreeItem Text="@intermediate.Name" title="@intermediate.Name"
                                                 @key="@($"ca-{intermediate.Id}")"
                                                 Id="@($"tree-{intermediate.Thumbprint}")"
                                                 Data="@intermediate"
                                                 Expanded="@IsExpanded(intermediate)"
-                                                ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(intermediate, expanded))"
-                                                Style="@(IsError(intermediate) ? $"color: {NodeColor(intermediate)};" : "")">
+                                                ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(intermediate, expanded))">
                                     <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                                         <FluentIcon Value="@(new Icons.Regular.Size16.Shield())" Color="Color.Custom"
                                                     CustomColor="@(IsError(intermediate) ? NodeColor(intermediate) : "#1976d2")" />
-                                        <CertBadge Status="@intermediate.Status" Quiet="@intermediate.LeftToExpire" />
+                                        <CertBadge Status="@intermediate.Status" Quiet="@intermediate.LeftToExpire" HideValid="true" />
                                     </span>
                                     <CrlFreshnessIndicator Freshness="@intermediate.LatestCrlFreshness" />
                                     <VaultTransitBadge Node="@intermediate" />
                                     <PqcChainIndicator Node="@intermediate" />
+                                    @CaSummary(intermediate)
                                     @foreach (var subCa in intermediate.Children.Where(c => c.CertificateRole == "IntermediateCA" && IsNodeVisible(c)))
                                     {
                                         @RenderCaTreeItem(subCa)
                                     }
                                     @foreach (var child in intermediate.Children.Where(c => c.CertificateRole == "EndEntity" && IsNodeVisible(c)))
                                     {
-                                        <FluentTreeItem Text="@child.Name"
+                                        <FluentTreeItem Text="@child.Name" title="@child.Name"
                                                         @key="@($"ee-{child.Id}")"
                                                         Id="@($"tree-{child.Thumbprint}")"
-                                                        Data="@child"
-                                                        Style="@(IsError(child) ? $"color: {NodeColor(child)};" : "")">
+                                                        Data="@child">
                                             <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                                                 <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" Color="Color.Custom"
                                                             CustomColor="@(IsError(child) ? NodeColor(child) : "")"
                                                             Style="@(IsError(child) ? "" : "opacity: 0.7;")" />
-                                                <CertBadge Status="@child.Status" Quiet="@child.LeftToExpire" />
+                                                <CertBadge Status="@child.Status" Quiet="@child.LeftToExpire" HideValid="true" />
                                             </span>
                                             <VaultTransitBadge Node="@child" />
                                             <PqcChainIndicator Node="@child" />
@@ -1029,16 +1028,16 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                     }
                                     @foreach (var crl in intermediate.Children.Where(c => c.CertificateRole == "CRL" && IsNodeVisible(c)))
                                     {
-                                        <FluentTreeItem Text="@crl.Name"
+                                        <FluentTreeItem Text="@crl.Name" title="@crl.Name"
                                                         @key="@($"crl-{crl.Id}")"
                                                         Id="@($"tree-crl-{crl.Id}")"
                                                         Data="@crl"
-                                                        Style="@(IsError(crl) ? $"color: {NodeColor(crl)};" : "font-style: italic; opacity: 0.8;")">
+                                                        Style="font-style: italic; opacity: 0.8;">
                                             <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                                                 <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Color="Color.Custom"
                                                             CustomColor="@(IsError(crl) ? NodeColor(crl) : "")"
                                                             Style="@(IsError(crl) ? "" : "opacity: 0.6;")" />
-                                                <CrlBadge Status="@(crl.Status == CertificateStatus.Expired ? CrlTimeStatus.Expired : crl.Status == CertificateStatus.Expiring ? CrlTimeStatus.ExpiringSoon : CrlTimeStatus.Valid)" />
+                                                <CrlBadge Status="@(crl.Status == CertificateStatus.Expired ? CrlTimeStatus.Expired : crl.Status == CertificateStatus.Expiring ? CrlTimeStatus.ExpiringSoon : CrlTimeStatus.Valid)" HideValid="true" />
                                             </span>
                                         </FluentTreeItem>
                                     }
@@ -1046,16 +1045,15 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             }
                             @foreach (var issued in root.Children.Where(c => c.CertificateRole == "EndEntity" && IsNodeVisible(c)))
                             {
-                                <FluentTreeItem Text="@issued.Name"
+                                <FluentTreeItem Text="@issued.Name" title="@issued.Name"
                                                 @key="@($"ee-{issued.Id}")"
                                                 Id="@($"tree-{issued.Thumbprint}")"
-                                                Data="@issued"
-                                                Style="@(IsError(issued) ? $"color: {NodeColor(issued)};" : "")">
+                                                Data="@issued">
                                     <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                                         <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" Color="Color.Custom"
                                                     CustomColor="@(IsError(issued) ? NodeColor(issued) : "")"
                                                     Style="@(IsError(issued) ? "" : "opacity: 0.7;")" />
-                                        <CertBadge Status="@issued.Status" Quiet="@issued.LeftToExpire" />
+                                        <CertBadge Status="@issued.Status" Quiet="@issued.LeftToExpire" HideValid="true" />
                                     </span>
                                     <VaultTransitBadge Node="@issued" />
                                     <PqcChainIndicator Node="@issued" />
@@ -1063,16 +1061,16 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             }
                             @foreach (var crl in root.Children.Where(c => c.CertificateRole == "CRL" && IsNodeVisible(c)))
                             {
-                                <FluentTreeItem Text="@crl.Name"
+                                <FluentTreeItem Text="@crl.Name" title="@crl.Name"
                                                 @key="@($"crl-{crl.Id}")"
                                                 Id="@($"tree-crl-{crl.Id}")"
                                                 Data="@crl"
-                                                Style="@(IsError(crl) ? $"color: {NodeColor(crl)};" : "font-style: italic; opacity: 0.8;")">
+                                                Style="font-style: italic; opacity: 0.8;">
                                     <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                                         <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Color="Color.Custom"
                                                     CustomColor="@(IsError(crl) ? NodeColor(crl) : "")"
                                                     Style="@(IsError(crl) ? "" : "opacity: 0.6;")" />
-                                        <CrlBadge Status="@(crl.Status == CertificateStatus.Expired ? CrlTimeStatus.Expired : crl.Status == CertificateStatus.Expiring ? CrlTimeStatus.ExpiringSoon : CrlTimeStatus.Valid)" />
+                                        <CrlBadge Status="@(crl.Status == CertificateStatus.Expired ? CrlTimeStatus.Expired : crl.Status == CertificateStatus.Expiring ? CrlTimeStatus.ExpiringSoon : CrlTimeStatus.Valid)" HideValid="true" />
                                     </span>
                                 </FluentTreeItem>
                             }
@@ -2019,15 +2017,35 @@ else if (TrustDomainId <= 0)
 </FluentMenu>
 
 @code {
+    // What a CA holds, at the end of its row: how many certificates are under it, and how many of those
+    // have expired or, with none expired, are about to (the row is narrow; the tooltip has both). A collapsed CA then still says whether something under it needs a look.
+    private RenderFragment CaSummary(CertificateChainNodeViewModel ca) => __builder =>
+    {
+        var held = SummarizeIssued(ca);
+        @if (held.Count > 0)
+        {
+            <span slot="end" class="sg-tree-sum" title="@SummaryTitle(held)">
+                @held.Count
+                @if (held.Expired > 0)
+                {
+                    <span class="sg-tree-sum-bad">@held.Expired expired</span>
+                }
+                else if (held.Expiring > 0)
+                {
+                    <span class="sg-tree-sum-warn">@held.Expiring expiring</span>
+                }
+            </span>
+        }
+    };
+
     private RenderFragment RenderCaTreeItem(CertificateChainNodeViewModel caNode) => __builder =>
     {
-        <FluentTreeItem Text="@caNode.Name"
+        <FluentTreeItem Text="@caNode.Name" title="@caNode.Name"
                         @key="@($"ca-{caNode.Id}")"
                         Id="@($"tree-{caNode.Thumbprint}")"
                         Data="@caNode"
                         Expanded="@IsExpanded(caNode)"
-                        ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(caNode, expanded))"
-                        Style="@(IsError(caNode) ? $"color: {NodeColor(caNode)};" : "")">
+                        ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(caNode, expanded))">
             <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                 @if (caNode.CertificateRole == "RootCA")
                 {
@@ -2039,11 +2057,12 @@ else if (TrustDomainId <= 0)
                     <FluentIcon Value="@(new Icons.Regular.Size16.Shield())" Color="Color.Custom"
                                 CustomColor="@(IsError(caNode) ? NodeColor(caNode) : "#1976d2")" />
                 }
-                <CertBadge Status="@caNode.Status" Quiet="@caNode.LeftToExpire" />
+                <CertBadge Status="@caNode.Status" Quiet="@caNode.LeftToExpire" HideValid="true" />
             </span>
             <CrlFreshnessIndicator Freshness="@caNode.LatestCrlFreshness" />
             <VaultTransitBadge Node="@caNode" />
             <PqcChainIndicator Node="@caNode" />
+            @CaSummary(caNode)
             @* Recursive: sub-CA nodes *@
             @foreach (var subCa in caNode.Children.Where(c => c.CertificateRole is "IntermediateCA" or "RootCA" && IsNodeVisible(c)))
             {
@@ -2052,16 +2071,15 @@ else if (TrustDomainId <= 0)
             @* End-entity certs *@
             @foreach (var issued in caNode.Children.Where(c => c.CertificateRole == "EndEntity" && IsNodeVisible(c)))
             {
-                <FluentTreeItem Text="@issued.Name"
+                <FluentTreeItem Text="@issued.Name" title="@issued.Name"
                                 @key="@($"ee-{issued.Id}")"
                                 Id="@($"tree-{issued.Thumbprint}")"
-                                Data="@issued"
-                                Style="@(IsError(issued) ? $"color: {NodeColor(issued)};" : "")">
+                                Data="@issued">
                     <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                         <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" Color="Color.Custom"
                                     CustomColor="@(IsError(issued) ? NodeColor(issued) : "")"
                                     Style="@(IsError(issued) ? "" : "opacity: 0.7;")" />
-                        <CertBadge Status="@issued.Status" Quiet="@issued.LeftToExpire" />
+                        <CertBadge Status="@issued.Status" Quiet="@issued.LeftToExpire" HideValid="true" />
                     </span>
                     <VaultTransitBadge Node="@issued" />
                     <PqcChainIndicator Node="@issued" />
@@ -2070,16 +2088,16 @@ else if (TrustDomainId <= 0)
             @* CRL nodes *@
             @foreach (var crl in caNode.Children.Where(c => c.CertificateRole == "CRL" && IsNodeVisible(c)))
             {
-                <FluentTreeItem Text="@crl.Name"
+                <FluentTreeItem Text="@crl.Name" title="@crl.Name"
                                 @key="@($"crl-{crl.Id}")"
                                 Id="@($"tree-crl-{crl.Id}")"
                                 Data="@crl"
-                                Style="@(IsError(crl) ? $"color: {NodeColor(crl)};" : "font-style: italic; opacity: 0.8;")">
+                                Style="font-style: italic; opacity: 0.8;">
                     <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
                         <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Color="Color.Custom"
                                     CustomColor="@(IsError(crl) ? NodeColor(crl) : "")"
                                     Style="@(IsError(crl) ? "" : "opacity: 0.6;")" />
-                        <CrlBadge Status="@(crl.Status == CertificateStatus.Expired ? CrlTimeStatus.Expired : crl.Status == CertificateStatus.Expiring ? CrlTimeStatus.ExpiringSoon : CrlTimeStatus.Valid)" />
+                        <CrlBadge Status="@(crl.Status == CertificateStatus.Expired ? CrlTimeStatus.Expired : crl.Status == CertificateStatus.Expiring ? CrlTimeStatus.ExpiringSoon : CrlTimeStatus.Valid)" HideValid="true" />
                     </span>
                 </FluentTreeItem>
             }
