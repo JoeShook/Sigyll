@@ -14,6 +14,23 @@ window.sigilIsNarrowScreen = function() {
     return window.matchMedia('(max-width: 640px)').matches;
 };
 
+// Tells the Trust Domains page when the window becomes too narrow for the tree and the details side by side,
+// and when it is wide enough again. Returns how it is now. One watcher at a time: a new page replaces the last.
+window.sigilWatchExplorerWidth = function(dotnetRef, maxWidth) {
+    if (window.sigilExplorerWidth) {
+        window.sigilExplorerWidth.query.removeEventListener('change', window.sigilExplorerWidth.changed);
+    }
+    var query = window.matchMedia('(max-width: ' + maxWidth + 'px)');
+    var changed = function() {
+        try {
+            dotnetRef.invokeMethodAsync('OnExplorerWidthChanged', query.matches).catch(function() { });
+        } catch (err) { /* page navigated away; ref is stale */ }
+    };
+    query.addEventListener('change', changed);
+    window.sigilExplorerWidth = { query: query, changed: changed };
+    return query.matches;
+};
+
 window.sigilTimeZone = function() {
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; }
 };

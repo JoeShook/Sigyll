@@ -292,6 +292,18 @@ public class PqcChainPolicyUiTests
             await leafRow.Locator(".sg-row-open").ClickAsync();
             await warning.First.WaitForAsync();
 
+            // ---- A window made narrow puts the tree on top, and side by side again when widened ----
+            var wide = page.ViewportSize!;
+            await page.Locator(".explorer-split").WaitForAsync();
+            await page.SetViewportSizeAsync(900, wide.Height);
+            await page.Locator(".explorer-stack").WaitForAsync();
+            (await page.Locator(".explorer-split").CountAsync()).ShouldBe(0);
+            await warning.First.WaitForAsync();   // the certificate is still the one shown
+            await Shot("9-explorer-narrow-window");
+            await page.SetViewportSizeAsync(wide.Width, wide.Height);
+            await page.Locator(".explorer-split").WaitForAsync();
+            await warning.First.WaitForAsync();
+
             // ---- Downloading the leaf's .p12 asks the Admin to confirm it's them first ----
             // Straight to the confirm page, with no "your role does not allow" on the way: watch for it across the navigation.
             await page.EvaluateAsync("""

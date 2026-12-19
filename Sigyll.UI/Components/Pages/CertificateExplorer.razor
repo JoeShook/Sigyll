@@ -1764,10 +1764,10 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
             </div>
     </text>;
 
-    @if (NarrowScreen)
+    @if (Stacked)
     {
-        @* On a phone-width screen there is no divider to drag: the tree, as tall as it needs up to half the
-           screen, then the details, and the page scrolls. *@
+        @* Too narrow for the tree and the details side by side (a phone, or a window made small): no divider to
+           drag, the tree on top, as tall as it needs up to half the screen, then the details, and the page scrolls. *@
         <div class="explorer-stack">
             <div class="explorer-stack-tree">@treePanel</div>
             <div class="explorer-stack-detail">@detailPanel</div>
