@@ -375,6 +375,21 @@ public partial class CertificateExplorer : IDisposable
             dotNetRef ??= DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("sigilInitTreeContextMenu", dotNetRef);
             await JS.InvokeVoidAsync("sigilExplorerKeys.init", dotNetRef);
+            try
+            {
+                var tooNarrow = await JS.InvokeAsync<bool>("sigilWatchExplorerWidth", dotNetRef, SideBySideMinWidth - 1);
+                if (tooNarrow != Stacked)
+                {
+                    stacked = tooNarrow;
+                    StateHasChanged();
+                }
+                else
+                {
+                    stacked = tooNarrow;
+                }
+            }
+            catch (JSException) { }
+            catch (JSDisconnectedException) { return; }
         }
 
         try
@@ -513,6 +528,26 @@ public partial class CertificateExplorer : IDisposable
             await SelectNode(node);
             StateHasChanged();
         }
+    }
+
+    // Narrower than this and the tree and the details no longer fit side by side: the tree goes on top.
+    private const int SideBySideMinWidth = 1100;
+    private bool? stacked;
+
+    /// <summary>Until the browser has said how wide it is, a phone-width screen is the only one known to be narrow.</summary>
+    private bool Stacked => stacked ?? NarrowScreen;
+
+    /// <summary>The window was made narrower or wider across the width where the layout changes.</summary>
+    [JSInvokable]
+    public async Task OnExplorerWidthChanged(bool tooNarrow)
+    {
+        if (stacked == tooNarrow)
+            return;
+        stacked = tooNarrow;
+        StateHasChanged();
+        // The tree is drawn again in its new place: mark the current row on it once it is there.
+        await Task.Yield();
+        await UpdateTreeHighlightsAsync();
     }
 
     [JSInvokable]

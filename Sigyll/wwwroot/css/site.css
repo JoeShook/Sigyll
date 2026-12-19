@@ -75,6 +75,28 @@ fluent-dialog .fluent-dialog-header :is(button, a, input, fluent-button, fluent-
     background: rgba(33, 150, 243, 0.15);
 }
 
+/* Trust Domains in a window too narrow for two panels (the page decides when): the tree on top, no taller than
+   half the screen, with the details under it. */
+.explorer-stack {
+    margin-top: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+.explorer-stack-tree {
+    display: flex;
+    flex-direction: column;
+    max-height: 50dvh;
+}
+.explorer-stack-tree > fluent-card {
+    height: auto !important;
+    min-height: 0;
+    flex: 0 1 auto;
+}
+.explorer-stack-detail > div {
+    height: auto !important;
+}
+
 /* Phone-width screens. sigilIsNarrowScreen (sigyll.js) uses the same width. */
 @media (max-width: 640px) {
     /* The header keeps to the screen: no tagline, and icons alone for the account and status. */
@@ -135,27 +157,6 @@ fluent-dialog .fluent-dialog-header :is(button, a, input, fluent-button, fluent-
     .app-body > main [style*="px 1fr"] {
         grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) !important;
         overflow-wrap: anywhere;
-    }
-
-    /* The Trust Domains tree, no taller than half the screen, with the details under it. */
-    .explorer-stack {
-        margin-top: 0.75rem;
-        display: flex;
-        flex-direction: column;
-        gap: 0.75rem;
-    }
-    .explorer-stack-tree {
-        display: flex;
-        flex-direction: column;
-        max-height: 50dvh;
-    }
-    .explorer-stack-tree > fluent-card {
-        height: auto !important;
-        min-height: 0;
-        flex: 0 1 auto;
-    }
-    .explorer-stack-detail > div {
-        height: auto !important;
     }
 
     /* A dialog is never wider than the screen. */
