@@ -11,6 +11,12 @@
     function apply() {
         try {
             var saved = JSON.parse(localStorage.getItem('sigyll-portal-theme') || 'null');
+            // The theme component saves the accent colour beside the mode and puts a saved one back over the
+            // page's own, so a browser that last saw an earlier accent would keep it. Only the mode is kept.
+            if (saved && (saved.primaryColor || saved.neutralColor)) {
+                saved = { mode: saved.mode };
+                localStorage.setItem('sigyll-portal-theme', JSON.stringify(saved));
+            }
             var mode = saved && saved.mode;
             var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
             var root = document.documentElement;
