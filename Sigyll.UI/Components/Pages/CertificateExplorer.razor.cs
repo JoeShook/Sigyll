@@ -153,6 +153,9 @@ public partial class CertificateExplorer : IDisposable
 
     /// <summary>The trust domain the tree shows; reloading the same one keeps the scroll position.</summary>
     private int loadedTreeTrustDomainId;
+    // The trust domain this page last opened (0: the list), to tell when the address names another.
+    private int shownTrustDomainId;
+    private bool addressWatched;
 
     /// <summary>The scroll position to restore once a reloaded tree has rendered.</summary>
     private double? pendingTreeScrollTop;
@@ -348,6 +351,33 @@ public partial class CertificateExplorer : IDisposable
         {
             pendingAddTrustDomain = true;
         }
+
+        shownTrustDomainId = TrustDomainId;
+        addressWatched = true;
+    }
+
+    /// <summary>
+    /// The address can change while the page stays open: a row in the list of trust domains is a link to one, and the
+    /// menu's Trust Domains link leads back to the list. Open what the address names.
+    /// </summary>
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!addressWatched || TrustDomainId == shownTrustDomainId) return;
+
+        if (trustDomainList.FirstOrDefault(c => c.Id == TrustDomainId) is { } option)
+        {
+            showDropZone = false;
+            await OnTrustDomainSelected(option);
+            return;
+        }
+
+        // The list of trust domains, or a trust domain that is gone: none is open.
+        TrustDomainId = 0;
+        shownTrustDomainId = 0;
+        selectedTrustDomain = null;
+        trustDomainDetails = null;
+        showDropZone = false;
+        trustDomainListVersion++;
     }
 
     private async Task LoadTrustDomainListAsync()
@@ -733,6 +763,7 @@ public partial class CertificateExplorer : IDisposable
         {
             selectedTrustDomain = option;
             TrustDomainId = option.Id;
+            shownTrustDomainId = option.Id;
 
             // Keep the trust domain in the address so a refresh (or a copied link) reopens it.
             // Replace, not push: switching domains shouldn't pile up Back-button entries.
@@ -2825,6 +2856,7 @@ public partial class CertificateExplorer : IDisposable
 
         await LoadTrustDomainListAsync();
         TrustDomainId = 0;
+        shownTrustDomainId = 0;
         loadedTreeTrustDomainId = 0;
         selectedTrustDomain = null;
         selectedTrustDomainName = string.Empty;

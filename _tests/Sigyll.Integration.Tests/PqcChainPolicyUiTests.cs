@@ -237,6 +237,17 @@ public class PqcChainPolicyUiTests
 
             // ---- Trust Domains page: the mixed chain is marked ----
             var leafThumbprint = await ThumbprintAsync(factory.Services, mixedLeaf.EntityId!.Value);
+
+            // A row in the list of trust domains opens that trust domain, and the menu's link leads back to the list.
+            var warnRow = page.Locator($".sg-domain[href='/trust-domains/{warn.TrustDomainId}']");
+            await warnRow.ClickAsync();
+            await page.Locator($"#tree-td-{warn.TrustDomainId}").WaitForAsync();
+            await page.Locator("a[href='/trust-domains']").First.ClickAsync();
+            await page.Locator(".sg-domains").WaitForAsync();
+            await Microsoft.Playwright.Assertions.Expect(page.Locator($"#tree-td-{warn.TrustDomainId}")).ToHaveCountAsync(0);
+            await warnRow.ClickAsync();
+            await page.Locator($"#tree-td-{warn.TrustDomainId}").WaitForAsync();
+
             await page.GotoAsync($"/trust-domains/{warn.TrustDomainId}");
             await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
             var warnDomainNode = page.Locator($"#tree-td-{warn.TrustDomainId}");
