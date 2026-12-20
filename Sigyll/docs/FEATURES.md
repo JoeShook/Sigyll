@@ -419,6 +419,21 @@
 
 ---
 
+## Portal account mail
+
+The portal sends its account mail (confirm an email address, reset a password) through any mail server that takes
+authenticated SMTP: a mail provider's or one's own (`Sigyll.Portal/Services/Email`, MailKit).
+
+- Settings are under `Portal:Email`: `Host`, `Port` (587), `Security` (`StartTls`, `Tls`, or `None` in Development
+  only), `Username`, `Password` (from the deployment's secret store), `FromAddress`, `FromName`. They are checked at
+  start-up, so a mistake stops the portal there instead of at the first message
+- With no `Host`, nothing is sent, as before. Development then shows the confirmation link on the page
+- Each message has a plain-text part and the same in HTML
+- A message the mail server won't take is logged and dropped; the page says the same thing either way, and offers a
+  way to ask again
+
+---
+
 ## Phase 12b: ACME Server (first slice)
 
 An ACME server (RFC 8555) in the certificate request portal (`Sigyll.Portal/Services/Acme`). It is off unless

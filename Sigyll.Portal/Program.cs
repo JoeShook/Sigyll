@@ -127,7 +127,17 @@ builder.Services.AddScoped<RequestWorkflowService>();
 // The ACME server (RFC 8555). Registered always; its endpoints answer only while Acme:Enabled is true.
 builder.Services.AddAcmeServer(builder.Configuration);
 
-builder.Services.AddSingleton<IEmailSender<PortalUser>, IdentityNoOpEmailSender>();
+// Account mail (confirm an address, reset a password) goes through the mail server in Portal:Email. With none
+// configured nothing is sent, and Development shows the confirmation link on the page instead.
+var emailSettings = builder.Configuration.GetSection(Sigyll.Portal.Services.Email.PortalEmailOptions.Section);
+var email = emailSettings.Get<Sigyll.Portal.Services.Email.PortalEmailOptions>() ?? new();
+if (email.Problems(builder.Environment.IsDevelopment()).ToList() is { Count: > 0 } emailProblems)
+    throw new InvalidOperationException(string.Join(" ", emailProblems));
+builder.Services.Configure<Sigyll.Portal.Services.Email.PortalEmailOptions>(emailSettings);
+if (email.IsConfigured)
+    builder.Services.AddSingleton<IEmailSender<PortalUser>, Sigyll.Portal.Services.Email.SmtpEmailSender>();
+else
+    builder.Services.AddSingleton<IEmailSender<PortalUser>, IdentityNoOpEmailSender>();
 
 builder.Services.AddHsts(options => options.MaxAge = TimeSpan.FromDays(365));
 
