@@ -83,6 +83,7 @@ builder.Services.AddIdentityCore<PortalUser>(options =>
     .AddSignInManager<PortalSignInManager>()
     .AddDefaultTokenProviders();
 builder.Services.AddScoped<PortalAuditTrail>();
+builder.Services.AddScoped<EmailCodes>();
 
 builder.Services.AddAuthorization();
 
@@ -135,7 +136,12 @@ if (email.Problems(builder.Environment.IsDevelopment()).ToList() is { Count: > 0
     throw new InvalidOperationException(string.Join(" ", emailProblems));
 builder.Services.Configure<Sigyll.Portal.Services.Email.PortalEmailOptions>(emailSettings);
 if (email.IsConfigured)
-    builder.Services.AddSingleton<IEmailSender<PortalUser>, Sigyll.Portal.Services.Email.SmtpEmailSender>();
+{
+    builder.Services.AddSingleton<Sigyll.Portal.Services.Email.SmtpEmailSender>();
+    builder.Services.AddSingleton<IEmailSender<PortalUser>>(s => s.GetRequiredService<Sigyll.Portal.Services.Email.SmtpEmailSender>());
+    // With a mail server, requesters may have a sign-in code mailed to them as their second step (EmailCodes).
+    builder.Services.AddSingleton<Sigyll.Portal.Services.Email.ISignInCodeMailer>(s => s.GetRequiredService<Sigyll.Portal.Services.Email.SmtpEmailSender>());
+}
 else
     builder.Services.AddSingleton<IEmailSender<PortalUser>, IdentityNoOpEmailSender>();
 

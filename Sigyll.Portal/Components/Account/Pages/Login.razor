@@ -7,6 +7,7 @@
 
 @inject UserManager<PortalUser> UserManager
 @inject SignInManager<PortalUser> SignInManager
+@inject EmailCodes EmailCodeService
 @inject ILogger<Login> Logger
 @inject NavigationManager NavigationManager
 @inject IdentityRedirectManager RedirectManager
@@ -177,6 +178,16 @@
         }
         else if (result.RequiresTwoFactor)
         {
+            // The password was right. An account whose second step is an emailed code is sent one now.
+            if (await UserManager.FindByEmailAsync(Input.Email) is { } emailed && await EmailCodes.IsOnAsync(UserManager, emailed))
+            {
+                var sent = await EmailCodeService.SendAsync(emailed);
+                RedirectManager.RedirectTo(
+                    "Account/LoginWithEmailCode",
+                    new() { ["returnUrl"] = ReturnUrl, ["rememberMe"] = Input.RememberMe, ["sent"] = sent.ToString() });
+                return;
+            }
+
             RedirectManager.RedirectTo(
                 "Account/LoginWith2fa",
                 new() { ["returnUrl"] = ReturnUrl, ["rememberMe"] = Input.RememberMe });

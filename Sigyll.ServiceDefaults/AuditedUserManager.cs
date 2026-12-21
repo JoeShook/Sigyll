@@ -49,11 +49,15 @@ public abstract class AuditedUserManager<TUser>(
     public override async Task<IdentityResult> SetTwoFactorEnabledAsync(TUser user, bool enabled)
     {
         var record = await ChangedBySelfAsync(user) && await GetTwoFactorEnabledAsync(user) != enabled;
+        var factor = record ? await SecondFactorNameAsync(user) : "";
         var result = await base.SetTwoFactorEnabledAsync(user, enabled);
         if (record && result.Succeeded)
-            await RecordAsync(user, enabled ? "Authenticator app turned on" : "Authenticator app turned off");
+            await RecordAsync(user, enabled ? $"{factor} turned on" : $"{factor} turned off");
         return result;
     }
+
+    /// <summary>What the account's "two-factor on" setting stands for, as the audit trail names it.</summary>
+    protected virtual Task<string> SecondFactorNameAsync(TUser user) => Task.FromResult("Authenticator app");
 
     public override async Task<IdentityResult> ResetAuthenticatorKeyAsync(TUser user)
     {

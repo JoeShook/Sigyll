@@ -1,0 +1,152 @@
+﻿@page "/Account/Manage/EmailCodes"
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@using Sigyll.Portal.Data
+
+@inject UserManager<PortalUser> UserManager
+@inject SignInManager<PortalUser> SignInManager
+@inject EmailCodes EmailCodeService
+@inject IdentityRedirectManager RedirectManager
+@inject ILogger<CodesByEmail> Logger
+
+<PageTitle>Sign-in codes by email</PageTitle>
+
+<StatusMessage Message="@message" />
+<h3>Sign-in codes by email</h3>
+
+@if (isOn)
+{
+    <p>
+        Sign-in codes by email are on. After your password, we send a code to <strong>@email</strong> and you enter
+        it to finish signing in.
+    </p>
+    <form @formname="turn-off-email-codes" @onsubmit="OnTurnOffAsync" method="post">
+        <AntiforgeryToken />
+        <button type="submit" class="btn btn-danger">Turn off codes by email</button>
+    </form>
+}
+else if (!canTurnOn)
+{
+    <p>@whyNot</p>
+    <p><a href="Account/Manage/TwoFactorAuthentication">Back to two-factor authentication</a></p>
+}
+else
+{
+    <p>
+        With this on, signing in takes your password and then a code we send to <strong>@email</strong>. An
+        authenticator app or a passkey protects an account better, because a code by email is only as safe as the
+        mailbox it lands in.
+    </p>
+    <ol class="list">
+        <li>
+            <form @formname="send-email-code" @onsubmit="OnSendAsync" method="post">
+                <AntiforgeryToken />
+                <button type="submit" class="btn btn-primary">Send me a code</button>
+            </form>
+        </li>
+        <li class="mt-3">
+            <p>Enter the code from the email to turn this on.</p>
+            <div class="row">
+                <div class="col-md-6">
+                    <EditForm Model="Input" FormName="turn-on-email-codes" OnValidSubmit="OnTurnOnAsync" method="post">
+                        <DataAnnotationsValidator />
+                        <div class="form-floating mb-3">
+                            <InputText @bind-Value="Input.Code" id="Input.Code" class="form-control" autocomplete="one-time-code" inputmode="numeric" />
+                            <label for="Input.Code" class="form-label">Code from the email</label>
+                            <ValidationMessage For="() => Input.Code" class="text-danger" />
+                        </div>
+                        <button type="submit" class="btn btn-primary">Turn on codes by email</button>
+                        <ValidationSummary class="text-danger" role="alert" />
+                    </EditForm>
+                </div>
+            </div>
+        </li>
+    </ol>
+}
+
+@code {
+    private string? message;
+    private PortalUser? user;
+    private string? email;
+    private bool isOn;
+    private bool canTurnOn;
+    private string whyNot = "";
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "turn-on-email-codes")]
+    private InputModel Input { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+
+        user = await UserManager.GetUserAsync(HttpContext.User);
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        email = await UserManager.GetEmailAsync(user);
+        isOn = await EmailCodes.IsOnAsync(UserManager, user);
+        canTurnOn = await EmailCodeService.CanTurnOnAsync(user);
+        if (!isOn && !canTurnOn)
+        {
+            whyNot = !EmailCodeService.Available ? "This portal is not set up to send email, so sign-in codes by email are not on offer."
+                : await StaffMfa.IsStaffAsync(UserManager, user) ? "RA staff sign in with an authenticator app or a passkey. A code by email is not enough for an account that approves certificate requests."
+                : await UserManager.GetTwoFactorEnabledAsync(user) ? "Your account already uses an authenticator app, which protects it better than a code by email."
+                : "Confirm your email address first.";
+        }
+    }
+
+    private async Task OnSendAsync()
+    {
+        if (user is null || !canTurnOn) return;
+        message = EmailCodes.Describe(await EmailCodeService.SendAsync(user));
+    }
+
+    private async Task OnTurnOnAsync()
+    {
+        if (user is null || !canTurnOn) return;
+
+        var code = Input.Code!.Replace(" ", string.Empty).Replace("-", string.Empty);
+        if (!await UserManager.VerifyTwoFactorTokenAsync(user, EmailCodes.Provider, code))
+        {
+            message = "Error: That code is wrong or has expired.";
+            return;
+        }
+
+        await EmailCodeService.TurnOnAsync(user);
+        Logger.LogInformation("User with ID '{UserId}' turned on sign-in codes by email.", await UserManager.GetUserIdAsync(user));
+        await SignInManager.RefreshSignInAsync(user);
+        RedirectManager.RedirectToWithStatus(
+            "Account/Manage/TwoFactorAuthentication",
+            "Sign-in codes by email are on. Next time you sign in, we will email you a code.",
+            HttpContext);
+    }
+
+    private async Task OnTurnOffAsync()
+    {
+        if (user is null || !isOn) return;
+
+        await StaffMfa.TurnOffAuthenticatorAsync(UserManager, user);
+        Logger.LogInformation("User with ID '{UserId}' turned off sign-in codes by email.", await UserManager.GetUserIdAsync(user));
+        await SignInManager.RefreshSignInAsync(user);
+        RedirectManager.RedirectToWithStatus(
+            "Account/Manage/TwoFactorAuthentication",
+            "Sign-in codes by email are off.",
+            HttpContext);
+    }
+
+    private sealed class InputModel
+    {
+        [Required]
+        [StringLength(7, ErrorMessage = "The {0} must be at least {2} and at max {1} characters long.", MinimumLength = 6)]
+        [DataType(DataType.Text)]
+        [Display(Name = "Code")]
+        public string? Code { get; set; }
+    }
+}

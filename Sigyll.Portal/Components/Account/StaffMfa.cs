@@ -18,7 +18,8 @@ namespace Sigyll.Portal.Components.Account;
 /// Portal staff (the RA and PortalAdmin roles) approve certificate requests, so each needs a second factor: an
 /// authenticator app or a passkey. Until they have one, staff reach only their account pages, where they set it up;
 /// they can't remove their last one; and a staff member whose only second factor is a passkey must finish signing in
-/// with it. Requesters may add a second factor but don't have to. Required outside Development; in Development
+/// with it. Requesters may add a second factor but don't have to, and only they may use a code sent by email
+/// (<see cref="EmailCodes"/>): for staff it counts for nothing. Required outside Development; in Development
 /// <c>Auth:RequireStaffMfa</c> can turn it off.
 /// </summary>
 public static class StaffMfa
@@ -37,7 +38,11 @@ public static class StaffMfa
     }
 
     public static async Task<bool> HasSecondFactorAsync(UserManager<PortalUser> users, PortalUser user) =>
-        await users.GetTwoFactorEnabledAsync(user) || (await users.GetPasskeysAsync(user)).Count > 0;
+        await HasAuthenticatorAsync(users, user) || (await users.GetPasskeysAsync(user)).Count > 0;
+
+    /// <summary>Whether the authenticator app is on: two-factor is, and it does not stand for emailed codes.</summary>
+    public static async Task<bool> HasAuthenticatorAsync(UserManager<PortalUser> users, PortalUser user) =>
+        await users.GetTwoFactorEnabledAsync(user) && !await EmailCodes.IsMarkedAsync(users, user);
 
     /// <summary>Whether this account may turn off the authenticator app: anyone but staff, or staff with a passkey.</summary>
     public static async Task<bool> CanTurnOffAuthenticatorAsync(UserManager<PortalUser> users, PortalUser user) =>
@@ -46,7 +51,7 @@ public static class StaffMfa
     /// <summary>Whether this account may remove one passkey: anyone but staff, or staff keeping another factor.</summary>
     public static async Task<bool> CanRemovePasskeyAsync(UserManager<PortalUser> users, PortalUser user) =>
         !await IsStaffAsync(users, user)
-        || await users.GetTwoFactorEnabledAsync(user)
+        || await HasAuthenticatorAsync(users, user)
         || (await users.GetPasskeysAsync(user)).Count > 1;
 
     /// <summary>
@@ -54,19 +59,20 @@ public static class StaffMfa
     /// authenticator app, so Identity would ask for nothing more) finishes with the passkey.
     /// </summary>
     public static async Task<bool> NeedsPasskeyAfterPasswordAsync(UserManager<PortalUser> users, PortalUser user) =>
-        !await users.GetTwoFactorEnabledAsync(user)
+        !await HasAuthenticatorAsync(users, user)
         && (await users.GetPasskeysAsync(user)).Count > 0
         && await IsStaffAsync(users, user);
 
     /// <summary>
-    /// Turns off the authenticator app and revokes the account's recovery codes, which belong to it. Setting the app
-    /// up again issues new codes only when none are left, so codes kept here would sign in again.
+    /// Turns off the authenticator app (or emailed codes) and revokes the account's recovery codes, which belong to
+    /// it. Setting the app up again issues new codes only when none are left, so codes kept here would sign in again.
     /// </summary>
     public static async Task TurnOffAuthenticatorAsync(UserManager<PortalUser> users, PortalUser user)
     {
         var result = await users.SetTwoFactorEnabledAsync(user, false);
         if (!result.Succeeded)
             throw new InvalidOperationException("Unexpected error occurred disabling 2FA.");
+        await EmailCodes.ForgetAsync(users, user);
         if (await users.CountRecoveryCodesAsync(user) > 0)
             await users.GenerateNewTwoFactorRecoveryCodesAsync(user, 0);
     }

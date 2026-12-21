@@ -37,4 +37,7 @@ public sealed class PortalUserManager(
 {
     protected override Task RecordAsync(string account, string detail) =>
         audit.RecordAsync(account, PortalAuditActions.SecurityChanged, account, detail);
+
+    protected override async Task<string> SecondFactorNameAsync(PortalUser user) =>
+        await EmailCodes.IsMarkedAsync(this, user) ? "Emailed codes" : "Authenticator app";
 }

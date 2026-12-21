@@ -1,0 +1,124 @@
+﻿@page "/Account/LoginWithEmailCode"
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@using Sigyll.Portal.Data
+
+@inject SignInManager<PortalUser> SignInManager
+@inject UserManager<PortalUser> UserManager
+@inject EmailCodes EmailCodeService
+@inject IdentityRedirectManager RedirectManager
+@inject ILogger<LoginWithEmailCode> Logger
+
+<PageTitle>Enter your sign-in code</PageTitle>
+
+<h1>Enter your sign-in code</h1>
+<hr />
+<StatusMessage Message="@message" />
+<p>Your password was right. To finish signing in, enter the code we sent to your email address.</p>
+<div class="row">
+    <div class="col-md-4">
+        <EditForm Model="Input" FormName="login-with-email-code" OnValidSubmit="OnValidSubmitAsync" method="post">
+            <input type="hidden" name="ReturnUrl" value="@ReturnUrl" />
+            <input type="hidden" name="RememberMe" value="@RememberMe" />
+            <DataAnnotationsValidator />
+            <ValidationSummary class="text-danger" role="alert" />
+            <div class="form-floating mb-3">
+                <InputText @bind-Value="Input.Code" id="Input.Code" class="form-control" autocomplete="one-time-code" inputmode="numeric" />
+                <label for="Input.Code" class="form-label">Code from the email</label>
+                <ValidationMessage For="() => Input.Code" class="text-danger" />
+            </div>
+            <div class="checkbox mb-3">
+                <label for="remember-machine" class="form-label">
+                    <InputCheckbox @bind-Value="Input.RememberMachine" />
+                    Remember this machine
+                </label>
+            </div>
+            <div>
+                <button type="submit" class="w-100 btn btn-lg btn-primary">Log in</button>
+            </div>
+        </EditForm>
+    </div>
+</div>
+<form @formname="resend-email-code" @onsubmit="OnResendAsync" method="post" class="mt-3">
+    <AntiforgeryToken />
+    <input type="hidden" name="ReturnUrl" value="@ReturnUrl" />
+    <input type="hidden" name="RememberMe" value="@RememberMe" />
+    <p>
+        No email? Check your junk folder, or
+        <button type="submit" class="btn btn-link p-0 align-baseline">send a new code</button>.
+    </p>
+</form>
+
+@code {
+    private string? message;
+    private PortalUser user = default!;
+
+    [SupplyParameterFromForm(FormName = "login-with-email-code")]
+    private InputModel Input { get; set; } = default!;
+
+    [SupplyParameterFromQuery]
+    private string? ReturnUrl { get; set; }
+
+    [SupplyParameterFromQuery]
+    private bool RememberMe { get; set; }
+
+    /// <summary>How sending went at the password step (an <see cref="EmailCodeSend"/>).</summary>
+    [SupplyParameterFromQuery]
+    private string? Sent { get; set; }
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+
+        // Only someone who has just given the right password gets here.
+        user = await SignInManager.GetTwoFactorAuthenticationUserAsync() ??
+            throw new InvalidOperationException("Unable to load two-factor authentication user.");
+
+        if (HttpMethods.IsGet(HttpContext.Request.Method) && Enum.TryParse<EmailCodeSend>(Sent, out var sent))
+            message = EmailCodes.Describe(sent);
+    }
+
+    private async Task OnValidSubmitAsync()
+    {
+        var code = Input.Code!.Replace(" ", string.Empty).Replace("-", string.Empty);
+        var result = await SignInManager.TwoFactorSignInAsync(EmailCodes.Provider, code, RememberMe, Input.RememberMachine);
+        var userId = await UserManager.GetUserIdAsync(user);
+
+        if (result.Succeeded)
+        {
+            Logger.LogInformation("User with ID '{UserId}' logged in with an emailed code.", userId);
+            RedirectManager.RedirectTo(ReturnUrl);
+        }
+        else if (result.IsLockedOut)
+        {
+            Logger.LogWarning("User with ID '{UserId}' account locked out.", userId);
+            RedirectManager.RedirectTo("Account/Lockout");
+        }
+        else
+        {
+            Logger.LogWarning("Invalid emailed code entered for user with ID '{UserId}'.", userId);
+            message = "Error: That code is wrong or has expired.";
+        }
+    }
+
+    private async Task OnResendAsync()
+    {
+        message = EmailCodes.Describe(await EmailCodeService.SendAsync(user));
+    }
+
+    private sealed class InputModel
+    {
+        [Required]
+        [StringLength(7, ErrorMessage = "The {0} must be at least {2} and at max {1} characters long.", MinimumLength = 6)]
+        [DataType(DataType.Text)]
+        [Display(Name = "Code")]
+        public string? Code { get; set; }
+
+        [Display(Name = "Remember this machine")]
+        public bool RememberMachine { get; set; }
+    }
+}
