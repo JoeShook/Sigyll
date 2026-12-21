@@ -432,6 +432,20 @@ authenticated SMTP: a mail provider's or one's own (`Sigyll.Portal/Services/Emai
 - A message the mail server won't take is logged and dropped; the page says the same thing either way, and offers a
   way to ask again
 
+### A sign-in code by email
+
+With a mail server configured, a requester may have a code mailed to them as the second step of signing in
+(`Sigyll.Portal/Components/Account/EmailCodes.cs`, Account, Two-factor authentication, Codes by email).
+
+- Turning it on takes a code from a first email, so it can't be turned on for an address that gets no mail
+- At sign-in the code goes out once the password is right. Another can be asked for after 30 seconds; wrong codes
+  count towards the account's lockout
+- It is the weakest second factor, so it is for requesters only. RA staff and portal admins are not offered it, and for
+  a requester later made staff it counts for nothing: they are sent to set up an authenticator app or a passkey
+- Setting up the authenticator app takes over from it. Turning it on and off, and each sign-in with a code, go to the
+  audit trail
+- A portal without a mail server does not offer it
+
 ---
 
 ## Phase 12b: ACME Server (first slice)

@@ -114,6 +114,8 @@ else
             return;
         }
 
+        // The app takes over from emailed codes, if those were on.
+        await EmailCodes.ForgetAsync(UserManager, user);
         await UserManager.SetTwoFactorEnabledAsync(user, true);
         var userId = await UserManager.GetUserIdAsync(user);
         Logger.LogInformation("User with ID '{UserId}' has enabled 2FA with an authenticator app.", userId);

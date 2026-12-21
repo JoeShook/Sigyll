@@ -25,7 +25,7 @@ namespace Sigyll.Portal.Services.Email;
 /// one say the same thing whether or not the address has an account, and each offers a way to ask again.
 /// </summary>
 public sealed class SmtpEmailSender(IOptions<PortalEmailOptions> options, ILogger<SmtpEmailSender> logger)
-    : IEmailSender<PortalUser>
+    : IEmailSender<PortalUser>, ISignInCodeMailer
 {
     private readonly PortalEmailOptions options = options.Value;
 
@@ -48,6 +48,12 @@ public sealed class SmtpEmailSender(IOptions<PortalEmailOptions> options, ILogge
             null, null,
             "If you did not ask for this, ignore this message: your password stays as it is.");
 
+    public Task<bool> SendSignInCodeAsync(PortalUser user, string email, string code) =>
+        SendAsync(email, "Your sign-in code",
+            $"Your sign-in code is: {code}",
+            null, null,
+            "It works for a few minutes. If you are not signing in, someone has your password: change it.");
+
     /// <summary>Builds one message: a plain-text part and the same in HTML.</summary>
     public MimeMessage Compose(string to, string subject, string lead, string? linkText, string? encodedLink, string closing)
     {
@@ -68,7 +74,7 @@ public sealed class SmtpEmailSender(IOptions<PortalEmailOptions> options, ILogge
         return message;
     }
 
-    private async Task SendAsync(string to, string subject, string lead, string? linkText, string? encodedLink, string closing)
+    private async Task<bool> SendAsync(string to, string subject, string lead, string? linkText, string? encodedLink, string closing)
     {
         try
         {
@@ -87,11 +93,13 @@ public sealed class SmtpEmailSender(IOptions<PortalEmailOptions> options, ILogge
             await client.SendAsync(message, timeout.Token);
             await client.DisconnectAsync(true, timeout.Token);
             logger.LogInformation("Sent '{Subject}' mail through {Host}", subject, options.Host);
+            return true;
         }
         catch (Exception ex)
         {
             // The address is left out: it is the account's name. The server's answer says what went wrong.
             logger.LogError(ex, "Could not send '{Subject}' mail through {Host}:{Port}", subject, options.Host, options.Port);
+            return false;
         }
     }
 }

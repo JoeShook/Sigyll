@@ -92,6 +92,20 @@ public abstract class AuditedSignInManager<TUser>(
         return result;
     }
 
+    /// <summary>A code from another provider: one sent by email.</summary>
+    public override async Task<SignInResult> TwoFactorSignInAsync(string provider, string code, bool isPersistent, bool rememberClient)
+    {
+        var emailed = provider == TokenOptions.DefaultEmailProvider;
+        var user = await GetTwoFactorAuthenticationUserAsync();
+        var wasLockedOut = user is not null && await UserManager.IsLockedOutAsync(user);
+        var result = await base.TwoFactorSignInAsync(provider, code, isPersistent, rememberClient);
+        if (result.Succeeded)
+            await RecordAsync(user, SignInEvent.SignedIn, emailed ? "Password and emailed code" : $"Password and {provider} code");
+        else
+            await RecordFailureAsync(user, result, wasLockedOut, emailed ? "Wrong emailed code" : $"Wrong {provider} code");
+        return result;
+    }
+
     public override async Task<SignInResult> TwoFactorRecoveryCodeSignInAsync(string recoveryCode)
     {
         var user = await GetTwoFactorAuthenticationUserAsync();

@@ -6,6 +6,7 @@
 
 @inject UserManager<PortalUser> UserManager
 @inject SignInManager<PortalUser> SignInManager
+@inject EmailCodes EmailCodeService
 @inject IdentityRedirectManager RedirectManager
 
 <PageTitle>Two-factor authentication (2FA)</PageTitle>
@@ -22,7 +23,20 @@
 }
 @if (canTrack)
 {
-    if (is2faEnabled)
+    if (emailCodesOn)
+    {
+        <h4>Codes by email</h4>
+        <p>After your password, we email you a code to finish signing in.</p>
+        if (isMachineRemembered)
+        {
+            <form style="display: inline-block" @formname="forget-browser" @onsubmit="OnSubmitForgetBrowserAsync" method="post">
+                <AntiforgeryToken />
+                <button type="submit" class="btn btn-primary">Forget this browser</button>
+            </form>
+        }
+        <a href="Account/Manage/EmailCodes" class="btn btn-primary">Manage codes by email</a>
+    }
+    else if (is2faEnabled)
     {
         if (recoveryCodesLeft == 0)
         {
@@ -68,6 +82,13 @@
         <a href="Account/Manage/EnableAuthenticator" class="btn btn-primary">Set up authenticator app</a>
         <a href="Account/Manage/ResetAuthenticator" class="btn btn-primary">Reset authenticator app</a>
     }
+
+    @if (canUseEmailCodes)
+    {
+        <h4 class="mt-4">Codes by email</h4>
+        <p>No authenticator app? We can email you a code each time you sign in.</p>
+        <a href="Account/Manage/EmailCodes" class="btn btn-primary">Set up codes by email</a>
+    }
 }
 else
 {
@@ -86,6 +107,8 @@ else
     private int recoveryCodesLeft;
     private bool is2faEnabled;
     private bool isMachineRemembered;
+    private bool emailCodesOn;
+    private bool canUseEmailCodes;
 
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
@@ -102,6 +125,8 @@ else
         canTrack = HttpContext.Features.Get<ITrackingConsentFeature>()?.CanTrack ?? true;
         hasAuthenticator = await UserManager.GetAuthenticatorKeyAsync(user) is not null;
         is2faEnabled = await UserManager.GetTwoFactorEnabledAsync(user);
+        emailCodesOn = await EmailCodes.IsOnAsync(UserManager, user);
+        canUseEmailCodes = await EmailCodeService.CanTurnOnAsync(user);
         isMachineRemembered = await SignInManager.IsTwoFactorClientRememberedAsync(user);
         recoveryCodesLeft = await UserManager.CountRecoveryCodesAsync(user);
     }
