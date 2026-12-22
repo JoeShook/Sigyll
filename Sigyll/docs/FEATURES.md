@@ -431,6 +431,17 @@
 
 ---
 
+## Portal staff
+- **Staff** page (`/ra/staff`, PortalAdmin only): lists every account with the RA or PortalAdmin role and whether it
+  has a second factor. An admin gives a role to an account that is already registered, by its email address, and
+  takes a role away
+- An admin can't take their own PortalAdmin role, and the last PortalAdmin can't be removed
+- A change ends the account's open sessions within a minute (the sign-in is checked against the account every
+  minute), so the next sign-in carries the new roles; staff must then set up a passkey or an authenticator app
+- Audit actions `staff.role-granted` and `staff.role-removed`
+- The first PortalAdmin still comes from `Auth:BootstrapAdmin` at first start
+- `StaffService` (Sigyll.Portal/Services/Staff)
+
 ## Portal account mail
 
 The portal sends its account mail (confirm an email address, reset a password) through any mail server that takes

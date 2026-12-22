@@ -1,0 +1,143 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@page "/ra/staff"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "PortalAdmin")]
+@using Microsoft.AspNetCore.Authorization
+@using Sigyll.Portal.Services.Staff
+@inject StaffService StaffAccounts
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>Staff</PageTitle>
+<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">Staff</FluentLabel>
+<FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8;">
+    Accounts that work the portal. RA staff decide on certificate requests and API clients; a portal admin also
+    decides who is staff. A change signs the account out within a minute, and staff can do nothing until they have a
+    passkey or an authenticator app.
+</FluentLabel>
+
+@if (_message is not null)
+{
+    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--accent-fill-rest);">@_message</FluentCard>
+}
+@if (_error is not null)
+{
+    <FluentCard role="alert" Style="margin-bottom: 1rem; border-left: 4px solid var(--error, #c62828);">@_error</FluentCard>
+}
+
+<FluentCard Style="margin-bottom: 1.25rem;">
+    <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">Make an account staff</FluentLabel>
+    <div style="font-size: .9rem; opacity: .8; margin-bottom: .75rem;">
+        The person registers on the portal first. Then enter the email address they registered with.
+    </div>
+    <div style="display: flex; gap: .75rem; flex-wrap: wrap; align-items: end;">
+        <FluentTextField @bind-Value="_email" Immediate="true" Label="Email address" Id="staff-email"
+                         AutoComplete="off" Style="min-width: 18rem; flex: 1;" />
+        <FluentSelect TOption="string" @bind-Value="_role" Label="Role" Id="staff-role" Style="min-width: 10rem;">
+            <FluentOption Value="@StaffService.Ra">RA</FluentOption>
+            <FluentOption Value="@StaffService.PortalAdmin">PortalAdmin</FluentOption>
+        </FluentSelect>
+        <FluentButton Id="staff-grant" Appearance="Appearance.Accent" Disabled="@(_busy || string.IsNullOrWhiteSpace(_email))" OnClick="Grant">
+            Give the role
+        </FluentButton>
+    </div>
+</FluentCard>
+
+@if (_staff is null)
+{
+    <FluentProgressRing />
+}
+else
+{
+    <div style="overflow-x: auto;">
+        <table style="width: 100%; border-collapse: collapse;">
+            <thead>
+                <tr>
+                    <th style="text-align: left; padding: .4rem .6rem .4rem 0;">Account</th>
+                    <th style="text-align: left; padding: .4rem .6rem;">Roles</th>
+                    <th style="text-align: left; padding: .4rem .6rem;">Second factor</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var member in _staff)
+                {
+                    <tr data-testid="staff-row" style="border-top: 1px solid var(--neutral-stroke-divider-rest); vertical-align: top;">
+                        <td style="padding: .6rem .6rem .6rem 0; word-break: break-all;">
+                            <span style="font-weight: 600;">@member.Account</span>
+                            @if (member.IsSelf)
+                            {
+                                <span style="opacity: .7;"> (you)</span>
+                            }
+                        </td>
+                        <td style="padding: .6rem;">
+                            @(string.Join(", ", new[] { member.IsRa ? StaffService.Ra : null, member.IsPortalAdmin ? StaffService.PortalAdmin : null }.Where(r => r != null)))
+                        </td>
+                        <td style="padding: .6rem;">
+                            @(member.HasSecondFactor ? "Set up" : "Not yet: they are asked at their next sign-in")
+                        </td>
+                        <td style="padding: .6rem 0 .6rem .6rem; text-align: right; white-space: nowrap;">
+                            @if (member.IsRa)
+                            {
+                                <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => Remove(member, StaffService.Ra))">Take RA away</FluentButton>
+                            }
+                            @if (member.IsPortalAdmin && !member.IsSelf)
+                            {
+                                <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" Style="margin-left: .4rem;"
+                                              OnClick="@(() => Remove(member, StaffService.PortalAdmin))">Take PortalAdmin away</FluentButton>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<StaffMember>? _staff;
+    private string? _email;
+    private string _role = StaffService.Ra;
+    private string? _message;
+    private string? _error;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    private async Task<System.Security.Claims.ClaimsPrincipal> Me() =>
+        (await AuthState.GetAuthenticationStateAsync()).User;
+
+    private async Task Load() => _staff = await StaffAccounts.ListAsync(await Me());
+
+    private Task Grant() => Do(async me =>
+    {
+        var member = await StaffAccounts.GrantAsync(me, _email, _role);
+        _email = null;
+        return $"'{member.Account}' now has the {_role} role."
+            + (member.HasSecondFactor ? "" : " They set up a passkey or an authenticator app at their next sign-in.");
+    });
+
+    private Task Remove(StaffMember member, string role) => Do(async me =>
+    {
+        await StaffAccounts.RemoveAsync(me, member.UserId, role);
+        return $"'{member.Account}' no longer has the {role} role.";
+    });
+
+    private async Task Do(Func<System.Security.Claims.ClaimsPrincipal, Task<string>> work)
+    {
+        _busy = true;
+        _message = _error = null;
+        try
+        {
+            _message = await work(await Me());
+        }
+        catch (StaffException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            await Load();
+            _busy = false;
+        }
+    }
+}
