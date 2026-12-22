@@ -30,7 +30,9 @@ public class SecurityChangeFlowTests(PortalApp app)
         });
 
         // The setup page makes a key; the browser's authenticator app reads it and answers with a code.
-        await Browser.GetAsync(browser, "/Account/Manage/EnableAuthenticator");
+        var setup = await Browser.GetAsync(browser, "/Account/Manage/EnableAuthenticator");
+        setup.Html.ShouldContain("alt=\"Authenticator setup QR code\"");   // a picture to scan, made on the server
+        setup.Html.ShouldContain("src=\"data:image/png;base64,");
         var key = await app.WithUserAsync(email, (users, user) => users.GetAuthenticatorKeyAsync(user));
         var done = await Browser.SubmitAsync(browser, "/Account/Manage/EnableAuthenticator", "send-code",
             new Dictionary<string, string> { ["Input.Code"] = Totp.Code(key!) });
