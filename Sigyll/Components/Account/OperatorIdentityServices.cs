@@ -61,6 +61,8 @@ public static class OperatorIdentityServices
 
         services.AddScoped<OperatorSignIn>();
         services.AddScoped<OperatorConfirmation>();
+        services.AddSingleton<ConfirmationTickets>();
+        services.AddSingleton<Sigyll.Common.Security.IConfirmationTickets>(sp => sp.GetRequiredService<ConfirmationTickets>());
         return services;
     }
 }

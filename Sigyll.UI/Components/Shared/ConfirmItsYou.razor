@@ -1,0 +1,168 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@* Asks the operator to confirm it's them (RecentVerification) without leaving the page: KeyActionConfirmation
+   shows it before a key action, over whatever dialog is open, and the action carries on afterwards.
+   The browser does the confirming (js/confirm-in-place.js): it sends the passkey or the code, with this page's
+   one-time ticket, to /Account/ConfirmInPlace, which stamps the session and records the confirmation against the
+   ticket. This page then collects it (IConfirmationTickets), because an open page can't see its cookie change. *@
+
+@using Microsoft.JSInterop
+@implements IKeyConfirmationPrompt
+@implements IAsyncDisposable
+@inject KeyActionConfirmation KeyConfirmation
+@inject OperatorContext Operator
+@inject IConfirmationTickets Tickets
+@inject IJSRuntime JS
+
+<FluentDialog Id="@DialogId" Hidden="@(!open)" HiddenChanged="@OnHiddenChanged" Modal="true" TrapFocus="true" Style="min-width: 420px; max-width: 520px;">
+    <FluentDialogHeader>Confirm it's you</FluentDialogHeader>
+    <FluentDialogBody>
+        <p style="margin: 0 0 0.75rem 0;">
+            Exporting or destroying a private key needs a fresh check, not only a signed-in session.
+            It counts for @RecentVerification.Window.TotalMinutes.ToString("0") minutes, and what you have entered on this page stays as it is.
+        </p>
+        @if (method == "code")
+        {
+            <FluentTextField Id="@CodeId" Label="Authenticator code" Placeholder="123456" AutoComplete="one-time-code"
+                             InputMode="InputMode.Numeric" Style="width: 100%;" />
+        }
+        else if (method == "none")
+        {
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">
+                This account has no passkey and no authenticator app. Add one under your account first.
+            </FluentMessageBar>
+        }
+        @if (error != null)
+        {
+            <FluentMessageBar Id="confirm-its-you-error" Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
+        }
+    </FluentDialogBody>
+    <FluentDialogFooter>
+        @* The browser listens for this button's click itself: a passkey prompt must start from the click. *@
+        <FluentButton Id="@GoId" Appearance="Appearance.Accent" Disabled="@(method is null or "none")">
+            @(busy ? "Confirming…" : method == "code" ? "Confirm" : "Confirm with your passkey")
+        </FluentButton>
+        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => Finish(false))">Cancel</FluentButton>
+    </FluentDialogFooter>
+</FluentDialog>
+
+@code {
+    public const string DialogId = "dialog-confirm-its-you";
+    public const string GoId = "confirm-its-you-go";
+    public const string CodeId = "confirm-its-you-code";
+
+    private readonly string ticket = ConfirmationTicket.NewTicket();
+    private DotNetObjectReference<ConfirmItsYou>? self;
+    private TaskCompletionSource<bool>? asked;
+    private bool open;
+    private bool busy;
+    private bool bindPending;
+    private string? method;
+    private string? error;
+
+    protected override void OnInitialized() => KeyConfirmation.Attach(this);
+
+    public async Task<bool> AskAsync()
+    {
+        if (asked != null) return await asked.Task;   // already asking: both callers get the one answer
+
+        asked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        error = null;
+        busy = false;
+        try
+        {
+            method = await JS.InvokeAsync<string>("sigyllConfirm.method", DialogId);
+        }
+        catch (JSException ex)
+        {
+            method = "none";
+            error = ex.Message;
+        }
+        open = true;
+        bindPending = true;
+        StateHasChanged();
+        return await asked.Task;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!bindPending) return;
+        bindPending = false;
+        self ??= DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("sigyllConfirm.bind", self, ticket, GoId, CodeId);
+    }
+
+    [JSInvokable]
+    public void OnConfirming()
+    {
+        busy = true;
+        error = null;
+        StateHasChanged();
+    }
+
+    /// <summary>The browser's report. It is only a prompt to look: what counts is the record this page collects.</summary>
+    [JSInvokable]
+    public async Task OnConfirmResult(bool succeeded, string? message)
+    {
+        busy = false;
+        if (succeeded)
+        {
+            var identity = await Operator.GetCurrentAsync();
+            if (await Tickets.RedeemAsync(ticket, identity.Name) is { } at)
+            {
+                Operator.NoteConfirmed(identity.Name, at);
+                Finish(true);
+                return;
+            }
+            message = "The confirmation could not be read back. Try again.";
+        }
+        error = message ?? "That did not work. Try again.";
+        StateHasChanged();
+    }
+
+    /// <summary>The dialog closed itself (Escape).</summary>
+    private void OnHiddenChanged(bool hidden)
+    {
+        if (hidden && open) Finish(false);
+    }
+
+    private void Finish(bool confirmed)
+    {
+        open = false;
+        busy = false;
+        var waiting = asked;
+        asked = null;
+        StateHasChanged();
+        _ = ReleaseAsync(waiting, confirmed);
+    }
+
+    /// <summary>Hands keyboard focus back to the dialog underneath, then lets the waiting action carry on.</summary>
+    private async Task ReleaseAsync(TaskCompletionSource<bool>? waiting, bool confirmed)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("sigyllConfirm.release");
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or OperationCanceledException or InvalidOperationException)
+        {
+        }
+        waiting?.TrySetResult(confirmed);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        KeyConfirmation.Detach(this);
+        asked?.TrySetResult(false);
+        try
+        {
+            if (self != null) await JS.InvokeVoidAsync("sigyllConfirm.unbind");
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or OperationCanceledException or InvalidOperationException)
+        {
+        }
+        self?.Dispose();
+    }
+}

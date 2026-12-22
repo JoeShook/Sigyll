@@ -27,6 +27,9 @@ public class SigyllAuthDbContext(DbContextOptions<SigyllAuthDbContext> options)
     /// <summary>The keys that protect sign-in cookies and anti-forgery tokens, kept so they outlive a restart.</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
+    /// <summary>Confirmations made from an open page and not yet collected by it (<c>ConfirmationTickets</c>).</summary>
+    public DbSet<OperatorConfirmationRecord> OperatorConfirmations => Set<OperatorConfirmationRecord>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         builder.HasDefaultSchema(Schema);

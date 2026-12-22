@@ -16,7 +16,8 @@ namespace Sigyll.Common.Security;
 /// <summary>
 /// Exporting or destroying a private key needs the operator to have confirmed it's them a moment ago, with their
 /// passkey or, if they have none, a fresh authenticator code, not only to be signed in. A stolen session cookie then
-/// can't take a key out of Sigyll or destroy one. The confirm page (<see cref="ConfirmPath"/>) stamps the session
+/// can't take a key out of Sigyll or destroy one. An open page asks in place (<see cref="IConfirmationTickets"/>); the
+/// confirm page (<see cref="ConfirmPath"/>) is for a page that can't. Either stamps the session
 /// with <see cref="ClaimType"/>; the services check it with <see cref="DemandRecentVerificationAsync"/>.
 /// Background work and machine clients (<see cref="OperatorIdentity.IsSystem"/>) have no one to ask and are exempt.
 /// </summary>

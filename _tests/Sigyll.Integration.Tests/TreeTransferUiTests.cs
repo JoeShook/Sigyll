@@ -154,7 +154,41 @@ public class TreeTransferUiTests
                 downloaded.Certificates.Count.ShouldBe(1);
                 downloadedFiles.Keys.ShouldNotContain(k => k.StartsWith("keys/"));
                 await exportDialog.GetByText("Saved as").WaitForAsync();
+
+                // ---- With keys: asked to confirm it's them over the open dialog, which stays as it was ----
+                var includeKeys = exportDialog.Locator("fluent-checkbox", new() { HasText = "Include private keys" });
+                await includeKeys.ClickAsync();
+                var confirm = page.Locator("#dialog-confirm-its-you");
+                await confirm.GetByText("needs a fresh check").WaitForAsync();
+                var urlBefore = page.Url;
+                await Shot("0a-confirm-in-place");
+                var code = confirm.Locator("#confirm-its-you-code input");
+                await code.FillAsync("000000");
+                await confirm.Locator("#confirm-its-you-go").ClickAsync();
+                await confirm.GetByText("Wrong code.").WaitForAsync();
+                await code.FillAsync(Totp.Code(totpKey));
+                await code.PressAsync("Enter");
+                await page.WaitForFunctionAsync("() => document.getElementById('dialog-confirm-its-you').hasAttribute('hidden')");
+                await Shot("0b-confirmed-in-place");
+
+                // The export dialog is still open, now asking for the password; nothing was loaded again.
+                page.Url.ShouldBe(urlBefore);
+                await exportDialog.GetByText("Password for the keys in this file").WaitForAsync();
+                await exportDialog.GetByText("Saved as").WaitForAsync();
+                var exportPasswords = exportDialog.Locator("fluent-text-field input");
+                await exportPasswords.Nth(0).FillAsync(ExportPassword);
+                await exportPasswords.Nth(1).FillAsync(ExportPassword);
+                var withKeys = await page.RunAndWaitForDownloadAsync(() =>
+                    exportDialog.Locator("fluent-button", new() { HasText = "Export" }).Last.ClickAsync());
+                var withKeysPath = Path.Combine(publishRoot, "downloaded-with-keys.zip");
+                await withKeys.SaveAsAsync(withKeysPath);
+                TreeArchive.Read(await File.ReadAllBytesAsync(withKeysPath)).Item2.Keys.ShouldContain(k => k.StartsWith("keys/"));
+                // Two dialogs that both hold keyboard focus take it from each other without end.
+                pageErrors.ShouldNotContain(e => e.Contains("Maximum call stack"));
                 await exportDialog.Locator("fluent-button", new() { HasText = "Close" }).ClickAsync();
+
+                // ---- An operator with a passkey is asked for it instead, in the same place ----
+                await ConfirmsInPlaceWithAPasskeyAsync(playwright, port, totpKey, sourceId, screenshots);
 
                 // ---- Dropped on the other trust domain while its certificates are still stored: refused, with the reason ----
                 var zipPath = Path.Combine(publishRoot, keyed.FileName);
@@ -282,6 +316,94 @@ public class TreeTransferUiTests
     }
 
     // A fluent-button is a custom element: its disabled state is the attribute, which Playwright's own check ignores.
+    /// <summary>
+    /// In a browser of its own, with a pretend authenticator: the admin signs in, adds a passkey, ticks
+    /// "Include private keys" in the Export dialog, and confirms with the passkey without leaving the dialog.
+    /// </summary>
+    private static async Task ConfirmsInPlaceWithAPasskeyAsync(
+        IPlaywright playwright, int port, string totpKey, int trustDomainId, string? screenshots)
+    {
+        // Chromium refuses passkeys on a page whose certificate it doesn't trust unless started this way.
+        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
+        {
+            Headless = true,
+            Args = ["--ignore-certificate-errors"],
+        });
+        var context = await browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            BaseURL = $"https://localhost:{port}",
+            IgnoreHTTPSErrors = true,
+            ViewportSize = new ViewportSize { Width = 1440, Height = 1000 },
+        });
+        var page = await context.NewPageAsync();
+        page.SetDefaultTimeout(60_000);
+        var authenticator = await context.NewCDPSessionAsync(page);
+        await authenticator.SendAsync("WebAuthn.enable");
+        await authenticator.SendAsync("WebAuthn.addVirtualAuthenticator", new Dictionary<string, object>
+        {
+            ["options"] = new Dictionary<string, object>
+            {
+                ["protocol"] = "ctap2",
+                ["transport"] = "internal",
+                ["hasResidentKey"] = true,
+                ["hasUserVerification"] = true,
+                ["isUserVerified"] = true,
+                ["automaticPresenceSimulation"] = true,
+            },
+        });
+
+        try
+        {
+            await page.GotoAsync("/Account/Login");
+            await page.Locator("input[name='Input.Email']").FillAsync(AdminEmail);
+            await page.Locator("input[name='Input.Password']").FillAsync(Password);
+            await page.Locator("input[name='Input.Password']").PressAsync("Enter");
+            await page.Locator("input[name='Input.TwoFactorCode']").WaitForAsync();
+            await page.Locator("input[name='Input.TwoFactorCode']").FillAsync(Totp.Code(totpKey));
+            await page.Locator("input[name='Input.TwoFactorCode']").PressAsync("Enter");
+            await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase));
+
+            await page.GotoAsync("/Account/Manage/Passkeys");
+            await page.GetByText("Add a new passkey").ClickAsync();
+            await page.WaitForURLAsync(url => url.Contains("/Account/Manage/RenamePasskey/", StringComparison.OrdinalIgnoreCase));
+
+            await page.GotoAsync($"/trust-domains/{trustDomainId}");
+            await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
+            var rootNode = page.Locator("fluent-tree-item", new() { HasText = "Transfer Root" }).Last;
+            await rootNode.WaitForAsync();
+            var menuItems = page.Locator("fluent-menu-item:visible");
+            for (var attempt = 0; attempt < 10 && await menuItems.CountAsync() == 0; attempt++)
+            {
+                await rootNode.ClickAsync(new() { Button = MouseButton.Right, Position = new Position { X = 120, Y = 10 } });
+                try { await menuItems.First.WaitForAsync(new() { Timeout = 3000 }); }
+                catch (TimeoutException) { }
+            }
+            await menuItems.Filter(new() { HasText = "Export…" }).ClickAsync();
+            var exportDialog = page.Locator("fluent-dialog", new() { HasText = "as one zip file that another Sigyll can import" }).Last;
+            await exportDialog.GetByText("Include private keys (2)").WaitForAsync();
+            var urlBefore = page.Url;
+            await exportDialog.Locator("fluent-checkbox", new() { HasText = "Include private keys" }).ClickAsync();
+
+            var confirm = page.Locator("#dialog-confirm-its-you");
+            var go = confirm.Locator("#confirm-its-you-go");
+            await go.GetByText("Confirm with your passkey").WaitForAsync();
+            (await confirm.Locator("#confirm-its-you-code").CountAsync()).ShouldBe(0);
+            if (!string.IsNullOrEmpty(screenshots))
+                await page.ScreenshotAsync(new() { Path = Path.Combine(screenshots, "transfer-0c-confirm-with-passkey.png"), FullPage = true });
+            await go.ClickAsync();
+            await page.WaitForFunctionAsync("() => document.getElementById('dialog-confirm-its-you').hasAttribute('hidden')");
+
+            page.Url.ShouldBe(urlBefore);
+            await exportDialog.GetByText("Password for the keys in this file").WaitForAsync();
+        }
+        catch (Exception)
+        {
+            if (!string.IsNullOrEmpty(screenshots))
+                await page.ScreenshotAsync(new() { Path = Path.Combine(screenshots, "transfer-failure-passkey.png"), FullPage = true });
+            throw;
+        }
+    }
+
     private static async Task<bool> IsDisabledAsync(ILocator button) =>
         await button.EvaluateAsync<bool>("e => e.hasAttribute('disabled') || e.disabled === true");
 

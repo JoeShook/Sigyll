@@ -315,6 +315,7 @@ try
     // Non-component endpoints required by the Identity /Account pages (logout, passkey options)
     app.MapAdditionalIdentityEndpoints();
     app.MapOperatorSessionEndpoints();
+    app.MapConfirmInPlaceEndpoints();
 
     // Download endpoints
     app.MapGet("/api/ca/{id}/download/cer", async (int id, IDbContextFactory<SigyllDbContext> dbFactory) =>
