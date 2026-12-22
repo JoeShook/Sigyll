@@ -69,6 +69,7 @@ public sealed class OperatorContext : IOperatorContext
 {
     private readonly IOperatorPrincipalSource? _principalSource;
     private OperatorIdentity? _runAs;
+    private (string Account, DateTimeOffset At)? _confirmed;
 
     public OperatorContext(IOperatorPrincipalSource? principalSource = null)
     {
@@ -89,8 +90,18 @@ public sealed class OperatorContext : IOperatorContext
             return _runAs;
         if (_principalSource == null)
             return OperatorIdentity.Anonymous;
-        return OperatorIdentity.FromPrincipal(await _principalSource.GetPrincipalAsync());
+        var identity = OperatorIdentity.FromPrincipal(await _principalSource.GetPrincipalAsync());
+        return _confirmed is { Account: var account, At: var at } && account == identity.Name && !(identity.VerifiedAt >= at)
+            ? identity with { VerifiedAt = at }
+            : identity;
     }
+
+    /// <summary>
+    /// Notes that <paramref name="account"/> confirmed it's them at <paramref name="at"/> while this scope was open
+    /// (<see cref="IConfirmationTickets"/>): an open page keeps the sign-in it started with, so it can't see the
+    /// session being stamped. It counts only while the scope's operator is that account.
+    /// </summary>
+    public void NoteConfirmed(string account, DateTimeOffset at) => _confirmed = (account, at);
 }
 
 /// <summary>Thrown when the current operator lacks the permission an operation requires.</summary>

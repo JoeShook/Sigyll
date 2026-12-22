@@ -185,8 +185,7 @@
 
     private async Task SetIncludeKeysAsync(bool value)
     {
-        // Keys leaving Sigyll need a recent confirmation. Ask for it now, before a password is typed, since
-        // confirming leaves this page.
+        // Keys leaving Sigyll need a recent confirmation. Ask for it now, before a password is typed.
         if (value && !await KeyConfirmation.EnsureAsync()) return;
         includeKeys = value;
         if (!value) password = passwordAgain = null;

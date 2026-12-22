@@ -331,6 +331,18 @@
 - Audit actions `tree.exported` and `tree.imported`; an export with keys also records `key.exported`
 - `TreeExportService`, `TreeImportService` and `TreeArchive` (Sigyll.Common/Services/Transfer)
 
+### Confirm it's you
+- Exporting or destroying a private key (a P12, a tree export or Vault export with keys, a delete) needs the operator's
+  passkey, or a fresh authenticator code when they have no passkey, within the last 5 minutes
+- The prompt opens on the page the operator is on, over whatever dialog is open, and the action carries on with
+  everything they had entered. Nothing is loaded again, so a typed password or Vault token is not lost
+- The browser sends the passkey or code with a one-time ticket the open page made. The session cookie is stamped, so
+  downloads see it, and the confirmation is recorded against the ticket in the database (`OperatorConfirmations`)
+  for that page to collect once: only the page that asked learns of it, and it works across instances
+- Every attempt is in the audit trail (`operator.verified`), and wrong codes count towards lockout
+- A page with no prompt falls back to the confirm page (`/Account/Confirm`), which returns to where the operator was
+- `KeyActionConfirmation`, `ConfirmItsYou.razor` (Sigyll.UI), `ConfirmInPlaceEndpoints`, `ConfirmationTickets` (Sigyll)
+
 ### Audit Trail
 - Every issuance (including re-sign and issuance from a CSR), import, revocation, archive, move and deletion of a
   certificate or CRL, every CRL generated or imported, every private-key export, every Vault export, backup, update

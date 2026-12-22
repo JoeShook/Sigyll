@@ -9,6 +9,10 @@
 #endregion
 
 using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Sigyll.Components.Account;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
 using Sigyll.Tests;
@@ -18,6 +22,7 @@ namespace Sigyll.Integration.Tests;
 /// <summary>
 /// A key custodian downloading a P12 is refused until they confirm it's them on <c>/Account/Confirm</c>; an operator
 /// without a passkey confirms with a fresh authenticator code. The page only ever goes back to a page in Sigyll.
+/// An open page asks in place instead (<c>/Account/ConfirmInPlace</c>): the same check, recorded against that page's ticket.
 /// </summary>
 [Collection(SigyllAppCollection.Name)]
 public class ConfirmBeforeKeyActionsFlowTests(SigyllApp app)
@@ -51,6 +56,61 @@ public class ConfirmBeforeKeyActionsFlowTests(SigyllApp app)
 
         var events = (await app.AuditEventsAsync(email)).Where(e => e.Action == AuditActions.OperatorVerified).ToList();
         events.Select(e => e.Succeeded).ShouldBe([false, true]);
+    }
+
+    [Fact]
+    public async Task AKeyCustodian_ConfirmsFromThePageTheyAreOn_AndOnlyThatPageLearnsOfIt()
+    {
+        var email = $"custodian-{Guid.NewGuid():N}@sigyll.test";
+        var key = await app.CreateOperatorAsync(email, role: SigyllRoles.KeyCustodian);
+        using var browser = app.Browser();
+        await SignInAsync(browser, email, key!);
+        (await browser.GetAsync(P12Download)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        // What the prompt asks first: how this operator confirms, and the token to send back.
+        var start = (await browser.GetFromJsonAsync<JsonElement>(ConfirmInPlaceEndpoints.Path));
+        start.GetProperty("method").GetString().ShouldBe("code");
+        start.GetProperty("account").GetString().ShouldBe(email);
+        var header = start.GetProperty("headerName").GetString()!;
+        var token = start.GetProperty("token").GetString()!;
+        var ticket = ConfirmationTicket.NewTicket();
+
+        async Task<HttpResponseMessage> PostAsync(object body, bool withToken = true)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, ConfirmInPlaceEndpoints.Path) { Content = JsonContent.Create(body) };
+            if (withToken) request.Headers.Add(header, token);
+            return await browser.SendAsync(request);
+        }
+
+        // Refused without the anti-forgery token, with a ticket of the wrong shape, and with a wrong code.
+        (await PostAsync(new { ticket, code = Totp.Code(key!) }, withToken: false)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await PostAsync(new { ticket = "short", code = Totp.Code(key!) })).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var wrong = await (await PostAsync(new { ticket, code = "000000" })).Content.ReadFromJsonAsync<JsonElement>();
+        wrong.GetProperty("succeeded").GetBoolean().ShouldBeFalse();
+        wrong.GetProperty("error").GetString().ShouldBe("Wrong code.");
+        (await browser.GetAsync(P12Download)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        var tickets = await app.WithServicesAsync(services => Task.FromResult(services.GetRequiredService<IConfirmationTickets>()));
+        (await tickets.RedeemAsync(ticket, email)).ShouldBeNull();
+
+        // The right code stamps the session, so a download goes through...
+        var done = await (await PostAsync(new { ticket, code = Totp.Code(key!) })).Content.ReadFromJsonAsync<JsonElement>();
+        done.GetProperty("succeeded").GetBoolean().ShouldBeTrue();
+        (await browser.GetAsync(P12Download)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+        // ...and the page that made the ticket collects the confirmation: its own account only, and once.
+        (await tickets.RedeemAsync(ConfirmationTicket.NewTicket(), email)).ShouldBeNull();
+        (await tickets.RedeemAsync(ticket, "someone-else@sigyll.test")).ShouldBeNull();
+        (await tickets.RedeemAsync(ticket, email)).ShouldBeNull();   // a wrong account uses the ticket up
+
+        var second = ConfirmationTicket.NewTicket();
+        (await PostAsync(new { ticket = second, code = Totp.Code(key!) })).StatusCode.ShouldBe(HttpStatusCode.OK);
+        var at = await tickets.RedeemAsync(second, email);
+        at.ShouldNotBeNull();
+        (DateTimeOffset.UtcNow - at.Value).ShouldBeLessThan(TimeSpan.FromMinutes(1));
+        (await tickets.RedeemAsync(second, email)).ShouldBeNull();
+
+        var events = (await app.AuditEventsAsync(email)).Where(e => e.Action == AuditActions.OperatorVerified).ToList();
+        events.Select(e => e.Succeeded).ShouldBe([false, true, true]);
     }
 
     [Fact]
