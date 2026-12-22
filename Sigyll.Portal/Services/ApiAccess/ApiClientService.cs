@@ -1,0 +1,287 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Buffers.Text;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using OpenIddict.Abstractions;
+using Sigyll.Portal.Data;
+using Sigyll.Portal.Data.Entities;
+using static OpenIddict.Abstractions.OpenIddictConstants;
+
+namespace Sigyll.Portal.Services.ApiAccess;
+
+/// <summary>Something an owner or staff asked for that cannot be done. The message is written for them.</summary>
+public sealed class ApiClientException(string message, bool holdsPrivateKey = false) : Exception(message)
+{
+    /// <summary>Whether an uploaded key was refused because it holds private key material.</summary>
+    public bool HoldsPrivateKey { get; } = holdsPrivateKey;
+}
+
+/// <summary>An API client as staff see it: with the account that owns it.</summary>
+public sealed record ApiClientListing(ApiClient Client, string Owner);
+
+/// <summary>
+/// API clients: a portal account registers an app and its public keys, staff approve or suspend it, and only an
+/// approved app is known to the token endpoint. Every change goes to the audit trail.
+/// </summary>
+/// <remarks>
+/// Each call does its work in a scope of its own, so a page that stays open for a long time never acts on a copy
+/// of a client that someone else has changed since.
+/// </remarks>
+public class ApiClientService(IServiceScopeFactory scopes)
+{
+    public const int MaxClientsPerAccount = 10;
+    public const int MaxKeysPerClient = 5;
+    public const int MaxNameLength = 100;
+
+    /// <summary>The owner's own clients, newest first.</summary>
+    public async Task<List<ApiClient>> ListMineAsync(ClaimsPrincipal owner, CancellationToken ct = default)
+    {
+        var (userId, _) = DemandSignedIn(owner);
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        return await db.ApiClients.AsNoTracking()
+            .Include(c => c.Keys.OrderBy(k => k.Id))
+            .Where(c => c.OwnerUserId == userId)
+            .OrderByDescending(c => c.Id)
+            .ToListAsync(ct);
+    }
+
+    /// <summary>Every client, those waiting for a decision first. Staff only.</summary>
+    public async Task<List<ApiClientListing>> ListAllAsync(ClaimsPrincipal staff, CancellationToken ct = default)
+    {
+        DemandStaff(staff);
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var clients = await db.ApiClients.AsNoTracking()
+            .Include(c => c.Keys.OrderBy(k => k.Id))
+            .OrderBy(c => c.Status == ApiClientStatus.Pending ? 0 : 1).ThenByDescending(c => c.Id)
+            .ToListAsync(ct);
+        var ownerIds = clients.Select(c => c.OwnerUserId).Distinct().ToList();
+        var owners = await db.Users.AsNoTracking()
+            .Where(u => ownerIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.UserName ?? u.Email ?? u.Id, ct);
+        return [.. clients.Select(c => new ApiClientListing(c, owners.GetValueOrDefault(c.OwnerUserId, "(deleted account)")))];
+    }
+
+    /// <summary>
+    /// Registers an app for the signed-in account with its first public key. It waits for staff: until it is
+    /// approved it cannot get a token.
+    /// </summary>
+    public async Task<ApiClient> RegisterAsync(ClaimsPrincipal owner, string? name, string? keyText, CancellationToken ct = default)
+    {
+        var (userId, actor) = DemandSignedIn(owner);
+        name = name?.Trim();
+        if (string.IsNullOrEmpty(name))
+            throw new ApiClientException("Give the app a name.");
+        if (name.Length > MaxNameLength)
+            throw new ApiClientException($"The name can be at most {MaxNameLength} characters.");
+        var keys = ParseKeys(keyText);
+        if (keys.Count > MaxKeysPerClient)
+            throw new ApiClientException($"An app can have at most {MaxKeysPerClient} keys.");
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        if (await db.ApiClients.CountAsync(c => c.OwnerUserId == userId, ct) >= MaxClientsPerAccount)
+            throw new ApiClientException($"An account can register at most {MaxClientsPerAccount} apps.");
+
+        var now = DateTime.UtcNow;
+        var client = new ApiClient
+        {
+            ClientId = "api-" + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16)),
+            Name = name,
+            OwnerUserId = userId,
+            Status = ApiClientStatus.Pending,
+            CreatedAt = now,
+            UpdatedAt = now,
+            Keys = [.. keys.Select(k => ToRow(k, now))],
+        };
+        db.ApiClients.Add(client);
+        await db.SaveChangesAsync(ct);
+
+        await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientRegistered, actor,
+            $"API client {client.ClientId} ('{name}') registered with {Describe(keys)}; waiting for approval.");
+        return client;
+    }
+
+    /// <summary>Adds the public keys in <paramref name="keyText"/> to one of the owner's clients.</summary>
+    public async Task AddKeysAsync(ClaimsPrincipal owner, int id, string? keyText, CancellationToken ct = default)
+    {
+        var (userId, actor) = DemandSignedIn(owner);
+        var keys = ParseKeys(keyText);
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var client = await db.ApiClients.Include(c => c.Keys).FirstOrDefaultAsync(c => c.Id == id && c.OwnerUserId == userId, ct)
+            ?? throw new ApiClientException("That app is not one of yours.");
+
+        var added = keys.Where(k => client.Keys.All(existing => existing.Thumbprint != k.Thumbprint)).ToList();
+        if (added.Count == 0)
+            throw new ApiClientException("The app already has that key.");
+        if (client.Keys.Count + added.Count > MaxKeysPerClient)
+            throw new ApiClientException($"An app can have at most {MaxKeysPerClient} keys. Remove one first.");
+
+        var now = DateTime.UtcNow;
+        client.Keys.AddRange(added.Select(k => ToRow(k, now)));
+        client.UpdatedAt = now;
+        await db.SaveChangesAsync(ct);
+        await SyncAsync(scope.ServiceProvider, client, ct);
+        await transaction.CommitAsync(ct);
+
+        await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientKeyAdded, actor,
+            $"API client {client.ClientId} ('{client.Name}'): added {Describe(added)}.");
+    }
+
+    /// <summary>
+    /// Removes a key from one of the owner's clients. The last key cannot be removed: add its replacement first.
+    /// </summary>
+    public async Task RemoveKeyAsync(ClaimsPrincipal owner, int id, int keyId, CancellationToken ct = default)
+    {
+        var (userId, actor) = DemandSignedIn(owner);
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var client = await db.ApiClients.Include(c => c.Keys).FirstOrDefaultAsync(c => c.Id == id && c.OwnerUserId == userId, ct)
+            ?? throw new ApiClientException("That app is not one of yours.");
+        var key = client.Keys.FirstOrDefault(k => k.Id == keyId)
+            ?? throw new ApiClientException("The app no longer has that key.");
+        if (client.Keys.Count == 1)
+            throw new ApiClientException("This is the app's only key. Add the new key first, then remove this one.");
+
+        client.Keys.Remove(key);
+        db.ApiClientKeys.Remove(key);
+        client.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        await SyncAsync(scope.ServiceProvider, client, ct);
+        await transaction.CommitAsync(ct);
+
+        await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientKeyRemoved, actor,
+            $"API client {client.ClientId} ('{client.Name}'): removed {key.Kind} key {key.Thumbprint}.");
+    }
+
+    /// <summary>Approves a waiting or suspended client, so it can get tokens. Staff only.</summary>
+    public Task ApproveAsync(ClaimsPrincipal staff, int id, CancellationToken ct = default) =>
+        DecideAsync(staff, id, ApiClientStatus.Approved, PortalAuditActions.ApiClientApproved, "approved", ct);
+
+    /// <summary>
+    /// Suspends a client: it gets no more tokens, and the tokens it holds are refused from now on. Staff only.
+    /// </summary>
+    public Task SuspendAsync(ClaimsPrincipal staff, int id, CancellationToken ct = default) =>
+        DecideAsync(staff, id, ApiClientStatus.Suspended, PortalAuditActions.ApiClientSuspended, "suspended", ct);
+
+    private async Task DecideAsync(
+        ClaimsPrincipal staff, int id, ApiClientStatus status, string action, string word, CancellationToken ct)
+    {
+        var actor = DemandStaff(staff);
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var client = await db.ApiClients.Include(c => c.Keys).FirstOrDefaultAsync(c => c.Id == id, ct)
+            ?? throw new ApiClientException("That app no longer exists.");
+        if (client.Status == status)
+            throw new ApiClientException($"The app is already {word}.");
+
+        var now = DateTime.UtcNow;
+        client.Status = status;
+        client.DecidedBy = actor;
+        client.DecidedAt = now;
+        client.UpdatedAt = now;
+        await db.SaveChangesAsync(ct);
+        await SyncAsync(scope.ServiceProvider, client, ct);
+        await transaction.CommitAsync(ct);
+
+        var owner = await db.Users.AsNoTracking().Where(u => u.Id == client.OwnerUserId).Select(u => u.UserName).FirstOrDefaultAsync(ct);
+        await Audit(scope).RecordAsync(actor, action, owner, $"API client {client.ClientId} ('{client.Name}') {word}.");
+    }
+
+    /// <summary>
+    /// Makes the token endpoint's view of the client match: an approved client is known to it with its current
+    /// keys, any other client is not known to it at all.
+    /// </summary>
+    private static async Task SyncAsync(IServiceProvider services, ApiClient client, CancellationToken ct)
+    {
+        var applications = services.GetRequiredService<IOpenIddictApplicationManager>();
+        var existing = await applications.FindByClientIdAsync(client.ClientId, ct);
+
+        if (client.Status != ApiClientStatus.Approved || client.Keys.Count == 0)
+        {
+            if (existing is not null)
+                await applications.DeleteAsync(existing, ct);
+            return;
+        }
+
+        var descriptor = new OpenIddictApplicationDescriptor
+        {
+            ClientId = client.ClientId,
+            ClientType = ClientTypes.Confidential,
+            DisplayName = client.Name,
+            // No secret: the only way to prove being this client is a signature made with one of these keys.
+            JsonWebKeySet = new JsonWebKeySet($$"""{"keys":[{{string.Join(',', client.Keys.Select(k => k.KeyJson))}}]}"""),
+            Permissions =
+            {
+                Permissions.Endpoints.Token,
+                Permissions.GrantTypes.ClientCredentials,
+                Permissions.Prefixes.Scope + ApiAccess.IssueScope,
+            },
+        };
+
+        if (existing is null)
+            await applications.CreateAsync(descriptor, ct);
+        else
+            await applications.UpdateAsync(existing, descriptor, ct);
+    }
+
+    private static IReadOnlyList<ApiClientPublicKey> ParseKeys(string? keyText)
+    {
+        try
+        {
+            return ApiClientKeyParser.Parse(keyText);
+        }
+        catch (ApiClientKeyException ex)
+        {
+            throw new ApiClientException(ex.Message, ex.HoldsPrivateKey);
+        }
+    }
+
+    private static ApiClientKey ToRow(ApiClientPublicKey key, DateTime now) => new()
+    {
+        Thumbprint = key.Thumbprint,
+        KeyId = key.KeyId,
+        Kind = key.Kind,
+        KeyJson = key.KeyJson,
+        AddedAt = now,
+    };
+
+    private static string Describe(IReadOnlyCollection<ApiClientPublicKey> keys) =>
+        string.Join(", ", keys.Select(k => $"{k.Kind} key {k.Thumbprint}"));
+
+    private static PortalAuditTrail Audit(AsyncServiceScope scope) =>
+        scope.ServiceProvider.GetRequiredService<PortalAuditTrail>();
+
+    private static (string UserId, string Name) DemandSignedIn(ClaimsPrincipal user)
+    {
+        var userId = user.Identity?.IsAuthenticated == true ? user.FindFirstValue(ClaimTypes.NameIdentifier) : null;
+        if (string.IsNullOrEmpty(userId))
+            throw new UnauthorizedAccessException("Sign in to manage API access.");
+        return (userId, user.Identity!.Name ?? userId);
+    }
+
+    private static string DemandStaff(ClaimsPrincipal actor)
+    {
+        if (actor.Identity?.IsAuthenticated != true || !(actor.IsInRole("RA") || actor.IsInRole("PortalAdmin")))
+            throw new UnauthorizedAccessException("Only RA staff and portal admins decide on API clients.");
+        return actor.Identity.Name ?? actor.FindFirstValue(ClaimTypes.NameIdentifier) ?? "(unknown account)";
+    }
+}

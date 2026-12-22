@@ -519,6 +519,67 @@ key: a finalized order is issued by the CA through the RA API, like a request ma
 - A small ACME client written for the tests drives full orders against the portal on PostgreSQL, with stand-ins for
   the CA's RA API and for the web servers that answer http-01
 
+## API Access for Apps (first slice)
+
+An app can call the certificate request portal on its own, with OAuth 2.0 client credentials and `private_key_jwt`
+client authentication (`Sigyll.Portal/Services/ApiAccess`). There are no client secrets: the app keeps a private
+key, the portal keeps the matching public key. The token endpoint is OpenIddict's; its tables and the portal's own
+are in `V8__api_access.sql`. This slice is registration, the token endpoint and a placeholder API route; issuance
+through the API is not built yet.
+
+### Registration
+- A signed-in portal account opens **API Access** (`/api-access`), names the app and uploads its public key. The
+  portal makes the `client_id` (`api-…`)
+- Accepted uploads: a JWK, a JWK Set, or a PEM public key (`BEGIN PUBLIC KEY` or `BEGIN RSA PUBLIC KEY`). RSA keys of
+  2048 to 8192 bits and EC keys on P-256 or P-384. A certificate is refused with what to upload instead
+- Anything holding private key material is refused and never stored: a PEM private key, or a JWK with `d`, `p`, `q`,
+  `dp`, `dq`, `qi`, `oth` or `k`. The page also clears the field
+- An app holds up to 5 keys, so a key is replaced without a gap: add the new one, switch the app, remove the old one.
+  The last key cannot be removed. An account registers up to 10 apps
+- A new app is **Pending** and cannot get a token. RA staff and portal admins approve or suspend it under
+  **API Clients** (`/ra/api-clients`). Only an approved app is known to the token endpoint
+- Registering, adding and removing keys, approving and suspending go to the portal's audit trail
+  (`api-client.*` actions)
+
+### Getting a token
+`POST /connect/token`, form-encoded:
+
+| Field | Value |
+|---|---|
+| `grant_type` | `client_credentials` |
+| `scope` | `certificates.issue` |
+| `client_assertion_type` | `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` |
+| `client_assertion` | a JWT signed with one of the app's registered keys |
+
+The assertion:
+- header `typ` is `client-authentication+jwt`, `alg` is RS256/384/512, PS256/384/512, ES256 or ES384 to match the
+  key; `kid` is the key identifier shown on the API Access page
+- `iss` and `sub` are both the `client_id`
+- `aud` is the portal's address (the issuer), for example `https://portal.example.org/`, not the token endpoint's
+  address. Behind a proxy that changes the host name, set `ApiAccess:Issuer` to the public address
+- `exp` is at most 5 minutes ahead; `jti` is required and each assertion works once
+
+The answer is a standard token response: `access_token`, `token_type` `Bearer` and `expires_in` (10 minutes). There
+is no refresh token; the app signs a new assertion when it needs a new token. A request with a client secret, without
+an assertion, or with any other grant type is refused.
+
+### Calling the API
+- Send `Authorization: Bearer <access_token>` to routes under `/api/v1`. They need the `certificates.issue` scope and
+  an app that is still approved, checked on every call, so a suspended app is refused at once even while it holds a
+  token that has not expired
+- `GET /api/v1/profiles` is the only route so far and answers `{"profiles":[]}`
+- Access tokens are protected with the portal's Data Protection keys (kept in the database), so they work on every
+  instance; no row is kept per token
+
+### Not yet
+- Issuing, listing and revoking certificates through the API, which Trust Domains and Certificate Profiles an app may
+  use, and rate limits
+
+### Tests (`_tests/Sigyll.Portal.Integration.Tests/ApiAccess`)
+- Key uploads that are taken and refused; and, against the portal on PostgreSQL, tokens for an approved app and
+  refusals for a pending or suspended one, a wrong key, a wrong audience, an expired, over-long, replayed or
+  unidentified assertion, a missing scope, and the API with and without a token
+
 ---
 
 ## Architecture

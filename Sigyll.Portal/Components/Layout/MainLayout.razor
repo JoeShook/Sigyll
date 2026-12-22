@@ -54,12 +54,14 @@
                     <Authorized>
                         <FluentNavLink Href="requests/new" Icon="@(new Icons.Regular.Size20.AddCircle())">New Request</FluentNavLink>
                         <FluentNavLink Href="requests" Match="NavLinkMatch.All" Icon="@(new Icons.Regular.Size20.DocumentBulletList())">My Requests</FluentNavLink>
+                        <FluentNavLink Href="api-access" Icon="@(new Icons.Regular.Size20.PlugConnected())">API Access</FluentNavLink>
                     </Authorized>
                 </AuthorizeView>
                 <AuthorizeView Roles="RA,PortalAdmin">
                     <Authorized>
                         <FluentNavLink Href="ra/queue" Icon="@(new Icons.Regular.Size20.ShieldTask())">RA Queue</FluentNavLink>
                         <FluentNavLink Href="ra/exchange-purposes" Icon="@(new Icons.Regular.Size20.PeopleTeam())">Exchange Purposes</FluentNavLink>
+                        <FluentNavLink Href="ra/api-clients" Icon="@(new Icons.Regular.Size20.PlugConnected())">API Clients</FluentNavLink>
                     </Authorized>
                 </AuthorizeView>
             </FluentNavMenu>

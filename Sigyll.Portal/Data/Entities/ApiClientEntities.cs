@@ -1,0 +1,91 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+namespace Sigyll.Portal.Data.Entities;
+
+/// <summary>Where an API client stands. Stored as a number: never renumber.</summary>
+public enum ApiClientStatus
+{
+    /// <summary>Registered and waiting for staff to decide. It cannot get a token.</summary>
+    Pending = 0,
+
+    /// <summary>Staff approved it. It can get a token with one of its keys.</summary>
+    Approved = 1,
+
+    /// <summary>Staff stopped it. It cannot get a token and the tokens it holds stop working.</summary>
+    Suspended = 2,
+}
+
+/// <summary>
+/// An app that calls the portal's API on its own, without a person signing in each time. A portal account
+/// registers it and uploads the app's public key; the app then proves itself to the token endpoint by signing
+/// with the matching private key, which the portal never sees.
+/// </summary>
+public class ApiClient
+{
+    public int Id { get; set; }
+
+    /// <summary>The identifier the app sends to the token endpoint. Made by the portal, never chosen by the owner.</summary>
+    public string ClientId { get; set; } = string.Empty;
+
+    /// <summary>The owner's name for the app.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The portal account (Identity user id) that registered the app and manages its keys.</summary>
+    public string OwnerUserId { get; set; } = string.Empty;
+
+    public ApiClientStatus Status { get; set; } = ApiClientStatus.Pending;
+
+    /// <summary>The staff account that last approved or suspended it, and when.</summary>
+    public string? DecidedBy { get; set; }
+    public DateTime? DecidedAt { get; set; }
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    public List<ApiClientKey> Keys { get; set; } = [];
+}
+
+/// <summary>One public key an API client may sign with. A client can hold several, so a key can be replaced without a gap.</summary>
+public class ApiClientKey
+{
+    public int Id { get; set; }
+
+    public int ApiClientId { get; set; }
+    public ApiClient ApiClient { get; set; } = null!;
+
+    /// <summary>The key's JWK thumbprint (RFC 7638, SHA-256, base64url). One client cannot hold the same key twice.</summary>
+    public string Thumbprint { get; set; } = string.Empty;
+
+    /// <summary>The key identifier the app may put in its assertion's header: the one uploaded, or the thumbprint.</summary>
+    public string KeyId { get; set; } = string.Empty;
+
+    /// <summary>What kind of key it is, for people: "RSA 2048", "EC P-256".</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>The public key as a JWK (RFC 7517). Public members only.</summary>
+    public string KeyJson { get; set; } = string.Empty;
+
+    public DateTime AddedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>
+/// A client assertion the token endpoint has accepted, kept until the assertion expires so the same one is
+/// refused if it is sent again.
+/// </summary>
+public class ApiClientAssertion
+{
+    public string ClientId { get; set; } = string.Empty;
+
+    /// <summary>SHA-256 of the assertion's <c>jti</c>, as hex.</summary>
+    public string JtiHash { get; set; } = string.Empty;
+
+    /// <summary>When the assertion expires (UTC); the row can go after that.</summary>
+    public DateTime ExpiresAt { get; set; }
+}

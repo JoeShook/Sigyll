@@ -1,0 +1,141 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@page "/ra/api-clients"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "RA,PortalAdmin")]
+@using Microsoft.AspNetCore.Authorization
+@using Sigyll.Portal.Data.Entities
+@using Sigyll.Portal.Services.ApiAccess
+@inject ApiClientService Clients
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>API Clients</PageTitle>
+<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">API Clients</FluentLabel>
+<FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8;">
+    Apps that portal accounts registered to call the portal on their own. An app can get a token only while it is
+    approved. Suspending one stops new tokens at once and makes the API refuse the tokens it already holds.
+</FluentLabel>
+
+@if (_message is not null)
+{
+    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--accent-fill-rest);">@_message</FluentCard>
+}
+@if (_error is not null)
+{
+    <FluentCard role="alert" Style="margin-bottom: 1rem; border-left: 4px solid var(--error, #c62828);">@_error</FluentCard>
+}
+
+@if (_clients is null)
+{
+    <FluentProgressRing />
+}
+else if (_clients.Count == 0)
+{
+    <FluentLabel Typo="Typography.Body">No apps have been registered.</FluentLabel>
+}
+else
+{
+    <div style="overflow-x: auto;">
+        <table style="width: 100%; border-collapse: collapse;">
+            <thead>
+                <tr>
+                    <th style="text-align: left; padding: .4rem .6rem .4rem 0;">App</th>
+                    <th style="text-align: left; padding: .4rem .6rem;">Registered by</th>
+                    <th style="text-align: left; padding: .4rem .6rem;">Status</th>
+                    <th style="text-align: left; padding: .4rem .6rem;">Keys</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var listing in _clients)
+                {
+                    var client = listing.Client;
+                    <tr data-testid="api-client-row" style="border-top: 1px solid var(--neutral-stroke-divider-rest); vertical-align: top;">
+                        <td style="padding: .6rem .6rem .6rem 0;">
+                            <div style="font-weight: 600;">@client.Name</div>
+                            <code style="word-break: break-all; font-size: .85rem;">@client.ClientId</code>
+                        </td>
+                        <td style="padding: .6rem;">
+                            <div style="word-break: break-all;">@listing.Owner</div>
+                            <div style="font-size: .85rem; opacity: .8;">@client.CreatedAt.ToString("u")</div>
+                        </td>
+                        <td style="padding: .6rem;">
+                            <FluentBadge BackgroundColor="@StatusColor(client.Status)" Color="white">@client.Status</FluentBadge>
+                            @if (client.DecidedAt is { } decided)
+                            {
+                                <div style="font-size: .85rem; opacity: .8; word-break: break-all;">@client.DecidedBy, @decided.ToString("u")</div>
+                            }
+                        </td>
+                        <td style="padding: .6rem;">
+                            @foreach (var key in client.Keys)
+                            {
+                                <div style="white-space: nowrap;">@key.Kind</div>
+                            }
+                        </td>
+                        <td style="padding: .6rem 0 .6rem .6rem; text-align: right;">
+                            @if (client.Status != ApiClientStatus.Approved)
+                            {
+                                <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="@(() => Approve(client))">Approve</FluentButton>
+                            }
+                            else
+                            {
+                                <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => Suspend(client))">Suspend</FluentButton>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<ApiClientListing>? _clients;
+    private string? _message;
+    private string? _error;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    private async Task<System.Security.Claims.ClaimsPrincipal> Me() =>
+        (await AuthState.GetAuthenticationStateAsync()).User;
+
+    private async Task Load() => _clients = await Clients.ListAllAsync(await Me());
+
+    private Task Approve(ApiClient client) => Do(async me =>
+    {
+        await Clients.ApproveAsync(me, client.Id);
+        return $"'{client.Name}' ({client.ClientId}) is approved and can get tokens.";
+    });
+
+    private Task Suspend(ApiClient client) => Do(async me =>
+    {
+        await Clients.SuspendAsync(me, client.Id);
+        return $"'{client.Name}' ({client.ClientId}) is suspended.";
+    });
+
+    private async Task Do(Func<System.Security.Claims.ClaimsPrincipal, Task<string>> work)
+    {
+        _busy = true;
+        _message = _error = null;
+        try
+        {
+            _message = await work(await Me());
+        }
+        catch (ApiClientException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            await Load();
+            _busy = false;
+        }
+    }
+
+    private static string StatusColor(ApiClientStatus status) => status switch
+    {
+        ApiClientStatus.Approved => "var(--success, #2e7d32)",
+        ApiClientStatus.Suspended => "var(--error, #c62828)",
+        _ => "var(--neutral-foreground-hint, #616161)",
+    };
+}

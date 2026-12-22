@@ -1,0 +1,185 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@page "/api-access"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using Microsoft.AspNetCore.Authorization
+@using Sigyll.Portal.Data.Entities
+@using Sigyll.Portal.Services.ApiAccess
+@inject ApiClientService Clients
+@inject AuthenticationStateProvider AuthState
+@inject NavigationManager Nav
+
+<PageTitle>API Access</PageTitle>
+<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">API Access</FluentLabel>
+<FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8; max-width: 760px;">
+    Register an app that calls the portal on its own. Make a key pair where the app runs and upload the public key
+    here; the private key stays with the app. Once staff approve the app, it signs a short request with its private
+    key to get an access token from <code>@TokenEndpoint</code>.
+</FluentLabel>
+
+@if (_message is not null)
+{
+    <FluentCard data-testid="api-access-message" Style="margin-bottom: 1rem; border-left: 4px solid var(--accent-fill-rest);">@_message</FluentCard>
+}
+@if (_error is not null)
+{
+    <FluentCard data-testid="api-access-error" role="alert" Style="margin-bottom: 1rem; border-left: 4px solid var(--error, #c62828);">@_error</FluentCard>
+}
+
+@if (_clients is null)
+{
+    <FluentProgressRing />
+}
+else
+{
+    @if (_clients.Count == 0)
+    {
+        <FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem;">You have not registered an app yet.</FluentLabel>
+    }
+
+    @foreach (var client in _clients)
+    {
+        <FluentCard data-testid="api-client" Style="margin-bottom: 1rem; max-width: 900px;">
+            <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="10">
+                <FluentLabel Typo="Typography.H5">@client.Name</FluentLabel>
+                <FluentBadge BackgroundColor="@StatusColor(client.Status)" Color="white">@client.Status</FluentBadge>
+            </FluentStack>
+            <p style="margin: .5rem 0;">Client ID: <code data-testid="api-client-id">@client.ClientId</code></p>
+            <p style="margin: .5rem 0; opacity: .8;">@StatusNote(client)</p>
+
+            <table style="width: 100%; margin: .5rem 0;">
+                <thead>
+                    <tr>
+                        <th style="text-align: left;">Key</th>
+                        <th style="text-align: left;">Key ID</th>
+                        <th style="text-align: left;">Added (UTC)</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var key in client.Keys)
+                    {
+                        <tr>
+                            <td>@key.Kind</td>
+                            <td><code style="word-break: break-all;">@key.KeyId</code></td>
+                            <td>@key.AddedAt.ToString("u")</td>
+                            <td style="text-align: right;">
+                                <FluentButton Appearance="Appearance.Outline" Disabled="@(_busy || client.Keys.Count == 1)"
+                                              Title="@(client.Keys.Count == 1 ? "Add the new key first, then remove this one" : "Remove this key")"
+                                              OnClick="@(() => RemoveKey(client, key))">Remove</FluentButton>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+
+            @* Value and ValueChanged, not @bind-Value: a binding cannot be indexed by a property of the loop variable. *@
+            <FluentTextArea Value="@_newKey.GetValueOrDefault(client.Id)" ValueChanged="@(text => _newKey[client.Id] = text)"
+                            Label="Add a public key" Rows="4"
+                            Style="width: 100%; font-family: monospace; font-size: 12px;"
+                            Placeholder="JWK, JWK Set or -----BEGIN PUBLIC KEY-----" />
+            <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" Style="margin-top: .5rem;"
+                          OnClick="@(() => AddKey(client))">Add key</FluentButton>
+        </FluentCard>
+    }
+
+    <FluentCard Style="max-width: 900px;">
+        <FluentLabel Typo="Typography.H5" Style="margin-bottom: .5rem;">Register an app</FluentLabel>
+        <FluentStack Orientation="Orientation.Vertical" VerticalGap="12">
+            <FluentTextField @bind-Value="_name" Label="App name" Maxlength="@ApiClientService.MaxNameLength"
+                             Style="width: 100%;" data-testid="api-client-name" />
+            <FluentTextArea @bind-Value="_key" Label="Public key" data-testid="api-client-key" Rows="6"
+                            Style="width: 100%; font-family: monospace; font-size: 12px;"
+                            Placeholder="JWK, JWK Set or -----BEGIN PUBLIC KEY-----" />
+            <FluentLabel Typo="Typography.Body" Style="opacity: .75;">
+                Accepted: @ApiClientKeyParser.AcceptedKinds. Never paste a private key.
+            </FluentLabel>
+            <div>
+                <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="Register"
+                              data-testid="api-client-register">Request access</FluentButton>
+            </div>
+        </FluentStack>
+    </FluentCard>
+}
+
+@code {
+    private List<ApiClient>? _clients;
+    private readonly Dictionary<int, string?> _newKey = new();
+    private string? _name;
+    private string? _key;
+    private string? _message;
+    private string? _error;
+    private bool _busy;
+
+    private string TokenEndpoint => Nav.ToAbsoluteUri(ApiAccess.TokenPath).ToString();
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    private async Task<System.Security.Claims.ClaimsPrincipal> Me() =>
+        (await AuthState.GetAuthenticationStateAsync()).User;
+
+    private async Task Load()
+    {
+        _clients = await Clients.ListMineAsync(await Me());
+    }
+
+    private Task Register() => Do(async me =>
+    {
+        var client = await Clients.RegisterAsync(me, _name, _key);
+        _name = _key = null;
+        return $"'{client.Name}' is registered as {client.ClientId} and is waiting for approval.";
+    });
+
+    private Task AddKey(ApiClient client) => Do(async me =>
+    {
+        await Clients.AddKeysAsync(me, client.Id, _newKey.GetValueOrDefault(client.Id));
+        _newKey[client.Id] = null;
+        return $"The key was added to '{client.Name}'.";
+    });
+
+    private Task RemoveKey(ApiClient client, ApiClientKey key) => Do(async me =>
+    {
+        await Clients.RemoveKeyAsync(me, client.Id, key.Id);
+        return $"The key was removed from '{client.Name}'. Tokens already given with it stop working within "
+            + $"{ApiAccess.AccessTokenLifetime.TotalMinutes:0} minutes.";
+    });
+
+    private async Task Do(Func<System.Security.Claims.ClaimsPrincipal, Task<string>> work)
+    {
+        _busy = true;
+        _message = _error = null;
+        try
+        {
+            _message = await work(await Me());
+        }
+        catch (ApiClientException ex)
+        {
+            _error = ex.Message;
+            if (ex.HoldsPrivateKey)
+            {
+                // A private key pasted by mistake does not stay on the page.
+                _key = null;
+                _newKey.Clear();
+            }
+        }
+        finally
+        {
+            await Load();
+            _busy = false;
+        }
+    }
+
+    private static string StatusNote(ApiClient client) => client.Status switch
+    {
+        ApiClientStatus.Pending => "Waiting for staff to approve it. Until then it cannot get a token.",
+        ApiClientStatus.Approved => $"Approved {client.DecidedAt:u}. It can get tokens.",
+        _ => $"Suspended {client.DecidedAt:u}. It cannot get tokens; contact staff.",
+    };
+
+    private static string StatusColor(ApiClientStatus status) => status switch
+    {
+        ApiClientStatus.Approved => "var(--success, #2e7d32)",
+        ApiClientStatus.Suspended => "var(--error, #c62828)",
+        _ => "var(--neutral-foreground-hint, #616161)",
+    };
+}

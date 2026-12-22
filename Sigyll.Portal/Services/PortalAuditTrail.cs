@@ -30,6 +30,11 @@ public static class PortalAuditActions
     public const string AcmeAccountCreated = "acme.account-created";
     public const string AcmeAccountDeactivated = "acme.account-deactivated";
     public const string AcmeCertificateIssued = "acme.certificate-issued";
+    public const string ApiClientRegistered = "api-client.registered";
+    public const string ApiClientKeyAdded = "api-client.key-added";
+    public const string ApiClientKeyRemoved = "api-client.key-removed";
+    public const string ApiClientApproved = "api-client.approved";
+    public const string ApiClientSuspended = "api-client.suspended";
 }
 
 /// <summary>
