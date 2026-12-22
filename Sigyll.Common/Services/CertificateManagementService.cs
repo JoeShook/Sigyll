@@ -563,6 +563,53 @@ public class CertificateManagementService
         return result;
     }
 
+    /// <summary>
+    /// Revokes one end-entity certificate, found by serial number, that an API client of the portal was issued, and
+    /// publishes a new CRL for its issuing CA. Never a CA certificate. The portal has checked whose it is;
+    /// <paramref name="clientRef"/> and <paramref name="requestedBy"/> go to the audit trail.
+    /// </summary>
+    public async Task<ClientRevocationApiResult> RevokeForClientAsync(
+        string serialNumber, int? reasonCode, string clientRef, string requestedBy, CancellationToken ct = default)
+    {
+        var identity = await _operator.DemandAsync(Permission.Operate, Permission.RevokeFromRa);
+
+        var reason = reasonCode ?? (int)X509RevocationReason.Unspecified;
+        if (!Enum.IsDefined((X509RevocationReason)reason)
+            || (X509RevocationReason)reason is X509RevocationReason.RemoveFromCrl or X509RevocationReason.CertificateHold)
+            return ClientRevocationApiResult.Failure($"'{reason}' is not a revocation reason that can be used here.");
+
+        var serial = (serialNumber ?? "").Trim().ToUpperInvariant();
+        if (serial.Length == 0)
+            return ClientRevocationApiResult.Failure("A serial number is required.");
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var matches = await db.IssuedCertificates.Where(c => c.SerialNumber.ToUpper() == serial).ToListAsync(ct);
+        if (matches.Count != 1)
+            return ClientRevocationApiResult.Failure(matches.Count == 0
+                ? "No certificate with this serial number."
+                : "More than one certificate has this serial number.");
+
+        var issued = matches[0];
+        if (issued.IsRevoked)
+            return new ClientRevocationApiResult { Success = true, AlreadyRevoked = true, RevokedAt = issued.RevokedAt };
+
+        issued.IsRevoked = true;
+        issued.RevokedAt = DateTime.UtcNow;
+        issued.RevocationReason = reason;
+        await db.SaveChangesAsync(ct);
+
+        await _audit.RecordAsync(identity, AuditActions.CertificateRevoked,
+            AuditTarget.Of(issued, await db.CaCertificates
+                .Where(c => c.Id == issued.IssuingCaCertificateId).Select(c => (int?)c.TrustDomainId).FirstOrDefaultAsync(ct)),
+            $"Reason: {(X509RevocationReason)reason} ({reason}). Issued to API client {clientRef}; ordered by {requestedBy}.", ct: ct);
+
+        var result = new ClientRevocationApiResult { Success = true, RevokedAt = issued.RevokedAt };
+        var crl = await _crlGenService.GenerateCrlAsync(issued.IssuingCaCertificateId, ct: ct);
+        if (!crl.IsSuccess)
+            result.CrlError = $"CRL for CA {issued.IssuingCaCertificateId} failed: {crl.Error}";
+        return result;
+    }
+
     public async Task<int?> FindCaBySkiAsync(int trustDomainId, string authorityKeyIdentifier, CancellationToken ct = default)
     {
         await _operator.DemandAsync(Permission.View);

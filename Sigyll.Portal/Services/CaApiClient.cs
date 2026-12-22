@@ -61,6 +61,47 @@ public class CaApiClient(HttpClient http, IOptions<PortalOptions> options)
         return result ?? RevocationApiResult.Failure($"CA returned {(int)resp.StatusCode} with no body.");
     }
 
+    /// <summary>
+    /// Asks the CA for a certificate for an API client: from its CSR, or with a key the CA makes and returns as a
+    /// P12. Throws <see cref="HttpRequestException"/> when the CA can't be reached or answers with nothing usable.
+    /// </summary>
+    public async Task<ClientIssuanceApiResult> IssueForClientAsync(ClientIssuanceApiRequest request, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/api/ra/issue-for-client")
+        {
+            Content = JsonContent.Create(request),
+        };
+        AddAuth(req);
+        using var resp = await http.SendAsync(req, ct);
+        return await ReadAsync<ClientIssuanceApiResult>(resp, ct);
+    }
+
+    /// <summary>Asks the CA to revoke one end-entity certificate an API client was issued.</summary>
+    public async Task<ClientRevocationApiResult> RevokeForClientAsync(ClientRevocationApiRequest request, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/api/ra/revoke-for-client")
+        {
+            Content = JsonContent.Create(request),
+        };
+        AddAuth(req);
+        using var resp = await http.SendAsync(req, ct);
+        return await ReadAsync<ClientRevocationApiResult>(resp, ct);
+    }
+
+    private static async Task<T> ReadAsync<T>(HttpResponseMessage resp, CancellationToken ct) where T : class
+    {
+        try
+        {
+            if (resp.Content.Headers.ContentType?.MediaType == "application/json"
+                && await resp.Content.ReadFromJsonAsync<T>(ct) is { } result)
+                return result;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+        }
+        throw new HttpRequestException($"The CA answered {(int)resp.StatusCode} with nothing usable.", null, resp.StatusCode);
+    }
+
     private void AddAuth(HttpRequestMessage req)
     {
         // mTLS (production) is configured on the HttpClient handler in DI. The dev fallback is the

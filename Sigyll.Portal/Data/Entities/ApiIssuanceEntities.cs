@@ -1,0 +1,105 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//                    Joseph.Shook@Surescripts.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+namespace Sigyll.Portal.Data.Entities;
+
+/// <summary>
+/// One Trust Domain and Certificate Profile pair an API client may ask for certificates from. Staff add and remove
+/// them; a client with none can call the API but is issued nothing.
+/// </summary>
+public class ApiClientGrant
+{
+    public int Id { get; set; }
+
+    public int ApiClientId { get; set; }
+    public ApiClient ApiClient { get; set; } = null!;
+
+    /// <summary>The trust domain's name, as the CA's catalog gives it.</summary>
+    public string TrustDomainName { get; set; } = string.Empty;
+
+    /// <summary>The certificate profile's name, as the CA's catalog gives it.</summary>
+    public string ProfileName { get; set; } = string.Empty;
+
+    /// <summary>The staff account that added it, and when.</summary>
+    public string GrantedBy { get; set; } = string.Empty;
+    public DateTime GrantedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>Where a certificate an API client asked for stands. Stored as a number: never renumber.</summary>
+public enum ApiCertificateStatus
+{
+    /// <summary>The request is with the CA.</summary>
+    Pending = 0,
+
+    /// <summary>The CA issued it.</summary>
+    Issued = 1,
+
+    /// <summary>It was not issued; <see cref="ApiCertificate.Error"/> says why.</summary>
+    Failed = 2,
+
+    /// <summary>It was issued and later revoked.</summary>
+    Revoked = 3,
+}
+
+/// <summary>
+/// One request an API client made for a certificate, and what came of it: who asked, for what, the certificate
+/// when it was issued, and its revocation. The private key is never here, and neither is a P12 or its password.
+/// </summary>
+public class ApiCertificate
+{
+    public long Id { get; set; }
+
+    public int ApiClientId { get; set; }
+    public ApiClient ApiClient { get; set; } = null!;
+
+    public string TrustDomainName { get; set; } = string.Empty;
+    public string ProfileName { get; set; } = string.Empty;
+
+    /// <summary>Who the client says asked for the certificate: free text from the client, not checked.</summary>
+    public string? Requester { get; set; }
+
+    /// <summary>True when the CA made the key and returned a P12; false when the client sent a CSR.</summary>
+    public bool ServerMadeKey { get; set; }
+
+    public string? KeyAlgorithm { get; set; }
+    public string? Subject { get; set; }
+
+    /// <summary>The Subject Alternative Names asked for, as JSON: [{"type":"uri","value":"..."}], in order.</summary>
+    public string SubjectAltNames { get; set; } = "[]";
+
+    public ApiCertificateStatus Status { get; set; }
+
+    /// <summary>Why it was not issued.</summary>
+    public string? Error { get; set; }
+
+    /// <summary>Serial number (hex, upper case) once issued.</summary>
+    public string? SerialNumber { get; set; }
+    public string? Thumbprint { get; set; }
+    public DateTime? NotBefore { get; set; }
+    public DateTime? NotAfter { get; set; }
+
+    /// <summary>The certificate and its issuing chain (issuer up to root), PEM.</summary>
+    public string? CertificatePem { get; set; }
+    public string? ChainPem { get; set; }
+
+    /// <summary>The client's Idempotency-Key for this request, kept a day, and a hash of what it asked for.</summary>
+    public string? IdempotencyKey { get; set; }
+    public string? RequestHash { get; set; }
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public DateTime? RevokedAt { get; set; }
+
+    /// <summary>The client itself or the staff account that revoked it.</summary>
+    public string? RevokedBy { get; set; }
+
+    /// <summary>RFC 5280 reason code.</summary>
+    public int? RevocationReason { get; set; }
+}

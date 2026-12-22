@@ -1,0 +1,275 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//                    Joseph.Shook@Surescripts.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.EntityFrameworkCore;
+using Sigyll.Common.Data;
+using Sigyll.Common.Data.Entities;
+using Sigyll.Common.Security;
+using Sigyll.Common.Services.Pqc;
+using Sigyll.Common.ViewModels;
+using Sigyll.Contracts;
+
+namespace Sigyll.Common.Services;
+
+/// <summary>
+/// Issues a certificate for an API client of the portal (<see cref="ClientIssuanceApiRequest"/>). With a CSR the
+/// client keeps its key. Without one, and only where the trust domain allows it
+/// (<see cref="TrustDomain.ApiSoftwareP12"/>), the key is made here, used once to ask for the certificate, and
+/// handed back with it as a P12 under the client's password; neither the key nor the P12 is kept. Either way the
+/// certificate goes through the same CSR issuance as every other request from the portal, so the profile, the
+/// trust domain's policies and the audit trail apply unchanged.
+/// </summary>
+public sealed class ClientIssuanceService(
+    IDbContextFactory<SigyllDbContext> dbFactory,
+    IOperatorContext operatorContext,
+    CertificateIssuanceService issuance)
+{
+    public const int MaxSans = 50;
+
+    public async Task<ClientIssuanceApiResult> IssueAsync(ClientIssuanceApiRequest request, CancellationToken ct = default)
+    {
+        await operatorContext.DemandAsync(Permission.Operate, Permission.IssueFromRa);
+
+        var wantsCsr = !string.IsNullOrWhiteSpace(request.CsrPem);
+        var wantsKey = !string.IsNullOrWhiteSpace(request.KeyAlgorithm);
+        if (wantsCsr == wantsKey)
+            return ClientIssuanceApiResult.Failure("Send either a CSR, or a key algorithm with a P12 password, not both and not neither.");
+        if (wantsCsr && !string.IsNullOrEmpty(request.P12Password))
+            return ClientIssuanceApiResult.Failure("A P12 password goes with a key algorithm, not with a CSR.");
+        if (wantsKey && string.IsNullOrEmpty(request.P12Password))
+            return ClientIssuanceApiResult.Failure("A P12 password is required when Sigyll makes the key.");
+        if (request.RequestedSans.Count == 0)
+            return ClientIssuanceApiResult.Failure("At least one Subject Alternative Name is required.");
+        if (request.RequestedSans.Count > MaxSans)
+            return ClientIssuanceApiResult.Failure($"At most {MaxSans} Subject Alternative Names can be requested.");
+
+        var sans = new List<SanEntry>();
+        foreach (var san in request.RequestedSans)
+        {
+            if (ParseSanType(san.Type) is not { } type || string.IsNullOrWhiteSpace(san.Value))
+                return ClientIssuanceApiResult.Failure(
+                    $"Subject Alternative Name '{san.Type}:{san.Value}' is not understood. Types are uri, dns, email, ip and npi.");
+            sans.Add(new SanEntry(type, san.Value));
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var trustDomain = await db.TrustDomains.FirstOrDefaultAsync(t => t.Name == request.TrustDomainName && t.Enabled, ct);
+        if (trustDomain == null)
+            return ClientIssuanceApiResult.Failure($"Unknown or disabled trust domain '{request.TrustDomainName}'.");
+
+        var profile = await db.CertificateProfiles.FirstOrDefaultAsync(p => p.Name == request.ProfileName, ct);
+        if (profile == null || profile.CertificateType is CertificateType.RootCa or CertificateType.IntermediateCa)
+            return ClientIssuanceApiResult.Failure($"Unknown profile '{request.ProfileName}'.");
+
+        if (wantsKey && !trustDomain.ApiSoftwareP12)
+            return ClientIssuanceApiResult.Failure(
+                $"Trust domain '{trustDomain.Name}' does not make keys for API clients. Send a CSR.", refused: true);
+
+        if (request.ValidityDays is { } days && (days < 1 || days > profile.ValidityDays))
+            return ClientIssuanceApiResult.Failure(
+                $"validityDays must be between 1 and {profile.ValidityDays}, the profile's own.");
+
+        // An issuing CA in this trust domain that can sign, an intermediate before a root (as for /api/ra/issue).
+        var issuingCa = await db.CaCertificates
+            .Where(c => c.TrustDomainId == trustDomain.Id && c.Enabled && !c.IsArchived && !c.IsRevoked
+                     && (c.EncryptedPfxBytes != null || c.StoreProviderHint != null))
+            .OrderByDescending(c => c.ParentId != null)
+            .ThenByDescending(c => c.Id)
+            .FirstOrDefaultAsync(ct);
+        if (issuingCa == null)
+            return ClientIssuanceApiResult.Failure($"No issuing CA with signing capability found in trust domain '{trustDomain.Name}'.");
+
+        string? subjectDn;
+        try
+        {
+            subjectDn = BuildSubject(request.Subject, sans[0].Value);
+        }
+        catch (Exception ex) when (ex is ArgumentException or CryptographicException)
+        {
+            return ClientIssuanceApiResult.Failure($"The subject is not valid: {ex.Message}");
+        }
+
+        var note = $"for API client {request.ClientRef}" +
+            (string.IsNullOrWhiteSpace(request.RequesterRef) ? "" : $" (requester: {request.RequesterRef.Trim()})");
+        var now = DateTimeOffset.UtcNow;
+        var csrRequest = new CsrIssuanceRequest
+        {
+            IssuingCaCertificateId = issuingCa.Id,
+            ProfileId = profile.Id,
+            TrustDomainId = trustDomain.Id,
+            SubjectAltNames = sans,
+            NotBefore = now,
+            NotAfter = request.ValidityDays is { } validity ? now.AddDays(validity) : null,
+            AuditNote = wantsKey ? $"{note}, with a key made by Sigyll and returned as a P12" : note,
+        };
+
+        if (wantsCsr)
+        {
+            csrRequest.CsrPem = request.CsrPem!;
+            // The client's subject fields win; without them the CSR's subject stands, and an empty one gets CN = first SAN.
+            csrRequest.SubjectDnOverride = subjectDn ?? (CsrHasSubject(request.CsrPem!) ? null : DefaultSubject(sans[0].Value));
+            return ToResult(await issuance.IssueCertificateFromCsrAsync(csrRequest), null);
+        }
+
+        if (ParseKeyAlgorithm(request.KeyAlgorithm!) is not var (algorithm, keySize))
+            return ClientIssuanceApiResult.Failure(
+                $"Unknown key algorithm '{request.KeyAlgorithm}'. Use one of: {string.Join(", ", ClientKeyAlgorithms.All)}.");
+
+        CsrSigningKey key;
+        try
+        {
+            key = CsrSigningKey.Generate(algorithm, keySize);
+        }
+        catch (Exception ex) when (ex is PlatformNotSupportedException or InvalidOperationException or ArgumentException)
+        {
+            return ClientIssuanceApiResult.Failure($"A {request.KeyAlgorithm} key cannot be made here: {ex.Message}");
+        }
+
+        using (key)
+        {
+            csrRequest.CsrPem = key
+                .CreateRequest(new X500DistinguishedName(subjectDn ?? DefaultSubject(sans[0].Value)))
+                .CreateSigningRequestPem();
+            var issued = await issuance.IssueCertificateFromCsrAsync(csrRequest);
+            if (!issued.Success)
+                return ToResult(issued, null);
+
+            using var certificate = X509Certificate2.CreateFromPem(issued.CertificatePem!);
+            using var withKey = key.AttachPrivateKey(certificate);
+            var chain = new X509Certificate2Collection();
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(issued.ChainPem))
+                    chain.ImportFromPem(issued.ChainPem);
+                var inP12 = chain.Where(c => trustDomain.ApiP12IncludesRoot || !IsSelfIssued(c)).ToList();
+                var p12 = Pkcs12Writer.Write(withKey, request.P12Password!, inP12);
+                return ToResult(issued, Convert.ToBase64String(p12));
+            }
+            finally
+            {
+                foreach (var c in chain) c.Dispose();
+            }
+        }
+    }
+
+    private static ClientIssuanceApiResult ToResult(CsrIssuanceResult issued, string? p12)
+    {
+        if (!issued.Success)
+            return ClientIssuanceApiResult.Failure(issued.Error ?? "Issuance failed.");
+
+        using var certificate = X509Certificate2.CreateFromPem(issued.CertificatePem!);
+        return new ClientIssuanceApiResult
+        {
+            Success = true,
+            CertificatePem = issued.CertificatePem,
+            ChainPem = issued.ChainPem,
+            SerialNumber = issued.SerialNumber,
+            Thumbprint = issued.Thumbprint,
+            Subject = certificate.Subject,
+            KeyAlgorithm = DescribeKey(certificate),
+            NotBefore = certificate.NotBefore.ToUniversalTime(),
+            NotAfter = certificate.NotAfter.ToUniversalTime(),
+            Pkcs12Base64 = p12,
+        };
+    }
+
+    /// <summary>The certificate's key, named as in <see cref="ClientKeyAlgorithms.All"/> where it is one of them.</summary>
+    private static string DescribeKey(X509Certificate2 certificate)
+    {
+        var (name, size) = PqcAlgorithms.DescribeCertificate(certificate);
+        if (PqcAlgorithms.Canonicalize(name, size) is { } pqc) return pqc;
+        return name.Equals("ECDSA", StringComparison.OrdinalIgnoreCase) ? $"ECDSA-P{size}" : $"{name}-{size}";
+    }
+
+    private static bool IsSelfIssued(X509Certificate2 certificate) =>
+        certificate.SubjectName.RawData.AsSpan().SequenceEqual(certificate.IssuerName.RawData);
+
+    private static bool CsrHasSubject(string csrPem)
+    {
+        try
+        {
+            // Only the subject is read here; the issuance that follows checks the request's signature.
+            var csr = CertificateRequest.LoadSigningRequestPem(csrPem, HashAlgorithmName.SHA256,
+                CertificateRequestLoadOptions.SkipSignatureValidation);
+            return csr.SubjectName.RawData.Length > 2;   // more than an empty SEQUENCE
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            return true;   // unreadable: let issuance report it
+        }
+    }
+
+    private static string DefaultSubject(string firstSan)
+    {
+        var builder = new X500DistinguishedNameBuilder();
+        builder.AddCommonName(Truncate(firstSan, 64));
+        return builder.Build().Name;
+    }
+
+    /// <summary>
+    /// The X.500 name for the client's subject fields, in the usual order (common name first, country last); null when the client set none. A missing common name is the first SAN.
+    /// </summary>
+    internal static string? BuildSubject(ClientSubject? subject, string firstSan)
+    {
+        if (subject == null) return null;
+        string?[] all = [subject.CommonName, subject.Organization, subject.OrganizationalUnit, subject.Locality,
+            subject.StateOrProvince, subject.Country];
+        if (all.All(string.IsNullOrWhiteSpace)) return null;
+
+        // The builder writes the name the way it reads: first added is leftmost (innermost when encoded).
+        var builder = new X500DistinguishedNameBuilder();
+        builder.AddCommonName(Clean(subject.CommonName) is { } commonName
+            ? Limit(commonName, 64, "commonName")
+            : Truncate(firstSan, 64));
+        if (Clean(subject.OrganizationalUnit) is { } unit) builder.AddOrganizationalUnitName(Limit(unit, 64, "organizationalUnit"));
+        if (Clean(subject.Organization) is { } organization) builder.AddOrganizationName(Limit(organization, 64, "organization"));
+        if (Clean(subject.Locality) is { } locality) builder.AddLocalityName(Limit(locality, 128, "locality"));
+        if (Clean(subject.StateOrProvince) is { } state) builder.AddStateOrProvinceName(Limit(state, 128, "stateOrProvince"));
+        if (Clean(subject.Country) is { } country)
+        {
+            if (country.Length != 2 || !country.All(char.IsAsciiLetter))
+                throw new ArgumentException("country must be two letters.");
+            builder.AddCountryOrRegion(country.ToUpperInvariant());
+        }
+        return builder.Build().Name;
+    }
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string Limit(string value, int max, string field) =>
+        value.Length <= max ? value : throw new ArgumentException($"{field} is longer than {max} characters.");
+
+    private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
+
+    private static SanType? ParseSanType(string? type) => type?.Trim().ToLowerInvariant() switch
+    {
+        "uri" => SanType.Uri,
+        "dns" => SanType.Dns,
+        "email" => SanType.Email,
+        "ip" or "ipaddress" => SanType.IpAddress,
+        "npi" => SanType.Npi,
+        _ => null,
+    };
+
+    private static (string Algorithm, int KeySize)? ParseKeyAlgorithm(string value) => value.Trim().ToUpperInvariant() switch
+    {
+        "RSA-2048" => ("RSA", 2048),
+        "RSA-3072" => ("RSA", 3072),
+        "RSA-4096" => ("RSA", 4096),
+        "ECDSA-P256" => ("ECDSA", 256),
+        "ECDSA-P384" => ("ECDSA", 384),
+        "ML-DSA-44" => ("ML-DSA-44", 0),
+        "ML-DSA-65" => ("ML-DSA-65", 0),
+        "ML-DSA-87" => ("ML-DSA-87", 0),
+        _ => null,
+    };
+}

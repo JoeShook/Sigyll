@@ -50,6 +50,9 @@ public class ApiClient
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
     public List<ApiClientKey> Keys { get; set; } = [];
+
+    /// <summary>What it may ask for certificates from. Staff decide.</summary>
+    public List<ApiClientGrant> Grants { get; set; } = [];
 }
 
 /// <summary>One public key an API client may sign with. A client can hold several, so a key can be replaced without a gap.</summary>

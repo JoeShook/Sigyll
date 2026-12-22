@@ -52,6 +52,7 @@ public class PortalLookScreenshots(PortalApp app)
         ("api-access", "/api-access"),
         ("api-clients", "/ra/api-clients"),
         ("staff", "/ra/staff"),
+        ("api-certificates", "/ra/api-certificates"),
         ("account", "/Account/Manage"),
     ];
 
@@ -167,6 +168,30 @@ public class PortalLookScreenshots(PortalApp app)
         await clients.AddKeysAsync(me, approved.Id, rsa.ExportSubjectPublicKeyInfoPem());
         await clients.ApproveAsync(me, approved.Id);
         await clients.RegisterAsync(me, "Nightly renewals", rsa.ExportSubjectPublicKeyInfoPem());
+
+        // What the app may issue from, and two certificates it asked for: one in use, one revoked.
+        var db = scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Data.PortalDbContext>();
+        db.ApiClientGrants.Add(new Sigyll.Portal.Data.Entities.ApiClientGrant
+        {
+            ApiClientId = approved.Id, TrustDomainName = "Test Trust", ProfileName = "UDAP Client",
+            GrantedBy = email, GrantedAt = DateTime.UtcNow,
+        });
+        Sigyll.Portal.Data.Entities.ApiCertificate Asked(string serial, bool serverMadeKey) => new()
+        {
+            ApiClientId = approved.Id, TrustDomainName = "Test Trust", ProfileName = "UDAP Client",
+            Requester = "someone@example.test", ServerMadeKey = serverMadeKey, KeyAlgorithm = serverMadeKey ? "ECDSA-P256" : "RSA-2048",
+            Subject = "CN=https://fhir.example.test/r4", SubjectAltNames = """[{"type":"uri","value":"https://fhir.example.test/r4"}]""",
+            Status = Sigyll.Portal.Data.Entities.ApiCertificateStatus.Issued, SerialNumber = serial,
+            NotBefore = DateTime.UtcNow, NotAfter = DateTime.UtcNow.AddDays(365), CreatedAt = DateTime.UtcNow,
+        };
+        var revoked = Asked(Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)), serverMadeKey: false);
+        revoked.Status = Sigyll.Portal.Data.Entities.ApiCertificateStatus.Revoked;
+        revoked.RevokedAt = DateTime.UtcNow;
+        revoked.RevokedBy = email;
+        revoked.RevocationReason = 4;
+        db.ApiCertificates.AddRange(
+            revoked, Asked(Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)), serverMadeKey: true));
+        await db.SaveChangesAsync();
     }
 
     private static int FreePort()

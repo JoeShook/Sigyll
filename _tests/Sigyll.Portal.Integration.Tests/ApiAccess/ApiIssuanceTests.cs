@@ -1,0 +1,605 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Sigyll.Portal.Data;
+using Sigyll.Portal.Data.Entities;
+using Sigyll.Portal.Services;
+using Sigyll.Portal.Services.ApiAccess;
+using Sigyll.Tests;
+using CertificateRequest = System.Security.Cryptography.X509Certificates.CertificateRequest;
+
+namespace Sigyll.Portal.Integration.Tests.ApiAccess;
+
+/// <summary>
+/// The certificate API end to end over PostgreSQL, with a stand-in for the CA: what an app is granted, asking for
+/// a certificate with a CSR or with a key the CA makes, repeats, limits, and revoking.
+/// </summary>
+[Collection(PortalAppCollection.Name)]
+public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
+{
+    private const string Password = "a-password-the-app-chose";
+    private const string Software = FakeIssuingCa.SoftwareTrust;
+    private const string Client = FakeIssuingCa.ClientProfile;
+
+    private ApiIssuanceHost _host = null!;
+
+    public Task InitializeAsync()
+    {
+        _host = new ApiIssuanceHost(app);
+        return Task.CompletedTask;
+    }
+
+    public async Task DisposeAsync() => await _host.DisposeAsync();
+
+    private static object[] Sans(params string[] uris) => [.. uris.Select(u => new { type = "uri", value = u })];
+
+    private static object KeyOrder(string algorithm = "ECDSA-P256", string trustDomain = Software, string? password = Password) => new
+    {
+        trustDomain,
+        profile = Client,
+        subjectAltNames = Sans("https://fhir.example.test/r4"),
+        keyAlgorithm = algorithm,
+        p12Password = password,
+    };
+
+    private static object CsrOrder(ECDsa key, string trustDomain = Software, string requester = "someone@example.test") => new
+    {
+        trustDomain,
+        profile = Client,
+        subjectAltNames = Sans("https://fhir.example.test/r4"),
+        requester,
+        csr = new CertificateRequest("CN=An app", key, HashAlgorithmName.SHA256).CreateSigningRequestPem(),
+    };
+
+    [Fact]
+    public async Task Profiles_AreWhatStaffGrantedTheApp()
+    {
+        var client = await _host.ClientAsync();
+        (await client.GetAsync("/api/v1/profiles")).Body.ShouldBe("""{"profiles":[]}""");
+
+        await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, Client));
+        await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.CsrTrust, Client));
+        await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.RootTrust, Client));
+
+        var reply = await client.GetAsync("/api/v1/profiles");
+        reply.Status.ShouldBe(HttpStatusCode.OK, reply.Body);
+        var profiles = reply.Json.GetProperty("profiles").EnumerateArray().ToList();
+        profiles.Select(p => p.GetProperty("trustDomain").GetString()).ShouldBe([FakeIssuingCa.CsrTrust, FakeIssuingCa.RootTrust, Software]);
+
+        var csrOnly = profiles[0];
+        csrOnly.GetProperty("profile").GetString().ShouldBe(Client);
+        csrOnly.GetProperty("description").GetString().ShouldBe("Client certificates");
+        csrOnly.GetProperty("certificateType").GetString().ShouldBe("EndEntityClient");
+        csrOnly.GetProperty("sanTypes").EnumerateArray().Select(s => s.GetString()).ShouldBe(["uri", "dns"]);
+        csrOnly.GetProperty("maxValidityDays").GetInt32().ShouldBe(FakeIssuingCa.MaxValidityDays);
+        csrOnly.GetProperty("serverMadeKey").GetBoolean().ShouldBeFalse();
+        csrOnly.GetProperty("keyAlgorithms").GetArrayLength().ShouldBe(0);
+
+        profiles[1].GetProperty("serverMadeKey").GetBoolean().ShouldBeTrue();
+        profiles[1].GetProperty("p12IncludesRoot").GetBoolean().ShouldBeTrue();
+        profiles[2].GetProperty("p12IncludesRoot").GetBoolean().ShouldBeFalse();
+        profiles[2].GetProperty("keyAlgorithms").EnumerateArray().Select(a => a.GetString()).ShouldContain("ML-DSA-87");
+    }
+
+    [Fact]
+    public async Task Grants_AreForStaff_NameWhatTheCaOffers_AndAreAudited()
+    {
+        var client = await _host.ClientAsync();
+        var owner = ApiIssuanceHost.Principal((await app.FindUserAsync(client.OwnerEmail))!.Id, client.OwnerEmail);
+
+        await Should.ThrowAsync<UnauthorizedAccessException>(() =>
+            _host.WithAsync<ApiClientService>(s => s.GrantAsync(owner, client.Client.Id, Software, Client)));
+        await Should.ThrowAsync<ApiClientException>(() =>
+            _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, "No such trust", Client)));
+        await Should.ThrowAsync<ApiClientException>(() =>
+            _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, "No such profile")));
+
+        await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, Client));
+        await Should.ThrowAsync<ApiClientException>(() =>
+            _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, Client)));
+
+        var listed = (await _host.WithAsync<ApiClientService, List<ApiClientListing>>(s => s.ListAllAsync(ApiIssuanceHost.Staff)))
+            .Single(l => l.Client.Id == client.Client.Id);
+        var grant = listed.Client.Grants.ShouldHaveSingleItem();
+        grant.GrantedBy.ShouldBe("ra@example.test");
+
+        await Should.ThrowAsync<UnauthorizedAccessException>(() =>
+            _host.WithAsync<ApiClientService>(s => s.RemoveGrantAsync(owner, client.Client.Id, grant.Id)));
+        await _host.WithAsync<ApiClientService>(s => s.RemoveGrantAsync(ApiIssuanceHost.Staff, client.Client.Id, grant.Id));
+
+        (await client.GetAsync("/api/v1/profiles")).Body.ShouldBe("""{"profiles":[]}""");
+        (await client.OrderAsync(KeyOrder())).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        var actions = (await app.AuditEventsAsync(client.OwnerEmail)).Select(e => e.Action).ToList();
+        actions.ShouldContain(PortalAuditActions.ApiClientGrantAdded);
+        actions.ShouldContain(PortalAuditActions.ApiClientGrantRemoved);
+    }
+
+    [Fact]
+    public async Task ACsr_GetsACertificate_AndARecord()
+    {
+        var client = await _host.ClientAsync((Software, Client));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+        var reply = await client.OrderAsync(new
+        {
+            trustDomain = Software,
+            profile = Client,
+            subjectAltNames = new object[]
+            {
+                new { type = "URI", value = "https://fhir.example.test/r4" },
+                new { type = "dns", value = "fhir.example.test" },
+                new { type = "uri", value = "https://fhir.example.test/other" },
+            },
+            validityDays = 30,
+            requester = "  someone@example.test ",
+            subject = new { commonName = "Example FHIR client", organization = "Example Org" },
+            csr = new CertificateRequest("CN=ignored", key, HashAlgorithmName.SHA256).CreateSigningRequestPem(),
+        });
+
+        reply.Status.ShouldBe(HttpStatusCode.Created, reply.Body);
+        var serial = reply.Text("serialNumber")!;
+        reply.Headers.Location!.OriginalString.ShouldBe($"/api/v1/certificates/{serial}");
+        reply.Text("status").ShouldBe("issued");
+        reply.Text("trustDomain").ShouldBe(Software);
+        reply.Text("profile").ShouldBe(Client);
+        reply.Text("requester").ShouldBe("someone@example.test");
+        reply.Text("subject")!.ShouldContain("CN=Example FHIR client");
+        reply.Json.GetProperty("serverMadeKey").GetBoolean().ShouldBeFalse();
+        reply.Json.GetProperty("pkcs12").ValueKind.ShouldBe(JsonValueKind.Null);
+        reply.Json.GetProperty("pkcs12IncludesRoot").ValueKind.ShouldBe(JsonValueKind.Null);
+        reply.Json.GetProperty("subjectAltNames").EnumerateArray().Select(s => s.GetProperty("value").GetString()).ShouldBe(
+            ["https://fhir.example.test/r4", "fhir.example.test", "https://fhir.example.test/other"]);
+        reply.Json.GetProperty("subjectAltNames")[0].GetProperty("type").GetString().ShouldBe("uri");
+
+        using var certificate = X509Certificate2.CreateFromPem(reply.Text("certificate")!);
+        certificate.SerialNumber.ShouldBe(serial);
+        certificate.Thumbprint.ShouldBe(reply.Text("thumbprint"));
+        using var publicKey = certificate.GetECDsaPublicKey()!;
+        publicKey.ExportSubjectPublicKeyInfo().ShouldBe(key.ExportSubjectPublicKeyInfo());
+        reply.Json.GetProperty("notAfter").GetDateTime().ShouldBe(certificate.NotAfter.ToUniversalTime(), TimeSpan.FromSeconds(1));
+        var chain = new X509Certificate2Collection();
+        chain.ImportFromPem(reply.Text("chain")!);
+        chain.Count.ShouldBe(2);
+
+        // The CA was asked for exactly this, in the app's name.
+        var asked = _host.Ca.Requests.Single(r => r.ClientRef.Contains(client.Client.ClientId));
+        asked.RequesterRef.ShouldBe("someone@example.test");
+        asked.ValidityDays.ShouldBe(30);
+        asked.KeyAlgorithm.ShouldBeNull();
+        asked.P12Password.ShouldBeNull();
+        asked.RequestedSans.Select(s => (s.Type, s.Value)).ShouldBe(
+            [("uri", "https://fhir.example.test/r4"), ("dns", "fhir.example.test"), ("uri", "https://fhir.example.test/other")]);
+
+        var one = await client.GetAsync($"/api/v1/certificates/{serial.ToLowerInvariant()}");
+        one.Status.ShouldBe(HttpStatusCode.OK, one.Body);
+        one.Text("certificate").ShouldBe(reply.Text("certificate"));
+        one.Text("id").ShouldBe(reply.Text("id"));
+
+        var list = await client.GetAsync("/api/v1/certificates");
+        list.Status.ShouldBe(HttpStatusCode.OK, list.Body);
+        var listed = list.Json.GetProperty("certificates").EnumerateArray().ShouldHaveSingleItem();
+        listed.GetProperty("serialNumber").GetString().ShouldBe(serial);
+        listed.TryGetProperty("certificate", out _).ShouldBeFalse();
+        list.Json.GetProperty("nextCursor").ValueKind.ShouldBe(JsonValueKind.Null);
+
+        var audit = (await app.AuditEventsAsync(client.OwnerEmail)).Single(e => e.Action == PortalAuditActions.ApiCertificateIssued);
+        audit.Actor.ShouldBe(client.Client.ClientId);
+        audit.Detail!.ShouldContain(serial);
+        audit.Detail.ShouldContain("someone@example.test");
+    }
+
+    [Theory]
+    [InlineData("RSA-2048", false)]
+    [InlineData("ECDSA-P256", false)]
+    [InlineData("ECDSA-P384", true)]
+    [InlineData("ML-DSA-87", false)]
+    public async Task AKeyMadeByTheCa_ComesBackOnceAsAP12ThatLoads(string algorithm, bool withRoot)
+    {
+        if (algorithm.StartsWith("ML-DSA") && !MLDsa.IsSupported) return;   // not on this platform's crypto library
+        var trustDomain = withRoot ? FakeIssuingCa.RootTrust : Software;
+        var client = await _host.ClientAsync((trustDomain, Client));
+
+        var reply = await client.OrderAsync(KeyOrder(algorithm, trustDomain));
+
+        reply.Status.ShouldBe(HttpStatusCode.Created, reply.Body);
+        reply.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        reply.Text("keyAlgorithm").ShouldBe(algorithm);
+        reply.Json.GetProperty("serverMadeKey").GetBoolean().ShouldBeTrue();
+        reply.Json.GetProperty("pkcs12IncludesRoot").GetBoolean().ShouldBe(withRoot);
+
+        var p12 = Convert.FromBase64String(reply.Text("pkcs12")!);
+        using var loaded = X509CertificateLoader.LoadPkcs12(p12, Password);
+        loaded.HasPrivateKey.ShouldBeTrue();
+        loaded.SerialNumber.ShouldBe(reply.Text("serialNumber"));
+        if (algorithm.StartsWith("RSA")) loaded.GetRSAPrivateKey()!.KeySize.ShouldBe(2048);
+        else if (algorithm.StartsWith("ECDSA")) loaded.GetECDsaPrivateKey()!.KeySize.ShouldBe(algorithm == "ECDSA-P384" ? 384 : 256);
+        else loaded.GetMLDsaPrivateKey()!.Algorithm.ShouldBe(MLDsaAlgorithm.MLDsa87);
+        var all = X509CertificateLoader.LoadPkcs12Collection(p12, Password);
+        all.Count.ShouldBe(withRoot ? 3 : 2);
+        all.Any(c => c.Subject == c.Issuer).ShouldBe(withRoot);
+        Should.Throw<CryptographicException>(() => X509CertificateLoader.LoadPkcs12(p12, "another password"));
+
+        // The P12 went out once. The record has the certificate, and neither the key nor the password.
+        var serial = reply.Text("serialNumber")!;
+        var one = await client.GetAsync($"/api/v1/certificates/{serial}");
+        one.Json.GetProperty("pkcs12").ValueKind.ShouldBe(JsonValueKind.Null);
+        one.Json.GetProperty("serverMadeKey").GetBoolean().ShouldBeTrue();
+        var record = await _host.WithAsync<PortalDbContext, ApiCertificate>(db => db.ApiCertificates.AsNoTracking().SingleAsync(c => c.SerialNumber == serial));
+        JsonSerializer.Serialize(record, new JsonSerializerOptions { ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles })
+            .ShouldNotContain(Password);
+        record.CertificatePem!.ShouldNotContain("PRIVATE KEY");
+        (await app.AuditEventsAsync(client.OwnerEmail)).ShouldAllBe(e => !e.Detail!.Contains(Password));
+    }
+
+    [Fact]
+    public async Task AKeyOrder_NeedsTheAppsOwnPassword()
+    {
+        var client = await _host.ClientAsync((Software, Client));
+        var before = _host.Ca.Requests.Count;
+
+        (await client.OrderAsync(KeyOrder(password: null))).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request")
+            .Text("detail")!.ShouldContain("p12Password is required");
+        (await client.OrderAsync(KeyOrder(password: ""))).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request");
+
+        _host.Ca.Requests.Count.ShouldBe(before);
+        (await client.GetAsync("/api/v1/certificates")).Json.GetProperty("certificates").GetArrayLength().ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task AKeyOrder_IsRefusedWhereTheTrustDomainTakesCsrsOnly()
+    {
+        var client = await _host.ClientAsync((FakeIssuingCa.CsrTrust, Client));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+        (await client.OrderAsync(KeyOrder(trustDomain: FakeIssuingCa.CsrTrust)))
+            .ShouldBeProblem(HttpStatusCode.Forbidden, "server-made-key-not-allowed");
+        (await client.OrderAsync(CsrOrder(key, FakeIssuingCa.CsrTrust))).Status.ShouldBe(HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task AnOrder_NeedsAGrant_ForThatTrustDomainAndProfile()
+    {
+        var client = await _host.ClientAsync((Software, Client));
+        var before = _host.Ca.Requests.Count;
+
+        (await client.OrderAsync(KeyOrder(trustDomain: FakeIssuingCa.RootTrust))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        (await client.OrderAsync(new
+        {
+            trustDomain = Software, profile = FakeIssuingCa.ServerProfile,
+            subjectAltNames = new[] { new { type = "dns", value = "a.example.test" } }, keyAlgorithm = "RSA-2048", p12Password = Password,
+        })).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+
+        _host.Ca.Requests.Count.ShouldBe(before);
+    }
+
+    [Fact]
+    public async Task ABadOrder_IsAProblem_ThatSaysWhatIsWrong()
+    {
+        var client = await _host.ClientAsync((Software, Client));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=An app", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        var sans = Sans("https://fhir.example.test/r4");
+
+        async Task Refused(object body, string says) =>
+            (await client.OrderAsync(body)).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request").Text("detail")!.ShouldContain(says);
+
+        await Refused(new { profile = Client, subjectAltNames = sans, csr }, "trustDomain");
+        await Refused(new { trustDomain = Software, subjectAltNames = sans, csr }, "profile");
+        await Refused(new { trustDomain = Software, profile = Client, csr }, "subjectAltNames");
+        await Refused(new { trustDomain = Software, profile = Client, subjectAltNames = new[] { new { type = "uri", value = "" } }, csr }, "subjectAltNames");
+        await Refused(new { trustDomain = Software, profile = Client, subjectAltNames = sans }, "either csr");
+        await Refused(new { trustDomain = Software, profile = Client, subjectAltNames = sans, csr, keyAlgorithm = "RSA-2048", p12Password = Password }, "either csr");
+        await Refused(new { trustDomain = Software, profile = Client, subjectAltNames = sans, csr, p12Password = Password }, "p12Password");
+        await Refused(new { trustDomain = Software, profile = Client, subjectAltNames = sans, keyAlgorithm = "RSA-512", p12Password = Password }, "keyAlgorithm");
+        await Refused(new { trustDomain = Software, profile = Client, subjectAltNames = sans, csr, validityDays = 0 }, "validityDays");
+        (await client.OrderAsync(CsrOrder(key), idempotencyKey: "has a space"))
+            .ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request").Text("detail")!.ShouldContain("Idempotency-Key");
+
+        using var notJson = new HttpRequestMessage(HttpMethod.Post, TestApiClient.Certificates)
+        {
+            Content = new StringContent("{not json", System.Text.Encoding.UTF8, "application/json"),
+        };
+        (await ApiReply.ReadAsync(await client.Http.SendAsync(notJson))).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request");
+        (await client.GetAsync("/api/v1/certificates?limit=0")).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request");
+        (await client.GetAsync("/api/v1/certificates?status=pending")).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request");
+    }
+
+    [Fact]
+    public async Task ARepeatedOrder_WithTheSameKey_IsAnsweredFromTheRecord()
+    {
+        var client = await _host.ClientAsync((Software, Client));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var order = CsrOrder(key);
+
+        var first = await client.OrderAsync(order, "order-1");
+        first.Status.ShouldBe(HttpStatusCode.Created, first.Body);
+        first.Headers.Contains("Idempotency-Replayed").ShouldBeFalse();
+
+        var again = await client.OrderAsync(order, "order-1");
+        again.Status.ShouldBe(HttpStatusCode.OK, again.Body);
+        again.Headers.GetValues("Idempotency-Replayed").ShouldBe(["true"]);
+        again.Text("serialNumber").ShouldBe(first.Text("serialNumber"));
+        again.Text("certificate").ShouldBe(first.Text("certificate"));
+        _host.Ca.Requests.Count(r => r.ClientRef.Contains(client.Client.ClientId)).ShouldBe(1);
+
+        // The same key for something else is refused; another key, or none, is a new order.
+        (await client.OrderAsync(CsrOrder(key, requester: "someone-else@example.test"), "order-1"))
+            .ShouldBeProblem(HttpStatusCode.UnprocessableEntity, "idempotency-key-reused");
+        (await client.OrderAsync(order, "order-2")).Status.ShouldBe(HttpStatusCode.Created);
+        (await client.OrderAsync(order)).Status.ShouldBe(HttpStatusCode.Created);
+        _host.Ca.Requests.Count(r => r.ClientRef.Contains(client.Client.ClientId)).ShouldBe(3);
+
+        // Another app's use of the same key is its own.
+        var other = await _host.ClientAsync((Software, Client));
+        (await other.OrderAsync(order, "order-1")).Status.ShouldBe(HttpStatusCode.Created);
+
+        // After a day the key is free again.
+        var serial = first.Text("serialNumber")!;
+        await app.ExecuteSqlAsync(
+            $"""UPDATE portal."ApiCertificates" SET "CreatedAt" = "CreatedAt" - INTERVAL '25 hours' WHERE "SerialNumber" = '{serial}'""");
+        var later = await client.OrderAsync(order, "order-1");
+        later.Status.ShouldBe(HttpStatusCode.Created, later.Body);
+        later.Text("serialNumber").ShouldNotBe(serial);
+    }
+
+    [Fact]
+    public async Task ARepeatedKeyOrder_IsNotIssuedTwice_AndItsP12IsNotGivenAgain()
+    {
+        var client = await _host.ClientAsync((Software, Client));
+
+        var first = await client.OrderAsync(KeyOrder(), "p12-1");
+        first.Status.ShouldBe(HttpStatusCode.Created, first.Body);
+
+        var again = (await client.OrderAsync(KeyOrder(), "p12-1")).ShouldBeProblem(HttpStatusCode.Conflict, "p12-not-retained");
+        again.Text("serialNumber").ShouldBe(first.Text("serialNumber"));
+        again.Body.ShouldNotContain("pkcs12");
+        // The password is not part of what makes a request the same one.
+        (await client.OrderAsync(KeyOrder(password: "a different password"), "p12-1")).ShouldBeProblem(HttpStatusCode.Conflict, "p12-not-retained");
+        _host.Ca.Requests.Count(r => r.ClientRef.Contains(client.Client.ClientId)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task AnOrderStillBeingAnswered_IsNotStartedAgain_AndAFailedOneCanBeSentAgain()
+    {
+        var client = await _host.ClientAsync((Software, Client));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var order = CsrOrder(key);
+
+        _host.Ca.RefuseWith = "The profile does not allow that name.";
+        var refused = (await client.OrderAsync(order, "retry-1")).ShouldBeProblem(HttpStatusCode.BadRequest, "issuance-refused");
+        refused.Text("detail").ShouldBe("The profile does not allow that name.");
+        _host.Ca.RefuseWith = null;
+
+        _host.Ca.Down = true;
+        (await client.OrderAsync(order, "retry-1")).ShouldBeProblem(HttpStatusCode.BadGateway, "ca-unavailable");
+        _host.Ca.Down = false;
+
+        var issued = await client.OrderAsync(order, "retry-1");
+        issued.Status.ShouldBe(HttpStatusCode.Created, issued.Body);
+
+        // The app sees what it was issued; staff also see what failed.
+        (await client.GetAsync("/api/v1/certificates")).Json.GetProperty("certificates").GetArrayLength().ShouldBe(1);
+        var seen = (await _host.WithAsync<ApiIssuanceService, List<ApiCertificateListing>>(s => s.ListForStaffAsync(ApiIssuanceHost.Staff, client.Client.ClientId)))
+            .Select(l => l.Certificate).ToList();
+        seen.Select(c => c.Status).ShouldBe([ApiCertificateStatus.Issued, ApiCertificateStatus.Failed, ApiCertificateStatus.Failed]);
+        seen[2].Error.ShouldBe("The profile does not allow that name.");
+
+        // A request the portal has not finished answering.
+        await _host.WithAsync<PortalDbContext>(async db =>
+        {
+            db.ApiCertificates.Add(new ApiCertificate
+            {
+                ApiClientId = client.Client.Id, TrustDomainName = Software, ProfileName = Client, SubjectAltNames = "[]",
+                Status = ApiCertificateStatus.Pending, IdempotencyKey = "busy-1", RequestHash = seen[0].RequestHash, CreatedAt = DateTime.UtcNow,
+            });
+            await db.SaveChangesAsync();
+        });
+        var busy = (await client.OrderAsync(order, "busy-1")).ShouldBeProblem(HttpStatusCode.Conflict, "request-in-progress");
+        busy.Headers.RetryAfter!.Delta.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task AnApp_SeesAndRevokes_OnlyItsOwnCertificates()
+    {
+        var mine = await _host.ClientAsync((Software, Client));
+        var theirs = await _host.ClientAsync((Software, Client));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var my = (await mine.OrderAsync(CsrOrder(key))).Text("serialNumber")!;
+        var their = (await theirs.OrderAsync(CsrOrder(key))).Text("serialNumber")!;
+
+        (await mine.GetAsync($"/api/v1/certificates/{their}")).ShouldBeProblem(HttpStatusCode.NotFound, "not-found");
+        (await mine.PostAsync($"/api/v1/certificates/{their}/revoke", new { reason = "keyCompromise" })).ShouldBeProblem(HttpStatusCode.NotFound, "not-found");
+        (await mine.GetAsync("/api/v1/certificates")).Json.GetProperty("certificates").EnumerateArray()
+            .Select(c => c.GetProperty("serialNumber").GetString()).ShouldBe([my]);
+        _host.Ca.Revocations.ShouldNotContain(r => r.SerialNumber == their);
+        (await theirs.GetAsync($"/api/v1/certificates/{their}")).Text("status").ShouldBe("issued");
+    }
+
+    [Fact]
+    public async Task AnApp_RevokesItsCertificate_Once()
+    {
+        var client = await _host.ClientAsync((Software, Client));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var serial = (await client.OrderAsync(CsrOrder(key))).Text("serialNumber")!;
+        var keep = (await client.OrderAsync(CsrOrder(key))).Text("serialNumber")!;
+
+        (await client.PostAsync($"/api/v1/certificates/{serial}/revoke", new { reason = "certificateHold" }))
+            .ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request");
+
+        var revoked = await client.PostAsync($"/api/v1/certificates/{serial}/revoke", new { reason = "keyCompromise" });
+        revoked.Status.ShouldBe(HttpStatusCode.OK, revoked.Body);
+        revoked.Text("status").ShouldBe("revoked");
+        revoked.Text("revocationReason").ShouldBe("keyCompromise");
+        revoked.Json.GetProperty("revokedAt").GetDateTime().ShouldBe(DateTime.UtcNow, TimeSpan.FromMinutes(1));
+
+        var asked = _host.Ca.Revocations.Single(r => r.SerialNumber == serial);
+        asked.Reason.ShouldBe(1);
+        asked.RequestedBy.ShouldBe(client.Client.ClientId);
+
+        // Again, with or without a body: the same answer, and the CA is not asked twice.
+        var again = await client.PostAsync($"/api/v1/certificates/{serial}/revoke", null);
+        again.Status.ShouldBe(HttpStatusCode.OK, again.Body);
+        again.Text("revocationReason").ShouldBe("keyCompromise");
+        _host.Ca.Revocations.Count(r => r.SerialNumber == serial).ShouldBe(1);
+
+        // No body: reason unspecified.
+        var plain = await client.PostAsync($"/api/v1/certificates/{keep}/revoke", null);
+        plain.Status.ShouldBe(HttpStatusCode.OK, plain.Body);
+        plain.Text("revocationReason").ShouldBe("unspecified");
+
+        var list = await client.GetAsync("/api/v1/certificates?status=revoked");
+        list.Json.GetProperty("certificates").GetArrayLength().ShouldBe(2);
+        (await client.GetAsync("/api/v1/certificates?status=issued")).Json.GetProperty("certificates").GetArrayLength().ShouldBe(0);
+        (await app.AuditEventsAsync(client.OwnerEmail)).Count(e => e.Action == PortalAuditActions.ApiCertificateRevoked).ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task Staff_SeeWhoAskedForWhat_AndRevoke()
+    {
+        var client = await _host.ClientAsync((Software, Client));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var requester = $"dr-{Guid.NewGuid():N}@example.test";
+        var serial = (await client.OrderAsync(CsrOrder(key, requester: requester))).Text("serialNumber")!;
+        var owner = ApiIssuanceHost.Principal((await app.FindUserAsync(client.OwnerEmail))!.Id, client.OwnerEmail);
+
+        await Should.ThrowAsync<UnauthorizedAccessException>(() =>
+            _host.WithAsync<ApiIssuanceService, List<ApiCertificateListing>>(s => s.ListForStaffAsync(owner, null)));
+        var found = (await _host.WithAsync<ApiIssuanceService, List<ApiCertificateListing>>(s => s.ListForStaffAsync(ApiIssuanceHost.Staff, requester)))
+            .ShouldHaveSingleItem();
+        found.ClientId.ShouldBe(client.Client.ClientId);
+        found.ClientName.ShouldBe("Test app");
+        found.Owner.ShouldBe(client.OwnerEmail);
+        found.Certificate.SerialNumber.ShouldBe(serial);
+        found.Certificate.Requester.ShouldBe(requester);
+        (await _host.WithAsync<ApiIssuanceService, List<ApiCertificateListing>>(s => s.ListForStaffAsync(ApiIssuanceHost.Staff, serial[..10].ToLowerInvariant())))
+            .ShouldContain(l => l.Certificate.Id == found.Certificate.Id);
+        (await _host.WithAsync<ApiIssuanceService, List<ApiCertificateListing>>(s => s.ListForStaffAsync(ApiIssuanceHost.Staff, "100%_no_such")))
+            .ShouldBeEmpty();
+
+        await Should.ThrowAsync<UnauthorizedAccessException>(() =>
+            _host.WithAsync<ApiIssuanceService, ApiCertificate>(s => s.RevokeAsStaffAsync(owner, found.Certificate.Id, 0)));
+        await Should.ThrowAsync<ApiClientException>(() =>
+            _host.WithAsync<ApiIssuanceService, ApiCertificate>(s => s.RevokeAsStaffAsync(ApiIssuanceHost.Staff, found.Certificate.Id, 6)));
+        var revoked = await _host.WithAsync<ApiIssuanceService, ApiCertificate>(s => s.RevokeAsStaffAsync(ApiIssuanceHost.Staff, found.Certificate.Id, 9));
+
+        revoked.Status.ShouldBe(ApiCertificateStatus.Revoked);
+        revoked.RevokedBy.ShouldBe("ra@example.test");
+        _host.Ca.Revocations.Single(r => r.SerialNumber == serial).Reason.ShouldBe(9);
+        var seen = await client.GetAsync($"/api/v1/certificates/{serial}");
+        seen.Text("status").ShouldBe("revoked");
+        seen.Text("revocationReason").ShouldBe("privilegeWithdrawn");
+        (await app.AuditEventsAsync(client.OwnerEmail)).Single(e => e.Action == PortalAuditActions.ApiCertificateRevoked)
+            .Actor.ShouldBe("ra@example.test");
+    }
+
+    [Fact]
+    public async Task TheList_ComesInPages_NewestFirst()
+    {
+        var client = await _host.ClientAsync((Software, Client));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var serials = new List<string>();
+        for (var i = 0; i < 3; i++)
+            serials.Add((await client.OrderAsync(CsrOrder(key))).Text("serialNumber")!);
+
+        var first = await client.GetAsync("/api/v1/certificates?limit=2");
+        first.Json.GetProperty("certificates").EnumerateArray().Select(c => c.GetProperty("serialNumber").GetString())
+            .ShouldBe([serials[2], serials[1]]);
+        var cursor = first.Text("nextCursor").ShouldNotBeNull();
+
+        var second = await client.GetAsync($"/api/v1/certificates?limit=2&before={cursor}");
+        second.Json.GetProperty("certificates").EnumerateArray().Select(c => c.GetProperty("serialNumber").GetString())
+            .ShouldBe([serials[0]]);
+        second.Json.GetProperty("nextCursor").ValueKind.ShouldBe(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task AnAppOverItsCertificateLimit_IsToldWhenToComeBack()
+    {
+        await using var host = new ApiIssuanceHost(app, limits => limits.CertificatesPerHour = 2);
+        var client = await host.ClientAsync((Software, Client));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+        // What the CA refused does not count.
+        host.Ca.RefuseWith = "No.";
+        for (var i = 0; i < 3; i++)
+            (await client.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.BadRequest, "issuance-refused");
+        host.Ca.RefuseWith = null;
+
+        (await client.OrderAsync(CsrOrder(key))).Status.ShouldBe(HttpStatusCode.Created);
+        (await client.OrderAsync(CsrOrder(key))).Status.ShouldBe(HttpStatusCode.Created);
+        var asked = host.Ca.Requests.Count;
+
+        var over = (await client.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited");
+        over.Headers.RetryAfter!.Delta!.Value.ShouldBeInRange(TimeSpan.FromMinutes(50), TimeSpan.FromHours(1));
+        over.Json.GetProperty("retryAfterSeconds").GetInt64().ShouldBe((long)over.Headers.RetryAfter.Delta.Value.TotalSeconds);
+        host.Ca.Requests.Count.ShouldBe(asked);
+
+        // Reading is not issuing, and another app has its own count.
+        (await client.GetAsync("/api/v1/certificates")).Status.ShouldBe(HttpStatusCode.OK);
+        var other = await host.ClientAsync((Software, Client));
+        (await other.OrderAsync(CsrOrder(key))).Status.ShouldBe(HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task AnAppCallingTooOften_IsToldToWait()
+    {
+        await using var host = new ApiIssuanceHost(app, limits => limits.RequestsPerMinute = 3);
+        var client = await host.ClientAsync();
+        var other = await host.ClientAsync();
+
+        // Eight calls against three a minute: even across a change of minute, one of them is over.
+        var replies = new List<ApiReply>();
+        for (var i = 0; i < 8; i++)
+            replies.Add(await client.GetAsync("/api/v1/profiles"));
+
+        replies[0].Status.ShouldBe(HttpStatusCode.OK);
+        var over = replies.First(r => r.Status != HttpStatusCode.OK).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited");
+        over.Headers.RetryAfter!.Delta!.Value.ShouldBeInRange(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(60));
+        (await other.GetAsync("/api/v1/profiles")).Status.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task ASuspendedApp_IsRefused_WithTheTokenItHolds()
+    {
+        var client = await _host.ClientAsync((Software, Client));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var serial = (await client.OrderAsync(CsrOrder(key))).Text("serialNumber")!;
+        var before = _host.Ca.Requests.Count;
+
+        await _host.WithAsync<ApiClientService>(s => s.SuspendAsync(ApiIssuanceHost.Staff, client.Client.Id));
+
+        (await client.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.Forbidden, "client-not-approved");
+        (await client.GetAsync($"/api/v1/certificates/{serial}")).ShouldBeProblem(HttpStatusCode.Forbidden, "client-not-approved");
+        (await client.PostAsync($"/api/v1/certificates/{serial}/revoke", null)).ShouldBeProblem(HttpStatusCode.Forbidden, "client-not-approved");
+        _host.Ca.Requests.Count.ShouldBe(before);
+        _host.Ca.Revocations.ShouldNotContain(r => r.SerialNumber == serial);
+    }
+
+    [Fact]
+    public async Task TheStaffPage_IsForStaff()
+    {
+        using var anonymous = app.Browser();
+        (await Browser.GetAsync(anonymous, "/ra/api-certificates")).Url.AbsolutePath.ShouldBe("/Account/Login");
+
+        var email = $"api-{Guid.NewGuid():N}@example.test";
+        await app.CreateUserAsync(email);
+        using var browser = app.Browser();
+        await Browser.SubmitAsync(browser, "/Account/Login", "login", new Dictionary<string, string>
+        {
+            ["Input.Email"] = email,
+            ["Input.Password"] = PortalApp.Password,
+        });
+        (await Browser.GetAsync(browser, "/ra/api-certificates")).Url.AbsolutePath.ShouldBe("/Account/AccessDenied");
+    }
+}

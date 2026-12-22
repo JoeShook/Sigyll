@@ -56,7 +56,10 @@ public enum Permission
     /// <summary>Issue a certificate from a CSR an RA has vetted; held only by the RA client.</summary>
     IssueFromRa,
 
-    /// <summary>Revoke certificates whose exchange purpose authorization an RA withdrew; held only by the RA client.</summary>
+    /// <summary>
+    /// Revoke end-entity certificates on an RA's word: those whose exchange purpose authorization it withdrew, and
+    /// those an API client of the portal was issued. Held only by the RA client.
+    /// </summary>
     RevokeFromRa,
 }
 

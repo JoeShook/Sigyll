@@ -29,6 +29,15 @@ public class CsrIssuanceRequest
     /// <summary>The PKCS#10 certificate signing request, PEM-encoded.</summary>
     public string CsrPem { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The subject to give the certificate in place of the CSR's, as an X.500 name ("CN=a, O=b, C=US").
+    /// Null or empty: the CSR's subject as it is.
+    /// </summary>
+    public string? SubjectDnOverride { get; set; }
+
+    /// <summary>Who this was issued for, added to the audit trail's entry (e.g. the API client that asked).</summary>
+    public string? AuditNote { get; set; }
+
     /// <summary>Friendly display name; defaults to the CSR subject CN when empty.</summary>
     public string CertificateName { get; set; } = string.Empty;
 

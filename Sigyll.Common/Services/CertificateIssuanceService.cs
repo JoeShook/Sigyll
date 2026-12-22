@@ -628,7 +628,9 @@ public class CertificateIssuanceService
         var identity = await _operator.DemandAsync(Permission.Operate, Permission.IssueFromRa);
         var result = await IssueFromCsrAsync(request);
         await RecordIssuanceAsync(identity, result.Success, result.EntityType, result.EntityId, result.SerialNumber,
-            $"Issued from a CSR by CA #{request.IssuingCaCertificateId}", request.CertificateName, result.Error, result.Warnings);
+            $"Issued from a CSR by CA #{request.IssuingCaCertificateId}" +
+            (string.IsNullOrWhiteSpace(request.AuditNote) ? "" : $" {request.AuditNote.Trim()}"),
+            request.CertificateName, result.Error, result.Warnings);
         await AttachTefcaConformanceAsync(result, request.ProfileId);
         return result;
     }
@@ -664,6 +666,20 @@ public class CertificateIssuanceService
             return CsrIssuanceResult.Failure($"Failed to parse CSR: {ex.Message}");
         }
 
+        // The subject is the CSR's unless the caller sets another (an API client's subject fields).
+        var subjectName = csr.SubjectName;
+        if (!string.IsNullOrWhiteSpace(request.SubjectDnOverride))
+        {
+            try
+            {
+                subjectName = new X500DistinguishedName(request.SubjectDnOverride);
+            }
+            catch (CryptographicException ex)
+            {
+                return CsrIssuanceResult.Failure($"The subject is not a valid X.500 name: {ex.Message}");
+            }
+        }
+
         var badSanUri = request.SubjectAltNames
             .FirstOrDefault(s => s.Type == SanType.Uri && !Uri.TryCreate(s.Value, UriKind.Absolute, out _));
         if (badSanUri != null)
@@ -684,7 +700,7 @@ public class CertificateIssuanceService
 
         // Renewal lineage: the predecessor determines the new certificate's version
         var (renewalVersion, renewalOfId, lineageError) = await ResolveRenewalLineageAsync(
-            db, request.RenewalOfCertificateId, isCaLineage: false, csr.SubjectName.Name, request.SubjectAltNames, profile);
+            db, request.RenewalOfCertificateId, isCaLineage: false, subjectName.Name, request.SubjectAltNames, profile);
         if (lineageError != null)
             return CsrIssuanceResult.Failure(lineageError);
 
@@ -735,7 +751,7 @@ public class CertificateIssuanceService
                 IssuingCaCertificateId = request.IssuingCaCertificateId,
                 ProfileId = request.ProfileId,
                 TrustDomainId = request.TrustDomainId,
-                SubjectDn = csr.SubjectName.Name,
+                SubjectDn = subjectName.Name,
                 CertificateName = request.CertificateName,
                 SubjectAltNames = request.SubjectAltNames,
                 CdpUrls = request.CdpUrls,
@@ -772,14 +788,14 @@ public class CertificateIssuanceService
                     var extensions = BuildExtensionsForRemote(profile, extReq, subjectPublicKey, issuingCert);
                     cert = await RemoteCertificateBuilder.CreateSignedAsync(
                         _signingProvider, issuerKeyRef, issuingCert, subjectPublicKey,
-                        csr.SubjectName.Name, notBefore, notAfter, extensions, hashAlg);
+                        subjectName.Name, notBefore, notAfter, extensions, hashAlg);
                 }
             }
             else
             {
                 // Local issuer signing — the CSR public key can be classical or post-quantum.
                 var certRequest = new CertificateRequest(
-                    csr.SubjectName, csr.PublicKey, hashAlg,
+                    subjectName, csr.PublicKey, hashAlg,
                     isRsaSubject ? RSASignaturePadding.Pkcs1 : null);
 
                 AddExtensions(certRequest, profile, extReq, issuingCert);
@@ -805,7 +821,7 @@ public class CertificateIssuanceService
                 var chainPem = await BuildChainPemAsync(db, issuingCaEntity);
 
                 var certName = string.IsNullOrWhiteSpace(request.CertificateName)
-                    ? ExtractCnFromDn(csr.SubjectName.Name) ?? csr.SubjectName.Name
+                    ? ExtractCnFromDn(subjectName.Name) ?? subjectName.Name
                     : request.CertificateName;
 
                 var sanString = request.SubjectAltNames.Count > 0

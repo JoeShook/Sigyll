@@ -25,6 +25,8 @@ public class TrustDomainViewModel
 
     /// <summary>Whether CA keys in this trust domain must be held in an HSM.</summary>
     public bool RequireHardwareKeys { get; set; }
+    public bool ApiSoftwareP12 { get; set; }
+    public bool ApiP12IncludesRoot { get; set; }
 
     /// <summary>What happens when a post-quantum certificate would be issued under a classical CA.</summary>
     public Sigyll.Common.Data.Entities.PqcChainPolicy PqcChainPolicy { get; set; }

@@ -12,6 +12,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 using OpenIddict.Abstractions;
@@ -49,6 +50,10 @@ public static class ApiAccess
     public static IServiceCollection AddApiAccess(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddScoped<ApiClientService>();
+        services.AddScoped<ApiIssuanceService>();
+        services.AddSingleton<ApiRequestCounter>();
+        services.TryAddSingleton(TimeProvider.System);
+        services.Configure<ApiIssuanceLimits>(configuration.GetSection(ApiIssuanceLimits.Section));
 
         services.AddOpenIddict()
             .AddCore(options => options.UseEntityFrameworkCore().UseDbContext<PortalDbContext>())
@@ -137,11 +142,12 @@ public static class ApiAccess
                     .AnyAsync(c => c.ClientId == clientId && c.Status == ApiClientStatus.Approved);
                 return approved
                     ? await next(context)
-                    : Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "The client is not approved.");
+                    : Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "The client is not approved.",
+                        type: ApiCertificateEndpoints.ProblemTypePrefix + "client-not-approved",
+                        extensions: new Dictionary<string, object?> { ["code"] = "client-not-approved" });
             });
 
-        // Placeholder: the Trust Domain and Certificate Profile pairs the calling client may use. None yet.
-        api.MapGet("/profiles", () => Results.Ok(new { profiles = Array.Empty<object>() }));
+        api.MapApiCertificates();
     }
 
     private static IResult Refuse(string error, string description) => Results.Forbid(
