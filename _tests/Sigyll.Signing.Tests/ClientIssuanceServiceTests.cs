@@ -82,6 +82,13 @@ public class ClientIssuanceServiceTests
     }
 
     [Fact]
+    public void ATrustDomain_PutsTheRootInTheP12_UnlessSwitchedOff()
+    {
+        new TrustDomain { Name = "New" }.ApiP12IncludesRoot.ShouldBeTrue();
+        new Sigyll.Common.ViewModels.TrustDomainViewModel().ApiP12IncludesRoot.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task TheP12_HoldsTheRoot_OnlyWhereTheTrustDomainSaysSo()
     {
         await SeedAsync(softwareP12: true, includesRoot: true);

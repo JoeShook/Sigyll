@@ -55,8 +55,11 @@ public class TrustDomain
     /// </summary>
     public bool ApiSoftwareP12 { get; set; }
 
-    /// <summary>Whether a P12 made for an API client holds the root certificate as well as the issuing CAs.</summary>
-    public bool ApiP12IncludesRoot { get; set; }
+    /// <summary>
+    /// Whether a P12 made for an API client holds the root certificate as well as the issuing CAs. On unless an
+    /// Admin switches it off.
+    /// </summary>
+    public bool ApiP12IncludesRoot { get; set; } = true;
 
     public ICollection<TrustDomainBaseUrl> BaseUrls { get; set; } = new List<TrustDomainBaseUrl>();
     public ICollection<CaCertificate> CaCertificates { get; set; } = new List<CaCertificate>();
