@@ -629,7 +629,7 @@ an assertion, or with any other grant type is refused.
 - **A key made by the CA** is allowed only in a trust domain whose **Make keys for the portal's API clients** setting
   is on (an Admin sets it in the trust domain's Settings; off by default). The CA makes the key in memory, issues the
   certificate, returns the P12 and keeps neither the key nor the P12. The P12 holds the certificate, its key and the
-  intermediate CAs; the root is added only when the trust domain's **Put the root certificate in that P12 too** is on
+  intermediate CAs, and the root too unless the trust domain's **Put the root certificate in that P12 too** is switched off
 - **The subject** is the `subject` fields when sent (`commonName` defaults to the first subject alternative name).
   Otherwise it is the CSR's own subject; with an empty CSR subject, or a key made by the CA and no `subject`, it is
   `CN=<first subject alternative name>`. A Certificate Profile's subject template is not applied here

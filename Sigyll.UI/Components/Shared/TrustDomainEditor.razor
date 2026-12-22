@@ -26,6 +26,9 @@
         {
             <FluentCheckbox @bind-Value="editApiP12IncludesRoot" Disabled="@(!Access.CanAdminister)"
                             Label="Put the root certificate in that P12 too" Style="margin-top: 0.25rem;" />
+            <div style="font-size: 0.8rem; opacity: 0.7; margin: 0.25rem 0 0 1.75rem;">
+                On unless you switch it off. Off, the P12 holds the certificate, its key and the intermediate CAs only.
+            </div>
         }
         <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.5rem;">Certificate Server Base URLs</FluentLabel>
         @foreach (var url in newTrustDomainBaseUrls)
