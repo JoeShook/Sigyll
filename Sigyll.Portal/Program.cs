@@ -85,6 +85,7 @@ builder.Services.AddIdentityCore<PortalUser>(options =>
     .AddDefaultTokenProviders();
 builder.Services.AddScoped<PortalAuditTrail>();
 builder.Services.AddScoped<Sigyll.Portal.Services.Staff.StaffService>();
+builder.Services.AddScoped<Sigyll.Portal.Services.Status.PortalStatusService>();
 // A role given or taken away, and a changed password, end the account's open sessions within a minute, not half an hour.
 builder.Services.Configure<Microsoft.AspNetCore.Identity.SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.FromMinutes(1));
 builder.Services.AddScoped<EmailCodes>();
