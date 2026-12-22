@@ -1,0 +1,140 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@page "/ra/system-status"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "PortalAdmin")]
+@using Microsoft.AspNetCore.Authorization
+@using Sigyll.Portal.Services.Status
+@inject PortalStatusService StatusReports
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>System status</PageTitle>
+<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">System status</FluentLabel>
+<FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8;">
+    Which build of the portal is running, whether what it depends on answers, how it is set up and what is waiting.
+</FluentLabel>
+
+@if (_status is null)
+{
+    <FluentProgressRing />
+}
+else
+{
+    <div style="display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));">
+        <FluentCard>
+            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">This portal</FluentLabel>
+            <dl class="status-list">
+                <dt>Version</dt>
+                <dd data-testid="status-version">@_status.Version (@_status.Revision)</dd>
+                @if (_status.Built is not null)
+                {
+                    <dt>Built</dt>
+                    <dd>@_status.Built</dd>
+                }
+                <dt>Started</dt>
+                <dd>@_status.Started</dd>
+                @if (!string.IsNullOrEmpty(_status.HostRevision))
+                {
+                    <dt>Running as</dt>
+                    <dd>@_status.HostRevision</dd>
+                }
+                <dt>Environment</dt>
+                <dd>@_status.Environment</dd>
+            </dl>
+        </FluentCard>
+
+        <FluentCard>
+            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">What it depends on</FluentLabel>
+            <dl class="status-list">
+                <dt>Database</dt>
+                <dd data-testid="status-database" style="color: @Color(_status.Database.Ok);">@_status.Database.Text</dd>
+                <dt>Certificate authority</dt>
+                <dd data-testid="status-ca">
+                    @if (_status.CertificateAuthority is { } authority)
+                    {
+                        <span style="color: @Color(authority.Ok);">@authority.Text</span>
+                    }
+                    else
+                    {
+                        <span style="opacity: .7;">Checking…</span>
+                    }
+                    <div style="opacity: .7; word-break: break-all;">@_status.CertificateAuthorityAddress</div>
+                </dd>
+                <dt>Account mail</dt>
+                <dd>@_status.Mail</dd>
+            </dl>
+        </FluentCard>
+
+        <FluentCard>
+            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">Waiting</FluentLabel>
+            <dl class="status-list">
+                <dt>Requests for staff</dt>
+                <dd>@Number(_status.RequestsWaitingForStaff)</dd>
+                <dt>API clients for staff</dt>
+                <dd>@Number(_status.ApiClientsWaitingForStaff)</dd>
+                <dt>Staff without a second factor</dt>
+                <dd>@Number(_status.StaffWithoutSecondFactor)</dd>
+            </dl>
+        </FluentCard>
+
+        <FluentCard>
+            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">Accounts and API</FluentLabel>
+            <dl class="status-list">
+                <dt>Accounts</dt>
+                <dd>@Number(_status.Accounts), @Number(_status.Staff) of them staff</dd>
+                <dt>Staff second factor</dt>
+                <dd>@(_status.StaffSecondFactorRequired ? "Required" : "Not required (development only)")</dd>
+                <dt>Approved API clients</dt>
+                <dd>@Number(_status.ApiClientsApproved)</dd>
+                <dt>Certificates issued to apps, last 24 hours</dt>
+                <dd>@Number(_status.ApiCertificatesLastDay)</dd>
+                <dt>Limits for one app</dt>
+                <dd>
+                    @Limit(_status.ApiLimits.CertificatesPerHour) certificates an hour,
+                    @Limit(_status.ApiLimits.CertificatesPerDay) a day,
+                    @Limit(_status.ApiLimits.RequestsPerMinute) calls a minute
+                </dd>
+                <dt>Token issuer</dt>
+                <dd style="word-break: break-all;">@_status.ApiIssuer</dd>
+            </dl>
+        </FluentCard>
+    </div>
+
+    <div style="margin-top: 1rem; display: flex; gap: .75rem; align-items: center;">
+        <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="Load">Check again</FluentButton>
+        <span style="opacity: .7; font-size: .9rem;">Checked @_status.CheckedAt.ToString("u")</span>
+    </div>
+}
+
+<style>
+    .status-list { display: grid; grid-template-columns: minmax(9rem, auto) 1fr; gap: .35rem .9rem; margin: 0; font-size: .92rem; }
+    .status-list dt { opacity: .7; }
+    .status-list dd { margin: 0; }
+</style>
+
+@code {
+    private PortalStatus? _status;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    private async Task Load()
+    {
+        _busy = true;
+        try
+        {
+            var me = (await AuthState.GetAuthenticationStateAsync()).User;
+            // Everything but the CA first: asking it can take seconds when it is down.
+            _status = await StatusReports.GetAsync(me, checkAuthority: false);
+            StateHasChanged();
+            _status = _status with { CertificateAuthority = await StatusReports.CheckAuthorityAsync(me) };
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Color(bool ok) => ok ? "var(--success, #2e7d32)" : "var(--error, #c62828)";
+    private static string Number(int? value) => value?.ToString() ?? "unknown";
+    private static string Limit(int value) => value <= 0 ? "no limit on" : value.ToString();
+}

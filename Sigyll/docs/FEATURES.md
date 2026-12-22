@@ -442,6 +442,15 @@
 - The first PortalAdmin still comes from `Auth:BootstrapAdmin` at first start
 - `StaffService` (Sigyll.Portal/Services/Staff)
 
+## Portal system status
+- **System Status** page (`/ra/system-status`, PortalAdmin only; RA staff and requesters neither see the menu entry
+  nor reach the page)
+- Which build is running (version, commit, built, started), whether the database and the CA answer, whether
+  account mail is set up, the limits for API clients, and what is waiting: requests and API clients for staff,
+  and staff without a second factor
+- The CA is asked last and separately, so the page shows at once when the CA is slow or down
+- Counts, names and settings only: no secrets. `PortalStatusService` (Sigyll.Portal/Services/Status)
+
 ## Portal account mail
 
 The portal sends its account mail (confirm an email address, reset a password) through any mail server that takes

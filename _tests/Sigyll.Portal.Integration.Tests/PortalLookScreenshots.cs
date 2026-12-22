@@ -52,6 +52,7 @@ public class PortalLookScreenshots(PortalApp app)
         ("api-access", "/api-access"),
         ("api-clients", "/ra/api-clients"),
         ("staff", "/ra/staff"),
+        ("system-status", "/ra/system-status"),
         ("api-certificates", "/ra/api-certificates"),
         ("account", "/Account/Manage"),
     ];
