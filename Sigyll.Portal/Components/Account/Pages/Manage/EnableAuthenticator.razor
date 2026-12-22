@@ -36,10 +36,18 @@ else
                 </p>
             </li>
             <li>
-                <p>Scan the QR Code or enter this key <kbd>@sharedKey</kbd> into your two factor authenticator app. Spaces and casing do not matter.</p>
-                <div class="alert alert-info">Learn how to <a href="https://go.microsoft.com/fwlink/?Linkid=852423">enable QR code generation</a>.</div>
-                <div></div>
-                <div data-url="@authenticatorUri"></div>
+                <p>Scan the QR code with your authenticator app:</p>
+                @if (qrCodeImageDataUri is not null)
+                {
+                    <img src="@qrCodeImageDataUri" alt="Authenticator setup QR code"
+                         width="220" height="220"
+                         style="image-rendering: pixelated; border: 1px solid #dee2e6; border-radius: 4px;" />
+                }
+                <details class="mt-2">
+                    <summary>Can't scan? Enter the key by hand</summary>
+                    <p class="mt-2 mb-1">Enter this key into your authenticator app. Spaces and casing do not matter:</p>
+                    <kbd>@sharedKey</kbd>
+                </details>
             </li>
             <li>
                 <p>
@@ -72,6 +80,7 @@ else
     private PortalUser? user;
     private string? sharedKey;
     private string? authenticatorUri;
+    private string? qrCodeImageDataUri;
     private IEnumerable<string>? recoveryCodes;
 
     [CascadingParameter]
@@ -146,6 +155,12 @@ else
 
         var email = await UserManager.GetEmailAsync(user);
         authenticatorUri = GenerateQrCodeUri(email!, unformattedKey!);
+
+        // The otpauth address as a PNG QR code in the page itself: no script and nothing fetched from elsewhere.
+        using var qrGenerator = new QRCoder.QRCodeGenerator();
+        using var qrData = qrGenerator.CreateQrCode(authenticatorUri, QRCoder.QRCodeGenerator.ECCLevel.Q);
+        var qrPng = new QRCoder.PngByteQRCode(qrData).GetGraphic(pixelsPerModule: 6);
+        qrCodeImageDataUri = $"data:image/png;base64,{Convert.ToBase64String(qrPng)}";
     }
 
     private string FormatKey(string unformattedKey)

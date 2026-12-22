@@ -14,6 +14,7 @@
     <PackageReference Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore" Version="10.0.16" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16" />
     <PackageReference Include="MailKit" Version="5.1.1" />
+    <PackageReference Include="QRCoder" Version="1.9.0" />
     <PackageReference Include="OpenIddict.AspNetCore" Version="7.10.1" />
     <PackageReference Include="OpenIddict.EntityFrameworkCore" Version="7.10.1" />
     <!-- Microsoft.IdentityModel brings Microsoft.Bcl.Cryptography 10.0.2, which has a known flaw; 10.0.16 fixes it. -->
