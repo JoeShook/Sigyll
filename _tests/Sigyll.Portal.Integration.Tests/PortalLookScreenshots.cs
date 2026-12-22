@@ -51,6 +51,7 @@ public class PortalLookScreenshots(PortalApp app)
         ("exchange-purposes", "/ra/exchange-purposes"),
         ("api-access", "/api-access"),
         ("api-clients", "/ra/api-clients"),
+        ("staff", "/ra/staff"),
         ("account", "/Account/Manage"),
     ];
 

@@ -64,6 +64,11 @@
                         <FluentNavLink Href="ra/api-clients" Icon="@(new Icons.Regular.Size20.PlugConnected())">API Clients</FluentNavLink>
                     </Authorized>
                 </AuthorizeView>
+                <AuthorizeView Roles="PortalAdmin">
+                    <Authorized>
+                        <FluentNavLink Href="ra/staff" Icon="@(new Icons.Regular.Size20.PersonKey())">Staff</FluentNavLink>
+                    </Authorized>
+                </AuthorizeView>
             </FluentNavMenu>
         }
 

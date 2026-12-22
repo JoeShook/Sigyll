@@ -35,6 +35,8 @@ public static class PortalAuditActions
     public const string ApiClientKeyRemoved = "api-client.key-removed";
     public const string ApiClientApproved = "api-client.approved";
     public const string ApiClientSuspended = "api-client.suspended";
+    public const string StaffRoleGranted = "staff.role-granted";
+    public const string StaffRoleRemoved = "staff.role-removed";
 }
 
 /// <summary>
