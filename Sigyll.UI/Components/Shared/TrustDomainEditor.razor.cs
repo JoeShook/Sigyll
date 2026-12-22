@@ -61,6 +61,8 @@ public partial class TrustDomainEditor
     private int editNonHardwareCaKeyCount;
     private PqcChainPolicy editPqcChainPolicy;
     private PqcChainPolicy editOriginalPqcChainPolicy;
+    private bool editApiSoftwareP12;
+    private bool editApiP12IncludesRoot;
 
     private static readonly PqcChainPolicy[] PqcChainPolicies = [PqcChainPolicy.Off, PqcChainPolicy.Warn, PqcChainPolicy.Require];
 
@@ -139,6 +141,8 @@ public partial class TrustDomainEditor
         editRequireHardwareKeys = editOriginalRequireHardwareKeys = trustDomain.RequireHardwareKeys;
         editNonHardwareCaKeyCount = trustDomain.NonHardwareCaKeyCount;
         editPqcChainPolicy = editOriginalPqcChainPolicy = trustDomain.PqcChainPolicy;
+        editApiSoftwareP12 = trustDomain.ApiSoftwareP12;
+        editApiP12IncludesRoot = trustDomain.ApiP12IncludesRoot;
         publishingError = null;
         editDialogHidden = false;
         StateHasChanged();
@@ -165,6 +169,9 @@ public partial class TrustDomainEditor
             await TrustDomainService.SetPqcChainPolicyAsync(editTrustDomainId, editPqcChainPolicy);
         if (hardwareChanged && editRequireHardwareKeys)
             await TrustDomainService.SetRequireHardwareKeysAsync(editTrustDomainId, true);
+        if (Access.CanAdminister)
+            await TrustDomainService.SetApiSoftwareP12Async(
+                editTrustDomainId, editApiSoftwareP12, editApiSoftwareP12 && editApiP12IncludesRoot);
 
         editDialogHidden = true;
         await OnSaved.InvokeAsync(editTrustDomainId);

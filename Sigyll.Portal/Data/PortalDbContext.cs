@@ -48,6 +48,10 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
     public DbSet<ApiClientKey> ApiClientKeys => Set<ApiClientKey>();
     public DbSet<ApiClientAssertion> ApiClientAssertions => Set<ApiClientAssertion>();
 
+    // Certificates for API clients (V9__api_issuance.sql).
+    public DbSet<ApiClientGrant> ApiClientGrants => Set<ApiClientGrant>();
+    public DbSet<ApiCertificate> ApiCertificates => Set<ApiCertificate>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         builder.HasDefaultSchema(Schema);
@@ -189,6 +193,34 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
             e.HasIndex(a => a.ExpiresAt);
             e.Property(a => a.ClientId).HasMaxLength(64);
             e.Property(a => a.JtiHash).HasMaxLength(64);
+        });
+
+        builder.Entity<ApiClientGrant>(e =>
+        {
+            e.HasIndex(g => new { g.ApiClientId, g.TrustDomainName, g.ProfileName }).IsUnique();
+            e.Property(g => g.TrustDomainName).HasMaxLength(200).IsRequired();
+            e.Property(g => g.ProfileName).HasMaxLength(200).IsRequired();
+            e.Property(g => g.GrantedBy).HasMaxLength(256).IsRequired();
+            e.HasOne(g => g.ApiClient).WithMany(c => c.Grants).HasForeignKey(g => g.ApiClientId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<ApiCertificate>(e =>
+        {
+            e.HasIndex(c => new { c.ApiClientId, c.CreatedAt });
+            e.HasIndex(c => c.SerialNumber).IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
+            e.HasIndex(c => new { c.ApiClientId, c.IdempotencyKey }).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
+            e.Property(c => c.TrustDomainName).HasMaxLength(200).IsRequired();
+            e.Property(c => c.ProfileName).HasMaxLength(200).IsRequired();
+            e.Property(c => c.Requester).HasMaxLength(256);
+            e.Property(c => c.KeyAlgorithm).HasMaxLength(64);
+            e.Property(c => c.SubjectAltNames).IsRequired();
+            e.Property(c => c.SerialNumber).HasMaxLength(64);
+            e.Property(c => c.Thumbprint).HasMaxLength(64);
+            e.Property(c => c.IdempotencyKey).HasMaxLength(128);
+            e.Property(c => c.RequestHash).HasMaxLength(64);
+            e.Property(c => c.RevokedBy).HasMaxLength(256);
+            e.HasOne(c => c.ApiClient).WithMany().HasForeignKey(c => c.ApiClientId).OnDelete(DeleteBehavior.Restrict);
         });
 
         builder.Entity<AcmeNonce>(e =>

@@ -51,6 +51,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         return await db.ApiClients.AsNoTracking()
             .Include(c => c.Keys.OrderBy(k => k.Id))
+            .Include(c => c.Grants.OrderBy(g => g.TrustDomainName).ThenBy(g => g.ProfileName))
             .Where(c => c.OwnerUserId == userId)
             .OrderByDescending(c => c.Id)
             .ToListAsync(ct);
@@ -64,6 +65,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         var clients = await db.ApiClients.AsNoTracking()
             .Include(c => c.Keys.OrderBy(k => k.Id))
+            .Include(c => c.Grants.OrderBy(g => g.TrustDomainName).ThenBy(g => g.ProfileName))
             .OrderBy(c => c.Status == ApiClientStatus.Pending ? 0 : 1).ThenByDescending(c => c.Id)
             .ToListAsync(ct);
         var ownerIds = clients.Select(c => c.OwnerUserId).Distinct().ToList();
@@ -179,6 +181,63 @@ public class ApiClientService(IServiceScopeFactory scopes)
     /// </summary>
     public Task SuspendAsync(ClaimsPrincipal staff, int id, CancellationToken ct = default) =>
         DecideAsync(staff, id, ApiClientStatus.Suspended, PortalAuditActions.ApiClientSuspended, "suspended", ct);
+
+    /// <summary>
+    /// Lets a client ask for certificates from one trust domain and certificate profile, both named as the CA's
+    /// catalog names them. Staff only.
+    /// </summary>
+    public async Task GrantAsync(ClaimsPrincipal staff, int id, string? trustDomain, string? profile, CancellationToken ct = default)
+    {
+        var actor = DemandStaff(staff);
+        trustDomain = trustDomain?.Trim();
+        profile = profile?.Trim();
+        if (string.IsNullOrEmpty(trustDomain) || string.IsNullOrEmpty(profile))
+            throw new ApiClientException("Choose a trust domain and a certificate profile.");
+
+        await using var scope = scopes.CreateAsyncScope();
+        var catalog = await scope.ServiceProvider.GetRequiredService<CatalogService>().GetCatalogAsync(ct);
+        if (!catalog.TrustDomains.Any(t => t.Enabled && t.Name == trustDomain) || !catalog.Profiles.Any(p => p.Name == profile))
+            throw new ApiClientException("The CA does not offer that trust domain and certificate profile.");
+
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var client = await db.ApiClients.Include(c => c.Grants).FirstOrDefaultAsync(c => c.Id == id, ct)
+            ?? throw new ApiClientException("That app no longer exists.");
+        if (client.Grants.Any(g => g.TrustDomainName == trustDomain && g.ProfileName == profile))
+            throw new ApiClientException("The app already has that.");
+
+        client.Grants.Add(new ApiClientGrant
+        {
+            TrustDomainName = trustDomain, ProfileName = profile, GrantedBy = actor, GrantedAt = DateTime.UtcNow,
+        });
+        client.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+
+        await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientGrantAdded, await OwnerAsync(db, client, ct),
+            $"API client {client.ClientId} ('{client.Name}') may now ask for '{profile}' certificates in '{trustDomain}'.");
+    }
+
+    /// <summary>Takes one trust domain and certificate profile away from a client. Staff only.</summary>
+    public async Task RemoveGrantAsync(ClaimsPrincipal staff, int id, int grantId, CancellationToken ct = default)
+    {
+        var actor = DemandStaff(staff);
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var client = await db.ApiClients.Include(c => c.Grants).FirstOrDefaultAsync(c => c.Id == id, ct)
+            ?? throw new ApiClientException("That app no longer exists.");
+        var grant = client.Grants.FirstOrDefault(g => g.Id == grantId)
+            ?? throw new ApiClientException("The app no longer has that.");
+
+        client.Grants.Remove(grant);
+        client.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+
+        await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientGrantRemoved, await OwnerAsync(db, client, ct),
+            $"API client {client.ClientId} ('{client.Name}') may no longer ask for '{grant.ProfileName}' certificates in '{grant.TrustDomainName}'.");
+    }
+
+    private static Task<string?> OwnerAsync(PortalDbContext db, ApiClient client, CancellationToken ct) =>
+        db.Users.AsNoTracking().Where(u => u.Id == client.OwnerUserId).Select(u => u.UserName).FirstOrDefaultAsync(ct);
 
     private async Task DecideAsync(
         ClaimsPrincipal staff, int id, ApiClientStatus status, string action, string word, CancellationToken ct)

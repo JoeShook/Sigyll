@@ -80,6 +80,8 @@ public class TrustDomainService
         TotalCertCount = c.CaCertificates.Count()
             + c.CaCertificates.SelectMany(ca => ca.IssuedCertificates).Count(),
         RequireHardwareKeys = c.RequireHardwareKeys,
+        ApiSoftwareP12 = c.ApiSoftwareP12,
+        ApiP12IncludesRoot = c.ApiP12IncludesRoot,
         PqcChainPolicy = c.PqcChainPolicy,
         NonHardwareCaKeyCount = c.CaCertificates.Count(ca =>
             (ca.EncryptedPfxBytes != null || ca.StoreProviderHint != null)
@@ -207,6 +209,28 @@ public class TrustDomainService
         await db.SaveChangesAsync(ct);
         await _audit.RecordAsync(identity, AuditActions.TrustDomainPqcPolicyChanged, AuditTarget.Of(entity),
             $"Post-quantum chain policy changed from {previous} to {policy}.", ct: ct);
+    }
+
+    /// <summary>
+    /// Sets whether the CA makes the key and returns a P12 when an API client of the portal asks for a certificate
+    /// in this trust domain, and whether that P12 holds the root certificate.
+    /// </summary>
+    public async Task SetApiSoftwareP12Async(int id, bool allowed, bool includesRoot, CancellationToken ct = default)
+    {
+        var identity = await _operator.DemandAsync(Permission.Administer);
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var entity = await db.TrustDomains.FindAsync([id], ct)
+            ?? throw new ArgumentException("Trust domain not found.");
+        if (entity.ApiSoftwareP12 == allowed && entity.ApiP12IncludesRoot == includesRoot) return;
+
+        entity.ApiSoftwareP12 = allowed;
+        entity.ApiP12IncludesRoot = includesRoot;
+        await db.SaveChangesAsync(ct);
+        await _audit.RecordAsync(identity, AuditActions.TrustDomainKeyPolicyChanged, AuditTarget.Of(entity),
+            allowed
+                ? $"API clients may now be given a key made by Sigyll, as a P12 {(includesRoot ? "with" : "without")} the root certificate."
+                : "API clients must now send a CSR; Sigyll no longer makes keys for them.", ct: ct);
     }
 
     public async Task DeleteAsync(int id, CancellationToken ct = default)

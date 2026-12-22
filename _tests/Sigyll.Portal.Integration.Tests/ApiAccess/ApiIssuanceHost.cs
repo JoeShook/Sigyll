@@ -1,0 +1,363 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+using Sigyll.Contracts;
+using Sigyll.Portal.Data;
+using Sigyll.Portal.Data.Entities;
+using Sigyll.Portal.Services;
+using Sigyll.Portal.Services.ApiAccess;
+using CertificateRequest = System.Security.Cryptography.X509Certificates.CertificateRequest;
+
+namespace Sigyll.Portal.Integration.Tests.ApiAccess;
+
+/// <summary>
+/// The portal over the shared test database with a stand-in for the CA's RA API, so a test can see what the portal
+/// asked of the CA and decide what the CA answers.
+/// </summary>
+public sealed class ApiIssuanceHost : IAsyncDisposable
+{
+    private readonly PortalApp _app;
+    private readonly WebApplicationFactory<Program> _factory;
+
+    public ApiIssuanceHost(PortalApp app, Action<ApiIssuanceLimits>? limits = null)
+    {
+        _app = app;
+        _factory = app.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddHttpClient<CaApiClient>().ConfigurePrimaryHttpMessageHandler(() => Ca);
+            if (limits is not null)
+                services.Configure(limits);
+        }));
+        _ = _factory.Server;
+    }
+
+    public FakeIssuingCa Ca { get; } = new();
+
+    public static ClaimsPrincipal Staff { get; } = Principal("staff-id", "ra@example.test", "RA");
+
+    public static ClaimsPrincipal Principal(string id, string name, params string[] roles) => new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.NameIdentifier, id), new Claim(ClaimTypes.Name, name), .. roles.Select(r => new Claim(ClaimTypes.Role, r))],
+        "test", ClaimTypes.Name, ClaimTypes.Role));
+
+    public async Task<T> WithAsync<TService, T>(Func<TService, Task<T>> work) where TService : notnull
+    {
+        using var scope = _factory.Services.CreateScope();
+        return await work(scope.ServiceProvider.GetRequiredService<TService>());
+    }
+
+    public Task WithAsync<TService>(Func<TService, Task> work) where TService : notnull =>
+        WithAsync<TService, bool>(async s => { await work(s); return true; });
+
+    /// <summary>
+    /// A registered, approved app holding a token, granted each of <paramref name="grants"/>
+    /// (trust domain, profile).
+    /// </summary>
+    public async Task<TestApiClient> ClientAsync(params (string TrustDomain, string Profile)[] grants)
+    {
+        var email = $"owner-{Guid.NewGuid():N}@example.test";
+        await _app.CreateUserAsync(email);
+        var owner = Principal((await _app.FindUserAsync(email))!.Id, email);
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await WithAsync<ApiClientService, ApiClient>(s => s.RegisterAsync(owner, "Test app", key.ExportSubjectPublicKeyInfoPem()));
+        await WithAsync<ApiClientService>(s => s.ApproveAsync(Staff, client.Id));
+        foreach (var (trustDomain, profile) in grants)
+            await WithAsync<ApiClientService>(s => s.GrantAsync(Staff, client.Id, trustDomain, profile));
+
+        var http = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false,
+            HandleCookies = false,
+        });
+        using var reply = await http.PostAsync(Services.ApiAccess.ApiAccess.TokenPath, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "client_credentials",
+            ["scope"] = Services.ApiAccess.ApiAccess.IssueScope,
+            ["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            ["client_assertion"] = Assertion(client, key),
+        }));
+        var body = await reply.Content.ReadAsStringAsync();
+        reply.StatusCode.ShouldBe(HttpStatusCode.OK, body);
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", JsonDocument.Parse(body).RootElement.GetProperty("access_token").GetString());
+        return new TestApiClient(client, email, http);
+    }
+
+    private static string Assertion(ApiClient client, ECDsa key)
+    {
+        var end = DateTime.UtcNow.AddMinutes(2);
+        return new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false }.CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = client.ClientId,
+            Audience = "https://localhost/",
+            Claims = new Dictionary<string, object> { ["sub"] = client.ClientId, ["jti"] = Guid.NewGuid().ToString("N") },
+            IssuedAt = end.AddMinutes(-3),
+            Expires = end,
+            TokenType = "client-authentication+jwt",
+            SigningCredentials = new SigningCredentials(new ECDsaSecurityKey(key) { KeyId = client.Keys[0].KeyId }, SecurityAlgorithms.EcdsaSha256)
+            {
+                CryptoProviderFactory = new CryptoProviderFactory { CacheSignatureProviders = false },
+            },
+        });
+    }
+
+    public ValueTask DisposeAsync() => _factory.DisposeAsync();
+}
+
+/// <summary>An approved app with its token on <see cref="Http"/>.</summary>
+public sealed record TestApiClient(ApiClient Client, string OwnerEmail, HttpClient Http)
+{
+    public const string Certificates = "/api/v1/certificates";
+
+    public async Task<ApiReply> GetAsync(string path) => await ApiReply.ReadAsync(await Http.GetAsync(path));
+
+    public async Task<ApiReply> PostAsync(string path, object? body, string? idempotencyKey = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path);
+        if (body is not null)
+            request.Content = JsonContent.Create(body);
+        if (idempotencyKey is not null)
+            request.Headers.TryAddWithoutValidation("Idempotency-Key", idempotencyKey);
+        return await ApiReply.ReadAsync(await Http.SendAsync(request));
+    }
+
+    public Task<ApiReply> OrderAsync(object body, string? idempotencyKey = null) => PostAsync(Certificates, body, idempotencyKey);
+}
+
+/// <summary>What the API answered.</summary>
+public sealed record ApiReply(HttpStatusCode Status, string Body, HttpResponseHeaders Headers, string? ContentType)
+{
+    public JsonElement Json => JsonDocument.Parse(Body).RootElement;
+
+    public string? Text(string property) =>
+        Json.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    public static async Task<ApiReply> ReadAsync(HttpResponseMessage response)
+    {
+        using (response)
+            return new ApiReply(response.StatusCode, await response.Content.ReadAsStringAsync(), response.Headers,
+                response.Content.Headers.ContentType?.MediaType);
+    }
+
+    /// <summary>An RFC 9457 problem with this status and code.</summary>
+    public ApiReply ShouldBeProblem(HttpStatusCode status, string code)
+    {
+        Status.ShouldBe(status, Body);
+        ContentType.ShouldBe("application/problem+json", Body);
+        Text("code").ShouldBe(code, Body);
+        Text("type").ShouldBe("urn:sigyll:problem:" + code);
+        Json.GetProperty("status").GetInt32().ShouldBe((int)status);
+        Text("title").ShouldNotBeNullOrEmpty();
+        return this;
+    }
+}
+
+/// <summary>
+/// Stands in for the CA's RA API for API clients: a catalog of three trust domains (one makes keys, one makes keys
+/// and puts the root in the P12, one takes CSRs only) and two profiles, issuance under a root and an intermediate
+/// made for the test run, and revocation by serial number.
+/// </summary>
+public sealed class FakeIssuingCa : HttpMessageHandler
+{
+    public const string SoftwareTrust = "Software Trust";
+    public const string RootTrust = "Root Trust";
+    public const string CsrTrust = "Csr Trust";
+    public const string ClientProfile = "Client";
+    public const string ServerProfile = "TLS Server";
+    public const int MaxValidityDays = 365;
+
+    private readonly ECDsa _intermediateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    private readonly ConcurrentDictionary<string, DateTime> _revoked = new();
+
+    public FakeIssuingCa()
+    {
+        using var rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var rootRequest = new CertificateRequest("CN=Test Root", rootKey, HashAlgorithmName.SHA256);
+        rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        Root = rootRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(5));
+
+        var intermediateRequest = new CertificateRequest("CN=Test Issuing CA", _intermediateKey, HashAlgorithmName.SHA256);
+        intermediateRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
+        using var publicOnly = intermediateRequest.Create(Root, DateTimeOffset.UtcNow.AddDays(-1),
+            DateTimeOffset.UtcNow.AddYears(2), RandomNumberGenerator.GetBytes(12));
+        Intermediate = publicOnly.CopyWithPrivateKey(_intermediateKey);
+    }
+
+    public X509Certificate2 Root { get; }
+    public X509Certificate2 Intermediate { get; }
+
+    /// <summary>Every issuance request received, oldest first.</summary>
+    public ConcurrentQueue<ClientIssuanceApiRequest> Requests { get; } = new();
+
+    /// <summary>Every revocation request received, oldest first.</summary>
+    public ConcurrentQueue<ClientRevocationApiRequest> Revocations { get; } = new();
+
+    /// <summary>When set, issuance is refused with this reason.</summary>
+    public string? RefuseWith { get; set; }
+
+    /// <summary>When set, the CA cannot be reached.</summary>
+    public bool Down { get; set; }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        var path = request.RequestUri!.AbsolutePath;
+        if (Down && path != "/api/ra/catalog")
+            throw new HttpRequestException("The CA is down.");
+
+        switch (path)
+        {
+            case "/api/ra/catalog":
+                return Json(HttpStatusCode.OK, new CatalogResponse
+                {
+                    TrustDomains =
+                    [
+                        new CatalogTrustDomain { Name = SoftwareTrust, Enabled = true, ApiSoftwareP12 = true },
+                        new CatalogTrustDomain { Name = RootTrust, Enabled = true, ApiSoftwareP12 = true, ApiP12IncludesRoot = true },
+                        new CatalogTrustDomain { Name = CsrTrust, Enabled = true },
+                    ],
+                    Profiles =
+                    [
+                        new CatalogProfile
+                        {
+                            Name = ClientProfile, Description = "Client certificates", CertificateType = "EndEntityClient",
+                            AllowedSanTypes = "URI;DNS", ValidityDays = MaxValidityDays,
+                        },
+                        new CatalogProfile { Name = ServerProfile, CertificateType = "EndEntityServer", AllowedSanTypes = "DNS", ValidityDays = 90 },
+                    ],
+                });
+
+            case "/api/ra/issue-for-client":
+                var issue = (await request.Content!.ReadFromJsonAsync<ClientIssuanceApiRequest>(ct))!;
+                Requests.Enqueue(issue);
+                if (RefuseWith is not null)
+                    return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(RefuseWith));
+                if (issue.CsrPem is null && issue.TrustDomainName == CsrTrust)
+                    return Json(HttpStatusCode.Forbidden, ClientIssuanceApiResult.Failure(
+                        "This trust domain does not make keys for API clients. Send a CSR.", refused: true));
+                return Json(HttpStatusCode.OK, Issue(issue));
+
+            case "/api/ra/revoke-for-client":
+                var revoke = (await request.Content!.ReadFromJsonAsync<ClientRevocationApiRequest>(ct))!;
+                Revocations.Enqueue(revoke);
+                var now = DateTime.UtcNow;
+                var at = _revoked.GetOrAdd(revoke.SerialNumber, now);
+                return Json(HttpStatusCode.OK, new ClientRevocationApiResult { Success = true, AlreadyRevoked = at != now, RevokedAt = at });
+
+            default:
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+    }
+
+    private ClientIssuanceApiResult Issue(ClientIssuanceApiRequest issue)
+    {
+        var name = new X500DistinguishedNameBuilder();
+        name.AddCommonName(issue.Subject?.CommonName ?? issue.RequestedSans[0].Value);
+        if (issue.Subject?.Organization is { Length: > 0 } organization)
+            name.AddOrganizationName(organization);
+        var subject = name.Build();
+
+        PublicKey publicKey;
+        Func<X509Certificate2, X509Certificate2>? attachKey = null;
+        string keyAlgorithm;
+        if (issue.CsrPem is not null)
+        {
+            var csr = CertificateRequest.LoadSigningRequestPem(issue.CsrPem, HashAlgorithmName.SHA256,
+                CertificateRequestLoadOptions.UnsafeLoadCertificateExtensions);
+            publicKey = csr.PublicKey;
+            if (issue.Subject is null && csr.SubjectName.RawData.Length > 2)
+                subject = csr.SubjectName;
+            keyAlgorithm = "from-csr";
+        }
+        else
+        {
+            keyAlgorithm = issue.KeyAlgorithm!.ToUpperInvariant();
+            if (keyAlgorithm.StartsWith("RSA-"))
+            {
+                var rsa = RSA.Create(int.Parse(keyAlgorithm[4..]));
+                publicKey = PublicKey.CreateFromSubjectPublicKeyInfo(rsa.ExportSubjectPublicKeyInfo(), out _);
+                attachKey = c => c.CopyWithPrivateKey(rsa);
+            }
+            else if (keyAlgorithm.StartsWith("ECDSA-"))
+            {
+                var ec = ECDsa.Create(keyAlgorithm == "ECDSA-P384" ? ECCurve.NamedCurves.nistP384 : ECCurve.NamedCurves.nistP256);
+                publicKey = PublicKey.CreateFromSubjectPublicKeyInfo(ec.ExportSubjectPublicKeyInfo(), out _);
+                attachKey = c => c.CopyWithPrivateKey(ec);
+            }
+            else
+            {
+                var mlDsa = MLDsa.GenerateKey(keyAlgorithm switch
+                {
+                    "ML-DSA-44" => MLDsaAlgorithm.MLDsa44,
+                    "ML-DSA-65" => MLDsaAlgorithm.MLDsa65,
+                    _ => MLDsaAlgorithm.MLDsa87,
+                });
+                publicKey = PublicKey.CreateFromSubjectPublicKeyInfo(mlDsa.ExportSubjectPublicKeyInfo(), out _);
+                attachKey = c => c.CopyWithPrivateKey(mlDsa);
+            }
+        }
+
+        var leafRequest = new CertificateRequest(subject, publicKey, HashAlgorithmName.SHA256);
+        var san = new SubjectAlternativeNameBuilder();
+        foreach (var entry in issue.RequestedSans)
+        {
+            if (entry.Type == "dns") san.AddDnsName(entry.Value);
+            else san.AddUri(new Uri(entry.Value));
+        }
+        leafRequest.CertificateExtensions.Add(san.Build());
+        using var leaf = leafRequest.Create(Intermediate.SubjectName, X509SignatureGenerator.CreateForECDsa(_intermediateKey),
+            DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(issue.ValidityDays ?? MaxValidityDays),
+            RandomNumberGenerator.GetBytes(12));
+
+        string? p12 = null;
+        if (attachKey is not null)
+        {
+            using var withKey = attachKey(leaf);
+            var contents = new X509Certificate2Collection { withKey, Intermediate.CopyPublicOnly() };
+            if (issue.TrustDomainName == RootTrust)
+                contents.Add(Root);
+            p12 = Convert.ToBase64String(contents.ExportPkcs12(Pkcs12ExportPbeParameters.Pbes2Aes256Sha256, issue.P12Password));
+        }
+
+        return new ClientIssuanceApiResult
+        {
+            Success = true,
+            CertificatePem = leaf.ExportCertificatePem(),
+            ChainPem = Intermediate.ExportCertificatePem() + "\n" + Root.ExportCertificatePem(),
+            SerialNumber = leaf.SerialNumber,
+            Thumbprint = leaf.Thumbprint,
+            Subject = leaf.Subject,
+            KeyAlgorithm = keyAlgorithm,
+            NotBefore = leaf.NotBefore.ToUniversalTime(),
+            NotAfter = leaf.NotAfter.ToUniversalTime(),
+            Pkcs12Base64 = p12,
+        };
+    }
+
+    private static HttpResponseMessage Json<T>(HttpStatusCode status, T body) => new(status) { Content = JsonContent.Create(body) };
+}
+
+internal static class CertificateCopies
+{
+    /// <summary>The certificate without whatever private key the original carries.</summary>
+    public static X509Certificate2 CopyPublicOnly(this X509Certificate2 certificate) =>
+        X509CertificateLoader.LoadCertificate(certificate.RawData);
+}

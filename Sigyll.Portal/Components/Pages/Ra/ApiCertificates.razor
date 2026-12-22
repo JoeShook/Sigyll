@@ -1,0 +1,181 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@page "/ra/api-certificates"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "RA,PortalAdmin")]
+@using Microsoft.AspNetCore.Authorization
+@using Sigyll.Portal.Data.Entities
+@using Sigyll.Portal.Services.ApiAccess
+@inject ApiIssuanceService Issuance
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>API Certificates</PageTitle>
+<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">API Certificates</FluentLabel>
+<FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8;">
+    Every certificate an app asked for through the API: which app, whose app it is, who the app said it was asking
+    for, and what came of it. Where the CA made the key, the key and its P12 went to the app once and are not kept.
+</FluentLabel>
+
+<form @onsubmit="Load" style="display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin-bottom: 1rem;">
+    <FluentTextField @bind-Value="_search" Label="Search" Placeholder="Serial, subject, name, requester or app"
+                     Style="min-width: min(22rem, 100%);" data-testid="api-certificates-search" />
+    <FluentButton Type="ButtonType.Submit" Appearance="Appearance.Accent" Disabled="@_busy">Search</FluentButton>
+</form>
+
+@if (_message is not null)
+{
+    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--accent-fill-rest);">@_message</FluentCard>
+}
+@if (_error is not null)
+{
+    <FluentCard role="alert" Style="margin-bottom: 1rem; border-left: 4px solid var(--error, #c62828);">@_error</FluentCard>
+}
+
+@if (_records is null)
+{
+    <FluentProgressRing />
+}
+else if (_records.Count == 0)
+{
+    <FluentLabel Typo="Typography.Body">No requests found.</FluentLabel>
+}
+else
+{
+    <div style="overflow-x: auto;">
+        <table style="width: 100%; border-collapse: collapse;">
+            <thead>
+                <tr>
+                    <th style="text-align: left; padding: .4rem .6rem .4rem 0;">Requested</th>
+                    <th style="text-align: left; padding: .4rem .6rem;">App</th>
+                    <th style="text-align: left; padding: .4rem .6rem;">Certificate</th>
+                    <th style="text-align: left; padding: .4rem .6rem;">Status</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var listing in _records)
+                {
+                    var record = listing.Certificate;
+                    <tr data-testid="api-certificate-row" style="border-top: 1px solid var(--neutral-stroke-divider-rest); vertical-align: top;">
+                        <td style="padding: .6rem .6rem .6rem 0;">
+                            <div style="white-space: nowrap;">@record.CreatedAt.ToString("u")</div>
+                            @if (record.Requester is not null)
+                            {
+                                <div style="font-size: .85rem; word-break: break-word;">for @record.Requester</div>
+                            }
+                        </td>
+                        <td style="padding: .6rem;">
+                            <div style="font-weight: 600;">@listing.ClientName</div>
+                            <code style="word-break: break-all; font-size: .85rem;">@listing.ClientId</code>
+                            <div style="font-size: .85rem; opacity: .8; word-break: break-all;">@listing.Owner</div>
+                        </td>
+                        <td style="padding: .6rem;">
+                            <div style="word-break: break-word;">@(record.Subject ?? "(none issued)")</div>
+                            <div style="font-size: .85rem; opacity: .8;">@record.ProfileName in @record.TrustDomainName</div>
+                            @if (record.SerialNumber is not null)
+                            {
+                                <code style="word-break: break-all; font-size: .85rem;">@record.SerialNumber</code>
+                            }
+                            <div style="font-size: .85rem; opacity: .8;">
+                                @(record.ServerMadeKey ? "Key made by the CA" : "Key from the app's CSR")@(record.KeyAlgorithm is null ? "" : $", {record.KeyAlgorithm}")
+                            </div>
+                            @if (record.NotAfter is { } expires)
+                            {
+                                <div style="font-size: .85rem; opacity: .8;">Expires @expires.ToString("u")</div>
+                            }
+                        </td>
+                        <td style="padding: .6rem;">
+                            <FluentBadge BackgroundColor="@StatusColor(record.Status)" Color="white">@record.Status</FluentBadge>
+                            @if (record.Status == ApiCertificateStatus.Revoked)
+                            {
+                                <div style="font-size: .85rem; opacity: .8; word-break: break-all;">
+                                    @record.RevokedBy, @record.RevokedAt?.ToString("u"), @ApiIssuanceService.ReasonName(record.RevocationReason)
+                                </div>
+                            }
+                            @if (record.Error is not null)
+                            {
+                                <div style="font-size: .85rem; word-break: break-word;">@record.Error</div>
+                            }
+                        </td>
+                        <td style="padding: .6rem 0 .6rem .6rem; text-align: right;">
+                            @if (record.Status == ApiCertificateStatus.Issued)
+                            {
+                                @if (_revoking == record.Id)
+                                {
+                                    <div style="display: flex; flex-wrap: wrap; gap: .5rem; justify-content: end; align-items: end;">
+                                        <label style="text-align: left;">
+                                            <div style="font-size: .85rem;">Reason</div>
+                                            <select @bind="_reason" aria-label="Revocation reason" data-testid="api-certificate-reason">
+                                                @foreach (var reason in ApiIssuanceService.RevocationReasons)
+                                                {
+                                                    <option value="@reason.Value">@reason.Key</option>
+                                                }
+                                            </select>
+                                        </label>
+                                        <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="@(() => Revoke(listing))">Revoke it</FluentButton>
+                                        <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => _revoking = null)">Keep it</FluentButton>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => Ask(record))">Revoke</FluentButton>
+                                }
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<ApiCertificateListing>? _records;
+    private string? _search;
+    private string? _message;
+    private string? _error;
+    private bool _busy;
+    private long? _revoking;
+    private int _reason;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    private async Task<System.Security.Claims.ClaimsPrincipal> Me() =>
+        (await AuthState.GetAuthenticationStateAsync()).User;
+
+    private async Task Load() => _records = await Issuance.ListForStaffAsync(await Me(), _search);
+
+    private void Ask(ApiCertificate record)
+    {
+        _message = _error = null;
+        _reason = 0;
+        _revoking = record.Id;
+    }
+
+    private async Task Revoke(ApiCertificateListing listing)
+    {
+        _busy = true;
+        _message = _error = null;
+        try
+        {
+            var revoked = await Issuance.RevokeAsStaffAsync(await Me(), listing.Certificate.Id, _reason);
+            _message = $"Certificate {revoked.SerialNumber} of '{listing.ClientName}' is revoked.";
+            _revoking = null;
+        }
+        catch (ApiClientException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            await Load();
+            _busy = false;
+        }
+    }
+
+    private static string StatusColor(ApiCertificateStatus status) => status switch
+    {
+        ApiCertificateStatus.Issued => "var(--success, #2e7d32)",
+        ApiCertificateStatus.Revoked or ApiCertificateStatus.Failed => "var(--error, #c62828)",
+        _ => "var(--neutral-foreground-hint, #616161)",
+    };
+}

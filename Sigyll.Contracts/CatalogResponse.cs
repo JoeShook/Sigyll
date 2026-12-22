@@ -27,6 +27,12 @@ public class CatalogTrustDomain
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public bool Enabled { get; set; }
+
+    /// <summary>Whether the CA will make a key and return a P12 for an API client's request in this trust domain.</summary>
+    public bool ApiSoftwareP12 { get; set; }
+
+    /// <summary>Whether such a P12 holds the root certificate as well as the issuing CAs.</summary>
+    public bool ApiP12IncludesRoot { get; set; }
 }
 
 /// <summary>
@@ -50,4 +56,7 @@ public class CatalogProfile
 
     /// <summary>When true, requests for this profile always require human RA approval.</summary>
     public bool RequiresRaApproval { get; set; }
+
+    /// <summary>How long a certificate from this profile is valid, in days.</summary>
+    public int ValidityDays { get; set; }
 }

@@ -542,13 +542,13 @@ key: a finalized order is issued by the CA through the RA API, like a request ma
 - A small ACME client written for the tests drives full orders against the portal on PostgreSQL, with stand-ins for
   the CA's RA API and for the web servers that answer http-01
 
-## API Access for Apps (first slice)
+## API Access for Apps
 
 An app can call the certificate request portal on its own, with OAuth 2.0 client credentials and `private_key_jwt`
 client authentication (`Sigyll.Portal/Services/ApiAccess`). There are no client secrets: the app keeps a private
 key, the portal keeps the matching public key. The token endpoint is OpenIddict's; its tables and the portal's own
-are in `V8__api_access.sql`. This slice is registration, the token endpoint and a placeholder API route; issuance
-through the API is not built yet.
+are in `V8__api_access.sql`. An approved app asks for certificates from the Trust Domains and Certificate Profiles
+staff granted it, lists the ones it was issued and revokes them.
 
 ### Registration
 - A signed-in portal account opens **API Access** (`/api-access`), names the app and uploads its public key. The
@@ -590,18 +590,126 @@ an assertion, or with any other grant type is refused.
 - Send `Authorization: Bearer <access_token>` to routes under `/api/v1`. They need the `certificates.issue` scope and
   an app that is still approved, checked on every call, so a suspended app is refused at once even while it holds a
   token that has not expired
-- `GET /api/v1/profiles` is the only route so far and answers `{"profiles":[]}`
 - Access tokens are protected with the portal's Data Protection keys (kept in the database), so they work on every
   instance; no row is kept per token
 
-### Not yet
-- Issuing, listing and revoking certificates through the API, which Trust Domains and Certificate Profiles an app may
-  use, and rate limits
+### What an app may ask for
+- An approved app can ask for nothing until staff grant it something. On **API Clients** (`/ra/api-clients`) RA staff
+  and portal admins add and remove **grants**: one Trust Domain with one Certificate Profile, picked from what the CA
+  offers. Grants go to the audit trail (`api-client.grant-added`, `api-client.grant-removed`)
+- `GET /api/v1/profiles` lists the app's grants that the CA still offers:
+  `{"profiles":[{"trustDomain","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[]}]}`.
+  `serverMadeKey` says whether the trust domain lets the CA make the key; `keyAlgorithms` is empty when it does not
 
-### Tests (`_tests/Sigyll.Portal.Integration.Tests/ApiAccess`)
-- Key uploads that are taken and refused; and, against the portal on PostgreSQL, tokens for an approved app and
-  refusals for a pending or suspended one, a wrong key, a wrong audience, an expired, over-long, replayed or
-  unidentified assertion, a missing scope, and the API with and without a token
+### Asking for a certificate
+`POST /api/v1/certificates`, JSON, one certificate per call:
+
+| Field | |
+|---|---|
+| `trustDomain`, `profile` | required; a pair the app is granted |
+| `subjectAltNames` | required, 1 to 50 of `{"type","value"}`; `type` is `uri`, `dns`, `email`, `ip` or `npi`. Written to the certificate as sent and in the order sent |
+| `csr` | a PKCS #10 request in PEM. The app keeps its private key |
+| `keyAlgorithm`, `p12Password` | in place of `csr`: the CA makes the key and returns it once as a P12 under the app's password. `RSA-2048`, `RSA-3072`, `RSA-4096`, `ECDSA-P256`, `ECDSA-P384`, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87` |
+| `subject` | optional `{"commonName","organization","organizationalUnit","locality","stateOrProvince","country"}` |
+| `validityDays` | optional, 1 up to the profile's validity (`maxValidityDays`); the profile's validity when left out |
+| `requester` | optional, up to 256 characters: who the app is asking for. Recorded and shown to staff, not checked |
+
+- Send exactly one of `csr`, or `keyAlgorithm` with `p12Password`
+- **The password is always the app's.** `p12Password` is required on every call that asks for a key. Sigyll does not
+  default, generate, store or log one
+- **A key made by the CA** is allowed only in a trust domain whose **Make keys for the portal's API clients** setting
+  is on (an Admin sets it in the trust domain's Settings; off by default). The CA makes the key in memory, issues the
+  certificate, returns the P12 and keeps neither the key nor the P12. The P12 holds the certificate, its key and the
+  intermediate CAs; the root is added only when the trust domain's **Put the root certificate in that P12 too** is on
+- **The subject** is the `subject` fields when sent (`commonName` defaults to the first subject alternative name).
+  Otherwise it is the CSR's own subject; with an empty CSR subject, or a key made by the CA and no `subject`, it is
+  `CN=<first subject alternative name>`. A Certificate Profile's subject template is not applied here
+- The answer is `201 Created` with `Location: /api/v1/certificates/{serialNumber}` and the record:
+  `id`, `serialNumber`, `thumbprint`, `trustDomain`, `profile`, `subject`, `subjectAltNames`, `keyAlgorithm`,
+  `serverMadeKey`, `notBefore`, `notAfter`, `status` (`issued` or `revoked`), `requester`, `createdAt`, `revokedAt`,
+  `revocationReason`, `certificate` (PEM), `chain` (PEM, issuing CA first), and for a key made by the CA `pkcs12`
+  (base64) with `pkcs12IncludesRoot`. An answer that carries a P12 is sent with `Cache-Control: no-store`
+
+### Sending a request again
+- An app may send an `Idempotency-Key` header (1 to 128 printable characters, no spaces) with an order. The key is
+  the app's own and is remembered for 24 hours
+- The same key with the same request does not issue again. For a CSR the answer is the first one, `200 OK` with
+  `Idempotency-Replayed: true`. For a key made by the CA the answer is `409` `p12-not-retained` with the
+  `serialNumber` of the certificate that was issued: the P12 is not kept, so it cannot be sent twice
+- The same key with a different request is `422` `idempotency-key-reused`. A request still being answered is `409`
+  `request-in-progress` with `Retry-After`. A request that failed frees its key
+- The password is not part of what makes two requests the same
+
+### An app's certificates
+- `GET /api/v1/certificates` lists the app's own, newest first: `{"certificates":[…],"nextCursor"}`. `status=issued`
+  or `status=revoked` narrows it; `limit` is 1 to 200 (50 when left out); pass `nextCursor` back as `before` for the
+  next page. List entries leave out `certificate` and `chain`
+- `GET /api/v1/certificates/{serialNumber}` is one record with its certificate and chain. It never holds a P12
+- `POST /api/v1/certificates/{serialNumber}/revoke` revokes one, with an optional `{"reason"}`: `unspecified`
+  (when left out), `keyCompromise`, `affiliationChanged`, `superseded`, `cessationOfOperation` or
+  `privilegeWithdrawn`. The CA publishes a new CRL. The answer is the record, now `revoked`; revoking it again
+  answers the same and changes nothing
+- An app sees and revokes only what it was issued. Another app's serial number is `404`
+
+### Refusals
+Every refusal from `/api/v1` is an RFC 9457 problem (`application/problem+json`) with `type`
+(`urn:sigyll:problem:<code>`), `title`, `status`, `detail` and `code`:
+
+| Status | `code` | |
+|---|---|---|
+| 400 | `invalid-request` | the request is malformed; `detail` says what |
+| 400 | `issuance-refused` | the CA would not issue it; `detail` is the CA's reason |
+| 400 | `revocation-refused` | the CA would not revoke it |
+| 403 | `client-not-approved` | the app is pending or suspended |
+| 403 | `not-granted` | the app holds no grant for that trust domain and profile |
+| 403 | `server-made-key-not-allowed` | the trust domain takes CSRs only |
+| 404 | `not-found` | the app has no certificate with that serial number |
+| 409 | `request-in-progress`, `p12-not-retained` | see Sending a request again |
+| 422 | `idempotency-key-reused` | |
+| 429 | `rate-limited` | with `Retry-After` and `retryAfterSeconds` |
+| 502 | `ca-unavailable` | the CA could not be reached; nothing was issued or revoked |
+
+### Limits
+Per app, set under `ApiAccess:Limits` in the portal's configuration; 0 turns one off:
+
+| Setting | Default | |
+|---|---|---|
+| `CertificatesPerHour` | 20 | certificates issued in any hour, counted from the records |
+| `CertificatesPerDay` | 100 | certificates issued in any 24 hours |
+| `RequestsPerMinute` | 120 | calls of any kind, counted in memory on each instance of the portal |
+
+### Records and staff
+- Every order that reaches the CA leaves a record in the portal's database (`ApiCertificates`,
+  `V9__api_issuance.sql`): the app, the trust domain and profile, the requester the app named, the names asked for,
+  whether the CA made the key, the outcome, and for an issued certificate its serial number, thumbprint, validity,
+  certificate and chain. A private key, a P12 and a password are never among them
+- **API Certificates** (`/ra/api-certificates`, RA staff and portal admins) lists them newest first with the app, the
+  account that owns the app and the requester; search by serial number, subject, name, requester or app. Staff revoke
+  a certificate there with a reason
+- Issuing and revoking go to the portal's audit trail (`api-client.certificate-issued`,
+  `api-client.certificate-revoked`) and to the CA's
+
+### The CA's side
+- The portal holds no CA key. It asks the CA host over the internal RA API: `POST /api/ra/issue-for-client` and
+  `POST /api/ra/revoke-for-client` (`Sigyll/Program.cs`, contracts in `Sigyll.Contracts/ClientIssuanceApi.cs`,
+  `ClientIssuanceService`). The catalog now also carries each trust domain's two API settings and each profile's
+  validity
+- The issuing CA is the trust domain's intermediate CA when it has one that can sign, otherwise its root
+- The RA API revokes any end-entity certificate by serial number, never a CA certificate. That an app revokes only
+  its own is checked by the portal, which holds the records
+- The two trust domain settings are in `V17__api_software_p12.sql`. A trust domain export does not carry them
+
+### Tests
+- `_tests/Sigyll.Portal.Integration.Tests/ApiAccess`: key uploads that are taken and refused; and, against the portal
+  on PostgreSQL, tokens for an approved app and refusals for a pending or suspended one, a wrong key, a wrong
+  audience, an expired, over-long, replayed or unidentified assertion, a missing scope, and the API with and without
+  a token. With a stand-in for the CA: grants and what `profiles` answers, orders with a CSR and with a key made by
+  the CA (the P12 loads with the app's password for RSA, ECDSA and, where the platform has it, ML-DSA-87), the
+  password rule, repeats under an `Idempotency-Key`, both kinds of limit, lists and pages, an app's own
+  certificates only, revoking by the app and by staff, and a suspended app
+- `_tests/Sigyll.Signing.Tests/ClientIssuanceServiceTests.cs`: the CA's side with real CAs: the P12 for RSA, ECDSA
+  and ML-DSA-87, with and without the root, the trust domain setting, the subject rules, the order of subject
+  alternative names, validity, and revoking by serial number
 
 ---
 

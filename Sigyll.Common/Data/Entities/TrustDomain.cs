@@ -48,6 +48,16 @@ public class TrustDomain
     /// </summary>
     public PqcChainPolicy PqcChainPolicy { get; set; }
 
+    /// <summary>
+    /// Whether an API client of the portal may ask the CA to make the key for a certificate in this trust domain
+    /// and return it with the certificate as a P12. Off, such a client must send a CSR. Meant for test
+    /// communities; only an Admin changes it.
+    /// </summary>
+    public bool ApiSoftwareP12 { get; set; }
+
+    /// <summary>Whether a P12 made for an API client holds the root certificate as well as the issuing CAs.</summary>
+    public bool ApiP12IncludesRoot { get; set; }
+
     public ICollection<TrustDomainBaseUrl> BaseUrls { get; set; } = new List<TrustDomainBaseUrl>();
     public ICollection<CaCertificate> CaCertificates { get; set; } = new List<CaCertificate>();
     public ICollection<DidDocument> DidDocuments { get; set; } = new List<DidDocument>();

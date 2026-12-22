@@ -180,6 +180,7 @@ try
         };
     });
     builder.Services.AddScoped<CertificateIssuanceService>();
+    builder.Services.AddScoped<ClientIssuanceService>();
     builder.Services.AddSingleton<IRemoteKeyStore, RemoteKeyStore>();
 
     // Export to Vault KV with the operator's own token (settings in the database, set on the Settings page)
@@ -459,8 +460,9 @@ try
             Log.Warning("RA API accepts the development placeholder key; this is refused outside Development");
     }
 
-    // The RA can only ask for CSR-based issuance and for revocation of certificates whose exchange purpose
-    // authorization it withdrew; every other service call from its requests is refused.
+    // The RA can only ask for issuance (from a CSR, or for an API client) and for revocation of end-entity
+    // certificates (an exchange purpose it withdrew, or an API client's own); every other service call from its
+    // requests is refused.
     var RaClient = OperatorIdentity.System("ra-client", Permission.IssueFromRa, Permission.RevokeFromRa);
 
     app.MapGet("/api/ra/catalog", async (HttpContext http, IDbContextFactory<SigyllDbContext> dbFactory) =>
@@ -481,6 +483,8 @@ try
                 Name = t.Name,
                 Description = t.Description,
                 Enabled = t.Enabled,
+                ApiSoftwareP12 = t.ApiSoftwareP12,
+                ApiP12IncludesRoot = t.ApiP12IncludesRoot,
             }).ToList(),
             Profiles = profiles.Select(t => new CatalogProfile
             {
@@ -490,6 +494,7 @@ try
                 AllowedSanTypes = t.SubjectAltNameTypes,
                 AllowAutoIssue = t.AllowAutoIssue,
                 RequiresRaApproval = t.RequiresRaApproval,
+                ValidityDays = t.ValidityDays,
             }).ToList(),
         };
         return Results.Ok(response);
@@ -593,6 +598,38 @@ try
 
     // Revokes the listed certificates whose exchange purpose authorization the RA withdrew (reason privilegeWithdrawn),
     // each only if a URI SAN carries that exchange purpose, and publishes new CRLs. Audit-logged by the service.
+    // An approved API client of the portal asks for a certificate: with its own CSR, or, where the trust domain
+    // allows it, with a key made here and returned once as a P12 under the client's password.
+    app.MapPost("/api/ra/issue-for-client", async (
+        HttpContext http,
+        ClientIssuanceApiRequest apiRequest,
+        OperatorContext operatorContext,
+        ClientIssuanceService clientIssuance) =>
+    {
+        if (!RaAuth.IsAuthorized(http, raOptions)) return Results.Unauthorized();
+        operatorContext.RunAs(RaClient);
+
+        var result = await clientIssuance.IssueAsync(apiRequest, http.RequestAborted);
+        http.Response.Headers.CacheControl = "no-store";
+        return result.Success ? Results.Ok(result)
+            : Results.Json(result, statusCode: result.Refused ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest);
+    });
+
+    // Revokes one end-entity certificate an API client of the portal was issued, and publishes a new CRL.
+    app.MapPost("/api/ra/revoke-for-client", async (
+        HttpContext http,
+        ClientRevocationApiRequest apiRequest,
+        OperatorContext operatorContext,
+        CertificateManagementService management) =>
+    {
+        if (!RaAuth.IsAuthorized(http, raOptions)) return Results.Unauthorized();
+        operatorContext.RunAs(RaClient);
+
+        var result = await management.RevokeForClientAsync(
+            apiRequest.SerialNumber, apiRequest.Reason, apiRequest.ClientRef, apiRequest.RequestedBy, http.RequestAborted);
+        return result.Success ? Results.Ok(result) : Results.BadRequest(result);
+    });
+
     app.MapPost("/api/ra/revoke-by-exchange-purpose", async (
         HttpContext http,
         RevocationApiRequest apiRequest,

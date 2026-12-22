@@ -4,8 +4,10 @@
 @attribute [Authorize(Roles = "RA,PortalAdmin")]
 @using Microsoft.AspNetCore.Authorization
 @using Sigyll.Portal.Data.Entities
+@using Sigyll.Portal.Services
 @using Sigyll.Portal.Services.ApiAccess
 @inject ApiClientService Clients
+@inject CatalogService Catalog
 @inject AuthenticationStateProvider AuthState
 
 <PageTitle>API Clients</PageTitle>
@@ -13,6 +15,7 @@
 <FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8;">
     Apps that portal accounts registered to call the portal on their own. An app can get a token only while it is
     approved. Suspending one stops new tokens at once and makes the API refuse the tokens it already holds.
+    An approved app can ask for certificates only from the trust domains and certificate profiles it is granted here.
 </FluentLabel>
 
 @if (_message is not null)
@@ -42,6 +45,7 @@ else
                     <th style="text-align: left; padding: .4rem .6rem;">Registered by</th>
                     <th style="text-align: left; padding: .4rem .6rem;">Status</th>
                     <th style="text-align: left; padding: .4rem .6rem;">Keys</th>
+                    <th style="text-align: left; padding: .4rem .6rem;">May issue from</th>
                     <th></th>
                 </tr>
             </thead>
@@ -71,6 +75,53 @@ else
                                 <div style="white-space: nowrap;">@key.Kind</div>
                             }
                         </td>
+                        <td style="padding: .6rem;" data-testid="api-client-grants">
+                            @if (client.Grants.Count == 0)
+                            {
+                                <div style="opacity: .8;">Nothing</div>
+                            }
+                            @foreach (var grant in client.Grants)
+                            {
+                                var held = grant;
+                                <div style="display: flex; align-items: center; gap: .4rem; margin-bottom: .2rem;">
+                                    <span style="word-break: break-word;">@held.ProfileName <span style="opacity: .8;">in</span> @held.TrustDomainName</span>
+                                    <FluentButton Appearance="Appearance.Stealth" Disabled="@_busy" Title="@($"Remove {held.ProfileName} in {held.TrustDomainName}")"
+                                                  OnClick="@(() => RemoveGrant(client, held))">Remove</FluentButton>
+                                </div>
+                            }
+                            @if (_grantFor == client.Id)
+                            {
+                                <div style="display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-top: .4rem;">
+                                    <label>
+                                        <div style="font-size: .85rem;">Trust domain</div>
+                                        <select @bind="_grantTrustDomain" aria-label="Trust domain" data-testid="grant-trust-domain">
+                                            <option value="">Choose</option>
+                                            @foreach (var name in _trustDomains)
+                                            {
+                                                <option value="@name">@name</option>
+                                            }
+                                        </select>
+                                    </label>
+                                    <label>
+                                        <div style="font-size: .85rem;">Certificate profile</div>
+                                        <select @bind="_grantProfile" aria-label="Certificate profile" data-testid="grant-profile">
+                                            <option value="">Choose</option>
+                                            @foreach (var name in _profiles)
+                                            {
+                                                <option value="@name">@name</option>
+                                            }
+                                        </select>
+                                    </label>
+                                    <FluentButton Appearance="Appearance.Accent" Disabled="@(_busy || string.IsNullOrEmpty(_grantTrustDomain) || string.IsNullOrEmpty(_grantProfile))"
+                                                  OnClick="@(() => AddGrant(client))">Grant</FluentButton>
+                                    <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => _grantFor = null)">Close</FluentButton>
+                                </div>
+                            }
+                            else
+                            {
+                                <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => OpenGrant(client))">Add</FluentButton>
+                            }
+                        </td>
                         <td style="padding: .6rem 0 .6rem .6rem; text-align: right;">
                             @if (client.Status != ApiClientStatus.Approved)
                             {
@@ -93,6 +144,11 @@ else
     private string? _message;
     private string? _error;
     private bool _busy;
+    private int? _grantFor;
+    private string _grantTrustDomain = "";
+    private string _grantProfile = "";
+    private List<string> _trustDomains = [];
+    private List<string> _profiles = [];
 
     protected override async Task OnInitializedAsync() => await Load();
 
@@ -111,6 +167,33 @@ else
     {
         await Clients.SuspendAsync(me, client.Id);
         return $"'{client.Name}' ({client.ClientId}) is suspended.";
+    });
+
+    private async Task OpenGrant(ApiClient client)
+    {
+        _message = _error = null;
+        var catalog = await Catalog.GetCatalogAsync();
+        _trustDomains = [.. catalog.TrustDomains.Where(t => t.Enabled).Select(t => t.Name).Order()];
+        _profiles = [.. catalog.Profiles.Select(p => p.Name).Order()];
+        _grantTrustDomain = _trustDomains.Count == 1 ? _trustDomains[0] : "";
+        _grantProfile = "";
+        _grantFor = client.Id;
+        if (_trustDomains.Count == 0 || _profiles.Count == 0)
+            _error = "The CA offers no trust domains or certificate profiles right now.";
+    }
+
+    private Task AddGrant(ApiClient client) => Do(async me =>
+    {
+        await Clients.GrantAsync(me, client.Id, _grantTrustDomain, _grantProfile);
+        var granted = $"'{client.Name}' may now issue from '{_grantProfile}' in '{_grantTrustDomain}'.";
+        _grantProfile = "";
+        return granted;
+    });
+
+    private Task RemoveGrant(ApiClient client, ApiClientGrant grant) => Do(async me =>
+    {
+        await Clients.RemoveGrantAsync(me, client.Id, grant.Id);
+        return $"'{client.Name}' may no longer issue from '{grant.ProfileName}' in '{grant.TrustDomainName}'.";
     });
 
     private async Task Do(Func<System.Security.Claims.ClaimsPrincipal, Task<string>> work)

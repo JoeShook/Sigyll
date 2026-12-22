@@ -1,0 +1,399 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//                    Joseph.Shook@Surescripts.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
+using Sigyll.Common.Data.Entities;
+using Sigyll.Common.Security;
+using Sigyll.Common.Services;
+using Sigyll.Common.Services.Jobs;
+using Sigyll.Common.Services.Signing;
+using Sigyll.Contracts;
+using Xunit;
+
+namespace Sigyll.Signing.Tests;
+
+/// <summary>
+/// Issuance for an API client of the portal: from the client's CSR, or with a key made by the CA and returned once
+/// as a P12 where the trust domain allows it.
+/// </summary>
+public class ClientIssuanceServiceTests
+{
+    private const string Password = "client-chosen-p12-password";
+    private readonly TestDbContextFactory _dbFactory = new();
+
+    private ClientIssuanceService Service(IOperatorContext? operatorContext = null)
+    {
+        operatorContext ??= TestOperators.Full;
+        return new ClientIssuanceService(_dbFactory, operatorContext,
+            new CertificateIssuanceService(_dbFactory, operatorContext, NullLogger<CertificateIssuanceService>.Instance));
+    }
+
+    private static ClientIssuanceApiRequest P12Request(string algorithm) => new()
+    {
+        TrustDomainName = "Test TD",
+        ProfileName = "Client",
+        ClientRef = "client-1",
+        RequesterRef = "someone@example.test",
+        KeyAlgorithm = algorithm,
+        P12Password = Password,
+        RequestedSans = [new ApiSanEntry { Type = "uri", Value = "https://fhir.example.test/r4" }],
+    };
+
+    [Theory]
+    [InlineData("RSA-2048")]
+    [InlineData("ECDSA-P256")]
+    [InlineData("ECDSA-P384")]
+    public async Task AKeyMadeByTheCa_ComesBackOnceAsAP12ThatLoads(string algorithm)
+    {
+        await SeedAsync(softwareP12: true);
+
+        var result = await Service().IssueAsync(P12Request(algorithm));
+
+        result.Success.ShouldBeTrue(result.Error);
+        result.KeyAlgorithm.ShouldBe(algorithm);
+        await ShouldBeAUsableP12Async(result, expectRoot: false);
+    }
+
+    [Fact]
+    public async Task AnMlDsa87Key_ComesBackAsAP12ThatLoads()
+    {
+        if (!MLDsa.IsSupported) return;   // not on this platform's crypto library
+        await SeedAsync(softwareP12: true);
+
+        var result = await Service().IssueAsync(P12Request("ML-DSA-87"));
+
+        result.Success.ShouldBeTrue(result.Error);
+        result.KeyAlgorithm.ShouldBe("ML-DSA-87");
+        using var loaded = X509CertificateLoader.LoadPkcs12(Convert.FromBase64String(result.Pkcs12Base64!), Password);
+        loaded.HasPrivateKey.ShouldBeTrue();
+        using var key = loaded.GetMLDsaPrivateKey();
+        key.ShouldNotBeNull();
+        key.Algorithm.ShouldBe(MLDsaAlgorithm.MLDsa87);
+    }
+
+    [Fact]
+    public async Task TheP12_HoldsTheRoot_OnlyWhereTheTrustDomainSaysSo()
+    {
+        await SeedAsync(softwareP12: true, includesRoot: true);
+
+        var result = await Service().IssueAsync(P12Request("ECDSA-P256"));
+
+        result.Success.ShouldBeTrue(result.Error);
+        await ShouldBeAUsableP12Async(result, expectRoot: true);
+    }
+
+    [Fact]
+    public async Task WithoutTheTrustDomainSetting_AKeyIsRefused_AndACsrStillWorks()
+    {
+        await SeedAsync(softwareP12: false);
+
+        var refused = await Service().IssueAsync(P12Request("RSA-2048"));
+        refused.Success.ShouldBeFalse();
+        refused.Refused.ShouldBeTrue();
+        refused.Error!.ShouldContain("Send a CSR");
+
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = P12Request("unused");
+        request.KeyAlgorithm = null;
+        request.P12Password = null;
+        request.CsrPem = new CertificateRequest("CN=from the csr, O=Csr Org", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        var issued = await Service().IssueAsync(request);
+
+        issued.Success.ShouldBeTrue(issued.Error);
+        issued.Pkcs12Base64.ShouldBeNull();
+        issued.Subject.ShouldBe("CN=from the csr, O=Csr Org");
+        using var certificate = X509Certificate2.CreateFromPem(issued.CertificatePem!);
+        using var publicKey = certificate.GetECDsaPublicKey()!;
+        publicKey.ExportSubjectPublicKeyInfo().ShouldBe(key.ExportSubjectPublicKeyInfo());
+    }
+
+    [Fact]
+    public async Task APassword_IsAlwaysTheClients()
+    {
+        await SeedAsync(softwareP12: true);
+        var request = P12Request("RSA-2048");
+        request.P12Password = "";
+
+        var result = await Service().IssueAsync(request);
+
+        result.Success.ShouldBeFalse();
+        result.Error!.ShouldContain("P12 password is required");
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task TheSubject_IsTheClientsFields_OrTheFirstSan_AndSansKeepTheirOrder()
+    {
+        await SeedAsync(softwareP12: true);
+        var request = P12Request("ECDSA-P256");
+        request.RequestedSans =
+        [
+            new ApiSanEntry { Type = "uri", Value = "https://second.example.test/r4" },
+            new ApiSanEntry { Type = "uri", Value = "https://first.example.test/r4" },
+            new ApiSanEntry { Type = "dns", Value = "first.example.test" },
+        ];
+
+        var plain = await Service().IssueAsync(request);
+        plain.Success.ShouldBeTrue(plain.Error);
+        plain.Subject.ShouldBe("CN=https://second.example.test/r4");
+
+        request.Subject = new ClientSubject
+        {
+            Organization = "Example, Inc.", OrganizationalUnit = "Testing", Locality = "Portland",
+            StateOrProvince = "Oregon", Country = "us",
+        };
+        var named = await Service().IssueAsync(request);
+        named.Success.ShouldBeTrue(named.Error);
+        using var certificate = X509Certificate2.CreateFromPem(named.CertificatePem!);
+        certificate.Subject
+            .ShouldBe("CN=https://second.example.test/r4, OU=Testing, O=\"Example, Inc.\", L=Portland, S=Oregon, C=US");
+
+        var san = certificate.Extensions.OfType<X509SubjectAlternativeNameExtension>().Single();
+        // Read from the extension itself: how a platform prints it differs. 6 is a URI, 2 a DNS name.
+        var names = new System.Formats.Asn1.AsnReader(san.RawData, System.Formats.Asn1.AsnEncodingRules.DER).ReadSequence();
+        var written = new List<string>();
+        while (names.HasData)
+        {
+            var tag = names.PeekTag();
+            written.Add($"{tag.TagValue}:{names.ReadCharacterString(System.Formats.Asn1.UniversalTagNumber.IA5String, tag)}");
+        }
+        written.ShouldBe(["6:https://second.example.test/r4", "6:https://first.example.test/r4", "2:first.example.test"]);
+
+        request.Subject = new ClientSubject { Country = "USA" };
+        var bad = await Service().IssueAsync(request);
+        bad.Success.ShouldBeFalse();
+        bad.Error!.ShouldContain("two letters");
+    }
+
+    [Fact]
+    public async Task ACsr_CanBeGivenAnotherSubject_AndAnEmptyOneGetsTheFirstSan()
+    {
+        await SeedAsync(softwareP12: false);
+        using var key = RSA.Create(2048);
+        var request = P12Request("unused");
+        request.KeyAlgorithm = null;
+        request.P12Password = null;
+        request.CsrPem = new CertificateRequest("CN=from the csr", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSigningRequestPem();
+        request.Subject = new ClientSubject { CommonName = "chosen by the client", Organization = "Example" };
+
+        var renamed = await Service().IssueAsync(request);
+        renamed.Success.ShouldBeTrue(renamed.Error);
+        renamed.Subject.ShouldBe("CN=chosen by the client, O=Example");
+
+        request.Subject = null;
+        request.CsrPem = new CertificateRequest(new X500DistinguishedName(""), key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSigningRequestPem();
+        var unnamed = await Service().IssueAsync(request);
+        unnamed.Success.ShouldBeTrue(unnamed.Error);
+        unnamed.Subject.ShouldBe("CN=https://fhir.example.test/r4");
+    }
+
+    [Fact]
+    public async Task Validity_IsTheProfiles_OrShorter_NeverLonger()
+    {
+        await SeedAsync(softwareP12: true);
+        var request = P12Request("ECDSA-P256");
+
+        request.ValidityDays = 30;
+        var shorter = await Service().IssueAsync(request);
+        shorter.Success.ShouldBeTrue(shorter.Error);
+        (shorter.NotAfter!.Value - shorter.NotBefore!.Value).TotalDays.ShouldBe(30, 0.01);
+
+        request.ValidityDays = 366;
+        var longer = await Service().IssueAsync(request);
+        longer.Success.ShouldBeFalse();
+        longer.Error!.ShouldContain("between 1 and 365");
+    }
+
+    [Fact]
+    public async Task BadRequests_AreRefusedBeforeAnythingIsIssued()
+    {
+        await SeedAsync(softwareP12: true);
+
+        var both = P12Request("RSA-2048");
+        both.CsrPem = "-----BEGIN CERTIFICATE REQUEST-----\nAAAA\n-----END CERTIFICATE REQUEST-----";
+        (await Service().IssueAsync(both)).Error!.ShouldContain("not both");
+
+        var unknownKey = P12Request("RSA-1024");
+        (await Service().IssueAsync(unknownKey)).Error!.ShouldContain("Unknown key algorithm");
+
+        var noSans = P12Request("RSA-2048");
+        noSans.RequestedSans = [];
+        (await Service().IssueAsync(noSans)).Error!.ShouldContain("At least one");
+
+        var caProfile = P12Request("RSA-2048");
+        caProfile.ProfileName = "Intermediate";
+        (await Service().IssueAsync(caProfile)).Error!.ShouldContain("Unknown profile");
+
+        await Should.ThrowAsync<OperatorAccessDeniedException>(
+            () => Service(TestOperators.With(Permission.View)).IssueAsync(P12Request("RSA-2048")));
+
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AClientsCertificate_IsRevokedBySerial_Once_AndACaCertificateNever()
+    {
+        await SeedAsync(softwareP12: true);
+        var issued = await Service().IssueAsync(P12Request("ECDSA-P256"));
+        issued.Success.ShouldBeTrue(issued.Error);
+        var management = Management(TestOperators.With(Permission.RevokeFromRa));
+
+        var revoked = await management.RevokeForClientAsync(issued.SerialNumber!.ToLowerInvariant(), 1, "client-1", "client-1");
+        revoked.Success.ShouldBeTrue(revoked.Error);
+        revoked.AlreadyRevoked.ShouldBeFalse();
+        revoked.CrlError.ShouldBeNull();
+
+        var again = await management.RevokeForClientAsync(issued.SerialNumber!, null, "client-1", "staff@example.test");
+        again.Success.ShouldBeTrue();
+        again.AlreadyRevoked.ShouldBeTrue();
+
+        await using var db = _dbFactory.CreateDbContext();
+        var row = db.IssuedCertificates.Single();
+        row.IsRevoked.ShouldBeTrue();
+        row.RevocationReason.ShouldBe(1);
+        db.Crls.ShouldNotBeEmpty();
+
+        var caSerial = db.CaCertificates.First().SerialNumber;
+        (await management.RevokeForClientAsync(caSerial, null, "client-1", "client-1")).Success.ShouldBeFalse();
+        (await management.RevokeForClientAsync(issued.SerialNumber!, 6, "client-1", "client-1")).Success.ShouldBeFalse();
+        db.CaCertificates.ShouldAllBe(c => !c.IsRevoked);
+    }
+
+    private CertificateManagementService Management(IOperatorContext operatorContext)
+    {
+        var httpFactory = new NoHttpClientFactory();
+        return new CertificateManagementService(_dbFactory, operatorContext,
+            NullLogger<CertificateManagementService>.Instance,
+            new ChainValidationService(_dbFactory, operatorContext, httpFactory, NullLogger<ChainValidationService>.Instance),
+            new CrlGenerationService(_dbFactory, operatorContext, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider()));
+    }
+
+    private sealed class NoHttpClientFactory : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new();
+    }
+
+    /// <summary>The P12 loads with the client's password, has the new key, the issuing CA, and the root only if asked.</summary>
+    private async Task ShouldBeAUsableP12Async(ClientIssuanceApiResult result, bool expectRoot)
+    {
+        result.Pkcs12Base64.ShouldNotBeNullOrEmpty();
+        var bytes = Convert.FromBase64String(result.Pkcs12Base64);
+
+        using var leaf = X509CertificateLoader.LoadPkcs12(bytes, Password);
+        leaf.HasPrivateKey.ShouldBeTrue();
+        leaf.SerialNumber.ShouldBe(result.SerialNumber);
+        leaf.Thumbprint.ShouldBe(result.Thumbprint);
+        Should.Throw<CryptographicException>(() => X509CertificateLoader.LoadPkcs12(bytes, "not the password"));
+
+        var all = X509CertificateLoader.LoadPkcs12Collection(bytes, Password);
+        var subjects = all.Select(c => c.Subject).ToList();
+        subjects.ShouldContain("CN=Test Intermediate CA");
+        if (expectRoot) subjects.ShouldContain("CN=Test Root CA");
+        else subjects.ShouldNotContain("CN=Test Root CA");
+        all.Count.ShouldBe(expectRoot ? 3 : 2);
+        foreach (var c in all) c.Dispose();
+
+        // The chain is returned whole beside the P12, root included, and the CA keeps no key.
+        result.ChainPem!.ShouldContain("BEGIN CERTIFICATE");
+        var chain = new X509Certificate2Collection();
+        chain.ImportFromPem(result.ChainPem);
+        chain.Count.ShouldBe(2);
+
+        await using var db = _dbFactory.CreateDbContext();
+        var row = db.IssuedCertificates.Single(c => c.SerialNumber == result.SerialNumber);
+        row.EncryptedPfxBytes.ShouldBeNull();
+        row.PfxPassword.ShouldBeNull();
+    }
+
+    private async Task SeedAsync(bool softwareP12, bool includesRoot = false)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+
+        var trustDomain = new TrustDomain
+        {
+            Name = "Test TD", Enabled = true, ApiSoftwareP12 = softwareP12, ApiP12IncludesRoot = includesRoot,
+        };
+        db.TrustDomains.Add(trustDomain);
+        db.CertificateProfiles.Add(new CertificateProfile
+        {
+            Name = "Client",
+            CertificateType = CertificateType.EndEntityClient,
+            KeyAlgorithm = "RSA",
+            KeySize = 2048,
+            ValidityDays = 365,
+            KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature,
+            IsKeyUsageCritical = true,
+            ExtendedKeyUsageOids = "1.3.6.1.5.5.7.3.2",
+            HashAlgorithm = "SHA256",
+        });
+        db.CertificateProfiles.Add(new CertificateProfile
+        {
+            Name = "Intermediate", CertificateType = CertificateType.IntermediateCa, KeyAlgorithm = "RSA", KeySize = 2048,
+        });
+        await db.SaveChangesAsync();
+
+        using var rootKey = RSA.Create(2048);
+        var rootRequest = new CertificateRequest("CN=Test Root CA", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        rootRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(rootRequest.PublicKey, false));
+        using var rootCert = rootRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-2), DateTimeOffset.UtcNow.AddYears(10));
+
+        using var intermediateKey = RSA.Create(2048);
+        var intermediateRequest = new CertificateRequest("CN=Test Intermediate CA", intermediateKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        intermediateRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        intermediateRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        intermediateRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(intermediateRequest.PublicKey, false));
+        using var intermediatePublic = intermediateRequest.Create(rootCert, DateTimeOffset.UtcNow.AddDays(-1),
+            DateTimeOffset.UtcNow.AddYears(5), RandomNumberGenerator.GetBytes(12));
+        using var intermediateCert = intermediatePublic.CopyWithPrivateKey(intermediateKey);
+
+        var root = new CaCertificate
+        {
+            TrustDomainId = trustDomain.Id,
+            Name = "Test Root CA",
+            Subject = rootCert.Subject,
+            X509CertificatePem = rootCert.ExportCertificatePem(),
+            Thumbprint = rootCert.Thumbprint,
+            SerialNumber = rootCert.SerialNumber,
+            KeyAlgorithm = "RSA",
+            KeySize = 2048,
+            NotBefore = rootCert.NotBefore,
+            NotAfter = rootCert.NotAfter,
+        };
+        db.CaCertificates.Add(root);
+        await db.SaveChangesAsync();
+
+        db.CaCertificates.Add(new CaCertificate
+        {
+            TrustDomainId = trustDomain.Id,
+            ParentId = root.Id,
+            Name = "Test Intermediate CA",
+            Subject = intermediateCert.Subject,
+            X509CertificatePem = intermediateCert.ExportCertificatePem(),
+            EncryptedPfxBytes = intermediateCert.Export(X509ContentType.Pkcs12, "test"),
+            PfxPassword = "test",
+            Thumbprint = intermediateCert.Thumbprint,
+            SerialNumber = intermediateCert.SerialNumber,
+            KeyAlgorithm = "RSA",
+            KeySize = 2048,
+            NotBefore = intermediateCert.NotBefore,
+            NotAfter = intermediateCert.NotAfter,
+        });
+        await db.SaveChangesAsync();
+    }
+}
