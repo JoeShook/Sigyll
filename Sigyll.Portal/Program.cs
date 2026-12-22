@@ -11,6 +11,7 @@ using Sigyll.Portal.Components.Account;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Services;
 using Sigyll.Portal.Services.Acme;
+using Sigyll.Portal.Services.ApiAccess;
 using Sigyll.ServiceDefaults;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -127,6 +128,9 @@ builder.Services.AddScoped<RequestWorkflowService>();
 
 // The ACME server (RFC 8555). Registered always; its endpoints answer only while Acme:Enabled is true.
 builder.Services.AddAcmeServer(builder.Configuration);
+
+// API access for apps: registration, the token endpoint (/connect/token) and the API it guards (/api/v1).
+builder.Services.AddApiAccess(builder.Configuration);
 
 // Account mail (confirm an address, reset a password) goes through the mail server in Portal:Email. With none
 // configured nothing is sent, and Development shows the confirmation link on the page instead.
@@ -251,6 +255,9 @@ app.MapAdditionalIdentityEndpoints();
 
 // ACME clients authenticate with their account key (a signed request), never with a portal session.
 app.MapAcmeServer();
+
+// Apps authenticate to the token endpoint with a signed assertion and to the API with the token it gives.
+app.MapApiAccess();
 
 // Authenticated download of an issued certificate / chain (requester-owned only).
 app.MapGet("/requests/{id:int}/download/cert", async (int id, HttpContext http, PortalDbContext db) =>

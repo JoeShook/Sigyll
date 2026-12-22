@@ -43,6 +43,11 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
     public DbSet<AcmeChallenge> AcmeChallenges => Set<AcmeChallenge>();
     public DbSet<AcmeNonce> AcmeNonces => Set<AcmeNonce>();
 
+    // API access for apps (V8__api_access.sql).
+    public DbSet<ApiClient> ApiClients => Set<ApiClient>();
+    public DbSet<ApiClientKey> ApiClientKeys => Set<ApiClientKey>();
+    public DbSet<ApiClientAssertion> ApiClientAssertions => Set<ApiClientAssertion>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         builder.HasDefaultSchema(Schema);
@@ -150,6 +155,40 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
             e.Property(c => c.Token).HasMaxLength(64).IsRequired();
             e.HasOne(c => c.Authorization).WithMany(a => a.Challenges).HasForeignKey(c => c.AuthorizationId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // The token endpoint's own tables (OpenIddict), in this schema (V8__api_access.sql).
+        builder.UseOpenIddict();
+
+        builder.Entity<ApiClient>(e =>
+        {
+            e.HasIndex(c => c.ClientId).IsUnique();
+            e.HasIndex(c => c.OwnerUserId);
+            e.HasIndex(c => c.Status);
+            e.Property(c => c.ClientId).HasMaxLength(64).IsRequired();
+            e.Property(c => c.Name).HasMaxLength(100).IsRequired();
+            e.Property(c => c.OwnerUserId).IsRequired();
+            e.Property(c => c.DecidedBy).HasMaxLength(256);
+            e.HasOne<PortalUser>().WithMany().HasForeignKey(c => c.OwnerUserId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<ApiClientKey>(e =>
+        {
+            e.HasIndex(k => new { k.ApiClientId, k.Thumbprint }).IsUnique();
+            e.Property(k => k.Thumbprint).HasMaxLength(64).IsRequired();
+            e.Property(k => k.KeyId).HasMaxLength(128).IsRequired();
+            e.Property(k => k.Kind).HasMaxLength(32).IsRequired();
+            e.Property(k => k.KeyJson).IsRequired();
+            e.HasOne(k => k.ApiClient).WithMany(c => c.Keys).HasForeignKey(k => k.ApiClientId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<ApiClientAssertion>(e =>
+        {
+            e.HasKey(a => new { a.ClientId, a.JtiHash });
+            e.HasIndex(a => a.ExpiresAt);
+            e.Property(a => a.ClientId).HasMaxLength(64);
+            e.Property(a => a.JtiHash).HasMaxLength(64);
         });
 
         builder.Entity<AcmeNonce>(e =>

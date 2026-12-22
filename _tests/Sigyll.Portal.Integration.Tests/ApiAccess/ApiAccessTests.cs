@@ -1,0 +1,457 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+using Sigyll.Portal.Data;
+using Sigyll.Portal.Data.Entities;
+using Sigyll.Portal.Services;
+using Sigyll.Portal.Services.ApiAccess;
+using Sigyll.Tests;
+
+namespace Sigyll.Portal.Integration.Tests.ApiAccess;
+
+/// <summary>
+/// API access end to end over PostgreSQL: an account registers an app with a public key, staff approve it, the app
+/// gets a token from /connect/token with a signed assertion and calls /api/v1 with it.
+/// </summary>
+[Collection(PortalAppCollection.Name)]
+public class ApiAccessTests(PortalApp app)
+{
+    private const string Audience = "https://localhost/";
+    private const string Profiles = "/api/v1/profiles";
+
+    [Fact]
+    public async Task AnApprovedApp_GetsAToken_AndCallsTheApi()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+
+        var token = await TokenAsync(http, Assertion(client, key));
+
+        token.Status.ShouldBe(HttpStatusCode.OK, token.Body);
+        token.Json.GetProperty("token_type").GetString().ShouldBe("Bearer");
+        token.Json.GetProperty("expires_in").GetInt32().ShouldBeInRange(1, (int)Services.ApiAccess.ApiAccess.AccessTokenLifetime.TotalSeconds);
+        token.Json.TryGetProperty("refresh_token", out _).ShouldBeFalse();
+
+        var call = await CallAsync(http, token.AccessToken);
+        call.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await call.Content.ReadAsStringAsync()).ShouldBe("""{"profiles":[]}""");
+    }
+
+    [Fact]
+    public async Task AnRsaKeyUploadedAsAJwk_Works()
+    {
+        using var key = RSA.Create(2048);
+        var p = key.ExportParameters(false);
+        var jwk = $$"""{"kty":"RSA","kid":"rsa-1","n":"{{Base64UrlEncoder.Encode(p.Modulus)}}","e":"{{Base64UrlEncoder.Encode(p.Exponent)}}"}""";
+        var client = await RegisterAsync(jwk, approve: true);
+        using var http = Api();
+
+        var token = await TokenAsync(http, Assertion(client, new RsaSecurityKey(key) { KeyId = "rsa-1" }, SecurityAlgorithms.RsaSha256));
+
+        token.Status.ShouldBe(HttpStatusCode.OK, token.Body);
+    }
+
+    [Fact]
+    public async Task AnAppWaitingForApproval_GetsNoToken()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: false);
+        using var http = Api();
+
+        (await TokenAsync(http, Assertion(client, key))).ShouldBeRefused();
+    }
+
+    [Fact]
+    public async Task ASuspendedApp_GetsNoToken_AndTheTokenItHoldsIsRefused()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+        var held = await TokenAsync(http, Assertion(client, key));
+        held.Status.ShouldBe(HttpStatusCode.OK, held.Body);
+
+        await WithServiceAsync(s => s.SuspendAsync(Staff, client.Id));
+
+        (await TokenAsync(http, Assertion(client, key))).ShouldBeRefused();
+        (await CallAsync(http, held.AccessToken)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        // Approved again, it works again.
+        await WithServiceAsync(s => s.ApproveAsync(Staff, client.Id));
+        (await TokenAsync(http, Assertion(client, key))).Status.ShouldBe(HttpStatusCode.OK);
+        (await CallAsync(http, held.AccessToken)).StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task AnAssertionSignedWithAnotherKey_IsRefused()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+
+        (await TokenAsync(http, Assertion(client, other))).ShouldBeRefused();
+        // Signed by a key registered for a different app.
+        var stranger = await RegisterAsync(other.ExportSubjectPublicKeyInfoPem(), approve: true);
+        (await TokenAsync(http, Assertion(client, other, keyId: stranger.Keys[0].KeyId))).ShouldBeRefused();
+    }
+
+    [Theory]
+    [InlineData("https://localhost/connect/token")]
+    [InlineData("https://another.example/")]
+    public async Task AnAssertionForAnotherAudience_IsRefused(string audience)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+
+        (await TokenAsync(http, Assertion(client, key, audience: audience))).ShouldBeRefused();
+    }
+
+    [Fact]
+    public async Task AnExpiredAssertion_OrOneValidForTooLong_IsRefused()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+
+        (await TokenAsync(http, Assertion(client, key, expires: DateTime.UtcNow.AddMinutes(-10)))).ShouldBeRefused();
+        (await TokenAsync(http, Assertion(client, key, expires: DateTime.UtcNow.AddHours(1)))).ShouldBeRefused();
+        (await TokenAsync(http, Assertion(client, key, expires: DateTime.UtcNow.AddMinutes(4)))).Status.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task AnAssertionSentTwice_IsRefusedTheSecondTime()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+        var assertion = Assertion(client, key);
+
+        (await TokenAsync(http, assertion)).Status.ShouldBe(HttpStatusCode.OK);
+        (await TokenAsync(http, assertion)).ShouldBeRefused();
+        // The same identifier in a newly signed assertion is the same replay.
+        var identifier = Guid.NewGuid().ToString("N");
+        (await TokenAsync(http, Assertion(client, key, identifier: identifier))).Status.ShouldBe(HttpStatusCode.OK);
+        (await TokenAsync(http, Assertion(client, key, identifier: identifier))).ShouldBeRefused();
+    }
+
+    [Fact]
+    public async Task AnAssertionWithoutAnIdentifier_OrOfTheWrongType_IsRefused()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+
+        (await TokenAsync(http, Assertion(client, key, identifier: ""))).ShouldBeRefused();
+        (await TokenAsync(http, Assertion(client, key, type: "JWT"))).ShouldBeRefused();
+        (await TokenAsync(http, Assertion(client, key, subject: "someone-else"))).ShouldBeRefused();
+    }
+
+    [Fact]
+    public async Task ARequestWithoutAnAssertion_IsRefused()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+
+        (await PostTokenAsync(http, new()
+        {
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = client.ClientId,
+            ["scope"] = Services.ApiAccess.ApiAccess.IssueScope,
+        })).ShouldBeRefused();
+        (await PostTokenAsync(http, new()
+        {
+            ["grant_type"] = "client_credentials",
+            ["client_id"] = client.ClientId,
+            ["client_secret"] = client.ClientId,
+        })).ShouldBeRefused();
+        (await PostTokenAsync(http, new()
+        {
+            ["grant_type"] = "password",
+            ["username"] = PortalApp.BootstrapAdmin,
+            ["password"] = PortalApp.Password,
+        })).ShouldBeRefused();
+    }
+
+    [Fact]
+    public async Task TheApi_RefusesACallWithoutAToken_WithAStatusAndNoPage()
+    {
+        using var http = Api();
+
+        var none = await http.GetAsync(Profiles);
+        none.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await none.Content.ReadAsStringAsync()).ShouldNotContain("<html", Case.Insensitive);
+
+        (await CallAsync(http, "not-a-token")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task ATokenWithoutTheScope_CannotCallTheApi()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+
+        var token = await PostTokenAsync(http, new()
+        {
+            ["grant_type"] = "client_credentials",
+            ["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            ["client_assertion"] = Assertion(client, key),
+        });
+        token.Status.ShouldBe(HttpStatusCode.OK, token.Body);
+
+        (await CallAsync(http, token.AccessToken)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        // A scope the portal does not have is refused outright.
+        (await TokenAsync(http, Assertion(client, key), scope: "everything")).ShouldBeRefused();
+    }
+
+    [Fact]
+    public async Task AKeyCanBeReplaced_WithoutAGap()
+    {
+        using var first = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var second = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        var owner = await NewOwnerAsync();
+        var client = await RegisterAsync(first.ExportSubjectPublicKeyInfoPem(), approve: true, owner);
+        using var http = Api();
+
+        await WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, second.ExportSubjectPublicKeyInfoPem()));
+        (await TokenAsync(http, Assertion(client, first))).Status.ShouldBe(HttpStatusCode.OK);
+        var withSecond = await TokenAsync(http, Assertion(client, second, algorithm: SecurityAlgorithms.EcdsaSha384));
+        withSecond.Status.ShouldBe(HttpStatusCode.OK, withSecond.Body);
+
+        await WithServiceAsync(s => s.RemoveKeyAsync(owner, client.Id, client.Keys[0].Id));
+        (await TokenAsync(http, Assertion(client, first))).ShouldBeRefused();
+        (await TokenAsync(http, Assertion(client, second, algorithm: SecurityAlgorithms.EcdsaSha384))).Status.ShouldBe(HttpStatusCode.OK);
+
+        // The only key left stays until its replacement is there.
+        var mine = (await WithServiceAsync(s => s.ListMineAsync(owner))).ShouldHaveSingleItem();
+        var last = mine.Keys.ShouldHaveSingleItem();
+        (await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.RemoveKeyAsync(owner, client.Id, last.Id))))
+            .Message.ShouldContain("only key");
+    }
+
+    [Fact]
+    public async Task Registration_TakesPublicKeysOnly_AndWaitsForStaff()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var owner = await NewOwnerAsync();
+
+        (await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.RegisterAsync(owner, "My app", key.ExportPkcs8PrivateKeyPem()))))
+            .Message.ShouldContain("private key");
+        await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.RegisterAsync(owner, " ", key.ExportSubjectPublicKeyInfoPem())));
+        (await WithServiceAsync(s => s.ListMineAsync(owner))).ShouldBeEmpty();
+
+        var client = await WithServiceAsync(s => s.RegisterAsync(owner, "  My app ", key.ExportSubjectPublicKeyInfoPem()));
+
+        client.Name.ShouldBe("My app");
+        client.Status.ShouldBe(ApiClientStatus.Pending);
+        client.ClientId.ShouldStartWith("api-");
+        client.DecidedBy.ShouldBeNull();
+        // Nothing private was kept.
+        client.Keys.ShouldHaveSingleItem().KeyJson.ShouldNotContain("\"d\"");
+        (await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, key.ExportSubjectPublicKeyInfoPem()))))
+            .Message.ShouldContain("already has that key");
+    }
+
+    [Fact]
+    public async Task OnlyTheOwner_ManagesAnAppsKeys_AndOnlyStaffDecide()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var intruderKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var owner = await NewOwnerAsync();
+        var intruder = await NewOwnerAsync();
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true, owner);
+
+        await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.AddKeysAsync(intruder, client.Id, intruderKey.ExportSubjectPublicKeyInfoPem())));
+        await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.RemoveKeyAsync(intruder, client.Id, client.Keys[0].Id)));
+        await Should.ThrowAsync<UnauthorizedAccessException>(() => WithServiceAsync(s => s.ApproveAsync(owner, client.Id)));
+        await Should.ThrowAsync<UnauthorizedAccessException>(() => WithServiceAsync(s => s.SuspendAsync(owner, client.Id)));
+        await Should.ThrowAsync<UnauthorizedAccessException>(() => WithServiceAsync(s => s.ListAllAsync(owner)));
+        (await WithServiceAsync(s => s.ListMineAsync(intruder))).ShouldBeEmpty();
+
+        using var http = Api();
+        (await TokenAsync(http, Assertion(client, intruderKey))).ShouldBeRefused();
+        (await TokenAsync(http, Assertion(client, key))).Status.ShouldBe(HttpStatusCode.OK);
+        (await WithServiceAsync(s => s.ListAllAsync(Staff))).ShouldContain(l => l.Client.ClientId == client.ClientId && l.Owner == owner.Identity!.Name);
+    }
+
+    [Fact]
+    public async Task EveryChange_GoesToTheAuditTrail()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var second = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var owner = await NewOwnerAsync();
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true, owner);
+        await WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, second.ExportSubjectPublicKeyInfoPem()));
+        await WithServiceAsync(s => s.RemoveKeyAsync(owner, client.Id, client.Keys[0].Id));
+        await WithServiceAsync(s => s.SuspendAsync(Staff, client.Id));
+
+        var events = await app.AuditEventsAsync(owner.Identity!.Name!);
+
+        events.Select(e => e.Action).ShouldBe(
+        [
+            PortalAuditActions.ApiClientRegistered,
+            PortalAuditActions.ApiClientApproved,
+            PortalAuditActions.ApiClientKeyAdded,
+            PortalAuditActions.ApiClientKeyRemoved,
+            PortalAuditActions.ApiClientSuspended,
+        ]);
+        events.ShouldAllBe(e => e.Detail!.Contains(client.ClientId));
+        events[1].Actor.ShouldBe(Staff.Identity!.Name);
+    }
+
+    [Fact]
+    public async Task ThePages_AreForSignedInAccounts_AndTheStaffPageForStaff()
+    {
+        using var anonymous = app.Browser();
+        (await Browser.GetAsync(anonymous, "/api-access")).Url.AbsolutePath.ShouldBe("/Account/Login");
+        (await Browser.GetAsync(anonymous, "/ra/api-clients")).Url.AbsolutePath.ShouldBe("/Account/Login");
+
+        var email = $"api-{Guid.NewGuid():N}@example.test";
+        await app.CreateUserAsync(email);
+        using var browser = app.Browser();
+        await Browser.SubmitAsync(browser, "/Account/Login", "login", new Dictionary<string, string>
+        {
+            ["Input.Email"] = email,
+            ["Input.Password"] = PortalApp.Password,
+        });
+
+        var mine = await Browser.GetAsync(browser, "/api-access");
+        mine.Url.AbsolutePath.ShouldBe("/api-access");
+        mine.Html.ShouldContain("API Access");
+        mine.Html.ShouldContain("Register an app");
+        (await Browser.GetAsync(browser, "/ra/api-clients")).Url.AbsolutePath.ShouldBe("/Account/AccessDenied");
+
+        // With an app registered, the page lists it with its client identifier and key.
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: false,
+            Principal((await app.FindUserAsync(email))!.Id, email));
+        var listed = await Browser.GetAsync(browser, "/api-access");
+        listed.Html.ShouldContain(client.ClientId);
+        listed.Html.ShouldContain("EC P-256");
+        listed.Html.ShouldContain("Waiting for staff to approve it");
+    }
+
+    // ---- helpers ----
+
+    private static ClaimsPrincipal Staff { get; } = Principal("staff-id", "ra@example.test", "RA");
+
+    private static ClaimsPrincipal Principal(string id, string name, params string[] roles) => new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.NameIdentifier, id), new Claim(ClaimTypes.Name, name), .. roles.Select(r => new Claim(ClaimTypes.Role, r))],
+        "test", ClaimTypes.Name, ClaimTypes.Role));
+
+    private async Task<ClaimsPrincipal> NewOwnerAsync()
+    {
+        var email = $"owner-{Guid.NewGuid():N}@example.test";
+        await app.CreateUserAsync(email);
+        return Principal((await app.FindUserAsync(email))!.Id, email);
+    }
+
+    private async Task<ApiClient> RegisterAsync(string publicKey, bool approve, ClaimsPrincipal? owner = null)
+    {
+        owner ??= await NewOwnerAsync();
+        var client = await WithServiceAsync(s => s.RegisterAsync(owner, "Test app", publicKey));
+        if (approve)
+            await WithServiceAsync(s => s.ApproveAsync(Staff, client.Id));
+        return client;
+    }
+
+    private async Task<T> WithServiceAsync<T>(Func<ApiClientService, Task<T>> work)
+    {
+        using var scope = app.Factory.Services.CreateScope();
+        return await work(scope.ServiceProvider.GetRequiredService<ApiClientService>());
+    }
+
+    private Task WithServiceAsync(Func<ApiClientService, Task> work) =>
+        WithServiceAsync(async s => { await work(s); return true; });
+
+    /// <summary>An app's HTTP client: no cookies, no redirects.</summary>
+    private HttpClient Api() => app.Factory.CreateClient(new WebApplicationFactoryClientOptions
+    {
+        BaseAddress = new Uri("https://localhost"),
+        AllowAutoRedirect = false,
+        HandleCookies = false,
+    });
+
+    private static string Assertion(
+        ApiClient client, ECDsa key, string? keyId = null, string algorithm = SecurityAlgorithms.EcdsaSha256,
+        string audience = Audience, DateTime? expires = null, string? identifier = null, string? type = null, string? subject = null) =>
+        Assertion(client, new ECDsaSecurityKey(key) { KeyId = keyId ?? client.Keys.FirstOrDefault()?.KeyId }, algorithm,
+            audience, expires, identifier, type, subject);
+
+    private static string Assertion(
+        ApiClient client, SecurityKey key, string algorithm,
+        string audience = Audience, DateTime? expires = null, string? identifier = null, string? type = null, string? subject = null)
+    {
+        var claims = new Dictionary<string, object> { ["sub"] = subject ?? client.ClientId };
+        if ((identifier ?? Guid.NewGuid().ToString("N")) is { Length: > 0 } jti)
+            claims["jti"] = jti;
+        var end = expires ?? DateTime.UtcNow.AddMinutes(2);
+        return new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false }.CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = client.ClientId,
+            Audience = audience,
+            Claims = claims,
+            IssuedAt = end.AddMinutes(-3),
+            Expires = end,
+            TokenType = type ?? "client-authentication+jwt",
+            // A new key object per token: the handler caches signers by key.
+            SigningCredentials = new SigningCredentials(key, algorithm) { CryptoProviderFactory = new CryptoProviderFactory { CacheSignatureProviders = false } },
+        });
+    }
+
+    private static Task<TokenReply> TokenAsync(HttpClient http, string assertion, string scope = Services.ApiAccess.ApiAccess.IssueScope) =>
+        PostTokenAsync(http, new()
+        {
+            ["grant_type"] = "client_credentials",
+            ["scope"] = scope,
+            ["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            ["client_assertion"] = assertion,
+        });
+
+    private static async Task<TokenReply> PostTokenAsync(HttpClient http, Dictionary<string, string> form)
+    {
+        using var response = await http.PostAsync(Services.ApiAccess.ApiAccess.TokenPath, new FormUrlEncodedContent(form));
+        var body = await response.Content.ReadAsStringAsync();
+        return new TokenReply(response.StatusCode, body);
+    }
+
+    private static async Task<HttpResponseMessage> CallAsync(HttpClient http, string token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, Profiles);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await http.SendAsync(request);
+    }
+
+    private sealed record TokenReply(HttpStatusCode Status, string Body)
+    {
+        public JsonElement Json => JsonDocument.Parse(Body).RootElement;
+        public string AccessToken => Json.GetProperty("access_token").GetString()!;
+
+        /// <summary>An OAuth error answer, and no token.</summary>
+        public void ShouldBeRefused()
+        {
+            ((int)Status).ShouldBeInRange(400, 401, Body);
+            Json.TryGetProperty("error", out _).ShouldBeTrue(Body);
+            Json.TryGetProperty("access_token", out _).ShouldBeFalse(Body);
+        }
+    }
+}

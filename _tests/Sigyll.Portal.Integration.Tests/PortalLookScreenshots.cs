@@ -12,6 +12,7 @@ using System.Net;
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using Sigyll.Tests;
 
@@ -48,6 +49,8 @@ public class PortalLookScreenshots(PortalApp app)
         ("my-requests", "/requests"),
         ("ra-queue", "/ra/queue"),
         ("exchange-purposes", "/ra/exchange-purposes"),
+        ("api-access", "/api-access"),
+        ("api-clients", "/ra/api-clients"),
         ("account", "/Account/Manage"),
     ];
 
@@ -62,6 +65,8 @@ public class PortalLookScreenshots(PortalApp app)
 
         var email = $"look-{Guid.NewGuid():N}@example.test";
         var totpKey = (await app.CreateUserAsync(email, authenticator: true, passkeys: 0, "RA", "PortalAdmin"))!;
+
+        await RegisterAppsAsync(email);
 
         var port = FreePort();
         await using var factory = app.Factory.WithWebHostBuilder(builder => builder.UseStaticWebAssets());
@@ -140,6 +145,27 @@ public class PortalLookScreenshots(PortalApp app)
 
         if (only.Length == 0)
             Directory.GetFiles(folder, "portal-*.png").Length.ShouldBeGreaterThanOrEqualTo((Anonymous.Length + SignedIn.Length) * 4);
+    }
+
+    /// <summary>Two apps for the API access pages to show: one approved, one waiting.</summary>
+    private async Task RegisterAppsAsync(string email)
+    {
+        var user = (await app.FindUserAsync(email))!;
+        var me = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [
+                new(System.Security.Claims.ClaimTypes.NameIdentifier, user.Id),
+                new(System.Security.Claims.ClaimTypes.Name, email),
+                new(System.Security.Claims.ClaimTypes.Role, "RA"),
+            ],
+            "look", System.Security.Claims.ClaimTypes.Name, System.Security.Claims.ClaimTypes.Role));
+        using var scope = app.Factory.Services.CreateScope();
+        var clients = scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Services.ApiAccess.ApiClientService>();
+        using var ec = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        using var rsa = System.Security.Cryptography.RSA.Create(2048);
+        var approved = await clients.RegisterAsync(me, "Test tool", ec.ExportSubjectPublicKeyInfoPem());
+        await clients.AddKeysAsync(me, approved.Id, rsa.ExportSubjectPublicKeyInfoPem());
+        await clients.ApproveAsync(me, approved.Id);
+        await clients.RegisterAsync(me, "Nightly renewals", rsa.ExportSubjectPublicKeyInfoPem());
     }
 
     private static int FreePort()
