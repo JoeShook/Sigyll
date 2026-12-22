@@ -9,6 +9,8 @@
 
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting" Version="17.0.2" />
+    <!-- Aspire.Hosting brings YamlDotNet 18.1.0, which has a known flaw; 18.1.2 fixes it. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
 </Project>
