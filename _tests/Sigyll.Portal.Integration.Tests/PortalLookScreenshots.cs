@@ -150,6 +150,66 @@ public class PortalLookScreenshots(PortalApp app)
             Directory.GetFiles(folder, "portal-*.png").Length.ShouldBeGreaterThanOrEqualTo((Anonymous.Length + SignedIn.Length) * 4);
     }
 
+    /// <summary>The pages a visitor sees when a sign-in provider is the way in: alone, and with the administrators' emergency sign-in open.</summary>
+    [PortalLookFact]
+    public async Task TheSignInPages_WithAProvider_AtDesktopAndPhoneWidths_InBothThemes()
+    {
+        var folder = Environment.GetEnvironmentVariable("SIGYLL_LOOK_SHOTS")!;
+        Directory.CreateDirectory(folder);
+        var only = (Environment.GetEnvironmentVariable("SIGYLL_LOOK_ONLY") ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
+
+        foreach (var (mode, emergency) in new[] { ("provider", "false"), ("emergency", "true") })
+        {
+            var port = FreePort();
+            await using var factory = app.Factory.WithWebHostBuilder(builder =>
+            {
+                builder.UseStaticWebAssets();
+                // Nothing here reaches the provider: the pages only name it.
+                builder.UseSetting("Auth:Provider:Issuer", "https://accounts.example.test/");
+                builder.UseSetting("Auth:Provider:ClientId", "portal");
+                builder.UseSetting("Auth:Provider:ClientSecret", Guid.NewGuid().ToString("N"));
+                builder.UseSetting("Auth:Provider:DisplayName", "Example accounts");
+                builder.UseSetting("Auth:Provider:EmergencyAdminSignIn", emergency);
+            });
+            factory.UseKestrel(options => options.ListenLocalhost(port, listen => listen.UseHttps()));
+            factory.StartServer();
+
+            foreach (var (shape, width, height) in new[] { ("desktop", 1440, 900), ("phone", 390, 844) })
+            {
+                foreach (var theme in new[] { "light", "dark" })
+                {
+                    var context = await browser.NewContextAsync(new BrowserNewContextOptions
+                    {
+                        BaseURL = $"https://localhost:{port}",
+                        IgnoreHTTPSErrors = true,
+                        ViewportSize = new ViewportSize { Width = width, Height = height },
+                        ColorScheme = theme == "dark" ? ColorScheme.Dark : ColorScheme.Light,
+                    });
+                    var page = await context.NewPageAsync();
+                    page.SetDefaultTimeout(60_000);
+                    foreach (var (name, path) in new[] { ("landing", "/"), ("sign-in", "/Account/Login") })
+                    {
+                        var picture = $"{shape}-{theme}-{mode}-{name}";
+                        if (only.Length > 0 && !only.Any(picture.Contains)) continue;
+                        await page.GotoAsync(path);
+                        await page.EvaluateAsync("mode => localStorage.setItem('sigyll-portal-theme', JSON.stringify({ mode }))", theme);
+                        await page.ReloadAsync();
+                        await page.WaitForTimeoutAsync(2500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{picture}.png") });
+                    }
+                    await context.CloseAsync();
+                }
+            }
+        }
+
+        if (only.Length == 0)
+            Directory.GetFiles(folder, "portal-*-provider-*.png").Length.ShouldBe(8);
+    }
+
     /// <summary>Two apps for the API access pages to show: one approved, one waiting.</summary>
     private async Task RegisterAppsAsync(string email)
     {

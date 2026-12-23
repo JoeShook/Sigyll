@@ -17,7 +17,7 @@
             <p>
                 @foreach (var provider in externalLogins)
                 {
-                    <button type="submit" class="btn btn-primary" name="provider" value="@provider.Name" title="Log in using your @provider.DisplayName account">@provider.DisplayName</button>
+                    <button type="submit" class="btn btn-primary" name="provider" value="@provider.Name" title="Log in using your @provider.DisplayName account">@string.Format(ButtonText, provider.DisplayName)</button>
                 }
             </p>
         </div>
@@ -29,6 +29,9 @@
 
     /// <summary>What the buttons are for, for example "Use another service to log in."</summary>
     [Parameter] public string Heading { get; set; } = "Use another service.";
+
+    /// <summary>The words on a service's button; <c>{0}</c> is its name.</summary>
+    [Parameter] public string ButtonText { get; set; } = "{0}";
 
     [SupplyParameterFromQuery]
     private string? ReturnUrl { get; set; }

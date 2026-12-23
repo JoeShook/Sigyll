@@ -25,7 +25,7 @@
         <div class="col-lg-6">
             <section>
                 <StatusMessage Message="@errorMessage" />
-                <ExternalLoginPicker Heading="@($"This portal signs you in through {Provider.Value.DisplayName}.")" />
+                <ExternalLoginPicker Heading="@($"This portal signs you in through {Provider.Value.DisplayName}.")" ButtonText="Log in with {0}" />
             </section>
         </div>
     </div>
@@ -107,7 +107,7 @@ else
     </div>
     <div class="col-lg-4 col-lg-offset-2">
         <section>
-            <ExternalLoginPicker Heading="Use another service to log in." />
+            <ExternalLoginPicker Heading="Not an administrator?" ButtonText="Log in with {0}" />
         </section>
     </div>
 </div>
