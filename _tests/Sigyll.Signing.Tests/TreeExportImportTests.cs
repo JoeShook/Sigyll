@@ -57,6 +57,7 @@ public class TreeExportImportTests
         var trustDomain = await db.TrustDomains.Include(t => t.BaseUrls).SingleAsync();
         trustDomain.Name.ShouldBe("Lab");
         trustDomain.CrlValidityDays.ShouldBe(3);
+        (trustDomain.ApiSoftwareP12, trustDomain.ApiP12IncludesRoot).ShouldBe((true, false));
         trustDomain.BaseUrls.OrderBy(u => u.SortOrder).Select(u => u.Url).ShouldBe(["http://crl.example.test"]);
         // Where to publish belongs to the instance, not the export.
         trustDomain.BaseUrls.ShouldAllBe(u => u.PublishingBasePath == null);
@@ -356,6 +357,8 @@ public class TreeExportImportTests
             Name = "Lab",
             Description = "Lab hierarchy",
             CrlValidityDays = 3,
+            ApiSoftwareP12 = true,
+            ApiP12IncludesRoot = false,
             BaseUrls = [new TrustDomainBaseUrl { Url = "http://crl.example.test", SortOrder = 0, PublishingBasePath = "C:/publish/here" }]
         };
         var profile = new CertificateProfile { Name = "Lab client", CertificateType = CertificateType.EndEntityClient, ValidityDays = 90 };

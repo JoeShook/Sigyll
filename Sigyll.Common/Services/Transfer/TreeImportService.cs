@@ -129,6 +129,9 @@ public class TreeImportService
                 Enabled = manifest.TrustDomain.Enabled,
                 RequireHardwareKeys = manifest.TrustDomain.RequireHardwareKeys,
                 PqcChainPolicy = manifest.TrustDomain.PqcChainPolicy,
+                // A file from before these settings existed leaves them as a new trust domain has them.
+                ApiSoftwareP12 = manifest.TrustDomain.ApiSoftwareP12 ?? false,
+                ApiP12IncludesRoot = manifest.TrustDomain.ApiP12IncludesRoot ?? true,
                 BaseUrls = manifest.TrustDomain.BaseUrls
                     .Select((url, index) => new TrustDomainBaseUrl { Url = url, SortOrder = index }).ToList()
             };
