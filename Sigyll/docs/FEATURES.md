@@ -591,23 +591,23 @@ The assertion:
   address. Behind a proxy that changes the host name, set `ApiAccess:Issuer` to the public address
 - `exp` is at most 5 minutes ahead; `jti` is required and each assertion works once
 
-The answer is a standard token response: `access_token`, `token_type` `Bearer` and `expires_in` (10 minutes). There
+The request also carries a DPoP proof (below). The answer is a standard token response: `access_token`, `token_type` `DPoP` and `expires_in` (10 minutes). There
 is no refresh token; the app signs a new assertion when it needs a new token. A request with a client secret, without
 an assertion, or with any other grant type is refused.
 
 ### Calling the API
-- Send `Authorization: Bearer <access_token>` to routes under `/api/v1`. They need the `certificates.issue` scope and
+- Send `Authorization: DPoP <access_token>` and a DPoP proof (below) to routes under `/api/v1`. They need the `certificates.issue` scope and
   an app that is still approved, checked on every call, so a suspended app is refused at once even while it holds a
   token that has not expired
 - Access tokens are protected with the portal's Data Protection keys (kept in the database), so they work on every
   instance; no row is kept per token
 
 ### Binding the token to a key (DPoP)
-An app can bind its access token to a key it holds, with DPoP (RFC 9449). A copied token is then no use without
+An app's access token is bound to a key the app holds, with DPoP (RFC 9449). A copied token is then no use without
 that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
 
 - **Asking for the token**: add a `DPoP` header to the token request, holding a proof. The answer's `token_type` is
-  then `DPoP` in place of `Bearer`. The DPoP key is the app's own choice and need not be one of its registered keys;
+  `DPoP`. The DPoP key is the app's own choice and need not be one of its registered keys;
   the client assertion is still what proves who the app is
 - **Calling the API**: send `Authorization: DPoP <access_token>` and a new proof in the `DPoP` header on every call.
   A bound token sent as `Bearer`, without a proof, or with another key's proof is refused
@@ -620,8 +620,9 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
 - **Refusals**: the token endpoint answers `400` with `invalid_dpop_proof`. The API answers `401` with
   `WWW-Authenticate: DPoP error="invalid_token"` or `error="invalid_dpop_proof"`, the reason, and the accepted `algs`;
   the body is a problem document with code `invalid-token` or `invalid-dpop-proof`
-- **Optional unless switched on**: without a proof the token is a `Bearer` token as before. Set
-  `ApiAccess:RequireDpop` to `true` and the token endpoint gives bound tokens only and the API takes nothing else
+- **Required**: a token request without a proof is refused, and so is a token that is not bound to a key. A portal
+  that must still serve apps without DPoP sets `ApiAccess:RequireDpop` to `false`; it then gives a plain `Bearer`
+  token to a request without a proof and takes it as `Authorization: Bearer`
 - Behind a proxy `htu` is checked against the public address in `ApiAccess:Issuer`
 - `/.well-known/oauth-authorization-server` lists the algorithms as `dpop_signing_alg_values_supported`. The portal
   sends no `DPoP-Nonce`

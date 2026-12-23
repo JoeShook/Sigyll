@@ -230,7 +230,7 @@ public static class ApiAccess
         if (string.IsNullOrEmpty(bound))
         {
             if (token is not null)
-                return DpopRefused(http, Errors.InvalidToken, "The access token is not bound to a DPoP key; send it as a Bearer token.");
+                return DpopRefused(http, Errors.InvalidToken, "The access token is not bound to a DPoP key.");
             return Dpop.IsRequired(configuration)
                 ? DpopRefused(http, Errors.InvalidToken, "This API takes DPoP-bound access tokens only: ask for the token with a DPoP proof.")
                 : null;

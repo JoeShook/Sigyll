@@ -82,12 +82,9 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
         foreach (var (trustDomain, profile) in grants)
             await WithAsync<ApiClientService>(s => s.GrantAsync(Staff, client.Id, trustDomain, profile));
 
-        var http = _factory.CreateClient(new WebApplicationFactoryClientOptions
-        {
-            BaseAddress = new Uri("https://localhost"),
-            AllowAutoRedirect = false,
-            HandleCookies = false,
-        });
+        // No cookies, no redirects; every request carries a DPoP proof, as the API asks.
+        var dpop = new TestDpop.Handler(TestDpop.Key);
+        var http = _factory.CreateDefaultClient(new Uri("https://localhost"), dpop);
         using var reply = await http.PostAsync(Services.ApiAccess.ApiAccess.TokenPath, new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["grant_type"] = "client_credentials",
@@ -97,8 +94,7 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
         }));
         var body = await reply.Content.ReadAsStringAsync();
         reply.StatusCode.ShouldBe(HttpStatusCode.OK, body);
-        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Bearer", JsonDocument.Parse(body).RootElement.GetProperty("access_token").GetString());
+        dpop.AccessToken = JsonDocument.Parse(body).RootElement.GetProperty("access_token").GetString();
         return new TestApiClient(client, email, http);
     }
 
