@@ -12,6 +12,7 @@ using Sigyll.Portal.Data;
 using Sigyll.Portal.Services;
 using Sigyll.Portal.Services.Acme;
 using Sigyll.Portal.Services.ApiAccess;
+using Sigyll.Portal.Services.SignIn;
 using Sigyll.ServiceDefaults;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -38,6 +39,8 @@ builder.Services.AddAuthentication(options =>
         options.DefaultSignInScheme = IdentityConstants.ExternalScheme;
     })
     .AddIdentityCookies();
+// Sign-in through an OpenID Connect provider, when Auth:Provider names one. The portal's own accounts stay.
+builder.Services.AddProviderSignIn();
 
 var connectionString = builder.Configuration.GetConnectionString("PortalDb") ?? throw new InvalidOperationException("Connection string 'PortalDb' not found.");
 // The portal never uses Kerberos. Left on, the driver asks for GSS encryption on every new connection, and on a
@@ -87,7 +90,23 @@ builder.Services.AddScoped<PortalAuditTrail>();
 builder.Services.AddScoped<Sigyll.Portal.Services.Staff.StaffService>();
 builder.Services.AddScoped<Sigyll.Portal.Services.Status.PortalStatusService>();
 // A role given or taken away, and a changed password, end the account's open sessions within a minute, not half an hour.
-builder.Services.Configure<Microsoft.AspNetCore.Identity.SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.FromMinutes(1));
+builder.Services.Configure<Microsoft.AspNetCore.Identity.SecurityStampValidatorOptions>(o =>
+{
+    o.ValidationInterval = TimeSpan.FromMinutes(1);
+    // The check rebuilds the session from the account; what the sign-in provider said about this session is kept.
+    o.OnRefreshingPrincipal = refresh =>
+    {
+        if (refresh.NewPrincipal?.Identity is ClaimsIdentity renewed && refresh.CurrentPrincipal is { } current)
+        {
+            foreach (var type in new[] { ProviderSignIn.SessionClaim, ProviderSignIn.SecondFactorClaim })
+            {
+                if (current.FindFirst(type) is { } kept && !renewed.HasClaim(c => c.Type == type))
+                    renewed.AddClaim(new Claim(kept.Type, kept.Value));
+            }
+        }
+        return Task.CompletedTask;
+    };
+});
 builder.Services.AddScoped<EmailCodes>();
 
 builder.Services.AddAuthorization();
@@ -241,6 +260,8 @@ app.UseSecurityHeaders();
 // An app's key-bound access token comes as "Authorization: DPoP <token>".
 app.UseApiAccessDpop();
 app.UseAuthentication();
+// With a sign-in provider set up, the portal's own sign-in is closed.
+app.UseProviderOnlySignIn();
 // RA staff without a second factor can only set one up.
 app.UseStaffMfaEnrollment();
 app.UseAuthorization();

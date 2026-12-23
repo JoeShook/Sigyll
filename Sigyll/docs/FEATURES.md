@@ -551,6 +551,89 @@ key: a finalized order is issued by the CA through the RA API, like a request ma
 - A small ACME client written for the tests drives full orders against the portal on PostgreSQL, with stand-ins for
   the CA's RA API and for the web servers that answer http-01
 
+## Portal Sign-In Through an OpenID Connect Provider
+
+The portal can hand sign-in to an OpenID Connect provider (`Sigyll.Portal/Services/SignIn`). Any provider will do:
+the portal uses only the standard, and everything about the provider is a setting. With no provider set up, nothing
+changes and the portal signs people in itself. With one, the provider is the only way in: the portal keeps who each
+person is and their roles, and the provider keeps the passwords, passkeys and second factors.
+
+### What the portal uses
+- The provider's discovery document: only the issuer is configured
+- Authorization code flow with PKCE (`S256`)
+- From the ID token: `sub`, `email`, `email_verified`, `auth_time`, `amr`, `acr`. Nothing provider-specific
+- `max_age` when a recent sign-in is asked for, and RP-initiated logout when the provider publishes an
+  `end_session_endpoint`
+
+### Settings (`Auth:Provider`)
+| Setting | |
+|---|---|
+| `Issuer` | the provider's issuer address; up to 128 characters. Sign-in through a provider is on when this and `ClientId` are set |
+| `ClientId` | the portal's client id at the provider |
+| `ClientSecret` | the portal's secret, for a provider that takes one |
+| `ClientKey` or `ClientKeyPath` | in place of a secret: the portal's private key (PEM, EC or RSA) for `private_key_jwt`. `ClientKeyId` sets the `kid`. Exactly one of secret or key |
+| `ClientAssertionAudience` | `issuer` (default) or `token_endpoint`: what the signed assertion names as its audience |
+| `DisplayName` | the name on the button; "Single sign-on" unless set |
+| `Scopes` | `openid email` unless set |
+| `SecondFactor:Amr`, `SecondFactor:Acr` | how the provider says a second factor was used: one of these `amr` values or one of these `acr` values. With neither set, `amr` containing `mfa` (RFC 8176) |
+| `MaxAgeSeconds` | when set, sent as `max_age`, and a sign-in whose `auth_time` is older is not taken |
+| `AllowNewAccounts` | `true` unless set: whether someone new gets an account on a first sign-in |
+| `EmergencyAdminSignIn` | `false` unless set: opens the portal's own sign-in beside the provider, to PortalAdmin accounts only |
+
+The provider needs the portal's redirect address `https://<portal>/signin-provider` and, for sign-out,
+`https://<portal>/signout-callback-provider`.
+
+### Who is let in
+- A person is known by the provider's **issuer and subject together**, kept as the account's external login. An email
+  never decides it
+- A known pair signs in to its account, whatever email the provider now gives
+- An unknown pair with an email the provider vouches for (`email_verified`) gets a new account under that email,
+  already confirmed and without a password
+- An unknown pair whose email already belongs to a portal account is **not** attached to it, and is turned away
+- An unknown pair without a vouched-for email is asked for one, confirmed by mail as for any new account
+- With `AllowNewAccounts` off, an unknown pair is turned away
+
+### The portal's own sign-in is closed
+- The login page shows the provider's button and takes no password or passkey
+- Registering, password reset, the authenticator, emailed-code and recovery-code steps, and the passkey endpoints
+  lead back to the login page; nothing posted to them is taken
+- Under Account, the password, passkey, two-factor and external login pages are gone. Profile, email and personal
+  data stay
+- The rule also holds where a session is made (`PortalSignInManager.SignInWithClaimsAsync`), whatever page asked
+
+### Emergency sign-in for administrators
+- `EmergencyAdminSignIn` opens the portal's own login form again, marked as an emergency sign-in. Only an account
+  in the PortalAdmin role gets in with it; anyone else is refused, and the refusal is in the audit trail
+- Registering stays closed. The provider's button stays
+- It is for two things: getting in when the provider can't be reached, and connecting an administrator's account
+  from before the provider. That administrator (the bootstrap admin, say) logs in the portal's own way, adds the
+  provider under Account, External logins, and from then on comes in through the provider. Turn the setting off
+  afterwards
+- An administrator who should be able to use it needs a password and a second factor on the portal account, set up
+  while the setting is on
+
+### Second factor
+- Staff (RA, PortalAdmin) need a second factor. For a sign-in through the provider it is the provider's to report,
+  by the rule above; nothing set up in the portal stands in for it. Staff signed in without one reach only their
+  account pages and are told to add one at the provider and log in again
+- An emergency sign-in is the portal's own, so the portal's own second factor is what counts for it
+- What the provider said is kept for the session, through the portal's once-a-minute account check and when the
+  session is renewed after an account change
+
+### Sign-out
+- Signing out of a session that came through the provider also sends the browser to the provider's
+  `end_session_endpoint`, with `id_token_hint` and `client_id`, when it publishes one. A session the portal made
+  itself is not the provider's business
+- Sign-ins through the provider go to the audit trail (`user.signed-in`, `user.sign-in-failed`, `user.locked-out`)
+  with the issuer
+
+### Not yet
+- `prompt=login` before a security change; the settings above cover `max_age` on every sign-in only
+- DPoP toward the provider
+
+Tests: `_tests/Sigyll.Portal.Integration.Tests/SignIn`, against a stand-in provider (`FakeProvider`) that is set up
+with settings alone.
+
 ## API Access for Apps
 
 An app can call the certificate request portal on its own, with OAuth 2.0 client credentials and `private_key_jwt`
