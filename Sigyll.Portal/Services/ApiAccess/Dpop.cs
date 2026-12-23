@@ -47,8 +47,8 @@ public static class Dpop
 
     private static readonly string[] PrivateMembers = ["d", "p", "q", "dp", "dq", "qi", "oth", "k"];
 
-    /// <summary>Whether every token must be bound to a key (<c>ApiAccess:RequireDpop</c>; off unless set).</summary>
-    public static bool IsRequired(IConfiguration configuration) => configuration.GetValue("ApiAccess:RequireDpop", false);
+    /// <summary>Whether every token must be bound to a key. It must, unless <c>ApiAccess:RequireDpop</c> is set to false.</summary>
+    public static bool IsRequired(IConfiguration configuration) => configuration.GetValue("ApiAccess:RequireDpop", true);
 
     /// <summary>
     /// The address a proof for this request must name (<c>htu</c>): the request's own, on the portal's public
