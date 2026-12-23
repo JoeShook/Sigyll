@@ -41,13 +41,19 @@ internal static class IdentityComponentsEndpointRouteBuilderExtensions
             return TypedResults.Challenge(properties, [provider]);
         });
 
-        accountGroup.MapPost("/Logout", async (
+        accountGroup.MapPost("/Logout", async Task<IResult> (
+            HttpContext context,
             ClaimsPrincipal user,
             [FromServices] SignInManager<PortalUser> signInManager,
             [FromForm] string returnUrl) =>
         {
+            // A session that came through the sign-in provider ends there too, when the provider offers that.
+            var atProvider = await Sigyll.Portal.Services.SignIn.ProviderSignIn.SignOutAtProviderAsync(
+                context, user, UriHelper.BuildRelative(context.Request.PathBase, "/" + returnUrl.TrimStart('/')));
             await signInManager.SignOutAsync();
-            return TypedResults.LocalRedirect($"~/{returnUrl}");
+            return atProvider is null
+                ? TypedResults.LocalRedirect($"~/{returnUrl}")
+                : TypedResults.SignOut(atProvider, [Sigyll.Portal.Services.SignIn.ProviderSignIn.Scheme]);
         });
 
         accountGroup.MapPost("/PasskeyCreationOptions", async (

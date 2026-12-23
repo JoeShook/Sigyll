@@ -2,9 +2,13 @@
 
 @using Microsoft.AspNetCore.Authentication
 @using Microsoft.AspNetCore.Identity
+@using Microsoft.Extensions.Options
 @using Sigyll.Portal.Data
+@using Sigyll.Portal.Services.SignIn
 
 @inject UserManager<PortalUser> UserManager
+@inject IOptions<ProviderOptions> Provider
+@inject TimeProvider Clock
 @inject SignInManager<PortalUser> SignInManager
 @inject IUserStore<PortalUser> UserStore
 @inject IdentityRedirectManager RedirectManager
@@ -92,8 +96,10 @@
         }
 
         currentLogins = await UserManager.GetLoginsAsync(user);
+        // The sign-in provider (Auth:Provider) is linked under its issuer, not under its scheme's name.
         otherLogins = (await SignInManager.GetExternalAuthenticationSchemesAsync())
-            .Where(auth => currentLogins.All(ul => auth.Name != ul.LoginProvider))
+            .Where(auth => currentLogins.All(ul => auth.Name != ul.LoginProvider
+                && !(auth.Name == ProviderSignIn.Scheme && ul.LoginProvider == Provider.Value.Issuer)))
             .ToList();
 
         string? passwordHash = null;
@@ -146,7 +152,19 @@
             return;
         }
 
-        var result = await UserManager.AddLoginAsync(user, info);
+        UserLoginInfo login = info;
+        if (info.LoginProvider == ProviderSignIn.Scheme)
+        {
+            var (identity, refusal) = ProviderSignIn.Read(info, Provider.Value, Clock.GetUtcNow());
+            if (identity is null)
+            {
+                RedirectManager.RedirectToCurrentPageWithStatus($"Error: {refusal}", HttpContext);
+                return;
+            }
+            login = identity.ToLogin(Provider.Value.DisplayName);
+        }
+
+        var result = await UserManager.AddLoginAsync(user, login);
         if (result.Succeeded)
         {
             // Clear the existing external cookie to ensure a clean login process

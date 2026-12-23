@@ -551,6 +551,69 @@ key: a finalized order is issued by the CA through the RA API, like a request ma
 - A small ACME client written for the tests drives full orders against the portal on PostgreSQL, with stand-ins for
   the CA's RA API and for the web servers that answer http-01
 
+## Portal Sign-In Through an OpenID Connect Provider
+
+The portal can hand sign-in to an OpenID Connect provider (`Sigyll.Portal/Services/SignIn`). Any provider will do:
+the portal uses only the standard, and everything about the provider is a setting. With no provider set up, nothing
+changes. With one, the login page gains a button for it and the portal's own accounts, passwords and passkeys go on
+working beside it.
+
+### What the portal uses
+- The provider's discovery document: only the issuer is configured
+- Authorization code flow with PKCE (`S256`)
+- From the ID token: `sub`, `email`, `email_verified`, `auth_time`, `amr`, `acr`. Nothing provider-specific
+- `max_age` when a recent sign-in is asked for, and RP-initiated logout when the provider publishes an
+  `end_session_endpoint`
+
+### Settings (`Auth:Provider`)
+| Setting | |
+|---|---|
+| `Issuer` | the provider's issuer address; up to 128 characters. Sign-in through a provider is on when this and `ClientId` are set |
+| `ClientId` | the portal's client id at the provider |
+| `ClientSecret` | the portal's secret, for a provider that takes one |
+| `ClientKey` or `ClientKeyPath` | in place of a secret: the portal's private key (PEM, EC or RSA) for `private_key_jwt`. `ClientKeyId` sets the `kid`. Exactly one of secret or key |
+| `ClientAssertionAudience` | `issuer` (default) or `token_endpoint`: what the signed assertion names as its audience |
+| `DisplayName` | the name on the button; "Single sign-on" unless set |
+| `Scopes` | `openid email` unless set |
+| `SecondFactor:Amr`, `SecondFactor:Acr` | how the provider says a second factor was used: one of these `amr` values or one of these `acr` values. With neither set, `amr` containing `mfa` (RFC 8176) |
+| `MaxAgeSeconds` | when set, sent as `max_age`, and a sign-in whose `auth_time` is older is not taken |
+| `AllowNewAccounts` | `true` unless set: whether someone new gets an account on a first sign-in |
+
+The provider needs the portal's redirect address `https://<portal>/signin-provider` and, for sign-out,
+`https://<portal>/signout-callback-provider`.
+
+### Who is let in
+- A person is known by the provider's **issuer and subject together**, kept as the account's external login. An email
+  never decides it
+- A known pair signs in to its account, whatever email the provider now gives
+- An unknown pair with an email the provider vouches for (`email_verified`) gets a new account under that email,
+  already confirmed and without a password
+- An unknown pair whose email already belongs to a portal account is **not** attached to it. The account's owner logs
+  in the portal's way and adds the provider under Account, External logins
+- An unknown pair without a vouched-for email is asked for one, confirmed by mail as for any new account
+- With `AllowNewAccounts` off, an unknown pair is turned away
+
+### Second factor
+- Staff (RA, PortalAdmin) need a second factor. A sign-in the provider reports one for counts, by the rule above;
+  staff signed in without one are sent to set up a second factor in the portal, as before
+- Without a reported second factor, an account with an authenticator app is asked for its code, and staff whose
+  second factor is a passkey must log in with that passkey
+- What the provider said is kept for the session and survives the portal's once-a-minute account check
+
+### Sign-out
+- Signing out of a session that came through the provider also sends the browser to the provider's
+  `end_session_endpoint`, with `id_token_hint` and `client_id`, when it publishes one. A session the portal made
+  itself is not the provider's business
+- Sign-ins through the provider go to the audit trail (`user.signed-in`, `user.sign-in-failed`, `user.locked-out`)
+  with the issuer
+
+### Not yet
+- `prompt=login` before a security change; the settings above cover `max_age` on every sign-in only
+- DPoP toward the provider
+
+Tests: `_tests/Sigyll.Portal.Integration.Tests/SignIn`, against a stand-in provider (`FakeProvider`) that is set up
+with settings alone.
+
 ## API Access for Apps
 
 An app can call the certificate request portal on its own, with OAuth 2.0 client credentials and `private_key_jwt`

@@ -1,0 +1,312 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Sigyll.Portal.Services.SignIn;
+
+/// <summary>
+/// The sign-in provider the portal can hand sign-in to: any OpenID Connect provider, set up under
+/// <c>Auth:Provider</c>. Nothing here is specific to one product. With no issuer set there is no provider and the
+/// portal signs people in itself, as before.
+/// </summary>
+public sealed class ProviderOptions
+{
+    public const string Section = "Auth:Provider";
+
+    /// <summary>The provider's issuer address. Everything else about it is read from its discovery document.</summary>
+    public string? Issuer { get; set; }
+
+    public string? ClientId { get; set; }
+
+    /// <summary>The portal's secret at the provider, for a provider that takes one.</summary>
+    public string? ClientSecret { get; set; }
+
+    /// <summary>
+    /// In place of a secret: the portal's private key (PEM), with which it signs a client assertion
+    /// (<c>private_key_jwt</c>). <see cref="ClientKeyPath"/> names a file holding it instead.
+    /// </summary>
+    public string? ClientKey { get; set; }
+
+    public string? ClientKeyPath { get; set; }
+
+    /// <summary>The <c>kid</c> the provider knows the key by, when it wants one.</summary>
+    public string? ClientKeyId { get; set; }
+
+    /// <summary>
+    /// What a client assertion names as its audience: <c>issuer</c> (the default) or <c>token_endpoint</c>.
+    /// Providers differ.
+    /// </summary>
+    public string ClientAssertionAudience { get; set; } = "issuer";
+
+    /// <summary>The name on the sign-in button.</summary>
+    public string DisplayName { get; set; } = "Single sign-on";
+
+    /// <summary>The scopes asked for; <c>openid email</c> when none are set.</summary>
+    public List<string>? Scopes { get; set; }
+
+    /// <summary>How the provider says a second factor was used. One match in either list is enough.</summary>
+    public SecondFactorRule SecondFactor { get; set; } = new();
+
+    /// <summary>When set, a sign-in older than this many seconds at the provider is not taken (<c>max_age</c>).</summary>
+    public int? MaxAgeSeconds { get; set; }
+
+    /// <summary>Whether someone the portal has not seen before gets an account on their first sign-in.</summary>
+    public bool AllowNewAccounts { get; set; } = true;
+
+    public bool IsEnabled => !string.IsNullOrWhiteSpace(Issuer) && !string.IsNullOrWhiteSpace(ClientId);
+
+    public bool UsesClientKey => !string.IsNullOrWhiteSpace(ClientKey) || !string.IsNullOrWhiteSpace(ClientKeyPath);
+
+    public sealed class SecondFactorRule
+    {
+        /// <summary>
+        /// Values of the <c>amr</c> claim that mean a second factor was used. RFC 8176's <c>mfa</c> when neither
+        /// list is set.
+        /// </summary>
+        public List<string>? Amr { get; set; }
+
+        /// <summary>Values of the <c>acr</c> claim that mean a second factor was used. None unless set.</summary>
+        public List<string>? Acr { get; set; }
+
+        public bool IsMet(IEnumerable<string> amr, string? acr)
+        {
+            var wantedAmr = Amr is null && Acr is null ? ["mfa"] : Amr ?? [];
+            return amr.Any(value => wantedAmr.Contains(value, StringComparer.Ordinal))
+                || (!string.IsNullOrEmpty(acr) && (Acr ?? []).Contains(acr, StringComparer.Ordinal));
+        }
+    }
+}
+
+/// <summary>What the provider said about one sign-in.</summary>
+/// <param name="Issuer">The provider (<c>iss</c>). With <paramref name="Subject"/> it is who the person is.</param>
+/// <param name="Subject">The person at that provider (<c>sub</c>).</param>
+/// <param name="Email">Their email, when the provider gave one.</param>
+/// <param name="EmailVerified">Whether the provider vouches for that email.</param>
+/// <param name="SecondFactor">Whether the provider reported a second factor, by the portal's rule.</param>
+/// <param name="IdToken">The ID token, kept to tell the provider who is signing out.</param>
+public sealed record ProviderIdentity(
+    string Issuer, string Subject, string? Email, bool EmailVerified, bool SecondFactor, string? IdToken)
+{
+    /// <summary>The key the account is linked under. A subject too long for the column is stored as its hash.</summary>
+    public string ProviderKey => Subject.Length <= 128
+        ? Subject
+        : "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Subject)));
+
+    public UserLoginInfo ToLogin(string displayName) => new(Issuer, ProviderKey, displayName);
+}
+
+public static class ProviderSignIn
+{
+    /// <summary>The authentication scheme, and so the value the sign-in button posts.</summary>
+    public const string Scheme = "provider";
+
+    /// <summary>Marks a session the provider reported a second factor for; its value is the issuer.</summary>
+    public const string SecondFactorClaim = "sigyll:provider_mfa";
+
+    /// <summary>Marks a session that came through the provider; its value is the issuer.</summary>
+    public const string SessionClaim = "sigyll:provider";
+
+    public const string CallbackPath = "/signin-provider";
+    public const string SignedOutCallbackPath = "/signout-callback-provider";
+
+    private const string IdTokenHintItem = "sigyll.id_token_hint";
+
+    /// <summary>
+    /// Offers sign-in through the provider when <c>Auth:Provider</c> names one. The settings are read when the
+    /// portal first needs them, not while it starts, so they can come from any configuration source.
+    /// </summary>
+    public static IServiceCollection AddProviderSignIn(this IServiceCollection services)
+    {
+        services.AddOptions<ProviderOptions>().BindConfiguration(ProviderOptions.Section);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, OpenIdConnectPostConfigureOptions>());
+        services.TryAddTransient<OpenIdConnectHandler>();
+        services.AddOptions<AuthenticationOptions>().Configure<IOptions<ProviderOptions>>((authentication, configured) =>
+        {
+            if (configured.Value.IsEnabled)
+                authentication.AddScheme<OpenIdConnectHandler>(Scheme, configured.Value.DisplayName);
+        });
+        services.AddOptions<OpenIdConnectOptions>(Scheme).Configure<IOptions<ProviderOptions>>((options, configured) =>
+        {
+            var provider = configured.Value;
+            if (!provider.IsEnabled)
+                return;
+            if (provider.Issuer!.Length > 128)
+                throw new InvalidOperationException($"{ProviderOptions.Section}:Issuer is longer than 128 characters.");
+            if (provider.UsesClientKey == !string.IsNullOrEmpty(provider.ClientSecret))
+                throw new InvalidOperationException(
+                    $"{ProviderOptions.Section} needs exactly one of ClientSecret, or ClientKey / ClientKeyPath for private_key_jwt.");
+            var clientKey = provider.UsesClientKey ? ReadClientKey(provider) : null;
+
+            options.Authority = provider.Issuer;
+            options.ClientId = provider.ClientId;
+            options.ClientSecret = provider.ClientSecret;
+            options.SignInScheme = IdentityConstants.ExternalScheme;
+            options.ResponseType = OpenIdConnectResponseType.Code;
+            options.ResponseMode = OpenIdConnectResponseMode.Query;
+            options.UsePkce = true;
+            options.CallbackPath = CallbackPath;
+            options.SignedOutCallbackPath = SignedOutCallbackPath;
+            // Claims keep the names the provider gave them: sub, email, amr, acr.
+            options.MapInboundClaims = false;
+            options.GetClaimsFromUserInfoEndpoint = false;
+            options.SaveTokens = true;
+            options.Scope.Clear();
+            foreach (var scope in provider.Scopes is { Count: > 0 } scopes ? scopes : ["openid", "email"])
+                options.Scope.Add(scope);
+            if (provider.MaxAgeSeconds is { } seconds)
+                options.MaxAge = TimeSpan.FromSeconds(seconds);
+
+            options.Events.OnAuthorizationCodeReceived = async context =>
+            {
+                if (clientKey is null || context.TokenEndpointRequest is not { } request)
+                    return;
+                // private_key_jwt (RFC 7523): the portal proves itself with a short-lived JWT it signs.
+                var audience = provider.Issuer!;
+                if (string.Equals(provider.ClientAssertionAudience, "token_endpoint", StringComparison.OrdinalIgnoreCase))
+                    audience = (await context.Options.ConfigurationManager!.GetConfigurationAsync(context.HttpContext.RequestAborted)).TokenEndpoint;
+                var now = DateTime.UtcNow;
+                request.ClientSecret = null;
+                request.ClientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+                request.ClientAssertion = new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false }.CreateToken(new SecurityTokenDescriptor
+                {
+                    Issuer = provider.ClientId,
+                    Audience = audience,
+                    Claims = new Dictionary<string, object> { ["sub"] = provider.ClientId!, ["jti"] = Guid.NewGuid().ToString("N") },
+                    IssuedAt = now,
+                    NotBefore = now,
+                    Expires = now.AddMinutes(2),
+                    SigningCredentials = clientKey,
+                });
+            };
+            options.Events.OnRedirectToIdentityProviderForSignOut = context =>
+            {
+                if (context.Properties.Items.TryGetValue(IdTokenHintItem, out var hint) && !string.IsNullOrEmpty(hint))
+                    context.ProtocolMessage.IdTokenHint = hint;
+                context.ProtocolMessage.ClientId = provider.ClientId;
+                return Task.CompletedTask;
+            };
+        });
+        return services;
+    }
+
+    /// <summary>
+    /// Reads what the provider said from the sign-in it just completed, or says why it can't be used.
+    /// </summary>
+    public static (ProviderIdentity? Identity, string? Refusal) Read(ExternalLoginInfo info, ProviderOptions provider, DateTimeOffset now)
+    {
+        // The ID token itself, which the sign-in handler has already checked (signature, issuer, audience, nonce,
+        // lifetime): its claims are exactly what the provider said, under the names it used.
+        var idToken = info.AuthenticationTokens?.FirstOrDefault(t => t.Name == "id_token")?.Value;
+        if (string.IsNullOrEmpty(idToken))
+            return (null, "The sign-in provider did not say who signed in.");
+        var token = new JsonWebToken(idToken);
+        var issuer = token.Issuer;
+        var subject = token.Subject;
+        if (string.IsNullOrEmpty(issuer) || string.IsNullOrEmpty(subject))
+            return (null, "The sign-in provider did not say who signed in.");
+        if (!string.Equals(issuer, provider.Issuer, StringComparison.Ordinal))
+            return (null, "The sign-in came from a different provider than the one this portal uses.");
+
+        if (provider.MaxAgeSeconds is { } maxAge)
+        {
+            // The provider was asked for a recent sign-in (max_age); it says when the person signed in (auth_time).
+            if (!token.TryGetPayloadValue<long>("auth_time", out var authTime) ||
+                now - DateTimeOffset.FromUnixTimeSeconds(authTime) > TimeSpan.FromSeconds(maxAge) + TimeSpan.FromMinutes(1))
+            {
+                return (null, "The sign-in at the provider is too old. Sign in again.");
+            }
+        }
+
+        var amr = token.Claims.Where(c => c.Type == "amr").Select(c => c.Value);
+        var acr = token.Claims.FirstOrDefault(c => c.Type == "acr")?.Value;
+        var email = token.Claims.FirstOrDefault(c => c.Type == "email")?.Value;
+        var emailVerified = string.Equals(token.Claims.FirstOrDefault(c => c.Type == "email_verified")?.Value, "true", StringComparison.OrdinalIgnoreCase);
+        return (new ProviderIdentity(issuer, subject, string.IsNullOrWhiteSpace(email) ? null : email.Trim(), emailVerified,
+            provider.SecondFactor.IsMet(amr, acr), idToken), null);
+    }
+
+    /// <summary>
+    /// After the portal's own sign-out: where to send a browser whose session came through the provider, so the
+    /// provider ends its session too (RP-initiated logout). Null when the session was the portal's own, or the
+    /// provider publishes no end-session address.
+    /// </summary>
+    public static async Task<AuthenticationProperties?> SignOutAtProviderAsync(HttpContext http, ClaimsPrincipal user, string returnUrl)
+    {
+        if (!user.HasClaim(c => c.Type == SessionClaim))
+            return null;
+        var options = http.RequestServices.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>();
+        var schemes = http.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>();
+        if (await schemes.GetSchemeAsync(Scheme) is null)
+            return null;
+        try
+        {
+            var configuration = await options.Get(Scheme).ConfigurationManager!.GetConfigurationAsync(http.RequestAborted);
+            if (string.IsNullOrEmpty(configuration.EndSessionEndpoint))
+                return null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException)
+        {
+            // The provider can't be reached: the portal's own session is over all the same.
+            return null;
+        }
+
+        var properties = new AuthenticationProperties { RedirectUri = returnUrl };
+        if (await http.GetTokenAsync(IdentityConstants.ApplicationScheme, "id_token") is { Length: > 0 } idToken)
+            properties.Items[IdTokenHintItem] = idToken;
+        return properties;
+    }
+
+    private static SigningCredentials ReadClientKey(ProviderOptions provider)
+    {
+        var pem = !string.IsNullOrWhiteSpace(provider.ClientKey) ? provider.ClientKey! : File.ReadAllText(provider.ClientKeyPath!);
+        SecurityKey key;
+        string algorithm;
+        if (IsEc(pem))
+        {
+            var ec = ECDsa.Create();
+            ec.ImportFromPem(pem);
+            key = new ECDsaSecurityKey(ec);
+            algorithm = ec.KeySize switch { 384 => SecurityAlgorithms.EcdsaSha384, 521 => SecurityAlgorithms.EcdsaSha512, _ => SecurityAlgorithms.EcdsaSha256 };
+        }
+        else
+        {
+            var rsa = RSA.Create();
+            rsa.ImportFromPem(pem);
+            key = new RsaSecurityKey(rsa);
+            algorithm = SecurityAlgorithms.RsaSha256;
+        }
+        key.KeyId = string.IsNullOrWhiteSpace(provider.ClientKeyId) ? null : provider.ClientKeyId;
+        return new SigningCredentials(key, algorithm);
+    }
+
+    private static bool IsEc(string pem)
+    {
+        try
+        {
+            using var probe = ECDsa.Create();
+            probe.ImportFromPem(pem);
+            return true;
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            return false;
+        }
+    }
+}

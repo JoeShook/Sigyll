@@ -6,7 +6,9 @@
 @using System.Text.Encodings.Web
 @using Microsoft.AspNetCore.Identity
 @using Microsoft.AspNetCore.WebUtilities
+@using Microsoft.Extensions.Options
 @using Sigyll.Portal.Data
+@using Sigyll.Portal.Services.SignIn
 
 @inject SignInManager<PortalUser> SignInManager
 @inject UserManager<PortalUser> UserManager
@@ -15,6 +17,8 @@
 @inject NavigationManager NavigationManager
 @inject IdentityRedirectManager RedirectManager
 @inject ILogger<ExternalLogin> Logger
+@inject IOptions<ProviderOptions> Provider
+@inject TimeProvider Clock
 
 <PageTitle>Register</PageTitle>
 
@@ -67,6 +71,9 @@
 
     private string? ProviderDisplayName => externalLoginInfo?.ProviderDisplayName;
 
+    // What the sign-in provider said, when the sign-in came through it (Auth:Provider).
+    private ProviderIdentity? identity;
+
     protected override async Task OnInitializedAsync()
     {
         Input ??= new();
@@ -85,6 +92,17 @@
         }
 
         externalLoginInfo = info;
+
+        if (info.LoginProvider == ProviderSignIn.Scheme)
+        {
+            (identity, var refusal) = ProviderSignIn.Read(info, Provider.Value, Clock.GetUtcNow());
+            if (identity is null)
+            {
+                Logger.LogWarning("Sign-in through the provider was not taken: {Reason}", refusal);
+                RedirectManager.RedirectToWithStatus("Account/Login", $"Error: {refusal}", HttpContext);
+                return;
+            }
+        }
 
         if (HttpMethods.IsGet(HttpContext.Request.Method))
         {
@@ -105,6 +123,12 @@
         if (externalLoginInfo is null)
         {
             RedirectManager.RedirectToWithStatus("Account/Login", "Error loading external login information.", HttpContext);
+            return;
+        }
+
+        if (identity is not null)
+        {
+            await OnProviderCallbackAsync(identity);
             return;
         }
 
@@ -137,11 +161,85 @@
         }
     }
 
+    /// <summary>
+    /// A sign-in through the provider. Who it is rests on the provider's issuer and subject together, never on an
+    /// email: a known pair signs in to its account; an unknown one gets a new account, and is never attached to an
+    /// account that already exists, whatever email it carries.
+    /// </summary>
+    private async Task OnProviderCallbackAsync(ProviderIdentity who)
+    {
+        var portalSignIn = (PortalSignInManager)SignInManager;
+        var user = await UserManager.FindByLoginAsync(who.Issuer, who.ProviderKey);
+        if (user is null)
+        {
+            if (!Provider.Value.AllowNewAccounts)
+            {
+                RedirectManager.RedirectToWithStatus("Account/Login",
+                    "Error: There is no portal account for this sign-in. Ask the portal's staff for one.", HttpContext);
+                return;
+            }
+            if (who.Email is null || !who.EmailVerified)
+            {
+                // No email the provider vouches for: the form below asks for one, and it is confirmed by mail.
+                Input.Email = who.Email ?? "";
+                return;
+            }
+            if (await UserManager.FindByEmailAsync(who.Email) is not null || await UserManager.FindByNameAsync(who.Email) is not null)
+            {
+                RedirectManager.RedirectToWithStatus("Account/Login",
+                    $"Error: A portal account already uses {who.Email}. Log in to it here, then add {Provider.Value.DisplayName} under Account, External logins.",
+                    HttpContext);
+                return;
+            }
+
+            user = CreateUser();
+            await UserStore.SetUserNameAsync(user, who.Email, CancellationToken.None);
+            await GetEmailStore().SetEmailAsync(user, who.Email, CancellationToken.None);
+            user.EmailConfirmed = true;
+            var created = await UserManager.CreateAsync(user);
+            if (created.Succeeded)
+                created = await UserManager.AddLoginAsync(user, who.ToLogin(Provider.Value.DisplayName));
+            if (!created.Succeeded)
+            {
+                message = $"Error: {string.Join(",", created.Errors.Select(error => error.Description))}";
+                return;
+            }
+            Logger.LogInformation("An account was made for a first sign-in through the provider {Issuer}.", who.Issuer);
+        }
+
+        switch (await portalSignIn.ProviderSignInAsync(user, who))
+        {
+            case ProviderSignInOutcome.SignedIn:
+                RedirectManager.RedirectTo(ReturnUrl);
+                return;
+            case ProviderSignInOutcome.NeedsCode:
+                RedirectManager.RedirectTo("Account/LoginWith2fa", new() { ["returnUrl"] = ReturnUrl });
+                return;
+            case ProviderSignInOutcome.NeedsPasskey:
+                RedirectManager.RedirectToWithStatus("Account/Login",
+                    $"Error: {Provider.Value.DisplayName} did not report a second factor, and this account needs one. Log in with your passkey.",
+                    HttpContext);
+                return;
+            case ProviderSignInOutcome.LockedOut:
+                RedirectManager.RedirectTo("Account/Lockout");
+                return;
+            default:
+                RedirectManager.RedirectToWithStatus("Account/Login", "Error: This account can't sign in yet.", HttpContext);
+                return;
+        }
+    }
+
     private async Task OnValidSubmitAsync()
     {
         if (externalLoginInfo is null)
         {
             RedirectManager.RedirectToWithStatus("Account/Login", "Error loading external login information during confirmation.", HttpContext);
+            return;
+        }
+        if (identity is not null && !Provider.Value.AllowNewAccounts)
+        {
+            RedirectManager.RedirectToWithStatus("Account/Login",
+                "Error: There is no portal account for this sign-in. Ask the portal's staff for one.", HttpContext);
             return;
         }
 
@@ -154,7 +252,8 @@
         var result = await UserManager.CreateAsync(user);
         if (result.Succeeded)
         {
-            result = await UserManager.AddLoginAsync(user, externalLoginInfo);
+            result = await UserManager.AddLoginAsync(user,
+                identity is not null ? identity.ToLogin(Provider.Value.DisplayName) : externalLoginInfo);
             if (result.Succeeded)
             {
                 Logger.LogInformation("User created an account using {Name} provider.", externalLoginInfo.LoginProvider);

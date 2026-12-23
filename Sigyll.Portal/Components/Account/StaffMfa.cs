@@ -19,7 +19,8 @@ namespace Sigyll.Portal.Components.Account;
 /// authenticator app or a passkey. Until they have one, staff reach only their account pages, where they set it up;
 /// they can't remove their last one; and a staff member whose only second factor is a passkey must finish signing in
 /// with it. Requesters may add a second factor but don't have to, and only they may use a code sent by email
-/// (<see cref="EmailCodes"/>): for staff it counts for nothing. Required outside Development; in Development
+/// (<see cref="EmailCodes"/>): for staff it counts for nothing. A sign-in through the sign-in provider counts when
+/// the provider reported a second factor for it (<c>Auth:Provider:SecondFactor</c>). Required outside Development; in Development
 /// <c>Auth:RequireStaffMfa</c> can turn it off.
 /// </summary>
 public static class StaffMfa
@@ -90,6 +91,8 @@ public static class StaffMfa
         {
             if (context.User.Identity?.IsAuthenticated == true
                 && StaffRoles.Any(context.User.IsInRole)
+                // A session the sign-in provider reported a second factor for has had one.
+                && !context.User.HasClaim(c => c.Type == Sigyll.Portal.Services.SignIn.ProviderSignIn.SecondFactorClaim)
                 && !IsExempt(context))
             {
                 var users = context.RequestServices.GetRequiredService<UserManager<PortalUser>>();
