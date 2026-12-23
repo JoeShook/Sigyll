@@ -70,6 +70,67 @@ public class ApiAccessTests(PortalApp app)
     }
 
     [Fact]
+    public async Task AKeyUploadedWithoutAKeyId_IsFoundByItsThumbprint()
+    {
+        // A P-384 public JWK with no "kid": the portal names it by its RFC 7638 thumbprint, which the app works out for itself.
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        var p = key.ExportParameters(false);
+        var (x, y) = (Base64UrlEncoder.Encode(p.Q.X), Base64UrlEncoder.Encode(p.Q.Y));
+        var client = await RegisterAsync($$"""{"kty":"EC","crv":"P-384","x":"{{x}}","y":"{{y}}"}""", approve: true);
+        var thumbprint = Base64UrlEncoder.Encode(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(
+            $$"""{"crv":"P-384","kty":"EC","x":"{{x}}","y":"{{y}}"}""")));
+        client.Keys.ShouldHaveSingleItem().KeyId.ShouldBe(thumbprint);
+        using var http = Api();
+
+        var token = await TokenAsync(http, Assertion(client, key, keyId: thumbprint, algorithm: SecurityAlgorithms.EcdsaSha384));
+
+        token.Status.ShouldBe(HttpStatusCode.OK, token.Body);
+        (await CallAsync(http, token.AccessToken)).StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task AnAssertion_IsCheckedAgainstEveryKeyOfItsApp_WhateverKeyIdItNames()
+    {
+        using var first = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var second = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var stranger = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var owner = await NewOwnerAsync();
+        var client = await RegisterAsync(first.ExportSubjectPublicKeyInfoPem(), approve: true, owner);
+        await WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, second.ExportSubjectPublicKeyInfoPem()));
+        using var http = Api();
+
+        // No key id, or one the app never registered: the signature still has to be one of the app's own keys'.
+        foreach (var key in new[] { first, second })
+        {
+            var unnamed = await TokenAsync(http, Assertion(client, new ECDsaSecurityKey(key), SecurityAlgorithms.EcdsaSha256));
+            unnamed.Status.ShouldBe(HttpStatusCode.OK, unnamed.Body);
+            var misnamed = await TokenAsync(http, Assertion(client, key, keyId: "not-registered"));
+            misnamed.Status.ShouldBe(HttpStatusCode.OK, misnamed.Body);
+        }
+
+        (await TokenAsync(http, Assertion(client, new ECDsaSecurityKey(stranger), SecurityAlgorithms.EcdsaSha256))).ShouldBeRefused();
+        (await TokenAsync(http, Assertion(client, stranger, keyId: "not-registered"))).ShouldBeRefused();
+    }
+
+    [Theory]
+    [InlineData(SecurityAlgorithms.RsaSha256)]
+    [InlineData(SecurityAlgorithms.RsaSha384)]
+    [InlineData(SecurityAlgorithms.RsaSha512)]
+    [InlineData(SecurityAlgorithms.RsaSsaPssSha256)]
+    [InlineData(SecurityAlgorithms.RsaSsaPssSha384)]
+    [InlineData(SecurityAlgorithms.RsaSsaPssSha512)]
+    public async Task AnRsaKey_SignsWithAnyOfItsAlgorithms(string algorithm)
+    {
+        using var key = RSA.Create(2048);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+
+        var token = await TokenAsync(http, Assertion(client, new RsaSecurityKey(key) { KeyId = client.Keys[0].KeyId }, algorithm));
+
+        token.Status.ShouldBe(HttpStatusCode.OK, token.Body);
+    }
+
+    [Fact]
     public async Task AnAppWaitingForApproval_GetsNoToken()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
