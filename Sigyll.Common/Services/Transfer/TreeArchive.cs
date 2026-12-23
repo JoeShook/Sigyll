@@ -186,6 +186,13 @@ public sealed class ManifestTrustDomain
     public bool Enabled { get; set; } = true;
     public bool RequireHardwareKeys { get; set; }
     public PqcChainPolicy PqcChainPolicy { get; set; }
+
+    /// <summary>Whether the CA makes keys for the portal's API clients. Null in a file from before the setting existed.</summary>
+    public bool? ApiSoftwareP12 { get; set; }
+
+    /// <summary>Whether that P12 holds the root too. Null in a file from before the setting existed.</summary>
+    public bool? ApiP12IncludesRoot { get; set; }
+
     public List<string> BaseUrls { get; set; } = [];
 }
 
