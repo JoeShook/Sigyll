@@ -407,6 +407,21 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         });
         var busy = (await client.OrderAsync(order, "busy-1")).ShouldBeProblem(HttpStatusCode.Conflict, "request-in-progress");
         busy.Headers.RetryAfter!.Delta.ShouldNotBeNull();
+
+        // One that was cut off long ago is given up: its key works again, and staff see what happened.
+        await _host.WithAsync<PortalDbContext>(async db =>
+        {
+            db.ApiCertificates.Add(new ApiCertificate
+            {
+                ApiClientId = client.Client.Id, TrustDomainName = Software, ProfileName = Client, SubjectAltNames = "[]",
+                Status = ApiCertificateStatus.Pending, IdempotencyKey = "cut-off-1", RequestHash = seen[0].RequestHash,
+                CreatedAt = DateTime.UtcNow - ApiIssuanceService.AbandonedAfter - TimeSpan.FromMinutes(1),
+            });
+            await db.SaveChangesAsync();
+        });
+        (await client.OrderAsync(order, "cut-off-1")).Status.ShouldBe(HttpStatusCode.Created);
+        (await _host.WithAsync<ApiIssuanceService, List<ApiCertificateListing>>(s => s.ListForStaffAsync(ApiIssuanceHost.Staff, client.Client.ClientId)))
+            .Select(l => l.Certificate).ShouldContain(c => c.Status == ApiCertificateStatus.Failed && c.Error == ApiIssuanceService.AbandonedError);
     }
 
     [Fact]

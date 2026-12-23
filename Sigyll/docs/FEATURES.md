@@ -624,6 +624,9 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
   that must still serve apps without DPoP sets `ApiAccess:RequireDpop` to `false`; it then gives a plain `Bearer`
   token to a request without a proof and takes it as `Authorization: Bearer`
 - Behind a proxy `htu` is checked against the public address in `ApiAccess:Issuer`
+- A request the portal never finished answering (it was cut off, for example by a restart) is given up after 10
+  minutes: it is marked failed, stops counting toward the limits, and its `Idempotency-Key` works again. Staff see it
+  with a note that the CA may still have issued
 - `/.well-known/oauth-authorization-server` lists the algorithms as `dpop_signing_alg_values_supported`. The portal
   sends no `DPoP-Nonce`
 

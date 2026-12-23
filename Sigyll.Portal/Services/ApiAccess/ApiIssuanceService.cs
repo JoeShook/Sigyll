@@ -106,6 +106,15 @@ public class ApiIssuanceService(
     public const int MaxPasswordLength = 256;
     public static readonly TimeSpan IdempotencyWindow = TimeSpan.FromHours(24);
 
+    /// <summary>
+    /// How long a request may stay unanswered before the portal gives it up. The CA answers within seconds; one
+    /// still open after this was cut off, for example by a restart.
+    /// </summary>
+    public static readonly TimeSpan AbandonedAfter = TimeSpan.FromMinutes(10);
+
+    public const string AbandonedError =
+        "The portal stopped before the CA answered. Whether the CA issued a certificate is not known; staff can look for it on the CA.";
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>The names revocation reasons go by in the API, with their RFC 5280 codes.</summary>
@@ -182,6 +191,15 @@ public class ApiIssuanceService(
         if (!client.Grants.Any(g => g.TrustDomainName == order.TrustDomain && g.ProfileName == order.Profile))
             throw new ApiProblemException(403, "not-granted", "The client may not use this trust domain and profile.",
                 "GET /api/v1/profiles lists what the client may ask for.");
+
+        // A request that was cut off would otherwise hold its key and count toward the limits for a day.
+        var abandoned = now - AbandonedAfter;
+        await db.ApiCertificates
+            .Where(c => c.ApiClientId == client.Id && c.Status == ApiCertificateStatus.Pending && c.CreatedAt < abandoned)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(c => c.Status, ApiCertificateStatus.Failed)
+                .SetProperty(c => c.Error, AbandonedError)
+                .SetProperty(c => c.IdempotencyKey, (string?)null), ct);
 
         if (idempotencyKey is not null)
         {

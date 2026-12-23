@@ -102,8 +102,12 @@ public static class ApiAccess
                     .UseInlineHandler(static context =>
                     {
                         context.Metadata["dpop_signing_alg_values_supported"] = new OpenIddictParameter(System.Text.Json.JsonSerializer.SerializeToElement(Dpop.Algorithms));
+                        // The one way a client proves itself here; client secrets are refused.
+                        context.TokenEndpointAuthenticationMethods.Clear();
+                        context.TokenEndpointAuthenticationMethods.Add(ClientAuthenticationMethods.PrivateKeyJwt);
                         return default;
-                    }));
+                    })
+                    .SetOrder(OpenIddictServerHandlers.Discovery.AttachClientAuthenticationMethods.Descriptor.Order + 1));
 
                 options.UseAspNetCore().EnableTokenEndpointPassthrough();
             })
