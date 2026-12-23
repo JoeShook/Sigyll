@@ -8,12 +8,25 @@
 @inject SignInManager<PortalUser> SignInManager
 @inject EmailCodes EmailCodeService
 @inject IdentityRedirectManager RedirectManager
+@inject Microsoft.Extensions.Options.IOptions<Sigyll.Portal.Services.SignIn.ProviderOptions> Provider
 
 <PageTitle>Two-factor authentication (2FA)</PageTitle>
 
 <StatusMessage />
 <h3>Two-factor authentication (2FA)</h3>
-@if (Required == "1")
+@if (AtProvider)
+{
+    @* A sign-in through the provider has its second factor there, and nothing is set up here for it. *@
+    <div class="@(Required == "1" ? "alert alert-warning" : "alert alert-info")" role="alert">
+        @if (Required == "1")
+        {
+            <strong>RA staff need a second factor.</strong>
+        }
+        <p>Second factors are set up at <strong>@Provider.Value.DisplayName</strong>. Add one there, then log out of
+            the portal and log in again with it.</p>
+    </div>
+}
+else if (Required == "1")
 {
     <div class="alert alert-warning" role="alert">
         <strong>RA staff need a second factor.</strong>
@@ -21,7 +34,10 @@
             passkey</a> (Windows Hello, a phone or a security key). You can work the RA queue once one is in place.</p>
     </div>
 }
-@if (canTrack)
+@if (AtProvider)
+{
+}
+else if (canTrack)
 {
     if (emailCodesOn)
     {
@@ -99,6 +115,10 @@ else
 }
 
 @code {
+    // The provider is the only way in, or this session came through it and is being asked for a second factor.
+    private bool AtProvider => Provider.Value.IsOnlyWay
+        || (Required == "1" && HttpContext.User.HasClaim(c => c.Type == Sigyll.Portal.Services.SignIn.ProviderSignIn.SessionClaim));
+
     [SupplyParameterFromQuery(Name = "required")]
     private string? Required { get; set; }
 

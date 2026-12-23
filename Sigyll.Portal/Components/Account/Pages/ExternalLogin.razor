@@ -187,7 +187,7 @@
             if (await UserManager.FindByEmailAsync(who.Email) is not null || await UserManager.FindByNameAsync(who.Email) is not null)
             {
                 RedirectManager.RedirectToWithStatus("Account/Login",
-                    $"Error: A portal account already uses {who.Email}. Log in to it here, then add {Provider.Value.DisplayName} under Account, External logins.",
+                    $"Error: A portal account already uses {who.Email} and is not connected to {Provider.Value.DisplayName}. Ask the portal's staff to connect it.",
                     HttpContext);
                 return;
             }
@@ -211,14 +211,6 @@
         {
             case ProviderSignInOutcome.SignedIn:
                 RedirectManager.RedirectTo(ReturnUrl);
-                return;
-            case ProviderSignInOutcome.NeedsCode:
-                RedirectManager.RedirectTo("Account/LoginWith2fa", new() { ["returnUrl"] = ReturnUrl });
-                return;
-            case ProviderSignInOutcome.NeedsPasskey:
-                RedirectManager.RedirectToWithStatus("Account/Login",
-                    $"Error: {Provider.Value.DisplayName} did not report a second factor, and this account needs one. Log in with your passkey.",
-                    HttpContext);
                 return;
             case ProviderSignInOutcome.LockedOut:
                 RedirectManager.RedirectTo("Account/Lockout");

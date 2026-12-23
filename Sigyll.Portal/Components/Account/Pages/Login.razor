@@ -13,14 +13,36 @@
 @inject IdentityRedirectManager RedirectManager
 @inject IConfiguration Configuration
 @inject IWebHostEnvironment Environment
+@inject Microsoft.Extensions.Options.IOptions<Sigyll.Portal.Services.SignIn.ProviderOptions> Provider
 
 <PageTitle>Log in</PageTitle>
 
 <h1>Log in</h1>
+@if (Provider.Value.IsOnlyWay)
+{
+    @* Everyone signs in through the provider: the portal takes no password or passkey of its own. *@
+    <div class="row">
+        <div class="col-lg-6">
+            <section>
+                <StatusMessage Message="@errorMessage" />
+                <ExternalLoginPicker Heading="@($"This portal signs you in through {Provider.Value.DisplayName}.")" />
+            </section>
+        </div>
+    </div>
+}
+else
+{
 <div class="row">
     <div class="col-lg-6">
         <section>
             <StatusMessage Message="@errorMessage" />
+            @if (Provider.Value.IsEnabled)
+            {
+                <div class="alert alert-warning" role="alert">
+                    <strong>Emergency sign-in for portal administrators.</strong>
+                    Everyone else signs in through @Provider.Value.DisplayName.
+                </div>
+            }
             <EditForm EditContext="editContext" method="post" OnSubmit="LoginUser" FormName="login">
                 <DataAnnotationsValidator />
                 <ValidationSummary class="text-danger" role="alert" />
@@ -54,12 +76,15 @@
                     <p>
                         <a href="Account/ForgotPassword">Forgot your password?</a>
                     </p>
-                    <p>
-                        <a href="@(NavigationManager.GetUriWithQueryParameters("Account/Register", new Dictionary<string, object?> { ["ReturnUrl"] = ReturnUrl }))">Register as a new user</a>
-                    </p>
-                    <p>
-                        <a href="Account/ResendEmailConfirmation">Resend email confirmation</a>
-                    </p>
+                    @if (!Provider.Value.IsEnabled)
+                    {
+                        <p>
+                            <a href="@(NavigationManager.GetUriWithQueryParameters("Account/Register", new Dictionary<string, object?> { ["ReturnUrl"] = ReturnUrl }))">Register as a new user</a>
+                        </p>
+                        <p>
+                            <a href="Account/ResendEmailConfirmation">Resend email confirmation</a>
+                        </p>
+                    }
                 </div>
                 @if (demoLogins.Count > 0)
                 {
@@ -86,6 +111,7 @@
         </section>
     </div>
 </div>
+}
 
 @code {
     private string? errorMessage;
@@ -121,6 +147,12 @@
 
     public async Task LoginUser()
     {
+        if (Provider.Value.IsOnlyWay)
+        {
+            errorMessage = $"Error: This portal signs you in through {Provider.Value.DisplayName}.";
+            return;
+        }
+
         if (!string.IsNullOrEmpty(Input.Passkey?.Error))
         {
             errorMessage = $"Error: {Input.Passkey.Error}";

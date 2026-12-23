@@ -1,6 +1,7 @@
 @* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
 @inherits LayoutComponentBase
 @inject NavigationManager Navigation
+@inject Microsoft.Extensions.Options.IOptions<Sigyll.Portal.Services.SignIn.ProviderOptions> SignInProvider
 
 <FluentLayout>
     @* Phone-width screens: ticked by the header's menu button, it opens the menu over the page (look.css). *@
@@ -38,7 +39,11 @@
                 </Authorized>
                 <NotAuthorized>
                     <FluentAnchor Href="Account/Login" Appearance="Appearance.Stealth">Sign in</FluentAnchor>
-                    <FluentAnchor Href="Account/Register" Appearance="Appearance.Accent">Register</FluentAnchor>
+                    @* With a sign-in provider, accounts are made there. *@
+                    @if (!SignInProvider.Value.IsEnabled)
+                    {
+                        <FluentAnchor Href="Account/Register" Appearance="Appearance.Accent">Register</FluentAnchor>
+                    }
                 </NotAuthorized>
             </AuthorizeView>
             <ThemeToggle />

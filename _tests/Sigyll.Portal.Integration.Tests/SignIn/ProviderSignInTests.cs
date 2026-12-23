@@ -31,6 +31,8 @@ public class ProviderSignInTests(PortalApp app)
 {
     private const string Login = "/Account/Login";
     private static readonly string[] WithSecondFactor = ["pwd", "otp", "mfa"];
+    // The emergency setting: the portal's own sign-in is open beside the provider, to administrators.
+    private static readonly (string Key, string Value) Emergency = ("Auth:Provider:EmergencyAdminSignIn", "true");
 
     [Fact]
     public async Task WithNoProviderSetUp_ThePortalOffersNone()
@@ -41,6 +43,97 @@ public class ProviderSignInTests(PortalApp app)
 
         page.Html.ShouldNotContain("PerformExternalLogin");
         (await browser.GetAsync(ProviderSignIn.CallbackPath)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task WithAProvider_ItIsTheOnlyWayIn()
+    {
+        await using var rig = Start();
+        var local = NewEmail();
+        await app.CreateUserAsync(local);
+        using var browser = rig.Browser();
+
+        // The login page offers the provider and takes no password or passkey.
+        var page = await Browser.GetAsync(browser, Login);
+        page.Html.ShouldContain("PerformExternalLogin");
+        page.Html.ShouldContain("Example accounts");
+        page.Html.ShouldNotContain("Input.Password");
+        page.Html.ShouldNotContain("Input.Passkey");
+        page.Html.ShouldNotContain("Account/Register");
+
+        // The portal's own sign-in pages lead back to it, and nothing posted to them is taken.
+        foreach (var own in new[] { "/Account/Register", "/Account/ForgotPassword", "/Account/LoginWith2fa", "/Account/LoginWithRecoveryCode" })
+            (await Browser.GetAsync(browser, own)).PathAndQuery.ShouldBe(Login, own);
+        foreach (var own in new[] { Login, "/Account/Register", "/Account/PasskeyRequestOptions", "/Account/PasskeyCreationOptions" })
+        {
+            var posted = await browser.PostAsync(own, new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["Input.Email"] = local,
+                ["Input.Password"] = PortalApp.Password,
+            }));
+            // Refused before it reaches the page: not found, which the error page may hand back as a bad request.
+            posted.StatusCode.ShouldBeOneOf([HttpStatusCode.NotFound, HttpStatusCode.BadRequest], own);
+        }
+        (await Browser.GetAsync(browser, "/Account/Manage")).PathAndQuery.ShouldStartWith(Login);
+
+        // Signed in through the provider, there is no password, passkey or second factor to keep here.
+        rig.Idp.User = new FakeUser(NewSubject(), NewEmail(), EmailVerified: true);
+        (await SignInAsync(browser)).PathAndQuery.ShouldBe("/");
+        var account = await Browser.GetAsync(browser, "/Account/Manage");
+        account.PathAndQuery.ShouldBe("/Account/Manage");
+        foreach (var own in new[] { "ChangePassword", "Passkeys", "ExternalLogins", "TwoFactorAuthentication" })
+            account.Html.ShouldNotContain($"Account/Manage/{own}");
+        foreach (var own in new[] { "ChangePassword", "SetPassword", "Passkeys", "EnableAuthenticator", "ExternalLogins" })
+            (await Browser.GetAsync(browser, $"/Account/Manage/{own}")).PathAndQuery.ShouldBe("/Account/Manage", own);
+    }
+
+    [Fact]
+    public async Task AsTheOnlyWayIn_AnAccountThatExists_IsNotTakenOverByItsEmail()
+    {
+        await using var rig = Start();
+        var email = NewEmail();
+        await app.CreateUserAsync(email);
+        rig.Idp.User = new FakeUser(NewSubject(), email, EmailVerified: true);
+        using var browser = rig.Browser();
+
+        var page = await SignInAsync(browser);
+
+        page.PathAndQuery.ShouldStartWith(Login);
+        page.Html.ShouldContain("is not connected to Example accounts");
+        (await app.WithUserAsync(email, (users, u) => users.GetLoginsAsync(u))).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AsTheOnlyWayIn_OnlyASecondFactorTheProviderReports_Counts()
+    {
+        await using var rig = Start();
+        var email = NewEmail();
+        var subject = NewSubject();
+        rig.Idp.User = new FakeUser(subject, email, EmailVerified: true, Amr: ["pwd"]);
+        using (var first = rig.Browser())
+            await SignInAsync(first);
+        // An authenticator app left on the account from before the provider.
+        await app.WithUserAsync(email, async (users, u) =>
+        {
+            await users.ResetAuthenticatorKeyAsync(u);
+            return await users.SetTwoFactorEnabledAsync(u, true);
+        });
+
+        // Its code is not asked for: that page is closed.
+        using var requester = rig.Browser();
+        (await SignInAsync(requester)).PathAndQuery.ShouldBe("/");
+
+        // And it does not let staff in: they are told where a second factor is set up.
+        (await app.WithUserAsync(email, (users, u) => users.AddToRoleAsync(u, "RA"))).Succeeded.ShouldBeTrue();
+        using var staff = rig.Browser();
+        var held = await SignInAsync(staff, "/ra/queue");
+        held.PathAndQuery.ShouldBe($"{StaffMfaTestPaths.Enroll}?required=1");
+        held.Html.ShouldContain("Second factors are set up at");
+        held.Html.ShouldNotContain("EnableAuthenticator");
+
+        rig.Idp.User = rig.Idp.User with { Amr = WithSecondFactor };
+        using var twoFactors = rig.Browser();
+        (await SignInAsync(twoFactors, "/ra/queue")).PathAndQuery.ShouldBe("/ra/queue");
     }
 
     [Fact]
@@ -78,22 +171,23 @@ public class ProviderSignInTests(PortalApp app)
     }
 
     [Fact]
-    public async Task AnEmail_NeverAttachesASignIn_ToAnAccountThatExists()
+    public async Task AnEmail_NeverAttachesASignIn_ToAnAccountThatExists_ItsAdministratorConnectsIt()
     {
-        await using var rig = Start();
+        await using var rig = Start(Emergency);
         var email = NewEmail();
         await app.CreateUserAsync(email);
+        (await app.WithUserAsync(email, (users, u) => users.AddToRoleAsync(u, "PortalAdmin"))).Succeeded.ShouldBeTrue();
         rig.Idp.User = new FakeUser(NewSubject(), email, EmailVerified: true);
         using var browser = rig.Browser();
 
         var page = await SignInAsync(browser);
 
         page.PathAndQuery.ShouldStartWith(Login);
-        page.Html.ShouldContain("already uses");
+        page.Html.ShouldContain("is not connected to Example accounts");
         (await app.WithUserAsync(email, (users, u) => users.GetLoginsAsync(u))).ShouldBeEmpty();
         (await Browser.GetAsync(browser, "/Account/Manage")).PathAndQuery.ShouldStartWith(Login);
 
-        // The account's owner signs in the portal's way and adds the provider there.
+        // The administrator signs in the portal's own way, open in an emergency, and adds the provider there.
         await Browser.SubmitAsync(browser, Login, "login", new Dictionary<string, string>
         {
             ["Input.Email"] = email,
@@ -105,6 +199,8 @@ public class ProviderSignInTests(PortalApp app)
         var login = (await app.WithUserAsync(email, (users, u) => users.GetLoginsAsync(u))).ShouldHaveSingleItem();
         (login.LoginProvider, login.ProviderKey).ShouldBe((FakeProvider.Issuer, rig.Idp.User.Subject));
 
+        // From then on the administrator comes in through the provider, with the second factor it reports.
+        rig.Idp.User = rig.Idp.User with { Amr = WithSecondFactor };
         using var again = rig.Browser();
         (await SignInAsync(again)).PathAndQuery.ShouldBe("/");
     }
@@ -183,26 +279,38 @@ public class ProviderSignInTests(PortalApp app)
     }
 
     [Fact]
-    public async Task AnAccountWithAnAuthenticatorApp_IsAskedForItsCode_UnlessTheProviderReportsASecondFactor()
+    public async Task InAnEmergency_ThePortalsOwnSignIn_TakesAdministratorsOnly()
     {
-        await using var rig = Start();
-        var email = NewEmail();
-        var subject = NewSubject();
-        rig.Idp.User = new FakeUser(subject, email, EmailVerified: true);
-        using (var first = rig.Browser())
-            await SignInAsync(first);
-        await app.WithUserAsync(email, async (users, u) =>
+        await using var rig = Start(Emergency);
+        var admin = NewEmail();
+        var requester = NewEmail();
+        await app.CreateUserAsync(admin);
+        await app.CreateUserAsync(requester);
+        (await app.WithUserAsync(admin, (users, u) => users.AddToRoleAsync(u, "PortalAdmin"))).Succeeded.ShouldBeTrue();
+
+        using var first = rig.Browser();
+        var login = await Browser.GetAsync(first, Login);
+        login.Html.ShouldContain("Emergency sign-in for portal administrators");
+        login.Html.ShouldContain("PerformExternalLogin");
+        login.Html.ShouldNotContain("Account/Register");
+        (await Browser.GetAsync(first, "/Account/Register")).PathAndQuery.ShouldBe(Login);
+
+        var refused = await Browser.SubmitAsync(first, Login, "login", new Dictionary<string, string>
         {
-            await users.ResetAuthenticatorKeyAsync(u);
-            return await users.SetTwoFactorEnabledAsync(u, true);
+            ["Input.Email"] = requester,
+            ["Input.Password"] = PortalApp.Password,
         });
+        refused.Html.ShouldContain("Invalid login attempt");
+        (await Browser.GetAsync(first, "/Account/Manage")).PathAndQuery.ShouldStartWith(Login);
+        (await app.AuditEventsAsync(requester)).ShouldContain(e => e.Action == "user.sign-in-failed" && e.Detail!.Contains("closed to this account"));
 
-        using var passwordOnly = rig.Browser();
-        (await SignInAsync(passwordOnly)).PathAndQuery.ShouldStartWith("/Account/LoginWith2fa");
-
-        rig.Idp.User = rig.Idp.User with { Amr = WithSecondFactor };
-        using var twoFactors = rig.Browser();
-        (await SignInAsync(twoFactors)).PathAndQuery.ShouldBe("/");
+        using var second = rig.Browser();
+        await Browser.SubmitAsync(second, Login, "login", new Dictionary<string, string>
+        {
+            ["Input.Email"] = admin,
+            ["Input.Password"] = PortalApp.Password,
+        });
+        (await Browser.GetAsync(second, "/Account/Manage")).PathAndQuery.ShouldBe("/Account/Manage");
     }
 
     [Fact]
@@ -245,7 +353,7 @@ public class ProviderSignInTests(PortalApp app)
     [Fact]
     public async Task SigningOut_EndsTheSessionAtTheProviderToo_WhenItOffersThat()
     {
-        await using var rig = Start();
+        await using var rig = Start(Emergency);
         var email = NewEmail();
         rig.Idp.User = new FakeUser(NewSubject(), email, EmailVerified: true);
         using var browser = rig.Browser();
@@ -263,6 +371,7 @@ public class ProviderSignInTests(PortalApp app)
         // A session the portal made itself is no business of the provider's.
         var local = NewEmail();
         await app.CreateUserAsync(local);
+        (await app.WithUserAsync(local, (users, u) => users.AddToRoleAsync(u, "PortalAdmin"))).Succeeded.ShouldBeTrue();
         using var own = rig.Browser();
         await Browser.SubmitAsync(own, Login, "login", new Dictionary<string, string> { ["Input.Email"] = local, ["Input.Password"] = PortalApp.Password });
         var before = rig.Idp.LastEndSession;

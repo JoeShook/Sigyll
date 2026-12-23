@@ -260,6 +260,8 @@ app.UseSecurityHeaders();
 // An app's key-bound access token comes as "Authorization: DPoP <token>".
 app.UseApiAccessDpop();
 app.UseAuthentication();
+// With a sign-in provider set up, the portal's own sign-in is closed.
+app.UseProviderOnlySignIn();
 // RA staff without a second factor can only set one up.
 app.UseStaffMfaEnrollment();
 app.UseAuthorization();

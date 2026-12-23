@@ -1,5 +1,6 @@
 @* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
 @page "/"
+@inject Microsoft.Extensions.Options.IOptions<Sigyll.Portal.Services.SignIn.ProviderOptions> SignInProvider
 
 <PageTitle>Sigyll Portal</PageTitle>
 
@@ -30,7 +31,10 @@
                     </Authorized>
                     <NotAuthorized>
                         <a class="btn btn-primary" href="Account/Login">Sign in</a>
-                        <a class="btn btn-ghost" href="Account/Register">Create an account</a>
+                        @if (!SignInProvider.Value.IsEnabled)
+                        {
+                            <a class="btn btn-ghost" href="Account/Register">Create an account</a>
+                        }
                     </NotAuthorized>
                 </AuthorizeView>
                 <AuthorizeView Roles="RA,PortalAdmin">
@@ -238,7 +242,10 @@
                     </Authorized>
                     <NotAuthorized>
                         <a class="btn btn-primary" href="Account/Login">Sign in</a>
-                        <a class="btn btn-ghost" href="Account/Register">Create an account</a>
+                        @if (!SignInProvider.Value.IsEnabled)
+                        {
+                            <a class="btn btn-ghost" href="Account/Register">Create an account</a>
+                        }
                     </NotAuthorized>
                 </AuthorizeView>
                 <AuthorizeView Roles="RA,PortalAdmin">

@@ -70,6 +70,17 @@ public sealed class ProviderOptions
     /// <summary>Whether someone the portal has not seen before gets an account on their first sign-in.</summary>
     public bool AllowNewAccounts { get; set; } = true;
 
+    /// <summary>
+    /// Opens the portal's own sign-in (password, passkey, authenticator app) beside the provider, for portal
+    /// administrators only. Off unless set: with a provider, the provider is the only way in. For getting back in
+    /// when the provider can't be reached, and for an administrator to connect the account they had before the
+    /// provider did.
+    /// </summary>
+    public bool EmergencyAdminSignIn { get; set; }
+
+    /// <summary>Whether everyone signs in through the provider and the portal keeps no credentials of its own in use.</summary>
+    public bool IsOnlyWay => IsEnabled && !EmergencyAdminSignIn;
+
     public bool IsEnabled => !string.IsNullOrWhiteSpace(Issuer) && !string.IsNullOrWhiteSpace(ClientId);
 
     public bool UsesClientKey => !string.IsNullOrWhiteSpace(ClientKey) || !string.IsNullOrWhiteSpace(ClientKeyPath);
@@ -204,6 +215,60 @@ public static class ProviderSignIn
             };
         });
         return services;
+    }
+
+    // The portal's own ways of signing in and of holding credentials. Confirming an email, the profile, the email
+    // and the personal data pages stay: none of them signs anyone in.
+    private static readonly string[] OwnSignInPaths =
+    [
+        "/Account/Register", "/Account/ForgotPassword", "/Account/ForgotPasswordConfirmation",
+        "/Account/ResetPassword", "/Account/ResetPasswordConfirmation", "/Account/InvalidPasswordReset",
+        "/Account/ResendEmailConfirmation", "/Account/LoginWith2fa", "/Account/LoginWithEmailCode",
+        "/Account/LoginWithRecoveryCode", "/Account/PasskeyCreationOptions", "/Account/PasskeyRequestOptions",
+        "/Account/Manage/ChangePassword", "/Account/Manage/SetPassword", "/Account/Manage/EnableAuthenticator",
+        "/Account/Manage/ResetAuthenticator", "/Account/Manage/GenerateRecoveryCodes", "/Account/Manage/Disable2fa",
+        "/Account/Manage/CodesByEmail", "/Account/Manage/EmailCodes", "/Account/Manage/Passkeys",
+        "/Account/Manage/RenamePasskey", "/Account/Manage/ExternalLogins", "/Account/Manage/LinkExternalLogin",
+    ];
+
+    /// <summary>
+    /// When the provider is the only way in (<see cref="ProviderOptions.IsOnlyWay"/>), closes the portal's own
+    /// sign-in: its pages lead back to the login page or the profile, and nothing posted to them is taken. With
+    /// the emergency sign-in on they are open again, except registering; who may then use them to sign in is
+    /// decided at sign-in (<c>PortalSignInManager</c>).
+    /// </summary>
+    public static WebApplication UseProviderOnlySignIn(this WebApplication app)
+    {
+        app.Use(async (context, next) =>
+        {
+            var path = context.Request.Path;
+            var provider = context.RequestServices.GetRequiredService<IOptions<ProviderOptions>>().Value;
+            if (!path.StartsWithSegments("/Account") || !provider.IsEnabled)
+            {
+                await next();
+                return;
+            }
+
+            var reading = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method);
+            // Nobody registers here once there is a provider, the emergency sign-in included: it is for accounts
+            // that are administrators already.
+            if (provider.IsOnlyWay ? OwnSignInPaths.Any(own => path.StartsWithSegments(own)) : path.StartsWithSegments("/Account/Register"))
+            {
+                if (reading)
+                    context.Response.Redirect(context.User.Identity?.IsAuthenticated == true ? "/Account/Manage" : "/Account/Login");
+                else
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            // The login page itself stays, to show the provider's button, but takes no password or passkey.
+            if (provider.IsOnlyWay && !reading && path.Equals("/Account/Login", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            await next();
+        });
+        return app;
     }
 
     /// <summary>
