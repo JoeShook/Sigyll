@@ -238,6 +238,8 @@ app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages:
 app.UseHttpsRedirection();
 app.UseSecurityHeaders();
 
+// An app's key-bound access token comes as "Authorization: DPoP <token>".
+app.UseApiAccessDpop();
 app.UseAuthentication();
 // RA staff without a second factor can only set one up.
 app.UseStaffMfaEnrollment();

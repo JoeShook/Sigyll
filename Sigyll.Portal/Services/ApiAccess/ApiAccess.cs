@@ -52,6 +52,7 @@ public static class ApiAccess
         services.AddScoped<ApiClientService>();
         services.AddScoped<ApiIssuanceService>();
         services.AddSingleton<ApiRequestCounter>();
+        services.AddSingleton<DpopProofLog>();
         services.TryAddSingleton(TimeProvider.System);
         services.Configure<ApiIssuanceLimits>(configuration.GetSection(ApiIssuanceLimits.Section));
 
@@ -84,6 +85,26 @@ public static class ApiAccess
                     .UseScopedHandler<CheckClientAssertion>()
                     .SetOrder(OpenIddictServerHandlers.ValidateClientAssertionIssuer.Descriptor.Order + 500));
 
+                // A token bound to a key says so: token_type DPoP (RFC 9449 section 5).
+                options.AddEventHandler<ApplyTokenResponseContext>(handler => handler
+                    .UseInlineHandler(static context =>
+                    {
+                        if (context.Response.AccessToken is not null &&
+                            context.Transaction.GetHttpRequest()?.HttpContext.Items.ContainsKey(BoundTokenItem) is true)
+                        {
+                            context.Response.TokenType = Dpop.Name;
+                        }
+                        return default;
+                    })
+                    .SetOrder(int.MinValue + 100_000));
+
+                options.AddEventHandler<HandleConfigurationRequestContext>(handler => handler
+                    .UseInlineHandler(static context =>
+                    {
+                        context.Metadata["dpop_signing_alg_values_supported"] = new OpenIddictParameter(System.Text.Json.JsonSerializer.SerializeToElement(Dpop.Algorithms));
+                        return default;
+                    }));
+
                 options.UseAspNetCore().EnableTokenEndpointPassthrough();
             })
             .AddValidation(options =>
@@ -105,7 +126,8 @@ public static class ApiAccess
     {
         // By the time a request gets here the client has proved itself: OpenIddict checked the assertion's
         // signature against the client's registered keys, and CheckClientAssertion the rest.
-        app.MapPost(TokenPath, async (HttpContext http, IOpenIddictApplicationManager applications, ILoggerFactory loggers) =>
+        app.MapPost(TokenPath, async (HttpContext http, IOpenIddictApplicationManager applications, ILoggerFactory loggers,
+            IConfiguration configuration, DpopProofLog proofs, TimeProvider clock) =>
         {
             var request = http.GetOpenIddictServerRequest()
                 ?? throw new InvalidOperationException("The token request could not be read.");
@@ -121,10 +143,32 @@ public static class ApiAccess
             identity.SetClaim(Claims.Subject, request.ClientId)
                 .SetClaim(Claims.Name, await applications.GetDisplayNameAsync(application));
             identity.SetScopes(request.GetScopes().Intersect([IssueScope]));
+
+            // With a DPoP proof the token is bound to the proof's key and works only with further proofs from it.
+            var sent = http.Request.Headers[Dpop.Name];
+            if (sent.Count > 1)
+                return Refuse(Dpop.InvalidProof, "Send one DPoP proof.");
+            if (sent.Count == 1)
+            {
+                var now = clock.GetUtcNow();
+                var proof = await Dpop.ValidateAsync(sent[0], http.Request.Method, Dpop.RequestUrl(http.Request, configuration), now);
+                if (!proof.IsValid)
+                    return Refuse(Dpop.InvalidProof, proof.Error!);
+                if (!await proofs.TryUseAsync(proof, now))
+                    return Refuse(Dpop.InvalidProof, "The DPoP proof has been used before. Sign a new one for each request.");
+                identity.SetClaim(Dpop.ThumbprintClaim, proof.Thumbprint);
+                http.Items[BoundTokenItem] = true;
+            }
+            else if (Dpop.IsRequired(configuration))
+            {
+                return Refuse(Dpop.InvalidProof, "A DPoP proof is required: send one in the DPoP header.");
+            }
+
             identity.SetDestinations(static _ => [Destinations.AccessToken]);
 
             loggers.CreateLogger(typeof(ApiAccess)).LogInformation(
-                "API access: a token was given to client {ClientId}", request.ClientId);
+                "API access: a token was given to client {ClientId}{Bound}", request.ClientId,
+                sent.Count == 1 ? ", bound to its DPoP key" : "");
             return Results.SignIn(new ClaimsPrincipal(identity), properties: null,
                 OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         }).AllowAnonymous().DisableAntiforgery();
@@ -133,6 +177,8 @@ public static class ApiAccess
             .RequireAuthorization(ApiPolicy)
             // A refused call answers with its status and headers, not with the site's "not found" page.
             .WithMetadata(new Microsoft.AspNetCore.Mvc.SkipStatusCodePagesAttribute())
+            .AddEndpointFilter(async (context, next) =>
+                await CheckDpopAsync(context.HttpContext) is { } refused ? refused : await next(context))
             .AddEndpointFilter(async (context, next) =>
             {
                 // A token outlives a suspension by a few minutes; the client's standing is what counts.
@@ -148,6 +194,71 @@ public static class ApiAccess
             });
 
         api.MapApiCertificates();
+    }
+
+    /// <summary>
+    /// Lets the API read a token sent as <c>Authorization: DPoP &lt;token&gt;</c>, and remembers that it came that
+    /// way. Goes before authentication.
+    /// </summary>
+    public static IApplicationBuilder UseApiAccessDpop(this IApplicationBuilder app) => app.Use(async (http, next) =>
+    {
+        if (http.Request.Path.StartsWithSegments("/api/v1") &&
+            http.Request.Headers.Authorization is [{ } authorization] &&
+            authorization.StartsWith(Dpop.Name + " ", StringComparison.OrdinalIgnoreCase))
+        {
+            var token = authorization[(Dpop.Name.Length + 1)..].Trim();
+            http.Items[DpopTokenItem] = token;
+            http.Request.Headers.Authorization = "Bearer " + token;
+        }
+        await next(http);
+    });
+
+    private const string DpopTokenItem = "Sigyll.Portal.ApiAccess.DpopToken";
+    private const string BoundTokenItem = "Sigyll.Portal.ApiAccess.BoundToken";
+
+    /// <summary>
+    /// What an API call must show for its token: a bound token comes under the DPoP scheme with a new proof from
+    /// its key for this very request; an unbound one comes as Bearer, and only while DPoP is not required. Null
+    /// when the call may go on.
+    /// </summary>
+    private static async Task<IResult?> CheckDpopAsync(HttpContext http)
+    {
+        var bound = http.User.GetClaim(Dpop.ThumbprintClaim);
+        var token = http.Items[DpopTokenItem] as string;
+        var configuration = http.RequestServices.GetRequiredService<IConfiguration>();
+
+        if (string.IsNullOrEmpty(bound))
+        {
+            if (token is not null)
+                return DpopRefused(http, Errors.InvalidToken, "The access token is not bound to a DPoP key; send it as a Bearer token.");
+            return Dpop.IsRequired(configuration)
+                ? DpopRefused(http, Errors.InvalidToken, "This API takes DPoP-bound access tokens only: ask for the token with a DPoP proof.")
+                : null;
+        }
+        if (token is null)
+            return DpopRefused(http, Errors.InvalidToken, "The access token is bound to a DPoP key: send it as \"Authorization: DPoP <token>\" with a proof in the DPoP header.");
+
+        var sent = http.Request.Headers[Dpop.Name];
+        if (sent.Count != 1)
+            return DpopRefused(http, Dpop.InvalidProof, "Send one DPoP proof in the DPoP header.");
+        var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+        var proof = await Dpop.ValidateAsync(sent[0], http.Request.Method, Dpop.RequestUrl(http.Request, configuration), now, token);
+        if (!proof.IsValid)
+            return DpopRefused(http, Dpop.InvalidProof, proof.Error!);
+        if (!string.Equals(proof.Thumbprint, bound, StringComparison.Ordinal))
+            return DpopRefused(http, Dpop.InvalidProof, "The DPoP proof is signed with a different key than the one the access token is bound to.");
+        if (!await http.RequestServices.GetRequiredService<DpopProofLog>().TryUseAsync(proof, now))
+            return DpopRefused(http, Dpop.InvalidProof, "The DPoP proof has been used before. Sign a new one for each request.");
+        return null;
+    }
+
+    private static IResult DpopRefused(HttpContext http, string error, string description)
+    {
+        http.Response.Headers.WWWAuthenticate =
+            $"{Dpop.Name} error=\"{error}\", error_description=\"{description.Replace('"', '\'')}\", algs=\"{string.Join(' ', Dpop.Algorithms)}\"";
+        return Results.Problem(statusCode: StatusCodes.Status401Unauthorized, title: description,
+            type: ApiCertificateEndpoints.ProblemTypePrefix + error.Replace('_', '-'),
+            extensions: new Dictionary<string, object?> { ["code"] = error.Replace('_', '-') });
     }
 
     private static IResult Refuse(string error, string description) => Results.Forbid(

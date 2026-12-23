@@ -47,6 +47,7 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
     public DbSet<ApiClient> ApiClients => Set<ApiClient>();
     public DbSet<ApiClientKey> ApiClientKeys => Set<ApiClientKey>();
     public DbSet<ApiClientAssertion> ApiClientAssertions => Set<ApiClientAssertion>();
+    public DbSet<ApiDpopProof> ApiDpopProofs => Set<ApiDpopProof>();
 
     // Certificates for API clients (V9__api_issuance.sql).
     public DbSet<ApiClientGrant> ApiClientGrants => Set<ApiClientGrant>();
@@ -193,6 +194,13 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
             e.HasIndex(a => a.ExpiresAt);
             e.Property(a => a.ClientId).HasMaxLength(64);
             e.Property(a => a.JtiHash).HasMaxLength(64);
+        });
+
+        builder.Entity<ApiDpopProof>(e =>
+        {
+            e.HasKey(p => p.ProofHash);
+            e.HasIndex(p => p.ExpiresAt);
+            e.Property(p => p.ProofHash).HasMaxLength(64);
         });
 
         builder.Entity<ApiClientGrant>(e =>
