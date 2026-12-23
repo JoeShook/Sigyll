@@ -316,6 +316,8 @@ public class ApiAccessTests(PortalApp app)
 
         metadata.GetProperty("dpop_signing_alg_values_supported").EnumerateArray().Select(a => a.GetString())
             .ShouldBe(Dpop.Algorithms);
+        metadata.GetProperty("token_endpoint_auth_methods_supported").EnumerateArray().Select(a => a.GetString())
+            .ShouldBe(["private_key_jwt"]);
     }
 
     [Fact]
