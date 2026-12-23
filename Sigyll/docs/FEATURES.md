@@ -602,6 +602,30 @@ an assertion, or with any other grant type is refused.
 - Access tokens are protected with the portal's Data Protection keys (kept in the database), so they work on every
   instance; no row is kept per token
 
+### Binding the token to a key (DPoP)
+An app can bind its access token to a key it holds, with DPoP (RFC 9449). A copied token is then no use without
+that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
+
+- **Asking for the token**: add a `DPoP` header to the token request, holding a proof. The answer's `token_type` is
+  then `DPoP` in place of `Bearer`. The DPoP key is the app's own choice and need not be one of its registered keys;
+  the client assertion is still what proves who the app is
+- **Calling the API**: send `Authorization: DPoP <access_token>` and a new proof in the `DPoP` header on every call.
+  A bound token sent as `Bearer`, without a proof, or with another key's proof is refused
+- **A proof** is a JWT with header `typ` `dpop+jwt`, an `alg` from ES256/384/512, PS256/384/512 or RS256/384/512, and
+  the public key as `jwk` (EC, or RSA of 2048 bits or more; never a private key). Its claims: `htm` the request's
+  method, `htu` the request's address without query or fragment, `iat` within the last 60 seconds, a `jti` that has
+  not been used before, and on an API call `ath`, the base64url SHA-256 of the access token
+- Each proof works once: accepted proofs are kept in `ApiDpopProofs` (`V10__api_dpop.sql`) until they are too old to
+  be accepted, so this holds on every instance
+- **Refusals**: the token endpoint answers `400` with `invalid_dpop_proof`. The API answers `401` with
+  `WWW-Authenticate: DPoP error="invalid_token"` or `error="invalid_dpop_proof"`, the reason, and the accepted `algs`;
+  the body is a problem document with code `invalid-token` or `invalid-dpop-proof`
+- **Optional unless switched on**: without a proof the token is a `Bearer` token as before. Set
+  `ApiAccess:RequireDpop` to `true` and the token endpoint gives bound tokens only and the API takes nothing else
+- Behind a proxy `htu` is checked against the public address in `ApiAccess:Issuer`
+- `/.well-known/oauth-authorization-server` lists the algorithms as `dpop_signing_alg_values_supported`. The portal
+  sends no `DPoP-Nonce`
+
 ### What an app may ask for
 - An approved app can ask for nothing until staff grant it something. On **API Clients** (`/ra/api-clients`) RA staff
   and portal admins add and remove **grants**: one Trust Domain with one Certificate Profile, picked from what the CA

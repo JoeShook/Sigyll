@@ -92,3 +92,13 @@ public class ApiClientAssertion
     /// <summary>When the assertion expires (UTC); the row can go after that.</summary>
     public DateTime ExpiresAt { get; set; }
 }
+
+/// <summary>A DPoP proof that was accepted, kept until it is too old to be accepted again (V10__api_dpop.sql).</summary>
+public class ApiDpopProof
+{
+    /// <summary>SHA-256 of the proof key's thumbprint, a colon and the proof's <c>jti</c>, as hex.</summary>
+    public string ProofHash { get; set; } = string.Empty;
+
+    /// <summary>When the proof is too old to be accepted (UTC); the row can go after that.</summary>
+    public DateTime ExpiresAt { get; set; }
+}

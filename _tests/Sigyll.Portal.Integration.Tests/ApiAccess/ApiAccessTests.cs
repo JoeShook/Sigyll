@@ -12,6 +12,7 @@ using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -189,6 +190,140 @@ public class ApiAccessTests(PortalApp app)
             ["username"] = PortalApp.BootstrapAdmin,
             ["password"] = PortalApp.Password,
         })).ShouldBeRefused();
+    }
+
+    [Fact]
+    public async Task ATokenAskedForWithADpopProof_IsBoundToItsKey()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var dpop = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+
+        var token = await TokenAsync(http, Assertion(client, key), dpop: Proof(dpop, "POST", TokenUrl));
+
+        token.Status.ShouldBe(HttpStatusCode.OK, token.Body);
+        token.Json.GetProperty("token_type").GetString().ShouldBe("DPoP");
+        var held = token.AccessToken;
+
+        // With a new proof from the same key for this request, it works, time after time.
+        (await CallAsync(http, held, "DPoP", Proof(dpop, "GET", ProfilesUrl, held))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await CallAsync(http, held, "DPoP", Proof(dpop, "GET", ProfilesUrl, held))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        // The query is not part of the address a proof names.
+        (await CallAsync(http, held, "DPoP", Proof(dpop, "GET", ProfilesUrl + "?a=b#c", held))).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        // A copied token is no use as a plain Bearer token, without a proof, or with another key's proof.
+        var bearer = await CallAsync(http, held);
+        bearer.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        bearer.Headers.WwwAuthenticate.ToString().ShouldStartWith("DPoP error=\"invalid_token\"");
+        bearer.Headers.WwwAuthenticate.ToString().ShouldContain("algs=\"ES256 ");
+        bearer.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
+        (await ShouldBeAnInvalidProofAsync(await CallAsync(http, held, "DPoP"))).ShouldContain("one DPoP proof");
+        (await ShouldBeAnInvalidProofAsync(await CallAsync(http, held, "DPoP", Proof(other, "GET", ProfilesUrl, held)))).ShouldContain("different key");
+
+        // A proof is for one request: this method, this address, this token, now, once.
+        await ShouldBeAnInvalidProofAsync(await CallAsync(http, held, "DPoP", Proof(dpop, "POST", ProfilesUrl, held)));
+        await ShouldBeAnInvalidProofAsync(await CallAsync(http, held, "DPoP", Proof(dpop, "GET", "https://localhost/api/v1/certificates", held)));
+        await ShouldBeAnInvalidProofAsync(await CallAsync(http, held, "DPoP", Proof(dpop, "GET", "https://another.example/api/v1/profiles", held)));
+        await ShouldBeAnInvalidProofAsync(await CallAsync(http, held, "DPoP", Proof(dpop, "GET", ProfilesUrl)));
+        await ShouldBeAnInvalidProofAsync(await CallAsync(http, held, "DPoP", Proof(dpop, "GET", ProfilesUrl, held + "x")));
+        await ShouldBeAnInvalidProofAsync(await CallAsync(http, held, "DPoP", Proof(dpop, "GET", ProfilesUrl, held, issuedAt: DateTime.UtcNow.AddMinutes(-5))));
+        await ShouldBeAnInvalidProofAsync(await CallAsync(http, held, "DPoP", Proof(dpop, "GET", ProfilesUrl, held, issuedAt: DateTime.UtcNow.AddMinutes(5))));
+        await ShouldBeAnInvalidProofAsync(await CallAsync(http, held, "DPoP", Proof(dpop, "GET", ProfilesUrl, held, type: "JWT")));
+        await ShouldBeAnInvalidProofAsync(await CallAsync(http, held, "DPoP", Proof(dpop, "GET", ProfilesUrl, held, identifier: "")));
+        var once = Proof(dpop, "GET", ProfilesUrl, held);
+        (await CallAsync(http, held, "DPoP", once)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await ShouldBeAnInvalidProofAsync(await CallAsync(http, held, "DPoP", once))).ShouldContain("used before");
+    }
+
+    [Fact]
+    public async Task TheTokenEndpoint_RefusesABadDpopProof()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var dpop = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+
+        async Task RefusedAsync(string proof)
+        {
+            var reply = await TokenAsync(http, Assertion(client, key), dpop: proof);
+            reply.Status.ShouldBe(HttpStatusCode.BadRequest, reply.Body);
+            reply.Json.GetProperty("error").GetString().ShouldBe("invalid_dpop_proof");
+            reply.Json.TryGetProperty("access_token", out _).ShouldBeFalse();
+        }
+
+        await RefusedAsync("not-a-jwt");
+        await RefusedAsync(Proof(dpop, "GET", TokenUrl));
+        await RefusedAsync(Proof(dpop, "POST", "https://localhost/connect/other"));
+        await RefusedAsync(Proof(dpop, "POST", TokenUrl, type: "JWT"));
+        await RefusedAsync(Proof(dpop, "POST", TokenUrl, issuedAt: DateTime.UtcNow.AddMinutes(-5)));
+        await RefusedAsync(Proof(dpop, "POST", TokenUrl, identifier: ""));
+        await RefusedAsync(Proof(dpop, "POST", TokenUrl, withPrivateKey: true));
+        // Signed by one key, carrying another's public key.
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        await RefusedAsync(Proof(dpop, "POST", TokenUrl, publicKeyOf: other));
+        // A proof gets one token.
+        var once = Proof(dpop, "POST", TokenUrl);
+        (await TokenAsync(http, Assertion(client, key), dpop: once)).Status.ShouldBe(HttpStatusCode.OK);
+        await RefusedAsync(once);
+    }
+
+    [Fact]
+    public async Task ATokenAskedForWithoutAProof_StaysABearerToken()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var dpop = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+        var token = await TokenAsync(http, Assertion(client, key));
+        token.Json.GetProperty("token_type").GetString().ShouldBe("Bearer");
+
+        (await CallAsync(http, token.AccessToken)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        // It is not bound to any key, so it is not taken under the DPoP scheme.
+        var asDpop = await CallAsync(http, token.AccessToken, "DPoP", Proof(dpop, "GET", ProfilesUrl, token.AccessToken));
+        asDpop.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        asDpop.Headers.WwwAuthenticate.ToString().ShouldStartWith("DPoP error=\"invalid_token\"");
+    }
+
+    [Fact]
+    public async Task WhenDpopIsRequired_OnlyBoundTokensAreGivenAndTaken()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var dpop = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        using var http = Api();
+        var unbound = await TokenAsync(http, Assertion(client, key));
+        unbound.Status.ShouldBe(HttpStatusCode.OK, unbound.Body);
+
+        await using var strict = app.Factory.WithWebHostBuilder(host => host.UseSetting("ApiAccess:RequireDpop", "true"));
+        using var required = strict.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false,
+            HandleCookies = false,
+        });
+
+        var none = await TokenAsync(required, Assertion(client, key));
+        none.Status.ShouldBe(HttpStatusCode.BadRequest, none.Body);
+        none.Json.GetProperty("error").GetString().ShouldBe("invalid_dpop_proof");
+        (await CallAsync(required, unbound.AccessToken)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+
+        var bound = await TokenAsync(required, Assertion(client, key), dpop: Proof(dpop, "POST", TokenUrl));
+        bound.Status.ShouldBe(HttpStatusCode.OK, bound.Body);
+        (await CallAsync(required, bound.AccessToken, "DPoP", Proof(dpop, "GET", ProfilesUrl, bound.AccessToken)))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task TheServerMetadata_ListsTheDpopAlgorithms()
+    {
+        using var http = Api();
+
+        var metadata = JsonDocument.Parse(await http.GetStringAsync("/.well-known/oauth-authorization-server")).RootElement;
+
+        metadata.GetProperty("dpop_signing_alg_values_supported").EnumerateArray().Select(a => a.GetString())
+            .ShouldBe(Dpop.Algorithms);
     }
 
     [Fact]
@@ -383,6 +518,51 @@ public class ApiAccessTests(PortalApp app)
     private Task WithServiceAsync(Func<ApiClientService, Task> work) =>
         WithServiceAsync(async s => { await work(s); return true; });
 
+    private const string TokenUrl = "https://localhost/connect/token";
+    private const string ProfilesUrl = "https://localhost/api/v1/profiles";
+
+    /// <summary>A DPoP proof (RFC 9449) signed with <paramref name="key"/> for one request.</summary>
+    private static string Proof(
+        ECDsa key, string method, string url, string? accessToken = null, string? type = null, DateTime? issuedAt = null,
+        string? identifier = null, bool withPrivateKey = false, ECDsa? publicKeyOf = null)
+    {
+        var p = (publicKeyOf ?? key).ExportParameters(withPrivateKey);
+        var jwk = new Dictionary<string, object>
+        {
+            ["kty"] = "EC", ["crv"] = "P-256",
+            ["x"] = Base64UrlEncoder.Encode(p.Q.X), ["y"] = Base64UrlEncoder.Encode(p.Q.Y),
+        };
+        if (withPrivateKey)
+            jwk["d"] = Base64UrlEncoder.Encode(p.D);
+        var claims = new Dictionary<string, object> { ["htm"] = method, ["htu"] = url };
+        if ((identifier ?? Guid.NewGuid().ToString("N")) is { Length: > 0 } jti)
+            claims["jti"] = jti;
+        if (accessToken is not null)
+            claims["ath"] = Dpop.TokenHash(accessToken);
+        return new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false }.CreateToken(new SecurityTokenDescriptor
+        {
+            Claims = claims,
+            IssuedAt = issuedAt ?? DateTime.UtcNow,
+            TokenType = type ?? "dpop+jwt",
+            AdditionalHeaderClaims = new Dictionary<string, object> { ["jwk"] = jwk },
+            SigningCredentials = new SigningCredentials(new ECDsaSecurityKey(key), SecurityAlgorithms.EcdsaSha256)
+            {
+                CryptoProviderFactory = new CryptoProviderFactory { CacheSignatureProviders = false },
+            },
+        });
+    }
+
+    /// <summary>A 401 that names DPoP and says the proof is the problem; returns the reason given.</summary>
+    private static async Task<string> ShouldBeAnInvalidProofAsync(HttpResponseMessage response)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized, body);
+        response.Headers.WwwAuthenticate.ToString().ShouldStartWith("DPoP error=\"invalid_dpop_proof\"");
+        var problem = JsonDocument.Parse(body).RootElement;
+        problem.GetProperty("code").GetString().ShouldBe("invalid-dpop-proof");
+        return problem.GetProperty("title").GetString()!;
+    }
+
     /// <summary>An app's HTTP client: no cookies, no redirects.</summary>
     private HttpClient Api() => app.Factory.CreateClient(new WebApplicationFactoryClientOptions
     {
@@ -418,26 +598,32 @@ public class ApiAccessTests(PortalApp app)
         });
     }
 
-    private static Task<TokenReply> TokenAsync(HttpClient http, string assertion, string scope = Services.ApiAccess.ApiAccess.IssueScope) =>
+    private static Task<TokenReply> TokenAsync(
+        HttpClient http, string assertion, string scope = Services.ApiAccess.ApiAccess.IssueScope, string? dpop = null) =>
         PostTokenAsync(http, new()
         {
             ["grant_type"] = "client_credentials",
             ["scope"] = scope,
             ["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
             ["client_assertion"] = assertion,
-        });
+        }, dpop);
 
-    private static async Task<TokenReply> PostTokenAsync(HttpClient http, Dictionary<string, string> form)
+    private static async Task<TokenReply> PostTokenAsync(HttpClient http, Dictionary<string, string> form, string? dpop = null)
     {
-        using var response = await http.PostAsync(Services.ApiAccess.ApiAccess.TokenPath, new FormUrlEncodedContent(form));
+        using var request = new HttpRequestMessage(HttpMethod.Post, Services.ApiAccess.ApiAccess.TokenPath) { Content = new FormUrlEncodedContent(form) };
+        if (dpop is not null)
+            request.Headers.Add("DPoP", dpop);
+        using var response = await http.SendAsync(request);
         var body = await response.Content.ReadAsStringAsync();
         return new TokenReply(response.StatusCode, body);
     }
 
-    private static async Task<HttpResponseMessage> CallAsync(HttpClient http, string token)
+    private static async Task<HttpResponseMessage> CallAsync(HttpClient http, string token, string scheme = "Bearer", string? dpop = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, Profiles);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Authorization = new AuthenticationHeaderValue(scheme, token);
+        if (dpop is not null)
+            request.Headers.Add("DPoP", dpop);
         return await http.SendAsync(request);
     }
 
