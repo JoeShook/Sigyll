@@ -188,6 +188,31 @@ public class PortalLookScreenshots(PortalApp app)
                         (await member.EvaluateAsync<string>("navigator.clipboard.readText()")).ShouldBe(await button.GetAttributeAsync("data-copy"));
                     }
                 }
+                if (Wanted($"{shape}-{theme}-api-client-grants"))
+                {
+                    // What an app may issue from, by trust domain, with the form that adds a profile to one open.
+                    await member.GotoAsync("/ra/api-clients");
+                    // Other tests leave apps of their own on the page; this run's is the one named Test tool.
+                    var domains = member.Locator("section[aria-label='Test tool']").First.GetByTestId("grant-domain");
+                    await domains.First.WaitForAsync();
+                    (await domains.CountAsync()).ShouldBe(2);
+                    await member.WaitForTimeoutAsync(1500);
+                    await domains.Last.GetByRole(AriaRole.Button, new() { Name = "Add a certificate profile" }).ClickAsync();
+                    await member.GetByTestId("grant-profile").WaitForAsync();
+                    // The trust domain is the one the button sat under, so only the profile is asked for.
+                    (await member.GetByTestId("grant-trust-domain").CountAsync()).ShouldBe(0);
+                    await domains.First.ScrollIntoViewIfNeededAsync();
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-client-grants.png") });
+
+                    // An app's client ID has a Copy button that puts it on the clipboard and says so.
+                    await member.Context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
+                    var copy = member.Locator("[data-testid='api-client-row'] [data-copy]").First;
+                    await copy.ClickAsync();
+                    await Assertions.Expect(copy).ToContainTextAsync("Copied");
+                    var copied = await member.EvaluateAsync<string>("navigator.clipboard.readText()");
+                    copied.ShouldStartWith("api-");
+                    copied.ShouldBe(await copy.GetAttributeAsync("data-copy"));
+                }
                 if (theme == "light" && Wanted($"{shape}-{theme}-selects"))
                     await EverySelectOpensInFullAsync(member);
                 if (shape == "phone" && Wanted($"{shape}-{theme}-menu"))
@@ -378,11 +403,12 @@ public class PortalLookScreenshots(PortalApp app)
 
         // What the app may issue from, and two certificates it asked for: one in use, one revoked.
         var db = scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Data.PortalDbContext>();
-        db.ApiClientGrants.Add(new Sigyll.Portal.Data.Entities.ApiClientGrant
-        {
-            ApiClientId = approved.Id, TrustDomainName = "Test Trust", ProfileName = "UDAP Client",
-            GrantedBy = email, GrantedAt = DateTime.UtcNow,
-        });
+        foreach (var (trustDomain, profile) in new[] { ("Test Trust", "UDAP Client"), ("Test Trust", "TLS Server"), ("Partner Sandbox", "UDAP Client") })
+            db.ApiClientGrants.Add(new Sigyll.Portal.Data.Entities.ApiClientGrant
+            {
+                ApiClientId = approved.Id, TrustDomainName = trustDomain, ProfileName = profile,
+                GrantedBy = email, GrantedAt = DateTime.UtcNow,
+            });
         Sigyll.Portal.Data.Entities.ApiCertificate Asked(string serial, bool serverMadeKey) => new()
         {
             ApiClientId = approved.Id, TrustDomainName = "Test Trust", ProfileName = "UDAP Client",

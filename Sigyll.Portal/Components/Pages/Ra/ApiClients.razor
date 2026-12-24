@@ -33,110 +33,108 @@
 }
 else if (_clients.Count == 0)
 {
-    <FluentLabel Typo="Typography.Body">No apps have been registered.</FluentLabel>
+    <section class="panel"><p class="panel-empty">No apps have been registered.</p></section>
 }
 else
 {
-    <div style="overflow-x: auto;">
-        <table style="width: 100%; border-collapse: collapse;">
-            <thead>
-                <tr>
-                    <th style="text-align: left; padding: .4rem .6rem .4rem 0;">App</th>
-                    <th style="text-align: left; padding: .4rem .6rem;">Registered by</th>
-                    <th style="text-align: left; padding: .4rem .6rem;">Status</th>
-                    <th style="text-align: left; padding: .4rem .6rem;">Keys</th>
-                    <th style="text-align: left; padding: .4rem .6rem;">May issue from</th>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody>
-                @foreach (var listing in _clients)
+    @foreach (var listing in _clients)
+    {
+        var client = listing.Client;
+        var adding = _grantFor == client.Id;
+        <section class="panel app-panel" data-testid="api-client-row" aria-label="@client.Name">
+            <header class="app-head">
+                <div class="app-name">
+                    <h2>@client.Name</h2>
+                    <span class="state state-@StatusTone(client.Status)">@client.Status</span>
+                </div>
+                @if (client.Status != ApiClientStatus.Approved)
                 {
-                    var client = listing.Client;
-                    <tr data-testid="api-client-row" style="border-top: 1px solid var(--neutral-stroke-divider-rest); vertical-align: top;">
-                        <td style="padding: .6rem .6rem .6rem 0;">
-                            <div style="font-weight: 600;">@client.Name</div>
-                            <code style="word-break: break-all; font-size: .85rem;">@client.ClientId</code>
-                        </td>
-                        <td style="padding: .6rem;">
-                            <div style="word-break: break-all;">@listing.Owner</div>
-                            <div style="font-size: .85rem; opacity: .8;">@client.CreatedAt.ToString("u")</div>
-                        </td>
-                        <td style="padding: .6rem;">
-                            <FluentBadge BackgroundColor="@StatusColor(client.Status)" Color="white">@client.Status</FluentBadge>
-                            @if (client.DecidedAt is { } decided)
-                            {
-                                <div style="font-size: .85rem; opacity: .8; word-break: break-all;">@client.DecidedBy, @decided.ToString("u")</div>
-                            }
-                        </td>
-                        <td style="padding: .6rem;">
-                            @foreach (var key in client.Keys)
-                            {
-                                <div style="white-space: nowrap;">@key.Kind</div>
-                            }
-                        </td>
-                        <td style="padding: .6rem;" data-testid="api-client-grants">
-                            @if (client.Grants.Count == 0)
-                            {
-                                <div style="opacity: .8;">Nothing</div>
-                            }
-                            @foreach (var grant in client.Grants)
+                    <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="@(() => Approve(client))">Approve</FluentButton>
+                }
+                else
+                {
+                    <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => Suspend(client))">Suspend</FluentButton>
+                }
+            </header>
+
+            <dl class="app-facts">
+                <div>
+                    <dt>Client ID</dt>
+                    <dd>
+                        <code>@client.ClientId</code>
+                        <button type="button" class="copy-button" data-copy="@client.ClientId"
+                                aria-label="Copy: client ID of @client.Name" title="Copy the client ID">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Neutral" />
+                            <span data-copy-label>Copy</span>
+                        </button>
+                    </dd>
+                </div>
+                <div>
+                    <dt>Registered by</dt>
+                    <dd>@listing.Owner, @client.CreatedAt.ToString("d MMM yyyy")</dd>
+                </div>
+                @if (client.DecidedAt is { } decided)
+                {
+                    <div>
+                        <dt>@(client.Status == ApiClientStatus.Approved ? "Approved by" : "Decided by")</dt>
+                        <dd>@client.DecidedBy, @decided.ToString("d MMM yyyy")</dd>
+                    </div>
+                }
+                <div>
+                    <dt>@(client.Keys.Count == 1 ? "Key" : "Keys")</dt>
+                    <dd>@string.Join(", ", client.Keys.Select(k => k.Kind))</dd>
+                </div>
+            </dl>
+
+            <div class="app-grants" data-testid="api-client-grants">
+                <h3>May issue certificates from</h3>
+                @if (client.Grants.Count == 0)
+                {
+                    <p class="panel-empty">Nothing yet. This app cannot ask for a certificate until it is given a certificate profile in a trust domain.</p>
+                }
+                @foreach (var domain in client.Grants.GroupBy(g => g.TrustDomainName).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+                {
+                    var trustDomain = domain.Key;
+                    <div class="grant-domain" data-testid="grant-domain">
+                        <div class="grant-domain-head">
+                            <span class="grant-domain-kind">Trust domain</span>
+                            <strong>@trustDomain</strong>
+                        </div>
+                        <ul class="grant-profiles">
+                            @foreach (var grant in domain.OrderBy(g => g.ProfileName, StringComparer.OrdinalIgnoreCase))
                             {
                                 var held = grant;
-                                <div style="display: flex; align-items: center; gap: .4rem; margin-bottom: .2rem;">
-                                    <span style="word-break: break-word;">@held.ProfileName <span style="opacity: .8;">in</span> @held.TrustDomainName</span>
-                                    <FluentButton Appearance="Appearance.Stealth" Disabled="@_busy" Title="@($"Remove {held.ProfileName} in {held.TrustDomainName}")"
+                                <li>
+                                    <span>@held.ProfileName</span>
+                                    <FluentButton Appearance="Appearance.Stealth" Disabled="@_busy"
+                                                  Title="@($"Remove {held.ProfileName} in {held.TrustDomainName}")"
                                                   OnClick="@(() => RemoveGrant(client, held))">Remove</FluentButton>
-                                </div>
+                                </li>
                             }
-                            @if (_grantFor == client.Id)
-                            {
-                                <div style="display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-top: .4rem;">
-                                    <label>
-                                        <div style="font-size: .85rem;">Trust domain</div>
-                                        <select @bind="_grantTrustDomain" aria-label="Trust domain" data-testid="grant-trust-domain">
-                                            <option value="">Choose</option>
-                                            @foreach (var name in _trustDomains)
-                                            {
-                                                <option value="@name">@name</option>
-                                            }
-                                        </select>
-                                    </label>
-                                    <label>
-                                        <div style="font-size: .85rem;">Certificate profile</div>
-                                        <select @bind="_grantProfile" aria-label="Certificate profile" data-testid="grant-profile">
-                                            <option value="">Choose</option>
-                                            @foreach (var name in _profiles)
-                                            {
-                                                <option value="@name">@name</option>
-                                            }
-                                        </select>
-                                    </label>
-                                    <FluentButton Appearance="Appearance.Accent" Disabled="@(_busy || string.IsNullOrEmpty(_grantTrustDomain) || string.IsNullOrEmpty(_grantProfile))"
-                                                  OnClick="@(() => AddGrant(client))">Grant</FluentButton>
-                                    <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => _grantFor = null)">Close</FluentButton>
-                                </div>
-                            }
-                            else
-                            {
-                                <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => OpenGrant(client))">Add</FluentButton>
-                            }
-                        </td>
-                        <td style="padding: .6rem 0 .6rem .6rem; text-align: right;">
-                            @if (client.Status != ApiClientStatus.Approved)
-                            {
-                                <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="@(() => Approve(client))">Approve</FluentButton>
-                            }
-                            else
-                            {
-                                <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => Suspend(client))">Suspend</FluentButton>
-                            }
-                        </td>
-                    </tr>
+                        </ul>
+                        @if (!(adding && _grantFixedDomain == trustDomain))
+                        {
+                            <FluentButton Appearance="Appearance.Stealth" Disabled="@_busy" OnClick="@(() => OpenGrant(client, trustDomain))"
+                                          IconStart="@(new Icons.Regular.Size16.Add())">Add a certificate profile</FluentButton>
+                        }
+                        else
+                        {
+                            @GrantForm(client)
+                        }
+                    </div>
                 }
-            </tbody>
-        </table>
-    </div>
+                @if (adding && _grantFixedDomain is null)
+                {
+                    @GrantForm(client)
+                }
+                else
+                {
+                    <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => OpenGrant(client, null))"
+                                  IconStart="@(new Icons.Regular.Size16.Add())">@(client.Grants.Count == 0 ? "Add a trust domain" : "Add another trust domain")</FluentButton>
+                }
+            </div>
+        </section>
+    }
 }
 
 @code {
@@ -145,6 +143,9 @@ else
     private string? _error;
     private bool _busy;
     private int? _grantFor;
+
+    /// <summary>Set while adding a profile to a trust domain the app already has; null while choosing a trust domain too.</summary>
+    private string? _grantFixedDomain;
     private string _grantTrustDomain = "";
     private string _grantProfile = "";
     private List<string> _trustDomains = [];
@@ -169,23 +170,66 @@ else
         return $"'{client.Name}' ({client.ClientId}) is suspended.";
     });
 
-    private async Task OpenGrant(ApiClient client)
+    /// <summary>Opens the form that adds to <paramref name="client"/>: one more profile in <paramref name="trustDomain"/>, or (null) a trust domain it does not have yet.</summary>
+    private async Task OpenGrant(ApiClient client, string? trustDomain)
     {
         _message = _error = null;
         var catalog = await Catalog.GetCatalogAsync();
-        _trustDomains = [.. catalog.TrustDomains.Where(t => t.Enabled).Select(t => t.Name).Order()];
         _profiles = [.. catalog.Profiles.Select(p => p.Name).Order()];
-        _grantTrustDomain = _trustDomains.Count == 1 ? _trustDomains[0] : "";
+        _trustDomains = [.. catalog.TrustDomains.Where(t => t.Enabled).Select(t => t.Name)
+            .Except(client.Grants.Select(g => g.TrustDomainName)).Order()];
+        _grantFixedDomain = trustDomain;
+        _grantTrustDomain = trustDomain ?? (_trustDomains.Count == 1 ? _trustDomains[0] : "");
         _grantProfile = "";
         _grantFor = client.Id;
-        if (_trustDomains.Count == 0 || _profiles.Count == 0)
-            _error = "The CA offers no trust domains or certificate profiles right now.";
+        if (_profiles.Count == 0)
+            _error = "The CA offers no certificate profiles right now.";
+        else if (trustDomain is null && _trustDomains.Count == 0)
+            _error = client.Grants.Count == 0
+                ? "The CA offers no trust domains right now."
+                : "This app already has every trust domain the CA offers. Add a certificate profile under one of them.";
     }
+
+    /// <summary>The profiles still to give in the trust domain being added to.</summary>
+    private IEnumerable<string> ProfilesToGive(ApiClient client) => _profiles.Except(
+        client.Grants.Where(g => g.TrustDomainName == _grantTrustDomain).Select(g => g.ProfileName));
+
+    private RenderFragment GrantForm(ApiClient client) =>
+        @<div class="grant-form">
+            @if (_grantFixedDomain is null)
+            {
+                <label>
+                    <span>Trust domain</span>
+                    <select @bind="_grantTrustDomain" data-testid="grant-trust-domain">
+                        <option value="">Choose</option>
+                        @foreach (var name in _trustDomains)
+                        {
+                            <option value="@name">@name</option>
+                        }
+                    </select>
+                </label>
+            }
+            <label>
+                <span>Certificate profile</span>
+                <select @bind="_grantProfile" data-testid="grant-profile">
+                    <option value="">Choose</option>
+                    @foreach (var name in ProfilesToGive(client))
+                    {
+                        <option value="@name">@name</option>
+                    }
+                </select>
+            </label>
+            <FluentButton Appearance="Appearance.Accent" Disabled="@(_busy || string.IsNullOrEmpty(_grantTrustDomain) || string.IsNullOrEmpty(_grantProfile))"
+                          OnClick="@(() => AddGrant(client))">Grant</FluentButton>
+            <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => _grantFor = null)">Close</FluentButton>
+        </div>;
 
     private Task AddGrant(ApiClient client) => Do(async me =>
     {
         await Clients.GrantAsync(me, client.Id, _grantTrustDomain, _grantProfile);
         var granted = $"'{client.Name}' may now issue from '{_grantProfile}' in '{_grantTrustDomain}'.";
+        // The form stays open under that trust domain, for the next profile.
+        _grantFixedDomain = _grantTrustDomain;
         _grantProfile = "";
         return granted;
     });
@@ -215,10 +259,10 @@ else
         }
     }
 
-    private static string StatusColor(ApiClientStatus status) => status switch
+    private static string StatusTone(ApiClientStatus status) => status switch
     {
-        ApiClientStatus.Approved => "var(--success, #2e7d32)",
-        ApiClientStatus.Suspended => "var(--error, #c62828)",
-        _ => "var(--neutral-foreground-hint, #616161)",
+        ApiClientStatus.Approved => RequestWording.Good,
+        ApiClientStatus.Suspended => RequestWording.Bad,
+        _ => RequestWording.Warn,
     };
 }
