@@ -156,26 +156,43 @@ else
                     }
                 </div>
             </div>
-            <FluentTextField @bind-Value="_form.ClientId" Immediate="true" Label="Client id, from the provider" Id="provider-client-id" Disabled="@locked" AutoComplete="off" Style="width: 100%;" />
-            <FluentTextField @bind-Value="_form.DisplayName" Label="Name on the sign-in button" Id="provider-name" Disabled="@locked"
-                             Placeholder="Single sign-on" AutoComplete="off" Style="width: 100%;" />
             <div>
-                <FluentRadioGroup TValue="bool" @bind-Value="_form.PublicClient" Label="The portal proves itself with" Disabled="@locked" Orientation="Orientation.Vertical">
-                    <FluentRadio TValue="bool" Value="false">Its key in use (private_key_jwt)</FluentRadio>
-                    <FluentRadio TValue="bool" Value="true">Nothing: a public client, protected by PKCE alone</FluentRadio>
-                </FluentRadioGroup>
+                <FluentTextField @bind-Value="_form.ClientId" Immediate="true" Label="Client id" Id="provider-client-id" Disabled="@locked" AutoComplete="off" Style="width: 100%;" />
+                <div class="provider-hint">The id the provider gave this portal when you registered it in step 2. Some providers have you choose it.</div>
             </div>
             <div>
-                <FluentTextField @bind-Value="_form.SecondFactorAcr" Label="A second factor was used when acr is one of" Id="provider-acr" Disabled="@locked"
-                                 AutoComplete="off" Style="width: 100%;" />
-                <FluentTextField @bind-Value="_form.SecondFactorAmr" Label="or amr contains one of" Id="provider-amr" Disabled="@locked"
-                                 AutoComplete="off" Style="width: 100%; margin-top: .5rem;" />
-                <div class="provider-hint">
-                    Values separated by spaces; the provider's documentation names them. Staff are let in only when the provider
-                    reports a second factor. With both empty, <code>amr</code> containing <code>mfa</code> counts.
+                <FluentTextField @bind-Value="_form.DisplayName" Label="Name on the sign-in button" Id="provider-name" Disabled="@locked"
+                                 Placeholder="Single sign-on" AutoComplete="off" Style="width: 100%;" />
+                <div class="provider-hint">What people see on the login page: "Log in with" and this name.</div>
+            </div>
+            <details class="provider-advanced" open="@Unusual" data-testid="provider-advanced">
+                <summary>Advanced: most providers need nothing here</summary>
+                <div style="display: grid; gap: .9rem; margin-top: .75rem;">
+                    <div>
+                        <FluentRadioGroup TValue="bool" @bind-Value="_form.PublicClient" Label="The portal proves itself with" Disabled="@locked" Orientation="Orientation.Vertical">
+                            <FluentRadio TValue="bool" Value="false">Its key in use (private_key_jwt)</FluentRadio>
+                            <FluentRadio TValue="bool" Value="true">Nothing: a public client, protected by PKCE alone</FluentRadio>
+                        </FluentRadioGroup>
+                        <div class="provider-hint">Keep the key. A public client is for a provider on a developer's machine.</div>
+                    </div>
+                    <div>
+                        <FluentLabel>How the provider says a second factor was used</FluentLabel>
+                        <div class="provider-hint">
+                            Staff are let in only when the provider reports one. Left empty, the portal looks for the standard sign:
+                            <code>amr</code> containing <code>mfa</code>. Fill these in only if the provider's documentation names other values.
+                        </div>
+                        <FluentTextField @bind-Value="_form.SecondFactorAcr" Label="acr is one of" Id="provider-acr" Disabled="@locked"
+                                         AutoComplete="off" Style="width: 100%;" />
+                        <FluentTextField @bind-Value="_form.SecondFactorAmr" Label="or amr contains one of" Id="provider-amr" Disabled="@locked"
+                                         AutoComplete="off" Style="width: 100%; margin-top: .5rem;" />
+                        <div class="provider-hint">Values separated by spaces.</div>
+                    </div>
+                    <div>
+                        <FluentCheckbox @bind-Value="_form.AllowNewAccounts" Disabled="@locked" Label="Someone new gets a portal account on their first sign-in" />
+                        <div class="provider-hint">Unticked, only people who already have a portal account connected to the provider get in.</div>
+                    </div>
                 </div>
-            </div>
-            <FluentCheckbox @bind-Value="_form.AllowNewAccounts" Disabled="@locked" Label="Someone new gets a portal account on their first sign-in" />
+            </details>
             <FluentSwitch @bind-Value="_form.Enabled" Disabled="@locked" Id="provider-enabled" Label="People sign in through this provider" />
             <div class="provider-hint" style="margin: 0;">
                 Switched on, it is saved only if the provider answers under the issuer above. Switched off, what you entered is kept.
@@ -213,6 +230,7 @@ else
     .provider-badge.ok { color: var(--success, #2e7d32); }
     .provider-badge.todo { color: var(--warning, #b26a00); }
     .provider-badge.manual { color: var(--neutral-foreground-hint, #6b6b6b); }
+    .provider-advanced summary { cursor: pointer; font-weight: 600; }
     .provider-key { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; justify-content: space-between;
         border: 1px solid var(--neutral-stroke-divider-rest); border-radius: 6px; padding: .75rem; margin-bottom: .75rem; }
     .provider-records { width: 100%; border-collapse: collapse; font-size: .92rem; }
@@ -266,6 +284,10 @@ else
         if (!keepForm)
             _form = _view.Form;
     }
+
+    /// <summary>Whether anything under Advanced is not as most providers need it, so it is shown open.</summary>
+    private bool Unusual => _view is not null && (_view.Form.PublicClient || !_view.Form.AllowNewAccounts
+        || !string.IsNullOrWhiteSpace(_view.Form.SecondFactorAcr) || !string.IsNullOrWhiteSpace(_view.Form.SecondFactorAmr));
 
     private string Address(string path) => Navigation.BaseUri.TrimEnd('/') + path;
 
