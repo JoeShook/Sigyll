@@ -978,3 +978,8 @@ fluent-text-area::part(control) {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+
+/* An app's own page: its name is the page's heading, and its sections are headed like the staff page's. */
+.portal-main .app-name h1 { margin: 0; overflow-wrap: anywhere; }
+.portal-main .app-grants h2 { margin: 0 0 0.6rem; font-size: 1.05rem; }
+.sg-item-detail code { color: inherit; font-size: 0.82rem; }

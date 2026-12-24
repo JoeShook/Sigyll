@@ -1,0 +1,21 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@* What every app needs to know to ask for a token: where, and how it proves itself. *@
+@using Sigyll.Portal.Services.ApiAccess
+@inject NavigationManager Nav
+
+<section class="panel app-panel">
+    <dl class="app-facts" style="margin-top: 0;">
+        <div>
+            <dt>Token address</dt>
+            <dd><code>@TokenEndpoint</code> <CopyButton Value="@TokenEndpoint" What="token address" /></dd>
+        </div>
+        <div>
+            <dt>How an app proves itself</dt>
+            <dd>A request signed with its own key (private_key_jwt), with DPoP</dd>
+        </div>
+    </dl>
+</section>
+
+@code {
+    private string TokenEndpoint => Nav.ToAbsoluteUri(ApiAccess.TokenPath).ToString();
+}

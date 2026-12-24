@@ -693,9 +693,11 @@ are in `V8__api_access.sql`. An approved app asks for certificates from the Trus
 staff granted it, lists the ones it was issued and revokes them.
 
 ### Registration
-- A signed-in portal account opens **API Access** (`/api-access`), names the app and uploads its public key. The
-  portal makes the `client_id` (`api-…`). The page lists the steps, with the OpenSSL command that makes a key and
-  its certificate
+- A signed-in portal account opens **API Access** (`/api-access`): a list of its apps, each with its status and its
+  nearest key expiry. **Register an app** (`/api-access/new`) lists the steps, with the OpenSSL command that makes
+  a key and its certificate; the account names the app and uploads its public key, and the portal makes the
+  `client_id` (`api-…`). Each app has a page of its own (`/api-access/{id}`) with its keys, what was uploaded for
+  each, and the trust domains and certificate profiles staff granted it. Another account's app is not shown
 - Accepted uploads: a self-signed certificate as PEM, with or without its `BEGIN CERTIFICATE` and `END CERTIFICATE`
   lines; a JWK; or a JWK Set. RSA keys of 2048 to 8192 bits and EC keys on P-256 or P-384
 - **Every key has an expiry, and the upload sets it**: the certificate's end date (`notAfter`), or the JWK's `exp`
