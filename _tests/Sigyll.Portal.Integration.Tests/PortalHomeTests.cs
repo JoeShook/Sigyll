@@ -47,7 +47,12 @@ public class PortalHomeTests(PortalApp app)
             page.Html.ShouldContain($"data-galaxy-family=\"{family}\"");
 
         page.Html.ShouldContain("http-01");
-        page.Html.ShouldContain("did:key");
+        page.Html.ShouldContain("Under construction.");
+        page.Html.ShouldNotContain("did:key");
+        // The line under the family buttons, the legend and the row of facts are gone.
+        page.Html.ShouldNotContain("Every arm stays visible");
+        page.Html.ShouldNotContain("Passkey sign-in");
+        page.Html.ShouldContain("Or just use this service to start.");
         page.Html.ShouldContain("RCE-FHIR");
         page.Html.ShouldContain("ML-DSA");
         page.Html.ShouldContain("SLH-DSA");
