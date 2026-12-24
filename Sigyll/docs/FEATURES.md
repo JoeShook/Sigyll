@@ -579,6 +579,7 @@ person is and their roles, and the provider keeps the passwords, passkeys and se
 | `SecondFactor:Amr`, `SecondFactor:Acr` | how the provider says a second factor was used: one of these `amr` values or one of these `acr` values. With neither set, `amr` containing `mfa` (RFC 8176) |
 | `MaxAgeSeconds` | when set, sent as `max_age`, and a sign-in whose `auth_time` is older is not taken |
 | `AllowNewAccounts` | `true` unless set: whether someone new gets an account on a first sign-in |
+| `OtherAddresses` | none unless set: addresses besides the issuer's that the provider's sign-in or sign-out pages are at. The portal's content security policy lets its sign-in and sign-out buttons go to the provider and to these, and nowhere else |
 | `EmergencyAdminSignIn` | `false` unless set: opens the portal's own sign-in beside the provider, to PortalAdmin accounts only |
 
 The provider needs the portal's redirect address `https://<portal>/signin-provider` and, for sign-out,

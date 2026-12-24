@@ -46,6 +46,20 @@ public class ProviderSignInTests(PortalApp app)
     }
 
     [Fact]
+    public async Task TheBrowser_IsAllowedToFollowTheSignInButton_ToTheProvider_AndNowhereElse()
+    {
+        // A browser holds a form's redirects to the policy's form-action list; the sign-in and sign-out buttons are forms.
+        using var without = app.Browser();
+        Policy(await without.GetAsync(Login)).ShouldContain("form-action 'self';");
+
+        await using var rig = Start(("Auth:Provider:OtherAddresses:0", "https://signout.example.test/logout"));
+        using var browser = rig.Browser();
+        Policy(await browser.GetAsync(Login)).ShouldContain($"form-action 'self' {new Uri(FakeProvider.Issuer).GetLeftPart(UriPartial.Authority)} https://signout.example.test;");
+
+        static string Policy(HttpResponseMessage response) => response.Headers.GetValues("Content-Security-Policy").Single();
+    }
+
+    [Fact]
     public async Task WithAProvider_ItIsTheOnlyWayIn()
     {
         await using var rig = Start();

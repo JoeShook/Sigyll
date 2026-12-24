@@ -30,7 +30,7 @@ public static class SecurityHeaders
     public const string CspReportPath = "/csp-report";
 
     // Blazor and Fluent UI need inline styles (style attributes and the reconnect dialog), not inline scripts.
-    private const string ContentSecurityPolicy =
+    private static string ContentSecurityPolicy(IEnumerable<string> formTargets) =>
         "default-src 'self'; " +
         "script-src 'self'; " +
         "style-src 'self' 'unsafe-inline'; " +
@@ -39,16 +39,22 @@ public static class SecurityHeaders
         "connect-src 'self'; " +
         "object-src 'none'; " +
         "base-uri 'self'; " +
-        "form-action 'self'; " +
+        // A browser holds a form's redirects to this list too, not only where the form itself posts.
+        $"form-action {string.Join(' ', formTargets.Prepend("'self'"))}; " +
         "frame-ancestors 'none'; " +
         "report-uri " + CspReportPath;
 
     private const int MaxReportBytes = 16 * 1024;
 
-    public static WebApplication UseSecurityHeaders(this WebApplication app)
+    /// <param name="formTargets">
+    /// Origins other than the app's own that one of its forms may end up at, such as a sign-in provider the
+    /// sign-in and sign-out buttons redirect to. Each is a scheme and host, with a port when it has one.
+    /// </param>
+    public static WebApplication UseSecurityHeaders(this WebApplication app, params IEnumerable<string> formTargets)
     {
         var enforce = app.Configuration.GetValue("SecurityHeaders:EnforceContentSecurityPolicy", false);
         var cspHeader = enforce ? "Content-Security-Policy" : "Content-Security-Policy-Report-Only";
+        var policy = ContentSecurityPolicy(formTargets.Select(Origin).Distinct(StringComparer.OrdinalIgnoreCase));
 
         app.Use(async (context, next) =>
         {
@@ -60,7 +66,7 @@ public static class SecurityHeaders
                 headers["Referrer-Policy"] = "same-origin";
                 headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
                 headers["Cross-Origin-Opener-Policy"] = "same-origin";
-                headers[cspHeader] = ContentSecurityPolicy;
+                headers[cspHeader] = policy;
                 return Task.CompletedTask;
             });
             await next();
@@ -85,4 +91,10 @@ public static class SecurityHeaders
 
         return app;
     }
+
+    /// <summary>The origin of an address, as a policy source. Anything else is refused, so nothing odd reaches the header.</summary>
+    private static string Origin(string address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+            ? uri.GetLeftPart(UriPartial.Authority)
+            : throw new InvalidOperationException($"'{address}' is not an https address a form may go to.");
 }
