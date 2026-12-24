@@ -603,7 +603,7 @@ the issuer that was set.
 | `MaxAgeSeconds` | when set, sent as `max_age`, and a sign-in whose `auth_time` is older is not taken |
 | `AllowNewAccounts` | `true` unless set: whether someone new gets an account on a first sign-in |
 | `OtherAddresses` | none unless set: addresses besides the issuer's that the provider's sign-in or sign-out pages are at. The portal's content security policy lets its sign-in and sign-out buttons go to the provider and to these, and nowhere else |
-| `EmergencyAdminSignIn` | `false` unless set: opens the portal's own sign-in beside the provider, to PortalAdmin accounts only |
+| `EmergencyAdminSignIn` | `false` unless set: opens the portal's own sign-in at `/Account/EmergencyLogin`, to PortalAdmin accounts only |
 
 The provider needs the portal's redirect address `https://<portal>/signin-provider` and, for sign-out,
 `https://<portal>/signout-callback-provider`. `CallbackPath` and `SignedOutCallbackPath` change those two paths
@@ -635,9 +635,12 @@ to `on` keeps them, for a run that proves them. The lock after wrong passwords i
 - The rule also holds where a session is made (`PortalSignInManager.SignInWithClaimsAsync`), whatever page asked
 
 ### Emergency sign-in for administrators
-- `EmergencyAdminSignIn` opens the portal's own login form again, marked as an emergency sign-in. Only an account
-  in the PortalAdmin role gets in with it; anyone else is refused, and the refusal is in the audit trail
-- Registering stays closed. The provider's button stays
+- With a provider, the login page offers the provider and nothing else. `EmergencyAdminSignIn` opens the
+  portal's own login form at its own address, `/Account/EmergencyLogin`, which the login page neither links to
+  nor mentions; the Sign-in Provider page shows it, with a copy button. Only an account in the PortalAdmin role
+  gets in with it; anyone else is refused, and the refusal is in the audit trail. The address is not a secret
+  and nothing rests on it being one. While the emergency sign-in is closed, the address leads to the login page
+- Registering stays closed
 - It is for two things: getting in when the provider can't be reached, and connecting an administrator's account
   from before the provider. That administrator (the bootstrap admin, say) logs in the portal's own way, adds the
   provider under Account, External logins, and from then on comes in through the provider. Turn the setting off

@@ -203,10 +203,16 @@ else
     <FluentCard Style="margin-bottom: 1.25rem;" id="finish">
         <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">4. Bring the administrators over, then close the emergency sign-in</FluentLabel>
         <div class="provider-hint">
-            While it is open, portal administrators can still sign in with the portal's own password and second factor, from
-            the login page. Each administrator from before the provider signs in that way once and adds the provider under
-            <a href="Account/Manage/ExternalLogins">Account, External logins</a>. When all have, close it.
+            While it is open, portal administrators can still sign in with the portal's own password and second factor, at
+            the address below. The login page offers only the provider and does not mention this address, so keep it
+            somewhere you will find it. Each administrator from before the provider signs in there once and adds the
+            provider under <a href="Account/Manage/ExternalLogins">Account, External logins</a>. When all have, close it.
         </div>
+        <table class="provider-records" style="margin-bottom: .75rem;">
+            <tbody>
+                @Record("Emergency sign-in address", Address(ProviderOptions.EmergencyLoginPath), "provider-emergency-address")
+            </tbody>
+        </table>
         <div style="margin-bottom: .6rem;">
             @Badge(_view.LinkedToMe, "Connected", "Not yet") Your own account
             @(_view.LinkedToMe ? "is connected to this provider." : "is not connected to this provider, so the emergency sign-in cannot be closed by you yet.")

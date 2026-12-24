@@ -30,6 +30,7 @@ namespace Sigyll.Portal.Integration.Tests.SignIn;
 public class ProviderSignInTests(PortalApp app)
 {
     private const string Login = "/Account/Login";
+    private const string EmergencyLogin = ProviderOptions.EmergencyLoginPath;
     private static readonly string[] WithSecondFactor = ["pwd", "otp", "mfa"];
     // The emergency setting: the portal's own sign-in is open beside the provider, to administrators.
     private static readonly (string Key, string Value) Emergency = ("Auth:Provider:EmergencyAdminSignIn", "true");
@@ -76,7 +77,7 @@ public class ProviderSignInTests(PortalApp app)
         page.Html.ShouldNotContain("Account/Register");
 
         // The portal's own sign-in pages lead back to it, and nothing posted to them is taken.
-        foreach (var own in new[] { "/Account/Register", "/Account/ForgotPassword", "/Account/LoginWith2fa", "/Account/LoginWithRecoveryCode" })
+        foreach (var own in new[] { EmergencyLogin, "/Account/Register", "/Account/ForgotPassword", "/Account/LoginWith2fa", "/Account/LoginWithRecoveryCode" })
             (await Browser.GetAsync(browser, own)).PathAndQuery.ShouldBe(Login, own);
         foreach (var own in new[] { Login, "/Account/Register", "/Account/PasskeyRequestOptions", "/Account/PasskeyCreationOptions" })
         {
@@ -202,7 +203,7 @@ public class ProviderSignInTests(PortalApp app)
         (await Browser.GetAsync(browser, "/Account/Manage")).PathAndQuery.ShouldStartWith(Login);
 
         // The administrator signs in the portal's own way, open in an emergency, and adds the provider there.
-        await Browser.SubmitAsync(browser, Login, "login", new Dictionary<string, string>
+        await Browser.SubmitAsync(browser, EmergencyLogin, "login", new Dictionary<string, string>
         {
             ["Input.Email"] = email,
             ["Input.Password"] = PortalApp.Password,
@@ -303,13 +304,27 @@ public class ProviderSignInTests(PortalApp app)
         (await app.WithUserAsync(admin, (users, u) => users.AddToRoleAsync(u, "PortalAdmin"))).Succeeded.ShouldBeTrue();
 
         using var first = rig.Browser();
-        var login = await Browser.GetAsync(first, Login);
+        // The login page offers the provider alone: no form of the portal's own, and no word of the emergency sign-in.
+        var front = await Browser.GetAsync(first, Login);
+        front.Html.ShouldContain("PerformExternalLogin");
+        front.Html.ShouldNotContain("Input.Password");
+        front.Html.ShouldNotContain("mergency");
+        // An administrator's password posted to it is refused before it reaches the page, as when the provider is the only way.
+        var posted = await first.PostAsync(Login, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Input.Email"] = admin,
+            ["Input.Password"] = PortalApp.Password,
+        }));
+        posted.StatusCode.ShouldBeOneOf(HttpStatusCode.NotFound, HttpStatusCode.BadRequest);
+        (await Browser.GetAsync(first, "/Account/Manage")).PathAndQuery.ShouldStartWith(Login);
+
+        var login = await Browser.GetAsync(first, EmergencyLogin);
         login.Html.ShouldContain("Emergency sign-in for portal administrators");
-        login.Html.ShouldContain("PerformExternalLogin");
+        login.Html.ShouldContain("noindex");
         login.Html.ShouldNotContain("Account/Register");
         (await Browser.GetAsync(first, "/Account/Register")).PathAndQuery.ShouldBe(Login);
 
-        var refused = await Browser.SubmitAsync(first, Login, "login", new Dictionary<string, string>
+        var refused = await Browser.SubmitAsync(first, EmergencyLogin, "login", new Dictionary<string, string>
         {
             ["Input.Email"] = requester,
             ["Input.Password"] = PortalApp.Password,
@@ -319,7 +334,7 @@ public class ProviderSignInTests(PortalApp app)
         (await app.AuditEventsAsync(requester)).ShouldContain(e => e.Action == "user.sign-in-failed" && e.Detail!.Contains("closed to this account"));
 
         using var second = rig.Browser();
-        await Browser.SubmitAsync(second, Login, "login", new Dictionary<string, string>
+        await Browser.SubmitAsync(second, EmergencyLogin, "login", new Dictionary<string, string>
         {
             ["Input.Email"] = admin,
             ["Input.Password"] = PortalApp.Password,
@@ -343,6 +358,27 @@ public class ProviderSignInTests(PortalApp app)
 
         rig.Idp.LastClientAuthentication.ShouldBe("private_key_jwt");
         rig.Idp.LastAssertionAudience.ShouldBe(FakeProvider.Issuer);
+    }
+
+    [Fact]
+    public async Task ASignInTheProviderRefuses_EndsOnTheLoginPage_SayingSo()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var another = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        await using var rig = Start(
+            ("Auth:Provider:ClientSecret", ""),
+            ("Auth:Provider:ClientKey", key.ExportPkcs8PrivateKeyPem()));
+        // The provider holds a different public key, so it turns the portal's proof away.
+        rig.Idp.ClientPublicKey = another;
+        var email = NewEmail();
+        rig.Idp.User = new FakeUser(NewSubject(), email, EmailVerified: true);
+        using var browser = rig.Browser();
+
+        var page = await SignInAsync(browser);
+
+        page.PathAndQuery.ShouldStartWith(Login);
+        page.Html.ShouldContain("Example accounts did not finish the sign-in");
+        (await app.FindUserAsync(email)).ShouldBeNull();
     }
 
     [Fact]
@@ -421,7 +457,7 @@ public class ProviderSignInTests(PortalApp app)
         await app.CreateUserAsync(local);
         (await app.WithUserAsync(local, (users, u) => users.AddToRoleAsync(u, "PortalAdmin"))).Succeeded.ShouldBeTrue();
         using var own = rig.Browser();
-        await Browser.SubmitAsync(own, Login, "login", new Dictionary<string, string> { ["Input.Email"] = local, ["Input.Password"] = PortalApp.Password });
+        await Browser.SubmitAsync(own, EmergencyLogin, "login", new Dictionary<string, string> { ["Input.Email"] = local, ["Input.Password"] = PortalApp.Password });
         var before = rig.Idp.LastEndSession;
         await Browser.PostWithTokenAsync(own, "/", "/Account/Logout", new Dictionary<string, string> { ["returnUrl"] = "" });
         rig.Idp.LastEndSession.ShouldBeSameAs(before);
