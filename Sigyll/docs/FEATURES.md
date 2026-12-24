@@ -586,8 +586,8 @@ The provider needs the portal's redirect address `https://<portal>/signin-provid
 for a provider that already has the portal registered at others.
 
 Under the AppHost, when an accounts server is on the developer's machine the portal signs in through it
-(`LocalAccounts` in `Sigyll.AppHost/appsettings.json`): one persistent container shared with other AppHosts, with
-the administrators' emergency sign-in open until it is switched off there.
+(`LocalAccounts` in `Sigyll.AppHost/appsettings.json`): the one already answering on its port, or else one the
+AppHost runs from source, with the administrators' emergency sign-in open until it is switched off there.
 
 ### Who is let in
 - A person is known by the provider's **issuer and subject together**, kept as the account's external login. An email
