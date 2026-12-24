@@ -321,10 +321,11 @@ public class ApiClientService(IServiceScopeFactory scopes)
         Kind = key.Kind,
         KeyJson = key.KeyJson,
         AddedAt = now,
+        ExpiresAt = key.ExpiresAt.UtcDateTime,
     };
 
     private static string Describe(IReadOnlyCollection<ApiClientPublicKey> keys) =>
-        string.Join(", ", keys.Select(k => $"{k.Kind} key {k.Thumbprint}"));
+        string.Join(", ", keys.Select(k => $"{k.Kind} key {k.Thumbprint} (expires {k.ExpiresAt.UtcDateTime:u})"));
 
     private static PortalAuditTrail Audit(AsyncServiceScope scope) =>
         scope.ServiceProvider.GetRequiredService<PortalAuditTrail>();

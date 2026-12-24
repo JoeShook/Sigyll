@@ -213,6 +213,23 @@ public class PortalLookScreenshots(PortalApp app)
                     copied.ShouldStartWith("api-");
                     copied.ShouldBe(await copy.GetAttributeAsync("data-copy"));
                 }
+                if (Wanted($"{shape}-{theme}-api-key-steps"))
+                {
+                    // The owner's own page: a key close to its expiry is called out, and the command that makes a
+                    // key and its certificate has a Copy button that works.
+                    await member.GotoAsync("/api-access");
+                    var warning = member.Locator("section[aria-label='Test tool']").First.GetByTestId("api-key-warning");
+                    await warning.WaitForAsync();
+                    (await warning.InnerTextAsync()).ShouldContain("A key expires on");
+                    await member.WaitForTimeoutAsync(1500);
+                    await member.Context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
+                    var command = member.Locator("#register .command [data-copy]");
+                    await command.ScrollIntoViewIfNeededAsync();
+                    await command.ClickAsync();
+                    await Assertions.Expect(command).ToContainTextAsync("Copied");
+                    (await member.EvaluateAsync<string>("navigator.clipboard.readText()")).ShouldStartWith("openssl req -x509 ");
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-key-steps.png") });
+                }
                 if (theme == "light" && Wanted($"{shape}-{theme}-selects"))
                     await EverySelectOpensInFullAsync(member);
                 if (shape == "phone" && Wanted($"{shape}-{theme}-menu"))
@@ -396,10 +413,10 @@ public class PortalLookScreenshots(PortalApp app)
         var clients = scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Services.ApiAccess.ApiClientService>();
         using var ec = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
         using var rsa = System.Security.Cryptography.RSA.Create(2048);
-        var approved = await clients.RegisterAsync(me, "Test tool", ec.ExportSubjectPublicKeyInfoPem());
-        await clients.AddKeysAsync(me, approved.Id, rsa.ExportSubjectPublicKeyInfoPem());
+        var approved = await clients.RegisterAsync(me, "Test tool", Sigyll.Portal.Integration.Tests.ApiAccess.TestKeys.Certificate(ec));
+        await clients.AddKeysAsync(me, approved.Id, Sigyll.Portal.Integration.Tests.ApiAccess.TestKeys.Certificate(rsa, DateTimeOffset.UtcNow.AddDays(12)));
         await clients.ApproveAsync(me, approved.Id);
-        await clients.RegisterAsync(me, "Nightly renewals", rsa.ExportSubjectPublicKeyInfoPem());
+        await clients.RegisterAsync(me, "Nightly renewals", Sigyll.Portal.Integration.Tests.ApiAccess.TestKeys.Certificate(rsa));
 
         // What the app may issue from, and two certificates it asked for: one in use, one revoked.
         var db = scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Data.PortalDbContext>();

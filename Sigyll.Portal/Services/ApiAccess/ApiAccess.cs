@@ -13,6 +13,7 @@ using System.Text;
 using Microsoft.AspNetCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 using OpenIddict.Abstractions;
@@ -318,7 +319,8 @@ public static class ApiAccess
 
     /// <summary>
     /// What the portal asks of a client assertion beyond a good signature, issuer, subject and audience: it names
-    /// an approved client, it carries an identifier (<c>jti</c>) that has not been used before, and it expires soon.
+    /// an approved client, the key that signed it has not expired, it carries an identifier (<c>jti</c>) that has
+    /// not been used before, and it expires soon.
     /// </summary>
     public sealed class CheckClientAssertion(DbContextOptions<PortalDbContext> options)
         : IOpenIddictServerHandler<ProcessAuthenticationContext>
@@ -355,11 +357,28 @@ public static class ApiAccess
 
             // A context of its own: the record of a used assertion must be saved whatever happens to the request.
             await using var db = new PortalDbContext(options);
-            if (!await db.ApiClients.AsNoTracking()
-                    .AnyAsync(c => c.ClientId == clientId && c.Status == ApiClientStatus.Approved))
+            var today = now.UtcDateTime;
+            var client = await db.ApiClients.AsNoTracking()
+                .Where(c => c.ClientId == clientId && c.Status == ApiClientStatus.Approved)
+                .Select(c => new { Expired = c.Keys.Where(k => k.ExpiresAt <= today).ToList() })
+                .FirstOrDefaultAsync();
+            if (client is null)
             {
                 context.Reject(Errors.InvalidClient, "The client is not approved.");
                 return;
+            }
+
+            // The signature was already checked against all the client's keys. Only when one of them has expired
+            // is it checked again, to learn whether that is the one that signed.
+            foreach (var key in client.Expired)
+            {
+                if (await SignedWithAsync(context.ClientAssertion, key))
+                {
+                    context.Reject(Errors.InvalidClient,
+                        $"The key that signed the client assertion ({key.KeyId}) expired on {key.ExpiresAt:yyyy-MM-dd}. "
+                        + "Upload a new public key for the app on the portal's API Access page and sign with that one.");
+                    return;
+                }
             }
 
             await db.ApiClientAssertions.Where(a => a.ExpiresAt < now.UtcDateTime - ClockSkew).ExecuteDeleteAsync();
@@ -377,6 +396,22 @@ public static class ApiAccess
             {
                 context.Reject(Errors.InvalidClient, "The client assertion has been used before. Sign a new one for each request.");
             }
+        }
+
+        private static async Task<bool> SignedWithAsync(string? assertion, ApiClientKey key)
+        {
+            if (string.IsNullOrEmpty(assertion))
+                return false;
+            var result = await new JsonWebTokenHandler().ValidateTokenAsync(assertion, new TokenValidationParameters
+            {
+                IssuerSigningKey = new JsonWebKey(key.KeyJson),
+                RequireSignedTokens = true,
+                ValidateIssuer = false,
+                ValidateAudience = false,
+                ValidateLifetime = false,
+                RequireExpirationTime = false,
+            });
+            return result.IsValid;
         }
     }
 }

@@ -82,7 +82,19 @@ else
                 }
                 <div>
                     <dt>@(client.Keys.Count == 1 ? "Key" : "Keys")</dt>
-                    <dd>@string.Join(", ", client.Keys.Select(k => k.Kind))</dd>
+                    <dd class="app-keys">
+                        @foreach (var key in client.Keys)
+                        {
+                            var expiry = ApiKeyExpiry.Of(key, DateTime.UtcNow);
+                            <span data-testid="api-client-key">
+                                @key.Kind, @(expiry.Tone == RequestWording.Bad ? "expired" : "expires") @key.ExpiresAt.ToString(ApiClientKeyParser.DateFormat)
+                                @if (expiry.NeedsReplacing)
+                                {
+                                    <span class="state state-@expiry.Tone">@expiry.Label</span>
+                                }
+                            </span>
+                        }
+                    </dd>
                 </div>
             </dl>
 
