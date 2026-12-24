@@ -39,8 +39,22 @@ public sealed class SignInProviderForm
 }
 
 /// <summary>One of the portal's sign-in keys, public half only.</summary>
+/// <param name="PublicPem">A certificate the key signed itself; a bare public key for a key made before keys had an expiry.</param>
+/// <param name="ExpiresAt">When the key expires (UTC); null for a key made before keys had an expiry.</param>
 public sealed record SignInProviderKeyView(
-    int Id, string KeyId, string Algorithm, string PublicJwkSet, string PublicPem, bool InUse, string CreatedBy, DateTime CreatedAt);
+    int Id, string KeyId, string Algorithm, string PublicJwkSet, string PublicPem, bool InUse, string CreatedBy, DateTime CreatedAt,
+    DateTime? ExpiresAt)
+{
+    /// <summary>How long before its expiry a key is shown as needing a replacement.</summary>
+    public static readonly TimeSpan SoonWindow = TimeSpan.FromDays(30);
+
+    public bool Expired(DateTime now) => ExpiresAt <= now;
+
+    public bool ExpiresSoon(DateTime now) => ExpiresAt is { } end && end > now && end - now <= SoonWindow;
+
+    internal static SignInProviderKeyView Of(SignInProviderKey k) =>
+        new(k.Id, k.KeyId, k.Algorithm, $"{{\"keys\":[{k.PublicJwk}]}}", k.PublicPem, k.InUse, k.CreatedBy, k.CreatedAt, k.ExpiresAt);
+}
 
 /// <summary>Whether a provider answers at an address, in words for the page.</summary>
 /// <param name="Issuer">The issuer the provider names itself by, when it answered: what to save, exactly.</param>
@@ -79,6 +93,12 @@ public class SignInProviderService(
     ILogger<SignInProviderService> logger)
 {
     private const string Algorithm = SecurityAlgorithms.EcdsaSha384;
+
+    /// <summary>
+    /// How long a key the portal makes is good for. A provider may refuse a key that expires more than a year
+    /// after it is registered there, so this is a year from the day it is made.
+    /// </summary>
+    public static readonly TimeSpan KeyLifetime = TimeSpan.FromDays(365);
     private static readonly TimeSpan ProviderWait = TimeSpan.FromSeconds(10);
     private static readonly HttpClient OwnWire = new();
 
@@ -121,7 +141,7 @@ public class SignInProviderService(
             settings.SetByDeployment,
             inForce.IsEnabled ? inForce.Issuer : null,
             form,
-            [.. keys.Select(k => new SignInProviderKeyView(k.Id, k.KeyId, k.Algorithm, $"{{\"keys\":[{k.PublicJwk}]}}", k.PublicPem, k.InUse, k.CreatedBy, k.CreatedAt))],
+            [.. keys.Select(SignInProviderKeyView.Of)],
             string.IsNullOrWhiteSpace(inForce.CallbackPath) ? ProviderSignIn.CallbackPath : inForce.CallbackPath,
             string.IsNullOrWhiteSpace(inForce.SignedOutCallbackPath) ? ProviderSignIn.SignedOutCallbackPath : inForce.SignedOutCallbackPath,
             form.Issuer is { Length: > 0 } issuer && await IsLinkedAsync(db, admin, issuer, ct),
@@ -215,6 +235,10 @@ public class SignInProviderService(
     /// Makes a key (EC P-384) and keeps it beside the one in use, waiting. Its public half goes to the provider;
     /// then <see cref="UseKeyAsync"/> puts it in use. A key that was already waiting is replaced.
     /// </summary>
+    /// <remarks>
+    /// The key expires <see cref="KeyLifetime"/> from now, and both public forms say so: the PEM is a certificate
+    /// the key signed itself ending on that date, and the JWK carries it as <c>exp</c>.
+    /// </remarks>
     public async Task<SignInProviderKeyView> MakeKeyAsync(ClaimsPrincipal admin, CancellationToken ct = default)
     {
         var actor = DemandAdmin(admin);
@@ -223,18 +247,25 @@ public class SignInProviderService(
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP384);
         var jwk = JsonWebKeyConverter.ConvertFromECDsaSecurityKey(new ECDsaSecurityKey(key));
         var keyId = Base64UrlEncoder.Encode(jwk.ComputeJwkThumbprint());
+        // Whole seconds: a certificate and a JWK both keep time to the second, and the two must agree.
+        var now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var expires = now + KeyLifetime;
+        using var certificate = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=Sigyll portal sign-in key", key, HashAlgorithmName.SHA384)
+            .CreateSelfSigned(now.AddMinutes(-5), expires);
         var made = new SignInProviderKey
         {
             KeyId = keyId,
             Algorithm = Algorithm,
-            PublicJwk = JsonSerializer.Serialize(new Dictionary<string, string>
+            PublicJwk = JsonSerializer.Serialize(new Dictionary<string, object>
             {
                 ["kty"] = "EC", ["crv"] = jwk.Crv, ["x"] = jwk.X, ["y"] = jwk.Y, ["kid"] = keyId, ["use"] = "sig", ["alg"] = Algorithm,
+                ["exp"] = expires.ToUnixTimeSeconds(),
             }),
-            PublicPem = key.ExportSubjectPublicKeyInfoPem(),
+            PublicPem = certificate.ExportCertificatePem(),
             ProtectedPrivateKey = protector.Protect(key.ExportPkcs8PrivateKeyPem()),
             CreatedBy = actor,
-            CreatedAt = DateTime.UtcNow,
+            CreatedAt = now.UtcDateTime,
+            ExpiresAt = expires.UtcDateTime,
         };
 
         await using var scope = scopes.CreateAsyncScope();
@@ -243,8 +274,9 @@ public class SignInProviderService(
         db.SignInProviderKeys.Add(made);
         await db.SaveChangesAsync(ct);
         await scope.ServiceProvider.GetRequiredService<PortalAuditTrail>()
-            .RecordAsync(actor, PortalAuditActions.SignInProviderKeyMade, null, $"Key {keyId} ({Algorithm}) made; not in use yet.");
-        return new SignInProviderKeyView(made.Id, made.KeyId, made.Algorithm, $"{{\"keys\":[{made.PublicJwk}]}}", made.PublicPem, false, actor, made.CreatedAt);
+            .RecordAsync(actor, PortalAuditActions.SignInProviderKeyMade, null,
+                $"Key {keyId} ({Algorithm}) made, expiring {made.ExpiresAt:u}; not in use yet.");
+        return SignInProviderKeyView.Of(made);
     }
 
     /// <summary>Puts a waiting key in use. The key it replaces is deleted, private half and all.</summary>
