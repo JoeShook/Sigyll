@@ -2763,7 +2763,8 @@ public partial class CertificateExplorer : IDisposable
             issuingCaNotAfter = ca?.NotAfter;
         }
 
-        var allProfiles = await db.CertificateProfiles
+        // Only the profiles this trust domain offers: the CA refuses any other.
+        var allProfiles = await TrustDomainProfiles.OfferedIn(db, TrustDomainId)
             .Include(t => t.SanLists)
             .OrderBy(t => t.CertificateType)
             .ThenBy(t => t.Name)

@@ -52,6 +52,24 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
 
     public FakeIssuingCa Ca { get; } = new();
 
+    /// <summary>A browser on this portal: keeps cookies, follows redirects.</summary>
+    public HttpClient Browser() => _factory.CreateClient(new WebApplicationFactoryClientOptions
+    {
+        BaseAddress = new Uri("https://localhost"),
+        AllowAutoRedirect = true,
+        HandleCookies = true,
+    });
+
+    /// <summary>
+    /// The CA changes what <paramref name="trustDomain"/> offers to <paramref name="profiles"/>, and the portal
+    /// reads the catalog again now, not when its copy runs out.
+    /// </summary>
+    public async Task CaOffersAsync(string trustDomain, params string[] profiles)
+    {
+        Ca.ProfileNames[trustDomain] = [.. profiles];
+        await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+    }
+
     public static ClaimsPrincipal Staff { get; } = Principal("staff-id", "ra@example.test", "RA");
 
     public static ClaimsPrincipal Principal(string id, string name, params string[] roles) => new(new ClaimsIdentity(
@@ -207,6 +225,15 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     /// <summary>Every revocation request received, oldest first.</summary>
     public ConcurrentQueue<ClientRevocationApiRequest> Revocations { get; } = new();
 
+    /// <summary>
+    /// The profiles each trust domain offers. A trust domain that is not here is sent without a list, as a CA from
+    /// before trust domains had their own profiles sends it, and offers both profiles.
+    /// </summary>
+    public ConcurrentDictionary<string, List<string>> ProfileNames { get; } = new();
+
+    public static string NotOffered(string profile, string trustDomain) =>
+        $"Certificate Profile '{profile}' is not offered in Trust Domain '{trustDomain}'. Add it in the trust domain's settings.";
+
     /// <summary>When set, issuance is refused with this reason.</summary>
     public string? RefuseWith { get; set; }
 
@@ -226,9 +253,9 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 {
                     TrustDomains =
                     [
-                        new CatalogTrustDomain { Name = SoftwareTrust, Enabled = true, ApiSoftwareP12 = true },
-                        new CatalogTrustDomain { Name = RootTrust, Enabled = true, ApiSoftwareP12 = true, ApiP12IncludesRoot = true },
-                        new CatalogTrustDomain { Name = CsrTrust, Enabled = true },
+                        new CatalogTrustDomain { Name = SoftwareTrust, Enabled = true, ApiSoftwareP12 = true, ProfileNames = ProfileNames.GetValueOrDefault(SoftwareTrust) },
+                        new CatalogTrustDomain { Name = RootTrust, Enabled = true, ApiSoftwareP12 = true, ApiP12IncludesRoot = true, ProfileNames = ProfileNames.GetValueOrDefault(RootTrust) },
+                        new CatalogTrustDomain { Name = CsrTrust, Enabled = true, ProfileNames = ProfileNames.GetValueOrDefault(CsrTrust) },
                     ],
                     Profiles =
                     [
@@ -246,6 +273,8 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 Requests.Enqueue(issue);
                 if (RefuseWith is not null)
                     return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(RefuseWith));
+                if (ProfileNames.TryGetValue(issue.TrustDomainName, out var offered) && !offered.Contains(issue.ProfileName))
+                    return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(NotOffered(issue.ProfileName, issue.TrustDomainName)));
                 if (issue.CsrPem is null && issue.TrustDomainName == CsrTrust)
                     return Json(HttpStatusCode.Forbidden, ClientIssuanceApiResult.Failure(
                         "This trust domain does not make keys for API clients. Send a CSR.", refused: true));

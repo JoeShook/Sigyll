@@ -247,6 +247,11 @@ public class CertificateIssuanceService
             }
         }
 
+        // A trust domain issues only from the profiles it offers.
+        var notOffered = await TrustDomainProfiles.RefusalAsync(db, profile, trustDomain, issuingCaEntity);
+        if (notOffered != null)
+            return CertificateIssuanceResult.Failure(notOffered);
+
         var (hardwareKeysRequired, keyPolicyError) = await CheckHardwareKeyPolicyAsync(db, trustDomain, issuingCaEntity,
             issuesCaKey: profile.CertificateType is CertificateType.RootCa or CertificateType.IntermediateCa,
             useRemoteSigning);
@@ -707,6 +712,11 @@ public class CertificateIssuanceService
         var issuingCaEntity = await db.CaCertificates.FindAsync(request.IssuingCaCertificateId);
         if (issuingCaEntity == null)
             return CsrIssuanceResult.Failure("Issuing CA not found.");
+
+        // A trust domain issues only from the profiles it offers.
+        var notOffered = await TrustDomainProfiles.RefusalAsync(db, profile, trustDomain, issuingCaEntity);
+        if (notOffered != null)
+            return CsrIssuanceResult.Failure(notOffered);
 
         var (_, keyPolicyError) = await CheckHardwareKeyPolicyAsync(db, trustDomain, issuingCaEntity,
             issuesCaKey: false, useRemoteSigning: false);

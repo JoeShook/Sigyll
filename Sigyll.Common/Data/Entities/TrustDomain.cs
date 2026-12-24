@@ -61,6 +61,12 @@ public class TrustDomain
     /// </summary>
     public bool ApiP12IncludesRoot { get; set; } = true;
 
+    /// <summary>
+    /// The certificate profiles this trust domain offers; certificates are issued in it from these only. A new
+    /// trust domain starts with every profile (see <see cref="Services.TrustDomainProfiles"/>).
+    /// </summary>
+    public ICollection<TrustDomainCertificateProfile> OfferedProfiles { get; set; } = new List<TrustDomainCertificateProfile>();
+
     public ICollection<TrustDomainBaseUrl> BaseUrls { get; set; } = new List<TrustDomainBaseUrl>();
     public ICollection<CaCertificate> CaCertificates { get; set; } = new List<CaCertificate>();
     public ICollection<DidDocument> DidDocuments { get; set; } = new List<DidDocument>();

@@ -202,6 +202,14 @@ public class LookScreenshots
                     await page.Locator("fluent-button", new() { HasText = button }).First.ClickAsync();
                     await page.WaitForTimeoutAsync(1500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
+                    if (name == "dialog-edit-trust-domain")
+                    {
+                        // Further down the same dialog: the certificate profiles the trust domain offers.
+                        await page.Locator("#trust-domain-profiles .offered-profile-group").First.WaitForAsync();
+                        await page.EvaluateAsync("() => document.getElementById('trust-domain-profiles').scrollIntoView({ block: 'start' })");
+                        await page.WaitForTimeoutAsync(500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-profiles.png") });
+                    }
                 }
 
                 foreach (var (name, row) in Details)

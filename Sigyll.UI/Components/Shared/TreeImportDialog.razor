@@ -168,6 +168,7 @@
             ToastService.ShowSuccess(
                 $"Imported {Count(result.CaCount, "CA")}, {Count(result.CertificateCount, "certificate")}, " +
                 $"{Count(result.CrlCount, "CRL")} and {Count(result.KeyCount, "private key")} into trust domain {result.TrustDomainName}.");
+            foreach (var warning in result.Warnings) ToastService.ShowWarning(warning);
             await OnImported.InvokeAsync(result);
         }
         catch (TreeImportRefusedException ex)

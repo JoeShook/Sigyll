@@ -335,6 +335,86 @@ public class TreeExportImportTests
             .Message.ShouldContain("not a Sigyll export");
     }
 
+    [Fact]
+    public async Task A_trust_domain_arrives_offering_the_profiles_it_offered()
+    {
+        var seeded = await SeedAsync();
+        await using (var db = _source.CreateDbContext())
+        {
+            db.CertificateProfiles.AddRange(
+                new CertificateProfile { Name = "Lab server", CertificateType = CertificateType.EndEntityServer },
+                new CertificateProfile { Name = "Only at the source", CertificateType = CertificateType.EndEntityServer });
+            await db.SaveChangesAsync();
+            var offered = await db.CertificateProfiles.Where(p => p.Name != "Lab server").Select(p => p.Id).ToListAsync();
+            await TrustDomainProfiles.SetAsync(db, seeded.TrustDomainId, offered);
+            await db.SaveChangesAsync();
+        }
+        int bystanderId;
+        await using (var db = _destination.CreateDbContext())
+        {
+            var bystander = new TrustDomain { Name = "Bystander" };
+            db.TrustDomains.Add(bystander);
+            db.CertificateProfiles.Add(new CertificateProfile { Name = "Lab server", CertificateType = CertificateType.EndEntityServer });
+            await db.SaveChangesAsync();
+            bystanderId = bystander.Id;
+        }
+
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        TreeArchive.Read(file.Bytes).Manifest.TrustDomain.CertificateProfiles.ShouldBe(["Lab client", "Only at the source"]);
+        var result = await Importer().ImportAsync(file.Bytes, null, null);
+
+        // The profile that is not here is left out and named; the one here that the trust domain did not offer stays out.
+        result.Warnings.ShouldHaveSingleItem().ShouldContain("Only at the source");
+        await using var after = _destination.CreateDbContext();
+        (await OfferedNamesAsync(after, result.TrustDomainId)).ShouldBe(["Lab client"]);
+        // The profile the import created is new here, so the trust domain that was already here offers it.
+        (await OfferedNamesAsync(after, bystanderId)).ShouldBe(["Lab client", "Lab server"]);
+        (await after.AuditEvents.SingleAsync(e => e.Action == AuditActions.TreeImported)).Detail!.ShouldContain("Only at the source");
+    }
+
+    [Fact]
+    public async Task A_file_from_before_trust_domains_had_their_own_profiles_offers_every_profile()
+    {
+        var seeded = await SeedAsync();
+        await using (var db = _destination.CreateDbContext())
+        {
+            db.CertificateProfiles.Add(new CertificateProfile { Name = "Already here", CertificateType = CertificateType.RootCa });
+            await db.SaveChangesAsync();
+        }
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        var (manifest, files) = TreeArchive.Read(file.Bytes);
+        manifest.TrustDomain.CertificateProfiles = null;
+        var old = TreeArchive.Write(manifest, files.Where(f => f.Key != TreeArchive.ManifestName));
+        System.Text.Encoding.UTF8.GetString(TreeArchive.Read(old).Files[TreeArchive.ManifestName]).ShouldNotContain("certificateProfiles");
+
+        var result = await Importer().ImportAsync(old, null, null);
+
+        result.Warnings.ShouldBeEmpty();
+        await using var after = _destination.CreateDbContext();
+        (await OfferedNamesAsync(after, result.TrustDomainId)).ShouldBe(["Already here", "Lab client"]);
+    }
+
+    [Fact]
+    public async Task A_trust_domain_that_offered_nothing_arrives_offering_nothing()
+    {
+        var seeded = await SeedAsync();
+        await using (var db = _source.CreateDbContext())
+        {
+            await TrustDomainProfiles.SetAsync(db, seeded.TrustDomainId, []);
+            await db.SaveChangesAsync();
+        }
+
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        var result = await Importer().ImportAsync(file.Bytes, null, null);
+
+        await using var after = _destination.CreateDbContext();
+        (await after.CertificateProfiles.CountAsync()).ShouldBe(1);
+        (await OfferedNamesAsync(after, result.TrustDomainId)).ShouldBeEmpty();
+    }
+
+    private static Task<List<string>> OfferedNamesAsync(SigyllDbContext db, int trustDomainId) =>
+        TrustDomainProfiles.OfferedIn(db, trustDomainId).OrderBy(p => p.Name).Select(p => p.Name).ToListAsync();
+
     private static List<string> EntryNames(byte[] zip)
     {
         using var archive = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read);

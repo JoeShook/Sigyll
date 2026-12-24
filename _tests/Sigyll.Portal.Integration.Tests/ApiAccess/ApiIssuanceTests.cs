@@ -93,6 +93,83 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Profiles_LeaveOutAGrant_WhoseTrustDomainNoLongerOffersTheProfile()
+    {
+        // A portal of its own: what its CA offers changes here.
+        await using var host = new ApiIssuanceHost(app);
+        const string Server = FakeIssuingCa.ServerProfile;
+        var client = await host.ClientAsync((Software, Client), (Software, Server), (FakeIssuingCa.CsrTrust, Client));
+        static List<(string?, string?)> Pairs(ApiReply reply) => reply.Json.GetProperty("profiles").EnumerateArray()
+            .Select(p => (p.GetProperty("trustDomain").GetString(), p.GetProperty("profile").GetString())).ToList();
+
+        Pairs(await client.GetAsync("/api/v1/profiles")).ShouldBe(
+            [(FakeIssuingCa.CsrTrust, Client), (Software, Client), (Software, Server)]);
+
+        await host.CaOffersAsync(Software, Server);
+
+        // Csr Trust comes without a list of its own, as from an older CA, and still offers every profile.
+        Pairs(await client.GetAsync("/api/v1/profiles")).ShouldBe([(FakeIssuingCa.CsrTrust, Client), (Software, Server)]);
+
+        // The grant is kept, and an order for it gets the CA's own words.
+        var listed = (await host.WithAsync<ApiClientService, List<ApiClientListing>>(s => s.ListAllAsync(ApiIssuanceHost.Staff)))
+            .Single(l => l.Client.Id == client.Client.Id);
+        listed.Client.Grants.Count.ShouldBe(3);
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var refused = (await client.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.BadRequest, "issuance-refused");
+        refused.Text("detail").ShouldBe(FakeIssuingCa.NotOffered(Client, Software));
+
+        // Back on offer, the same grant is listed again.
+        await host.CaOffersAsync(Software, Server, Client);
+        Pairs(await client.GetAsync("/api/v1/profiles")).Count.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task AGrant_IsOnlyForAProfileItsTrustDomainOffers_AndStaffSeeOneThatNoLongerIs()
+    {
+        await using var host = new ApiIssuanceHost(app);
+        const string Server = FakeIssuingCa.ServerProfile;
+        var client = await host.ClientAsync((Software, Client), (Software, Server));
+        await host.CaOffersAsync(Software, Server);
+
+        // Each exists in the catalog, but not together.
+        (await Should.ThrowAsync<ApiClientException>(() =>
+            host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, Client))))
+            .Message.ShouldBe("The CA does not offer that trust domain and certificate profile.");
+        await host.CaOffersAsync(FakeIssuingCa.RootTrust, Client);
+        await Should.ThrowAsync<ApiClientException>(() =>
+            host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.RootTrust, Server)));
+        await host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.RootTrust, Client));
+        // A trust domain sent without a list offers every profile.
+        await host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.CsrTrust, Server));
+
+        var email = $"ra-{Guid.NewGuid():N}@example.test";
+        var totp = await app.CreateUserAsync(email, authenticator: true, roles: "RA");
+        using var browser = host.Browser();
+        var twoFactor = await Browser.SubmitAsync(browser, "/Account/Login", "login", new Dictionary<string, string>
+        {
+            ["Input.Email"] = email,
+            ["Input.Password"] = PortalApp.Password,
+        });
+        await Browser.SubmitAsync(browser, twoFactor.PathAndQuery, "login-with-2fa",
+            new Dictionary<string, string> { ["Input.TwoFactorCode"] = Totp.Code(totp!) });
+
+        var page = await Browser.GetAsync(browser, "/ra/api-clients");
+
+        page.Status.ShouldBe(HttpStatusCode.OK);
+        var start = page.Html.IndexOf(client.Client.ClientId, StringComparison.Ordinal);
+        start.ShouldBeGreaterThan(0);
+        var grants = page.Html[page.Html.IndexOf("data-testid=\"api-client-grants\"", start, StringComparison.Ordinal)..];
+        grants = grants[..grants.IndexOf("</section>", StringComparison.Ordinal)];
+        // Four grants; only the one whose trust domain dropped the profile is marked, and it is still there to remove.
+        grants.Split("<li>").Length.ShouldBe(5);
+        grants.Split("data-testid=\"grant-not-offered\"").Length.ShouldBe(2);
+        var marked = grants.Split("<li>").Single(item => item.Contains("grant-not-offered"));
+        marked.ShouldContain(Client);
+        marked.ShouldContain("No longer offered");
+        marked.ShouldContain($"Remove {Client} in {Software}");
+    }
+
+    [Fact]
     public async Task Grants_AreForStaff_NameWhatTheCaOffers_AndAreAudited()
     {
         var client = await _host.ClientAsync();

@@ -93,13 +93,13 @@ else
 
     <FluentCard Style="max-width: 760px; margin-top: 1.25rem;">
         <FluentStack Orientation="Orientation.Vertical" VerticalGap="14">
-            @if (_trustDomainNames.Count == 1)
+            @if (chosen.TrustDomains.Count == 1)
             {
                 <div><FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body">Trust domain: <strong>@_trustDomain</strong></FluentText></div>
             }
             else
             {
-                <FluentSelect TOption="string" TValue="string" Items="@_trustDomainNames" @bind-Value="_trustDomain"
+                <FluentSelect TOption="string" TValue="string" Items="@chosen.TrustDomains" @bind-Value="_trustDomain"
                               Label="Trust domain" Style="width: 100%;" />
             }
 
@@ -152,8 +152,6 @@ else
     [SupplyParameterFromQuery] public string? Profile { get; set; }
 
     private IReadOnlyList<Offering>? _offerings;
-    private List<string> _trustDomainNames = new();
-
     private string? _trustDomain;
     private string _csrPem = "";
     private string _subjectDn = "";
@@ -183,9 +181,19 @@ else
     {
         var catalog = await Catalog.GetCatalogAsync();
         _offerings = Offering.From(catalog);
-        _trustDomainNames = catalog.TrustDomains.Where(t => t.Enabled).Select(t => t.Name).ToList();
-        if (_trustDomainNames.Count == 1)
-            _trustDomain = _trustDomainNames[0];
+        ChooseTrustDomain();
+    }
+
+    protected override void OnParametersSet() => ChooseTrustDomain();
+
+    /// <summary>Keeps the trust domain to one the chosen kind is offered in; when there is only one, it is that one.</summary>
+    private void ChooseTrustDomain()
+    {
+        var offeredIn = Chosen?.TrustDomains ?? [];
+        if (offeredIn.Count == 1)
+            _trustDomain = offeredIn[0];
+        else if (_trustDomain is not null && !offeredIn.Contains(_trustDomain))
+            _trustDomain = null;
     }
 
     private void ParseCsr()

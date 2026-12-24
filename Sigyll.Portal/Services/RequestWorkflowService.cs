@@ -44,6 +44,11 @@ public class RequestWorkflowService(
         string csrPem,
         CancellationToken ct = default)
     {
+        // The request page offers only these pairs; a request for another would wait for a certificate the CA refuses.
+        if (!(await catalog.GetCatalogAsync(ct)).Offers(trustDomainName, profileName))
+            throw new InvalidOperationException(
+                $"'{profileName}' certificates are not offered in trust domain '{trustDomainName}'.");
+
         // A requester in exactly one enabled organization requests for it: the subscriber whose exchange purpose
         // authorizations apply and whose certificates a bulk revocation finds.
         organizationId ??= await SoleOrganizationAsync(requesterId, ct);

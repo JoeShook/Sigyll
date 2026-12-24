@@ -1,0 +1,124 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@* The certificate profiles a trust domain offers, as a checklist by certificate type. It sits in the Edit dialog of
+   TrustDomainEditor, which calls SaveAsync when the operator saves. It reads the list each time the dialog opens,
+   so ticks that were not saved are gone the next time. *@
+
+@inject TrustDomainService TrustDomains
+@inject OperatorAccess Access
+
+<div id="trust-domain-profiles" style="margin-top: 0.75rem;">
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Certificate profiles offered in this trust domain</FluentText>
+    <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
+        Certificates are issued in this trust domain only from the profiles ticked here, by an operator or for the
+        portal. A new profile starts ticked in every trust domain; untick the ones this trust domain should not issue.
+    </div>
+    @if (rows is null)
+    {
+        <div style="font-size: 0.85rem; opacity: 0.7; margin-top: 0.5rem;">Reading the profiles…</div>
+    }
+    else if (rows.Count == 0)
+    {
+        <div style="font-size: 0.85rem; opacity: 0.7; margin-top: 0.5rem;">There are no certificate profiles yet.</div>
+    }
+    else
+    {
+        @foreach (var group in rows.GroupBy(r => r.Profile.CertificateType).OrderBy(g => g.Key))
+        {
+            var type = group.Key;
+            var ticked = group.Count(r => r.Offered);
+            <div class="offered-profile-group" data-certificate-type="@type"
+                 style="margin-top: 0.5rem; padding: 0.5rem; border: 1px solid var(--colorNeutralStroke1); border-radius: 4px;">
+                @* The name and the count wrap between themselves on a phone; the two buttons stay side by side. *@
+                <div style="display: flex; align-items: center; gap: 0.5rem;">
+                    <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; margin-right: auto; min-width: 0;">
+                        <strong>@TypeName(type)</strong>
+                        <span style="font-size: 0.8rem; opacity: 0.7; white-space: nowrap;">@ticked of @group.Count() offered</span>
+                    </div>
+                    <div style="display: flex; flex-shrink: 0;">
+                        <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small"
+                                      Disabled="@(!Access.CanAdminister || ticked == group.Count())"
+                                      Title="@($"Offer every {TypeName(type).ToLowerInvariant()} profile")"
+                                      OnClick="@(() => SetGroup(type, true))">Select all</FluentButton>
+                        <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small"
+                                      Disabled="@(!Access.CanAdminister || ticked == 0)"
+                                      Title="@($"Offer no {TypeName(type).ToLowerInvariant()} profile")"
+                                      OnClick="@(() => SetGroup(type, false))">Clear</FluentButton>
+                    </div>
+                </div>
+                <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 0.15rem 0.75rem; margin-top: 0.25rem;">
+                    @foreach (var row in group)
+                    {
+                        var offered = row;
+                        <FluentCheckbox Value="@offered.Offered" ValueChanged="@((bool value) => offered.Offered = value)"
+                                        Disabled="@(!Access.CanAdminister)" Label="@offered.Profile.Name"
+                                        title="@offered.Profile.Description" />
+                    }
+                </div>
+            </div>
+        }
+        @if (rows.All(r => !r.Offered))
+        {
+            <FluentMessageBar Id="no-profiles-offered" Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.5rem;">
+                With no profile ticked, nothing can be issued in this trust domain.
+            </FluentMessageBar>
+        }
+    }
+</div>
+
+@code {
+    /// <summary>The trust domain whose list is shown.</summary>
+    [Parameter] public int TrustDomainId { get; set; }
+
+    /// <summary>Whether the dialog this sits in is open. The list is read again each time it opens.</summary>
+    [Parameter] public bool Open { get; set; }
+
+    private sealed class Row(OfferedProfileViewModel profile)
+    {
+        public OfferedProfileViewModel Profile { get; } = profile;
+        public bool Offered { get; set; } = profile.Offered;
+    }
+
+    private List<Row>? rows;
+    private int? shownFor;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Open)
+        {
+            shownFor = null;
+            return;
+        }
+        if (shownFor == TrustDomainId) return;
+
+        shownFor = TrustDomainId;
+        rows = null;
+        var read = await TrustDomains.GetOfferedProfilesAsync(TrustDomainId);
+        // The dialog may have moved to another trust domain while this was read.
+        if (shownFor == TrustDomainId)
+            rows = read.Select(p => new Row(p)).ToList();
+    }
+
+    /// <summary>Saves the ticks. Does nothing when the list was never read.</summary>
+    public Task SaveAsync() => rows is null
+        ? Task.CompletedTask
+        : TrustDomains.SetOfferedProfilesAsync(TrustDomainId, rows.Where(r => r.Offered).Select(r => r.Profile.Id));
+
+    private void SetGroup(CertificateType type, bool offered)
+    {
+        foreach (var row in rows!.Where(r => r.Profile.CertificateType == type))
+            row.Offered = offered;
+    }
+
+    private static string TypeName(CertificateType type) => type switch
+    {
+        CertificateType.RootCa => "Root CA",
+        CertificateType.IntermediateCa => "Intermediate CA",
+        CertificateType.EndEntityClient => "End-entity client",
+        CertificateType.EndEntityServer => "End-entity server",
+        _ => type.ToString(),
+    };
+}

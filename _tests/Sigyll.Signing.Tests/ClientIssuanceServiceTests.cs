@@ -10,6 +10,7 @@
 
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Sigyll.Common.Data.Entities;
@@ -324,6 +325,39 @@ public class ClientIssuanceServiceTests
         var row = db.IssuedCertificates.Single(c => c.SerialNumber == result.SerialNumber);
         row.EncryptedPfxBytes.ShouldBeNull();
         row.PfxPassword.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AProfileTheTrustDomainDoesNotOffer_IsRefused_WithACsrAndWithAKeyMadeHere()
+    {
+        await SeedAsync(softwareP12: true);
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var trustDomain = await db.TrustDomains.SingleAsync();
+            var kept = await db.CertificateProfiles.Where(p => p.Name != "Client").Select(p => p.Id).ToListAsync();
+            await TrustDomainProfiles.SetAsync(db, trustDomain.Id, kept);
+            await db.SaveChangesAsync();
+        }
+        const string message = "Certificate Profile 'Client' is not offered in Trust Domain 'Test TD'. Add it in the trust domain's settings.";
+
+        var withKey = await Service().IssueAsync(P12Request("ECDSA-P256"));
+        withKey.Success.ShouldBeFalse();
+        withKey.Error.ShouldBe(message);
+        // Not the "this trust domain makes no keys" refusal, which the portal reports differently.
+        withKey.Refused.ShouldBeFalse();
+        withKey.Pkcs12Base64.ShouldBeNull();
+
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = P12Request("unused");
+        request.KeyAlgorithm = null;
+        request.P12Password = null;
+        request.CsrPem = new CertificateRequest("CN=from the csr", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        var withCsr = await Service().IssueAsync(request);
+        withCsr.Success.ShouldBeFalse();
+        withCsr.Error.ShouldBe(message);
+
+        await using var after = _dbFactory.CreateDbContext();
+        (await after.IssuedCertificates.CountAsync()).ShouldBe(0);
     }
 
     private async Task SeedAsync(bool softwareP12, bool includesRoot = false)

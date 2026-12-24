@@ -11,6 +11,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
@@ -277,6 +278,24 @@ public class DirectPqcPairServiceTests
             .Create(caCert.SubjectName, X509SignatureGenerator.CreateForMLDsa(ca),
                 DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(1), RandomNumberGenerator.GetBytes(8));
         return (cert, key);
+    }
+
+    [Fact]
+    public async Task IssuePair_IsRefused_WhenTheTrustDomainDoesNotOfferAProfile()
+    {
+        if (!MLKem.IsSupported || !MLDsa.IsSupported) return;
+        var seed = await SeedAsync();
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var kept = await db.CertificateProfiles.Where(p => p.Id != seed.EncryptionProfileId).Select(p => p.Id).ToListAsync();
+            await TrustDomainProfiles.SetAsync(db, seed.TrustDomainId, kept);
+            await db.SaveChangesAsync();
+        }
+
+        var pair = await _service.IssuePairAsync(Request(seed, DirectBinding.Address, "alice@direct.example.org"));
+
+        pair.Success.ShouldBeFalse();
+        pair.Error!.ShouldContain("is not offered in Trust Domain 'PQC Direct'. Add it in the trust domain's settings.");
     }
 
     private static DirectPairRequest Request(Seed seed, DirectBinding binding, string identifier) => new()

@@ -19,6 +19,34 @@ public class CatalogResponse
 {
     public List<CatalogTrustDomain> TrustDomains { get; set; } = [];
     public List<CatalogProfile> Profiles { get; set; } = [];
+
+    /// <summary>True when the catalog names nothing: the CA offers nothing, or could not be read.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsEmpty => TrustDomains.Count == 0 && Profiles.Count == 0;
+
+    /// <summary>
+    /// The enabled trust domain and the profile of those names, when the trust domain offers the profile; null
+    /// when either is not in the catalog or the trust domain does not offer the profile. Everything that asks
+    /// "may this profile be requested in this trust domain" asks here.
+    /// </summary>
+    public (CatalogTrustDomain TrustDomain, CatalogProfile Profile)? Find(
+        string? trustDomainName, string? profileName, StringComparison comparison = StringComparison.Ordinal)
+    {
+        var trustDomain = TrustDomains.FirstOrDefault(t => t.Enabled && string.Equals(t.Name, trustDomainName, comparison));
+        var profile = Profiles.FirstOrDefault(p => string.Equals(p.Name, profileName, comparison));
+        return trustDomain is not null && profile is not null && trustDomain.Offers(profile) ? (trustDomain, profile) : null;
+    }
+
+    /// <summary>Whether <see cref="Find"/> finds the pair.</summary>
+    public bool Offers(string? trustDomainName, string? profileName) => Find(trustDomainName, profileName) is not null;
+
+    /// <summary>The enabled trust domains that offer <paramref name="profile"/>, by name.</summary>
+    public List<CatalogTrustDomain> TrustDomainsOffering(CatalogProfile profile) =>
+        TrustDomains.Where(t => t.Enabled && t.Offers(profile)).OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>The profiles <paramref name="trustDomain"/> offers, by name.</summary>
+    public List<CatalogProfile> ProfilesOfferedIn(CatalogTrustDomain trustDomain) =>
+        Profiles.Where(trustDomain.Offers).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
 }
 
 /// <summary>A trust domain offered to requesters.</summary>
@@ -33,6 +61,16 @@ public class CatalogTrustDomain
 
     /// <summary>Whether such a P12 holds the root certificate as well as the issuing CAs.</summary>
     public bool ApiP12IncludesRoot { get; set; }
+
+    /// <summary>
+    /// The names of the end-entity profiles this trust domain offers, each one also in
+    /// <see cref="CatalogResponse.Profiles"/>. Null from a CA that predates per-trust-domain lists: the trust
+    /// domain then offers every profile in the catalog.
+    /// </summary>
+    public List<string>? ProfileNames { get; set; }
+
+    /// <summary>Whether a certificate from <paramref name="profile"/> can be requested in this trust domain.</summary>
+    public bool Offers(CatalogProfile profile) => ProfileNames is null || ProfileNames.Contains(profile.Name, StringComparer.Ordinal);
 }
 
 /// <summary>

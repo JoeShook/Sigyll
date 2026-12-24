@@ -484,6 +484,14 @@ try
             .Where(t => t.CertificateType == CertificateType.EndEntityClient
                      || t.CertificateType == CertificateType.EndEntityServer)
             .ToListAsync();
+        // Which of those end-entity profiles each trust domain offers.
+        var endEntityNames = profiles.ToDictionary(p => p.Id, p => p.Name);
+        var trustDomainIds = trustDomains.Select(t => t.Id).ToList();
+        var offered = (await db.TrustDomainCertificateProfiles
+                .Where(o => trustDomainIds.Contains(o.TrustDomainId))
+                .Select(o => new { o.TrustDomainId, o.CertificateProfileId })
+                .ToListAsync())
+            .ToLookup(o => o.TrustDomainId, o => o.CertificateProfileId);
 
         var response = new CatalogResponse
         {
@@ -494,6 +502,8 @@ try
                 Enabled = t.Enabled,
                 ApiSoftwareP12 = t.ApiSoftwareP12,
                 ApiP12IncludesRoot = t.ApiP12IncludesRoot,
+                ProfileNames = offered[t.Id].Select(id => endEntityNames.GetValueOrDefault(id)).OfType<string>()
+                    .Order(StringComparer.OrdinalIgnoreCase).ToList(),
             }).ToList(),
             Profiles = profiles.Select(t => new CatalogProfile
             {
