@@ -616,13 +616,10 @@ public partial class AcmeService(
             throw AcmeProblem.ServerInternal("ACME issuance is not configured (Acme:TrustDomainName, Acme:ProfileName).");
 
         var available = await catalog.GetCatalogAsync(ct);
-        var trustDomain = available.TrustDomains.FirstOrDefault(t => t.Enabled
-            && string.Equals(t.Name, settings.TrustDomainName, StringComparison.OrdinalIgnoreCase));
-        var profile = available.Profiles.FirstOrDefault(p =>
-            string.Equals(p.Name, settings.ProfileName, StringComparison.OrdinalIgnoreCase));
-        if (trustDomain is null || profile is null)
-            throw AcmeProblem.ServerInternal("The CA does not currently offer the trust domain or certificate profile "
-                + "ACME is configured to issue with.");
+        if (available.Find(settings.TrustDomainName, settings.ProfileName, StringComparison.OrdinalIgnoreCase)
+            is not var (trustDomain, profile))
+            throw AcmeProblem.ServerInternal("The CA does not currently offer the certificate profile ACME is configured "
+                + "to issue with in the trust domain it is configured for.");
         return (trustDomain.Name, profile);
     }
 

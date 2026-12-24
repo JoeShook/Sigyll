@@ -131,7 +131,7 @@ public class ApiIssuanceService(
     public static string ReasonName(int? code) =>
         RevocationReasons.FirstOrDefault(r => r.Value == (code ?? 0)).Key ?? "unspecified";
 
-    /// <summary>What the client may ask for: its grants that the CA's catalog still offers.</summary>
+    /// <summary>What the client may ask for: its grants whose trust domain still offers the profile in the CA's catalog.</summary>
     public async Task<List<object>> ProfilesAsync(string clientId, CancellationToken ct = default)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -146,9 +146,7 @@ public class ApiIssuanceService(
         var result = new List<object>();
         foreach (var grant in grants)
         {
-            var trustDomain = offered.TrustDomains.FirstOrDefault(t => t.Enabled && t.Name == grant.TrustDomainName);
-            var profile = offered.Profiles.FirstOrDefault(p => p.Name == grant.ProfileName);
-            if (trustDomain is null || profile is null) continue;
+            if (offered.Find(grant.TrustDomainName, grant.ProfileName) is not var (trustDomain, profile)) continue;
             result.Add(new
             {
                 trustDomain = trustDomain.Name,

@@ -94,13 +94,13 @@ else
     @* AreaRestricted=false: the card otherwise cuts its drop-downs off at its edge when they open. *@
     <FluentCard AreaRestricted="false" Style="max-width: 760px; margin-top: 1.25rem;">
         <FluentStack Orientation="Orientation.Vertical" VerticalGap="14">
-            @if (_trustDomainNames.Count == 1)
+            @if (chosen.TrustDomains.Count == 1)
             {
                 <div><FluentLabel Typo="Typography.Body">Trust domain: <strong>@_trustDomain</strong></FluentLabel></div>
             }
             else
             {
-                <FluentSelect TOption="string" Items="@_trustDomainNames" @bind-SelectedOption="_trustDomain"
+                <FluentSelect TOption="string" Items="@chosen.TrustDomains" @bind-SelectedOption="_trustDomain"
                               Label="Trust domain" Style="width: 100%;" />
             }
 
@@ -153,8 +153,6 @@ else
     [SupplyParameterFromQuery] public string? Profile { get; set; }
 
     private IReadOnlyList<Offering>? _offerings;
-    private List<string> _trustDomainNames = new();
-
     private string? _trustDomain;
     private string _csrPem = "";
     private string _subjectDn = "";
@@ -184,9 +182,19 @@ else
     {
         var catalog = await Catalog.GetCatalogAsync();
         _offerings = Offering.From(catalog);
-        _trustDomainNames = catalog.TrustDomains.Where(t => t.Enabled).Select(t => t.Name).ToList();
-        if (_trustDomainNames.Count == 1)
-            _trustDomain = _trustDomainNames[0];
+        ChooseTrustDomain();
+    }
+
+    protected override void OnParametersSet() => ChooseTrustDomain();
+
+    /// <summary>Keeps the trust domain to one the chosen kind is offered in; when there is only one, it is that one.</summary>
+    private void ChooseTrustDomain()
+    {
+        var offeredIn = Chosen?.TrustDomains ?? [];
+        if (offeredIn.Count == 1)
+            _trustDomain = offeredIn[0];
+        else if (_trustDomain is not null && !offeredIn.Contains(_trustDomain))
+            _trustDomain = null;
     }
 
     private void ParseCsr()

@@ -20,6 +20,9 @@ public sealed record Offering(CatalogProfile Profile)
 {
     public string Name => Profile.Name;
 
+    /// <summary>The trust domains a certificate of this kind can be requested in, by name.</summary>
+    public IReadOnlyList<string> TrustDomains { get; init; } = [];
+
     public string? Description => string.IsNullOrWhiteSpace(Profile.Description) ? null : Profile.Description.Trim();
 
     public bool ForServer => string.Equals(Profile.CertificateType, "EndEntityServer", StringComparison.OrdinalIgnoreCase);
@@ -68,6 +71,10 @@ public sealed record Offering(CatalogProfile Profile)
     /// <summary>The kinds of name the request form knows.</summary>
     public static readonly IReadOnlyList<string> KnownSanTypes = ["Dns", "Uri", "Email", "IpAddress", "Npi"];
 
+    /// <summary>Every profile at least one trust domain offers; a profile no trust domain offers cannot be requested.</summary>
     public static IReadOnlyList<Offering> From(CatalogResponse catalog) =>
-        catalog.Profiles.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Select(p => new Offering(p)).ToList();
+        catalog.Profiles.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(p => new Offering(p) { TrustDomains = catalog.TrustDomainsOffering(p).Select(t => t.Name).ToList() })
+            .Where(o => o.TrustDomains.Count > 0)
+            .ToList();
 }

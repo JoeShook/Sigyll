@@ -118,7 +118,14 @@ else
                             {
                                 var held = grant;
                                 <li>
-                                    <span>@held.ProfileName</span>
+                                    <span>
+                                        @held.ProfileName
+                                        @if (NoLongerOffered(held))
+                                        {
+                                            <span class="state state-@RequestWording.Warn" data-testid="grant-not-offered"
+                                                  title="The CA no longer offers this certificate profile in this trust domain, so the app cannot ask for it.">No longer offered</span>
+                                        }
+                                    </span>
                                     <FluentButton Appearance="Appearance.Stealth" Disabled="@_busy"
                                                   Title="@($"Remove {held.ProfileName} in {held.TrustDomainName}")"
                                                   OnClick="@(() => RemoveGrant(client, held))">Remove</FluentButton>
@@ -162,14 +169,22 @@ else
     private string _grantTrustDomain = "";
     private string _grantProfile = "";
     private List<string> _trustDomains = [];
-    private List<string> _profiles = [];
+    private Sigyll.Contracts.CatalogResponse _catalog = new();
 
     protected override async Task OnInitializedAsync() => await Load();
 
     private async Task<System.Security.Claims.ClaimsPrincipal> Me() =>
         (await AuthState.GetAuthenticationStateAsync()).User;
 
-    private async Task Load() => _clients = await Clients.ListAllAsync(await Me());
+    private async Task Load()
+    {
+        _clients = await Clients.ListAllAsync(await Me());
+        _catalog = await Catalog.GetCatalogAsync();
+    }
+
+    /// <summary>A grant the CA's catalog no longer has. Nothing is said while the catalog cannot be read.</summary>
+    private bool NoLongerOffered(ApiClientGrant grant) =>
+        !_catalog.IsEmpty && !_catalog.Offers(grant.TrustDomainName, grant.ProfileName);
 
     private Task Approve(ApiClient client) => Do(async me =>
     {
@@ -187,15 +202,15 @@ else
     private async Task OpenGrant(ApiClient client, string? trustDomain)
     {
         _message = _error = null;
-        var catalog = await Catalog.GetCatalogAsync();
-        _profiles = [.. catalog.Profiles.Select(p => p.Name).Order()];
-        _trustDomains = [.. catalog.TrustDomains.Where(t => t.Enabled).Select(t => t.Name)
+        _catalog = await Catalog.GetCatalogAsync();
+        // A trust domain that offers no profile has nothing to grant.
+        _trustDomains = [.. _catalog.TrustDomains.Where(t => t.Enabled && _catalog.ProfilesOfferedIn(t).Count > 0).Select(t => t.Name)
             .Except(client.Grants.Select(g => g.TrustDomainName)).Order()];
         _grantFixedDomain = trustDomain;
         _grantTrustDomain = trustDomain ?? (_trustDomains.Count == 1 ? _trustDomains[0] : "");
         _grantProfile = "";
         _grantFor = client.Id;
-        if (_profiles.Count == 0)
+        if (_catalog.Profiles.Count == 0)
             _error = "The CA offers no certificate profiles right now.";
         else if (trustDomain is null && _trustDomains.Count == 0)
             _error = client.Grants.Count == 0
@@ -203,9 +218,12 @@ else
                 : "This app already has every trust domain the CA offers. Add a certificate profile under one of them.";
     }
 
-    /// <summary>The profiles still to give in the trust domain being added to.</summary>
-    private IEnumerable<string> ProfilesToGive(ApiClient client) => _profiles.Except(
-        client.Grants.Where(g => g.TrustDomainName == _grantTrustDomain).Select(g => g.ProfileName));
+    /// <summary>The profiles still to give in the trust domain being added to: those it offers that the app does not have.</summary>
+    private IEnumerable<string> ProfilesToGive(ApiClient client) =>
+        _catalog.TrustDomains.FirstOrDefault(t => t.Enabled && t.Name == _grantTrustDomain) is { } trustDomain
+            ? _catalog.ProfilesOfferedIn(trustDomain).Select(p => p.Name).Except(
+                client.Grants.Where(g => g.TrustDomainName == _grantTrustDomain).Select(g => g.ProfileName))
+            : [];
 
     private RenderFragment GrantForm(ApiClient client) =>
         @<div class="grant-form">
