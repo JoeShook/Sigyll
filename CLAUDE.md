@@ -57,6 +57,10 @@ SIGYLL_LOOK_SHOTS=<folder> dotnet test _tests/Sigyll.Integration.Tests --filter 
 # The same for the portal's pages
 SIGYLL_LOOK_SHOTS=<folder> dotnet test _tests/Sigyll.Portal.Integration.Tests --filter FullyQualifiedName~PortalLookScreenshots
 
+# A browser signs a new person in to a running portal through the accounts server: confirmed address, authenticator
+# app, lockout, forgotten password (needs the AppHost up; skipped without SIGYLL_PORTAL_URL; _tests/Sigyll.Portal.E2E/README.md)
+SIGYLL_PORTAL_URL=https://sigyll-portal.dev.localhost:7124 SIGYLL_MAILPIT_URL=http://localhost:8025 dotnet test _tests/Sigyll.Portal.E2E
+
 # SQL style check for Flyway migrations
 python tools/sql-lint/check_sql.py
 ```
