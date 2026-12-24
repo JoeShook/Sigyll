@@ -8,7 +8,9 @@
 #endregion
 
 using System.Buffers.Text;
+using System.Formats.Asn1;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 
@@ -19,7 +21,8 @@ namespace Sigyll.Portal.Services.ApiAccess;
 /// <param name="KeyId">The uploaded <c>kid</c>, or the thumbprint when none was given.</param>
 /// <param name="Kind">The kind of key, for people: "RSA 2048", "EC P-256".</param>
 /// <param name="KeyJson">The key as a JWK holding public members only.</param>
-public sealed record ApiClientPublicKey(string Thumbprint, string KeyId, string Kind, string KeyJson);
+/// <param name="ExpiresAt">When the key stops being accepted, as the upload itself says.</param>
+public sealed record ApiClientPublicKey(string Thumbprint, string KeyId, string Kind, string KeyJson, DateTimeOffset ExpiresAt);
 
 /// <summary>An upload that cannot be used as a public key. The message is written for the person who uploaded it.</summary>
 public sealed class ApiClientKeyException(string message, bool holdsPrivateKey = false) : Exception(message)
@@ -29,16 +32,32 @@ public sealed class ApiClientKeyException(string message, bool holdsPrivateKey =
 }
 
 /// <summary>
-/// Reads what a person uploads as their app's public key: a JWK, a JWK Set, or a PEM public key. Only RSA keys of
-/// 2048 bits or more and EC keys on P-256 or P-384 are taken. Anything holding private key material is refused
-/// outright, so a private key pasted by mistake is never stored.
+/// Reads what a person uploads as their app's public key: a self-signed certificate as PEM, a JWK, or a JWK Set.
+/// Only RSA keys of 2048 bits or more and EC keys on P-256 or P-384 are taken. Anything holding private key
+/// material is refused outright, so a private key pasted by mistake is never stored.
 /// </summary>
+/// <remarks>
+/// Every key says when it expires: a certificate by its end date, a JWK by an <c>exp</c> member (seconds since
+/// 1970-01-01 UTC, as in a JWT). A key with no expiry is refused, and so is one that expires more than
+/// <see cref="MaxLifetimeYears"/> year from now: the date is never made up or shortened for the owner.
+/// </remarks>
 public static class ApiClientKeyParser
 {
     public const int MaxInputLength = 16 * 1024;
     public const int MinRsaBits = 2048;
     public const int MaxRsaBits = 8192;
     public const int MaxKeyIdLength = 128;
+
+    /// <summary>The furthest away a key's expiry may be when it is uploaded.</summary>
+    public const int MaxLifetimeYears = 1;
+
+    /// <summary>How far past the limit an expiry may be, for a clock that differs a little from the portal's.</summary>
+    public static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(5);
+
+    public const string AcceptedForms =
+        "a self-signed certificate (PEM, with or without its BEGIN and END lines), a JWK with \"exp\", or a JWK Set";
+
+    public const string DateFormat = "d MMM yyyy";
 
     public const string AcceptedKinds = "RSA keys of 2048 bits or more and EC keys on P-256 or P-384";
 
@@ -51,12 +70,22 @@ public static class ApiClientKeyParser
 
     private static readonly string[] RsaAlgorithms = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512"];
 
-    /// <summary>The public keys in <paramref name="text"/>, each once. Throws <see cref="ApiClientKeyException"/>.</summary>
-    public static IReadOnlyList<ApiClientPublicKey> Parse(string? text)
+    private const string NoExpiry =
+        "This key does not say when it expires. Upload a self-signed certificate (\"BEGIN CERTIFICATE\"), whose end "
+        + "date becomes the key's expiry, or a JWK with an \"exp\" member. The expiry can be at most one year away.";
+
+    private static readonly string[] RsaSignatures = ["1.2.840.113549.1.1.11", "1.2.840.113549.1.1.12", "1.2.840.113549.1.1.13"];
+    private static readonly string[] EcSignatures = ["1.2.840.10045.4.3.2", "1.2.840.10045.4.3.3", "1.2.840.10045.4.3.4"];
+
+    /// <summary>
+    /// The public keys in <paramref name="text"/>, each once. Throws <see cref="ApiClientKeyException"/>.
+    /// <paramref name="now"/> is the time the expiry is checked against; left out, it is the current time.
+    /// </summary>
+    public static IReadOnlyList<ApiClientPublicKey> Parse(string? text, DateTimeOffset? now = null)
     {
         text = text?.Trim();
         if (string.IsNullOrEmpty(text))
-            throw new ApiClientKeyException("Paste a public key: a JWK, a JWK Set or a PEM public key.");
+            throw new ApiClientKeyException($"Paste a public key: {AcceptedForms}.");
         if (text.Length > MaxInputLength)
             throw new ApiClientKeyException("That is too long to be a public key.");
         if (text.Contains("PRIVATE KEY-----", StringComparison.OrdinalIgnoreCase))
@@ -64,7 +93,21 @@ public static class ApiClientKeyParser
 
         var keys = text[0] == '{' ? FromJson(text)
             : text.Contains("-----BEGIN", StringComparison.Ordinal) ? FromPem(text)
-            : throw new ApiClientKeyException("This is not a JWK, a JWK Set or a PEM public key.");
+            : FromBareCertificate(text);
+
+        var today = now ?? DateTimeOffset.UtcNow;
+        var latest = today.AddYears(MaxLifetimeYears);
+        foreach (var key in keys)
+        {
+            if (key.ExpiresAt <= today)
+                throw new ApiClientKeyException($"The key expired on {key.ExpiresAt.UtcDateTime.ToString(DateFormat)}. Upload one that is still good.");
+            if (key.ExpiresAt > latest + ClockSkew)
+            {
+                throw new ApiClientKeyException(
+                    $"The key expires on {key.ExpiresAt.UtcDateTime.ToString(DateFormat)}, more than one year away. "
+                    + $"The latest expiry accepted today is {latest.UtcDateTime.ToString(DateFormat)}.");
+            }
+        }
 
         return [.. keys.DistinctBy(k => k.Thumbprint)];
     }
@@ -111,12 +154,29 @@ public static class ApiClientKeyParser
             case "RSA":
                 if (algorithm is not null && !RsaAlgorithms.Contains(algorithm))
                     throw new ApiClientKeyException($"The algorithm \"{algorithm}\" does not go with an RSA key.");
-                return Rsa(Bytes(jwk, "n"), Bytes(jwk, "e"), keyId, algorithm);
+                return Rsa(Bytes(jwk, "n"), Bytes(jwk, "e"), keyId, algorithm, Expiry(jwk));
             case "EC":
-                return Ec(Text(jwk, "crv"), Bytes(jwk, "x"), Bytes(jwk, "y"), keyId, algorithm);
+                return Ec(Text(jwk, "crv"), Bytes(jwk, "x"), Bytes(jwk, "y"), keyId, algorithm, Expiry(jwk));
             default:
                 throw new ApiClientKeyException($"Only {AcceptedKinds} are accepted.");
         }
+    }
+
+    /// <summary>The JWK's <c>exp</c>: seconds since 1970-01-01 UTC, as a JWT writes a time (RFC 7519 section 2).</summary>
+    private static DateTimeOffset Expiry(JsonElement jwk)
+    {
+        if (!jwk.TryGetProperty("exp", out var exp))
+            throw new ApiClientKeyException(NoExpiry);
+        try
+        {
+            if (exp.ValueKind == JsonValueKind.Number)
+                return DateTimeOffset.FromUnixTimeSeconds(exp.TryGetInt64(out var seconds) ? seconds : checked((long)exp.GetDouble()));
+        }
+        catch (Exception ex) when (ex is ArgumentOutOfRangeException or OverflowException or FormatException)
+        {
+            // Not a time; refused below.
+        }
+        throw new ApiClientKeyException("The JWK member \"exp\" must be a time in seconds since 1970-01-01 UTC.");
     }
 
     private static List<ApiClientPublicKey> FromPem(string text)
@@ -139,20 +199,101 @@ public static class ApiClientKeyParser
 
             keys.Add(label switch
             {
-                "PUBLIC KEY" => FromSubjectPublicKeyInfo(der),
-                "RSA PUBLIC KEY" => FromRsaPublicKey(der),
-                "CERTIFICATE" => throw new ApiClientKeyException(
-                    "This is a certificate. Upload the public key itself (\"BEGIN PUBLIC KEY\") or a JWK."),
+                "CERTIFICATE" => FromCertificate(der),
+                "PUBLIC KEY" or "RSA PUBLIC KEY" => throw new ApiClientKeyException(NoExpiry),
                 _ => throw new ApiClientKeyException($"A PEM block labelled \"{label}\" is not a public key."),
             });
         }
 
         if (keys.Count == 0)
-            throw new ApiClientKeyException("No PEM public key was found.");
+            throw new ApiClientKeyException("No PEM certificate was found.");
         return keys;
     }
 
-    private static ApiClientPublicKey FromSubjectPublicKeyInfo(byte[] der)
+    /// <summary>A certificate pasted without its "BEGIN CERTIFICATE" and "END CERTIFICATE" lines: the base64 alone.</summary>
+    private static List<ApiClientPublicKey> FromBareCertificate(string text)
+    {
+        var der = new byte[text.Length];
+        if (!Convert.TryFromBase64String(string.Concat(text.Where(c => !char.IsWhiteSpace(c))), der, out var length))
+            throw new ApiClientKeyException($"This is not a public key the portal can read. Upload {AcceptedForms}.");
+        der = der[..length];
+        if (IsPrivateKey(der))
+            throw new ApiClientKeyException(PrivateKeyRefused, holdsPrivateKey: true);
+        return [FromCertificate(der)];
+    }
+
+    /// <summary>Whether <paramref name="der"/> is a private key (PKCS #8, or the older RSA and EC forms).</summary>
+    private static bool IsPrivateKey(byte[] der)
+    {
+        using var rsa = RSA.Create();
+        using var ec = ECDsa.Create();
+        Action[] imports =
+        [
+            () => rsa.ImportPkcs8PrivateKey(der, out _),
+            () => rsa.ImportRSAPrivateKey(der, out _),
+            () => ec.ImportPkcs8PrivateKey(der, out _),
+            () => ec.ImportECPrivateKey(der, out _),
+        ];
+        foreach (var import in imports)
+        {
+            try
+            {
+                import();
+                return true;
+            }
+            catch (CryptographicException)
+            {
+                // Not that form.
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The key of a certificate its own key signed, expiring when the certificate does. Nothing else in the
+    /// certificate is used: its names and extensions are the owner's business.
+    /// </summary>
+    private static ApiClientPublicKey FromCertificate(byte[] der)
+    {
+        const string notSelfSigned =
+            "The certificate is not self-signed. Upload a certificate made and signed with the app's own key.";
+        try
+        {
+            using var certificate = X509CertificateLoader.LoadCertificate(der);
+            if (!certificate.SubjectName.RawData.AsSpan().SequenceEqual(certificate.IssuerName.RawData))
+                throw new ApiClientKeyException(notSelfSigned);
+
+            var outer = new AsnReader(der, AsnEncodingRules.DER).ReadSequence();
+            var signed = outer.ReadEncodedValue();
+            var algorithm = outer.ReadSequence().ReadObjectIdentifier();
+            var signature = outer.ReadBitString(out _);
+            var hash = (Array.IndexOf(RsaSignatures, algorithm), Array.IndexOf(EcSignatures, algorithm)) switch
+            {
+                (0, _) or (_, 0) => HashAlgorithmName.SHA256,
+                (1, _) or (_, 1) => HashAlgorithmName.SHA384,
+                (2, _) or (_, 2) => HashAlgorithmName.SHA512,
+                _ => throw new ApiClientKeyException(
+                    "The certificate's signature is of a kind the portal does not check. Sign it with SHA-256, SHA-384 or SHA-512, with RSA (PKCS #1) or ECDSA."),
+            };
+
+            using var rsa = certificate.GetRSAPublicKey();
+            using var ec = certificate.GetECDsaPublicKey();
+            var good = rsa is not null && RsaSignatures.Contains(algorithm)
+                ? rsa.VerifyData(signed.Span, signature, hash, RSASignaturePadding.Pkcs1)
+                : ec is not null && EcSignatures.Contains(algorithm)
+                    && ec.VerifyData(signed.Span, signature, hash, DSASignatureFormat.Rfc3279DerSequence);
+            if (!good)
+                throw new ApiClientKeyException(notSelfSigned);
+
+            return FromSubjectPublicKeyInfo(certificate.PublicKey.ExportSubjectPublicKeyInfo(), certificate.NotAfter.ToUniversalTime());
+        }
+        catch (Exception ex) when (ex is CryptographicException or AsnContentException)
+        {
+            throw new ApiClientKeyException("The certificate could not be read.");
+        }
+    }
+
+    private static ApiClientPublicKey FromSubjectPublicKeyInfo(byte[] der, DateTimeOffset expires)
     {
         try
         {
@@ -161,7 +302,7 @@ public static class ApiClientKeyParser
             if (read == der.Length)
             {
                 var parameters = rsa.ExportParameters(false);
-                return Rsa(parameters.Modulus!, parameters.Exponent!, null, null);
+                return Rsa(parameters.Modulus!, parameters.Exponent!, null, null, expires);
             }
         }
         catch (CryptographicException)
@@ -176,7 +317,7 @@ public static class ApiClientKeyParser
             if (read == der.Length)
             {
                 var parameters = ec.ExportParameters(false);
-                return Ec(CurveName(parameters.Curve), parameters.Q.X!, parameters.Q.Y!, null, null);
+                return Ec(CurveName(parameters.Curve), parameters.Q.X!, parameters.Q.Y!, null, null, expires);
             }
         }
         catch (CryptographicException)
@@ -184,27 +325,10 @@ public static class ApiClientKeyParser
             // Neither kind.
         }
 
-        throw new ApiClientKeyException($"The PEM public key could not be read. Only {AcceptedKinds} are accepted.");
+        throw new ApiClientKeyException($"The certificate's key could not be read. Only {AcceptedKinds} are accepted.");
     }
 
-    private static ApiClientPublicKey FromRsaPublicKey(byte[] der)
-    {
-        try
-        {
-            using var rsa = RSA.Create();
-            rsa.ImportRSAPublicKey(der, out var read);
-            if (read != der.Length)
-                throw new CryptographicException();
-            var parameters = rsa.ExportParameters(false);
-            return Rsa(parameters.Modulus!, parameters.Exponent!, null, null);
-        }
-        catch (CryptographicException)
-        {
-            throw new ApiClientKeyException("The PEM RSA public key could not be read.");
-        }
-    }
-
-    private static ApiClientPublicKey Rsa(byte[] modulus, byte[] exponent, string? keyId, string? algorithm)
+    private static ApiClientPublicKey Rsa(byte[] modulus, byte[] exponent, string? keyId, string? algorithm, DateTimeOffset expires)
     {
         modulus = Unsigned(modulus);
         exponent = Unsigned(exponent);
@@ -230,10 +354,10 @@ public static class ApiClientKeyParser
         var e = Base64Url.EncodeToString(exponent);
         var thumbprint = Thumbprint($$"""{"e":"{{e}}","kty":"RSA","n":"{{n}}"}""");
         return new ApiClientPublicKey(thumbprint, keyId ?? thumbprint, $"RSA {bits}",
-            Json(keyId ?? thumbprint, algorithm, ("kty", "RSA"), ("n", n), ("e", e)));
+            Json(keyId ?? thumbprint, algorithm, ("kty", "RSA"), ("n", n), ("e", e)), expires);
     }
 
-    private static ApiClientPublicKey Ec(string? curve, byte[] x, byte[] y, string? keyId, string? algorithm)
+    private static ApiClientPublicKey Ec(string? curve, byte[] x, byte[] y, string? keyId, string? algorithm, DateTimeOffset expires)
     {
         var (named, size, expected) = curve switch
         {
@@ -261,7 +385,7 @@ public static class ApiClientKeyParser
         var yText = Base64Url.EncodeToString(y);
         var thumbprint = Thumbprint($$"""{"crv":"{{curve}}","kty":"EC","x":"{{xText}}","y":"{{yText}}"}""");
         return new ApiClientPublicKey(thumbprint, keyId ?? thumbprint, $"EC {curve}",
-            Json(keyId ?? thumbprint, algorithm, ("kty", "EC"), ("crv", curve!), ("x", xText), ("y", yText)));
+            Json(keyId ?? thumbprint, algorithm, ("kty", "EC"), ("crv", curve!), ("x", xText), ("y", yText)), expires);
     }
 
     private static string? CurveName(ECCurve curve) => curve.Oid?.Value switch
