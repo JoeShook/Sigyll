@@ -117,7 +117,9 @@ internal static class LocalAccounts
         IResourceBuilder<TPortal> portal, IConfigurationSection settings, string origin)
         where TPortal : IResourceWithEnvironment, IResourceWithWaitSupport =>
         portal
-            .WithEnvironment("Auth__Provider__Issuer", origin)
+            // The issuer exactly as the accounts server names itself in its tokens: its origin and a slash. The
+            // portal takes a sign-in from that issuer and no other spelling of it.
+            .WithEnvironment("Auth__Provider__Issuer", settings["Issuer"] ?? origin.TrimEnd('/') + "/")
             .WithEnvironment("Auth__Provider__ClientId", settings["ClientId"] ?? "sigyll-portal-local")
             .WithEnvironment("Auth__Provider__PublicClient", "true")
             .WithEnvironment("Auth__Provider__CallbackPath", settings["CallbackPath"] ?? "/signin-oidc")
