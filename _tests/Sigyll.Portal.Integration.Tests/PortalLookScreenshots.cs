@@ -120,7 +120,7 @@ public class PortalLookScreenshots(PortalApp app)
                     if (!Wanted($"{shape}-{theme}-{name}")) return;
                     await page.GotoAsync(path);
                     // The saved theme wins over the system one; set it, then load the page again in it.
-                    await page.EvaluateAsync("mode => localStorage.setItem('sigyll-portal-theme', JSON.stringify({ mode }))", theme);
+                    await page.EvaluateAsync("mode => localStorage.setItem('fluentui-blazor:theme-settings', JSON.stringify({ mode }))", theme);
                     await page.ReloadAsync();
                     await page.WaitForTimeoutAsync(2500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-{name}.png") });
@@ -278,7 +278,7 @@ public class PortalLookScreenshots(PortalApp app)
                         var picture = $"{shape}-{theme}-{mode}-{name}";
                         if (only.Length > 0 && !only.Any(picture.Contains)) continue;
                         await page.GotoAsync(path);
-                        await page.EvaluateAsync("mode => localStorage.setItem('sigyll-portal-theme', JSON.stringify({ mode }))", theme);
+                        await page.EvaluateAsync("mode => localStorage.setItem('fluentui-blazor:theme-settings', JSON.stringify({ mode }))", theme);
                         await page.ReloadAsync();
                         await page.WaitForTimeoutAsync(2500);
                         await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{picture}.png") });
@@ -305,7 +305,7 @@ public class PortalLookScreenshots(PortalApp app)
             // A row of the request form's names, each with a drop-down, is there once one is added.
             if (first is not null)
                 await page.GetByRole(AriaRole.Button, new() { Name = first }).ClickAsync();
-            var selects = page.Locator("fluent-select");
+            var selects = page.Locator("fluent-dropdown");
             await selects.First.WaitForAsync();
             for (var i = 0; i < await selects.CountAsync(); i++)
             {

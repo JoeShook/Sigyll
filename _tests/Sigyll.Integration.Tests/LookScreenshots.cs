@@ -184,7 +184,7 @@ public class LookScreenshots
                     if (!Wanted($"{shape}-{theme}-{name}")) continue;
                     await page.GotoAsync(path.Replace("{id}", trustDomainId.ToString()));
                     // The saved theme wins over the system one; set it, then load the page again in it.
-                    await page.EvaluateAsync("mode => localStorage.setItem('sigil-theme', JSON.stringify({ mode }))", theme);
+                    await page.EvaluateAsync("mode => localStorage.setItem('fluentui-blazor:theme-settings', JSON.stringify({ mode }))", theme);
                     await page.ReloadAsync();
                     try { await page.WaitForFunctionAsync("() => window.Blazor !== undefined", null, new() { Timeout = 15_000 }); }
                     catch (TimeoutException) { }

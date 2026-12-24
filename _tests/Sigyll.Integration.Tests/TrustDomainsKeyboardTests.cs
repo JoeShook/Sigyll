@@ -146,19 +146,19 @@ public class TrustDomainsKeyboardTests
 
         await page.Locator("#name").PressSequentiallyAsync("Lab");
         await page.Keyboard.PressAsync("Escape");
-        (await page.EvaluateAsync<bool>("() => document.getElementById('dialog-entry-add-domain').hasAttribute('hidden')")).ShouldBeFalse();
+        (await page.EvaluateAsync<bool>("() => document.getElementById('dialog-entry-add-domain').isOpen")).ShouldBeTrue();
         (await page.EvaluateAsync<string>("() => window.calls.at(-1)")).ShouldBe("PromptDiscard:dialog-entry-add-domain");
 
         await page.Locator("#cancel").ClickAsync();
         await page.WaitForFunctionAsync("""
-            () => document.getElementById('dialog-entry-add-domain').hasAttribute('hidden')
+            () => !document.getElementById('dialog-entry-add-domain').isOpen
                 && document.activeElement && document.activeElement.id === 'opener'
             """);
         await page.Locator("#opener").ClickAsync();
         await page.WaitForFunctionAsync("() => document.activeElement && document.activeElement.id === 'name'");
         await page.Keyboard.PressAsync("Escape");
         await page.WaitForFunctionAsync("""
-            () => document.getElementById('dialog-entry-add-domain').hasAttribute('hidden')
+            () => !document.getElementById('dialog-entry-add-domain').isOpen
                 && document.activeElement && document.activeElement.id === 'opener'
             """);
 
@@ -167,7 +167,7 @@ public class TrustDomainsKeyboardTests
         await page.WaitForFunctionAsync("() => document.activeElement && document.activeElement.id === 'revoke-cancel'");
         await page.Keyboard.PressAsync("Escape");
         await page.WaitForFunctionAsync("""
-            () => document.getElementById('dialog-confirm-revoke').hasAttribute('hidden')
+            () => !document.getElementById('dialog-confirm-revoke').isOpen
                 && document.activeElement && document.activeElement.id === 'revoke-opener'
             """);
         (await page.EvaluateAsync<bool>("() => window.calls.some(c => c.startsWith('PromptDiscard:dialog-confirm-revoke'))")).ShouldBeFalse();
@@ -179,8 +179,17 @@ public class TrustDomainsKeyboardTests
     private const string Fixture = """
         <!DOCTYPE html>
         <html><body>
-        <button id="opener" onclick="document.getElementById('dialog-entry-add-domain').removeAttribute('hidden')">Add Trust Domain</button>
-        <button id="revoke-opener" onclick="document.getElementById('dialog-confirm-revoke').removeAttribute('hidden')">Revoke</button>
+        <script>
+          // A stand-in for FluentUI's dialog: a <dialog> element inside it, and a toggle event when it opens or closes.
+          customElements.define('fluent-dialog', class extends HTMLElement {
+            constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<dialog part="dialog"><slot></slot></dialog>'; }
+            get isOpen() { return this.shadowRoot.querySelector('dialog').open; }
+            show() { this.shadowRoot.querySelector('dialog').show(); this.dispatchEvent(new Event('toggle', { bubbles: true })); }
+            hide() { this.shadowRoot.querySelector('dialog').close(); this.dispatchEvent(new Event('toggle', { bubbles: true })); }
+          });
+        </script>
+        <button id="opener" onclick="document.getElementById('dialog-entry-add-domain').show()">Add Trust Domain</button>
+        <button id="revoke-opener" onclick="document.getElementById('dialog-confirm-revoke').show()">Revoke</button>
         <div id="explorer-tree-scroll">
           <fluent-tree-item id="tree-td-1" expanded>
             <fluent-tree-item id="tree-root" expanded>
@@ -192,24 +201,26 @@ public class TrustDomainsKeyboardTests
         <div id="cert-detail-panel" tabindex="-1"></div>
         <div id="tree-context-anchor" tabindex="-1"></div>
         <fluent-button id="more-1" class="sg-more" aria-controls="more-menu-1" aria-expanded="false" tabindex="0"
-            onclick="this.setAttribute('aria-expanded','true'); document.getElementById('more-menu-1').setAttribute('open','');">More</fluent-button>
+            onclick="this.setAttribute('aria-expanded','true'); document.querySelector('#more-menu-1 fluent-menu-list').togglePopover();">More</fluent-button>
         <fluent-menu id="more-menu-1" class="sg-more-menu">
+          <fluent-menu-list popover>
           <div class="sg-menu-heading">Issue and renew</div>
           <fluent-menu-item id="mi-edit" tabindex="0" onclick="document.getElementById('picked').textContent='Edit'">Edit</fluent-menu-item>
           <fluent-divider></fluent-divider>
           <div class="sg-menu-heading">Permanent</div>
           <fluent-menu-item id="mi-disabled" tabindex="0" disabled>Nope</fluent-menu-item>
           <fluent-menu-item id="mi-delete" tabindex="0" onclick="document.getElementById('picked').textContent='Delete'">Delete</fluent-menu-item>
+          </fluent-menu-list>
         </fluent-menu>
         <div id="picked"></div>
-        <fluent-dialog id="dialog-entry-add-domain" hidden>
+        <fluent-dialog id="dialog-entry-add-domain">
           <input id="name" />
-          <button id="cancel" onclick="document.getElementById('dialog-entry-add-domain').setAttribute('hidden','')">Cancel</button>
+          <button id="cancel" onclick="document.getElementById('dialog-entry-add-domain').hide()">Cancel</button>
           <button id="create">Create</button>
         </fluent-dialog>
-        <fluent-dialog id="dialog-confirm-revoke" hidden>
+        <fluent-dialog id="dialog-confirm-revoke">
           <button id="revoke-do">Revoke Certificate</button>
-          <button id="revoke-cancel" onclick="document.getElementById('dialog-confirm-revoke').setAttribute('hidden','')">Cancel</button>
+          <button id="revoke-cancel" onclick="document.getElementById('dialog-confirm-revoke').hide()">Cancel</button>
         </fluent-dialog>
         </body></html>
         """;

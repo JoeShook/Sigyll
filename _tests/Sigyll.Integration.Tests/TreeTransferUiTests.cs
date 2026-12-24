@@ -175,7 +175,7 @@ public class TreeTransferUiTests
                 page.Url.ShouldBe(urlBefore);
                 await exportDialog.GetByText("Password for the keys in this file").WaitForAsync();
                 await exportDialog.GetByText("Saved as").WaitForAsync();
-                var exportPasswords = exportDialog.Locator("fluent-text-field input");
+                var exportPasswords = exportDialog.Locator("fluent-text-input input");
                 await exportPasswords.Nth(0).FillAsync(ExportPassword);
                 await exportPasswords.Nth(1).FillAsync(ExportPassword);
                 var withKeys = await page.RunAndWaitForDownloadAsync(() =>
@@ -231,7 +231,7 @@ public class TreeTransferUiTests
                 (await IsDisabledAsync(import)).ShouldBeTrue();
                 await Shot("2-import-ready");
 
-                var passwordField = importDialog.Locator("fluent-text-field input");
+                var passwordField = importDialog.Locator("fluent-text-input input");
                 await passwordField.FillAsync("not the export password");
                 await import.ClickAsync();
                 await importDialog.GetByText("That is not the password the file was exported with.").WaitForAsync();
@@ -278,7 +278,7 @@ public class TreeTransferUiTests
                 await publishingPath.FillAsync(outside);
                 await editDialog.GetByText("This deployment allows:").WaitForAsync();
                 await editDialog.Locator("fluent-button", new() { HasText = "Save" }).ClickAsync();
-                await editDialog.Locator(".fluent-messagebar", new() { HasText = "This deployment allows:" }).WaitForAsync();
+                await editDialog.Locator("fluent-message-bar", new() { HasText = "This deployment allows:" }).WaitForAsync();
                 await Shot("5-publishing-outside");
                 await using (var scope = factory.Services.CreateAsyncScope())
                 {
