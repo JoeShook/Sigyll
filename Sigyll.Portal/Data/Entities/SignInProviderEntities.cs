@@ -75,4 +75,10 @@ public class SignInProviderKey
     public string CreatedBy { get; set; } = string.Empty;
 
     public DateTime CreatedAt { get; set; }
+
+    /// <summary>
+    /// When the key expires (UTC): the end date of its certificate and the <c>exp</c> of its JWK. Null for a key
+    /// made before keys had an expiry.
+    /// </summary>
+    public DateTime? ExpiresAt { get; set; }
 }

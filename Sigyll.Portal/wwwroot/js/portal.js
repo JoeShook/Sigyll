@@ -3,7 +3,7 @@
 //                         Joseph.Shook@Surescripts.com
 // See LICENSE in the project root for license information.
 
-// The side menu folds down to its icons from the button at its top. On a narrow screen it starts folded, so the
+// The side menu folds down to its icons from the header's menu button. On a narrow screen it starts folded, so the
 // page (and the landing galaxy) get the width; crossing back to a wide window opens it. The layout is drawn
 // without a circuit, and enhanced navigation draws the menu open again, so the state is kept here.
 (function () {
@@ -14,12 +14,13 @@
         var nav = document.querySelector('.app-nav');
         if (!nav) return;
         nav.classList.toggle('collapsed', collapsed);
-        var button = nav.querySelector('[data-nav-expander]');
-        if (button) button.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
     }
 
-    document.addEventListener('click', function (e) {
-        if (!(e.target && e.target.closest && e.target.closest('[data-nav-expander]'))) return;
+    // The header's menu button. On a phone-width screen its checkbox opens the menu over the page (look.css). On a
+    // wider one the same press folds the menu down to its icons and back.
+    document.addEventListener('change', function (e) {
+        if (!e.target || e.target.id !== 'app-nav-toggle') return;
+        if (window.matchMedia('(max-width: 640px)').matches) return;
         collapsed = !collapsed;
         apply();
     });

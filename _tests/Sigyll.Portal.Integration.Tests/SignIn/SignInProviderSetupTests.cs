@@ -94,7 +94,18 @@ public class SignInProviderSetupTests(PortalApp app) : IAsyncLifetime
         made.Algorithm.ShouldBe("ES384");
         made.PublicJwkSet.ShouldContain($"\"kid\":\"{made.KeyId}\"");
         made.PublicJwkSet.ShouldNotContain("\"d\"");
-        made.PublicPem.ShouldStartWith("-----BEGIN PUBLIC KEY-----");
+        // The key says when it expires, a year on, in both forms a provider takes: a certificate it signed
+        // itself, and a JWK with exp.
+        made.ExpiresAt.ShouldNotBeNull().ShouldBe(DateTime.UtcNow + SignInProviderService.KeyLifetime, TimeSpan.FromMinutes(1));
+        using (var certificate = System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPem(made.PublicPem))
+        {
+            certificate.NotAfter.ToUniversalTime().ShouldBe(made.ExpiresAt.Value);
+            certificate.Subject.ShouldBe(certificate.Issuer);
+            // What an API client's owner uploads is read by the same rules a provider would use.
+            var read = Sigyll.Portal.Services.ApiAccess.ApiClientKeyParser.Parse(made.PublicPem).ShouldHaveSingleItem();
+            read.Thumbprint.ShouldBe(made.KeyId);
+            Sigyll.Portal.Services.ApiAccess.ApiClientKeyParser.Parse(made.PublicJwkSet).ShouldHaveSingleItem().ExpiresAt.UtcDateTime.ShouldBe(made.ExpiresAt.Value);
+        }
         await using (var scope = rig.Services.CreateAsyncScope())
         {
             var stored = await scope.ServiceProvider.GetRequiredService<PortalDbContext>().SignInProviderKeys.SingleAsync();
@@ -234,9 +245,8 @@ public class SignInProviderSetupTests(PortalApp app) : IAsyncLifetime
 
     private static ECDsa PublicHalf(SignInProviderKeyView key)
     {
-        var half = ECDsa.Create();
-        half.ImportFromPem(key.PublicPem);
-        return half;
+        using var certificate = System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPem(key.PublicPem);
+        return System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions.GetECDsaPublicKey(certificate)!;
     }
 
     /// <summary>A new person signs in through the provider and lands in the portal under their email.</summary>

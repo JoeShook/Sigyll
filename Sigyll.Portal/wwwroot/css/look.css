@@ -530,33 +530,15 @@ body[data-theme="dark"] fluent-message-bar[intent="info"] {
     outline: 2px solid var(--sg-accent-on-ink);
     outline-offset: -2px;
 }
-/* The button at the top of the menu that folds it down to its icons, and opens it again. */
-.app-nav-expander {
-    display: flex;
-    flex: none;
-    align-items: center;
-    width: 100%;
-    min-height: 33px;
-    margin: 2px 0;
-    padding: 5px 8px 5px 10px;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--sg-on-ink-dim);
-    cursor: pointer;
-}
-.app-nav-expander:hover { background: rgba(238, 242, 248, 0.08); }
-.app-nav-expander:focus-visible { outline: 2px solid var(--sg-accent-on-ink); outline-offset: -2px; }
 @media (min-width: 641px) {
     /* Folded: a rail of icons. The words are bare text beside each icon, so they are shrunk away. */
     :root .app-nav.collapsed {
         width: 40px !important;
-        min-width: 40px;
+        min-width: 40px !important;
         padding-left: 3px;
         padding-right: 3px;
     }
-    :root .app-nav.collapsed :is(.fluent-navitem, .fluent-navsubitem, .fluent-navcategoryitem),
-    :root .app-nav.collapsed .app-nav-expander {
+    :root .app-nav.collapsed :is(.fluent-navitem, .fluent-navsubitem, .fluent-navcategoryitem) {
         justify-content: center;
         gap: 0;
         padding-left: 0;
@@ -569,9 +551,9 @@ body[data-theme="dark"] fluent-message-bar[intent="info"] {
     }
 }
 
-/* The header's menu button, for phone-width screens. */
+/* The header's menu button: the one control for the menu at every width. */
 .app-menu-button {
-    display: none;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 36px;
@@ -589,7 +571,6 @@ body[data-theme="dark"] fluent-message-bar[intent="info"] {
 .app-nav-backdrop { display: none; }
 
 @media (max-width: 640px) {
-    .app-menu-button { display: inline-flex; }
     /* Closed, the menu is gone; open, it lies over the page with the page dimmed behind it. */
     :root .app-nav.collapsed { display: none; }
     :root .app-nav { width: min(280px, 84vw) !important; }

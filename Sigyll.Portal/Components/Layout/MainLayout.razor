@@ -5,13 +5,14 @@
 @using System.Security.Claims
 
 <div class="app-layout">
-    @* Phone-width screens: ticked by the header's menu button, it opens the menu over the page (look.css). *@
+    @* The header's menu button ticks this. On a phone-width screen that opens the menu over the page (look.css);
+       on a wider one it folds the menu down to its icons and back (portal.js). *@
     <input type="checkbox" id="app-nav-toggle" class="app-nav-toggle" aria-label="Menu" />
     <header class="app-header">
         <div class="header-gutters">
         @if (!IsLanding)
         {
-            <label for="app-nav-toggle" class="app-menu-button" title="Menu">
+            <label for="app-nav-toggle" class="app-menu-button" title="Menu" data-testid="portal-menu-button">
                 <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
                     <path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" />
                 </svg>
@@ -75,14 +76,7 @@
         @if (!IsLanding)
         {
             <FluentNav Class="app-nav" Width="240px" aria-label="Navigation">
-                @* Folds the menu down to its icons, and opens it again (portal.js; the layout has no circuit). *@
-                <button type="button" class="app-nav-expander" aria-label="Navigation" title="Navigation"
-                        aria-expanded="true" data-nav-expander>
-                    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-                        <path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none" />
-                    </svg>
-                </button>
-                <FluentNavItem Href="/" Match="NavLinkMatch.All" IconRest="@(new Icons.Regular.Size20.Home())">Home</FluentNavItem>
+                <FluentNavItem Href="/" Match="NavLinkMatch.All" IconRest="@(new Icons.Regular.Size20.Home())">Overview</FluentNavItem>
                 <AuthorizeView>
                     <Authorized>
                         <FluentNavItem Href="certificates" IconRest="@(new Icons.Regular.Size20.Certificate())">Certificates</FluentNavItem>
@@ -108,6 +102,9 @@
                         <FluentNavItem Href="ra/system-status" IconRest="@(new Icons.Regular.Size20.HeartPulse())">System Status</FluentNavItem>
                     </Authorized>
                 </AuthorizeView>
+                @* The page that says what Sigyll is: the one a visitor sees first. *@
+                <div class="app-nav-section">Sigyll</div>
+                <FluentNavItem Href="about" IconRest="@(new Icons.Regular.Size20.Info())" data-testid="portal-nav-about">About Sigyll</FluentNavItem>
             </FluentNav>
         }
 
