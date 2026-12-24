@@ -115,8 +115,12 @@ public class ApiClientService(IServiceScopeFactory scopes)
         return client;
     }
 
-    /// <summary>Adds the public keys in <paramref name="keyText"/> to one of the owner's clients.</summary>
-    public async Task AddKeysAsync(ClaimsPrincipal owner, int id, string? keyText, CancellationToken ct = default)
+    /// <summary>
+    /// Adds the public keys in <paramref name="keyText"/> to one of the owner's clients. A key the client already
+    /// holds is not added twice: uploaded again with another expiry, it takes that expiry.
+    /// </summary>
+    /// <returns>How many keys were added, and how many kept keys took a new expiry.</returns>
+    public async Task<(int Added, int Redated)> AddKeysAsync(ClaimsPrincipal owner, int id, string? keyText, CancellationToken ct = default)
     {
         var (userId, actor) = DemandSignedIn(owner);
         var keys = ParseKeys(keyText);
@@ -128,20 +132,35 @@ public class ApiClientService(IServiceScopeFactory scopes)
             ?? throw new ApiClientException("That app is not one of yours.");
 
         var added = keys.Where(k => client.Keys.All(existing => existing.Thumbprint != k.Thumbprint)).ToList();
-        if (added.Count == 0)
-            throw new ApiClientException("The app already has that key.");
+        var redated = keys.Except(added)
+            .Select(k => (Upload: k, Kept: client.Keys.First(existing => existing.Thumbprint == k.Thumbprint)))
+            .Where(pair => pair.Kept.ExpiresAt != pair.Upload.ExpiresAt.UtcDateTime)
+            .ToList();
+        if (added.Count == 0 && redated.Count == 0)
+            throw new ApiClientException("The app already has that key, with the same expiry.");
         if (client.Keys.Count + added.Count > MaxKeysPerClient)
             throw new ApiClientException($"An app can have at most {MaxKeysPerClient} keys. Remove one first.");
 
         var now = DateTime.UtcNow;
         client.Keys.AddRange(added.Select(k => ToRow(k, now)));
+        foreach (var (upload, kept) in redated)
+        {
+            kept.ExpiresAt = upload.ExpiresAt.UtcDateTime;
+            kept.Uploaded = upload.Uploaded;
+        }
         client.UpdatedAt = now;
         await db.SaveChangesAsync(ct);
         await SyncAsync(scope.ServiceProvider, client, ct);
         await transaction.CommitAsync(ct);
 
+        string[] changes =
+        [
+            .. added.Count > 0 ? [$"added {Describe(added)}"] : Array.Empty<string>(),
+            .. redated.Count > 0 ? [$"new expiry for {Describe([.. redated.Select(pair => pair.Upload)])}"] : Array.Empty<string>(),
+        ];
         await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientKeyAdded, actor,
-            $"API client {client.ClientId} ('{client.Name}'): added {Describe(added)}.");
+            $"API client {client.ClientId} ('{client.Name}'): {string.Join("; ", changes)}.");
+        return (added.Count, redated.Count);
     }
 
     /// <summary>
@@ -322,6 +341,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
         KeyJson = key.KeyJson,
         AddedAt = now,
         ExpiresAt = key.ExpiresAt.UtcDateTime,
+        Uploaded = key.Uploaded,
     };
 
     private static string Describe(IReadOnlyCollection<ApiClientPublicKey> keys) =>

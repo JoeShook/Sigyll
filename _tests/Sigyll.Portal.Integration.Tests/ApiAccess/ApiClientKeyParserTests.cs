@@ -44,13 +44,17 @@ public class ApiClientKeyParserTests
         var bare = string.Join('\n', pem.Split('\n').Where(line => !line.StartsWith("-----")));
         var oneLine = Convert.ToBase64String(certificate.RawData);
 
-        var whole = ApiClientKeyParser.Parse(pem).ShouldHaveSingleItem();
+        var whole = ApiClientKeyParser.Parse("\n" + pem + "\n").ShouldHaveSingleItem();
+        // What was uploaded is kept as it was.
+        whole.Uploaded.ShouldBe(pem);
 
         foreach (var upload in new[] { bare, "  " + bare.Replace("\n", "\r\n") + "\r\n", oneLine })
         {
             var key = ApiClientKeyParser.Parse(upload).ShouldHaveSingleItem();
             key.Thumbprint.ShouldBe(whole.Thumbprint);
             key.ExpiresAt.ShouldBe(whole.ExpiresAt);
+            // Without its BEGIN and END lines it is given them: the same certificate.
+            X509Certificate2.CreateFromPem(key.Uploaded).RawData.ShouldBe(certificate.RawData);
         }
     }
 
@@ -150,6 +154,7 @@ public class ApiClientKeyParserTests
             .ShouldHaveSingleItem();
 
         key.KeyId.ShouldBe("my-key-1");
+        key.Uploaded.ShouldContain("\"kid\":\"my-key-1\"");
         using var kept = JsonDocument.Parse(key.KeyJson);
         kept.RootElement.EnumerateObject().Select(p => p.Name)
             .ShouldBe(["kty", "crv", "x", "y", "use", "kid", "alg"], ignoreOrder: true);

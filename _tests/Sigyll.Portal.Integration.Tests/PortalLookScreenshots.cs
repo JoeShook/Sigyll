@@ -223,6 +223,30 @@ public class PortalLookScreenshots(PortalApp app)
                     (await warning.InnerTextAsync()).ShouldContain("A key expires on");
                     await member.WaitForTimeoutAsync(1500);
                     await member.Context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
+                    // What Add key did is said inside the app's own panel, beside the button.
+                    var tool = member.Locator("section[aria-label='Test tool']").First;
+                    await tool.GetByRole(AriaRole.Button, new() { Name = "Add key" }).ClickAsync();
+                    await Assertions.Expect(tool.GetByTestId("api-access-error")).ToContainTextAsync("Paste a public key");
+                    // Under a key: the certificate that was uploaded for it, with its fingerprint.
+                    var upload = tool.GetByTestId("api-key-upload").First;
+                    await upload.Locator("summary").ClickAsync();
+                    (await upload.GetByTestId("api-key-uploaded").InnerTextAsync()).ShouldStartWith("-----BEGIN CERTIFICATE-----");
+                    (await upload.GetByTestId("api-key-fingerprint").InnerTextAsync()).ShouldMatch("^([0-9A-F]{2}:){31}[0-9A-F]{2}$");
+                    if (Wanted($"{shape}-{theme}-api-key-upload"))
+                    {
+                        await upload.ScrollIntoViewIfNeededAsync();
+                        await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-key-upload.png") });
+                    }
+                    // The box a key is pasted into can be dragged taller, and it grows when it is.
+                    var box = member.GetByTestId("api-client-key").Locator("textarea");
+                    (await box.EvaluateAsync<string>("e => getComputedStyle(e).resize")).ShouldBe("vertical");
+                    await box.ScrollIntoViewIfNeededAsync();
+                    var before = (await box.BoundingBoxAsync())!;
+                    await member.Mouse.MoveAsync(before.X + before.Width - 4, before.Y + before.Height - 4);
+                    await member.Mouse.DownAsync();
+                    await member.Mouse.MoveAsync(before.X + before.Width - 4, before.Y + before.Height + 116, new() { Steps = 6 });
+                    await member.Mouse.UpAsync();
+                    (await box.BoundingBoxAsync())!.Height.ShouldBeGreaterThan(before.Height + 80);
                     var command = member.Locator("#register .command [data-copy]");
                     await command.ScrollIntoViewIfNeededAsync();
                     await command.ClickAsync();

@@ -1,0 +1,81 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@* What was uploaded for an API client's key, kept as it was, with what a person needs to check it against their own copy. *@
+@using System.Security.Cryptography
+@using System.Security.Cryptography.X509Certificates
+@using Sigyll.Portal.Data.Entities
+
+<details class="key-upload" data-testid="api-key-upload">
+    <summary>What was uploaded</summary>
+    @if (string.IsNullOrEmpty(Key.Uploaded))
+    {
+        <p class="key-dates">This key was stored before uploads were kept. Upload its certificate again to keep a copy here.</p>
+    }
+    else
+    {
+        @if (_certificate is { } certificate)
+        {
+            <dl class="app-facts">
+                <div>
+                    <dt>Subject</dt>
+                    <dd>@certificate.Subject</dd>
+                </div>
+                <div>
+                    <dt>Valid (UTC)</dt>
+                    <dd>@certificate.NotBefore.ToString("yyyy-MM-dd HH:mm:ss") to @certificate.NotAfter.ToString("yyyy-MM-dd HH:mm:ss")</dd>
+                </div>
+                <div>
+                    <dt>Serial number</dt>
+                    <dd><code>@certificate.Serial</code></dd>
+                </div>
+                <div class="key-wide">
+                    <dt>SHA-256 fingerprint</dt>
+                    <dd><code data-testid="api-key-fingerprint">@certificate.Fingerprint</code> @Copy(certificate.Fingerprint, "SHA-256 fingerprint")</dd>
+                </div>
+            </dl>
+            <p class="key-dates">To compare with your own copy:</p>
+            <div class="command">
+                <code>@CheckCommand</code>
+                @Copy(CheckCommand, "command that prints the certificate's fingerprint and dates")
+            </div>
+        }
+        <div class="key-upload-text">
+            <pre data-testid="api-key-uploaded">@Key.Uploaded</pre>
+            @Copy(Key.Uploaded, _certificate is null ? "uploaded JWK" : "uploaded certificate")
+        </div>
+    }
+</details>
+
+@code {
+    [Parameter, EditorRequired] public ApiClientKey Key { get; set; } = null!;
+
+    private const string CheckCommand = "openssl x509 -in app-cert.pem -noout -subject -serial -dates -fingerprint -sha256";
+
+    private CertificateFacts? _certificate;
+
+    private sealed record CertificateFacts(string Subject, DateTime NotBefore, DateTime NotAfter, string Serial, string Fingerprint);
+
+    protected override void OnParametersSet()
+    {
+        _certificate = null;
+        if (Key.Uploaded?.StartsWith("-----BEGIN CERTIFICATE", StringComparison.Ordinal) is not true)
+            return;
+        try
+        {
+            using var certificate = X509Certificate2.CreateFromPem(Key.Uploaded);
+            // The fingerprint as OpenSSL prints it: pairs of hex digits with colons between.
+            var fingerprint = string.Join(':', Convert.ToHexString(SHA256.HashData(certificate.RawData)).Chunk(2).Select(pair => new string(pair)));
+            _certificate = new(certificate.Subject, certificate.NotBefore.ToUniversalTime(), certificate.NotAfter.ToUniversalTime(),
+                certificate.SerialNumber, fingerprint);
+        }
+        catch (CryptographicException)
+        {
+            // Shown as text only.
+        }
+    }
+
+    private static RenderFragment Copy(string value, string what) => @<button type="button" class="copy-button" data-copy="@value"
+            aria-label="Copy: @what" title="Copy the @what">
+        <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Neutral" />
+        <span data-copy-label>Copy</span>
+    </button>;
+}

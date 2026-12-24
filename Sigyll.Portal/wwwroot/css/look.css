@@ -927,3 +927,54 @@ body[data-theme="dark"] .state {
 .command code { flex: 1 1 20rem; overflow-wrap: anywhere; }
 .app-facts dd.app-keys { flex-direction: column; align-items: flex-start; }
 .app-keys .state { margin-left: 0.4rem; }
+
+/* Every multi-line box can be dragged taller by its corner, so a long paste can be seen whole. */
+fluent-text-area::part(control) {
+    resize: vertical;
+    min-height: 3.5rem;
+}
+
+/* What a form's button did, said beside the button. */
+.form-note {
+    margin: 0.4rem 0 0;
+    padding: 0.55rem 0.8rem;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--note) 45%, transparent);
+    background: color-mix(in srgb, var(--note) 12%, transparent);
+    overflow-wrap: anywhere;
+}
+.form-note-good { --note: var(--sg-good); }
+.form-note-bad { --note: var(--sg-bad); }
+
+/* What was uploaded for a key, folded away under it. */
+.key-upload { margin-top: 0.4rem; max-width: 100%; }
+.key-upload > summary {
+    cursor: pointer;
+    font-size: 0.88rem;
+    color: var(--sg-accent-line);
+    width: fit-content;
+}
+.key-upload[open] > summary { margin-bottom: 0.5rem; }
+.key-upload .app-facts { margin-top: 0.25rem; }
+.key-upload .key-wide { grid-column: 1 / -1; }
+.key-upload-text {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+}
+.key-upload-text pre {
+    align-self: stretch;
+    margin: 0;
+    padding: 0.6rem 0.8rem;
+    max-height: 22rem;
+    overflow: auto;
+    border: 1px solid var(--sg-line);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--sg-canvas) 55%, var(--sg-card));
+    font-size: 0.8rem;
+    line-height: 1.35;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

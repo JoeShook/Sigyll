@@ -30,13 +30,9 @@
     </dl>
 </section>
 
-@if (_message is not null)
+@if (_noteFor is null)
 {
-    <FluentCard data-testid="api-access-message" Style="margin-bottom: 1rem; border-left: 4px solid var(--accent-fill-rest);">@_message</FluentCard>
-}
-@if (_error is not null)
-{
-    <FluentCard data-testid="api-access-error" role="alert" Style="margin-bottom: 1rem; border-left: 4px solid var(--error, #c62828);">@_error</FluentCard>
+    @Note
 }
 
 @if (_clients is null)
@@ -75,6 +71,11 @@ else
                         Add a new key below, switch the app to it, then remove the old one. Both work until you do.
                     </p>
                 }
+                <p class="key-dates" style="margin: 0 0 .75rem;">
+                    Each key is listed by its key ID: the name the app gives in the <code>kid</code> header of the
+                    request it signs. For a certificate, it is a fingerprint of the public key. What you uploaded is
+                    kept as it was, under each key, so you can check it against your own copy.
+                </p>
                 <ul class="key-list">
                     @foreach (var key in client.Keys)
                     {
@@ -83,8 +84,9 @@ else
                             <div class="key-what">
                                 <strong>@key.Kind</strong>
                                 <span class="state state-@expiry.Tone" data-testid="api-key-state">@expiry.Label</span>
-                                <div class="key-id"><code>@key.KeyId</code> @Copy(key.KeyId, "key ID")</div>
+                                <div class="key-id"><span class="key-dates">Key ID</span> <code>@key.KeyId</code> @Copy(key.KeyId, "key ID")</div>
                                 <div class="key-dates">Added @Day(key.AddedAt). @(expiry.Tone == "bad" ? "Expired" : "Expires") @Day(key.ExpiresAt).</div>
+                                <UploadedKey Key="key" />
                             </div>
                             <FluentButton Appearance="Appearance.Outline" Disabled="@(_busy || client.Keys.Count == 1)"
                                           Title="@(client.Keys.Count == 1 ? "Add the new key first, then remove this one" : "Remove this key")"
@@ -98,8 +100,13 @@ else
                                 Label="Add a key, to replace one without a gap" Rows="4"
                                 Style="width: 100%; font-family: monospace; font-size: 12px;"
                                 Placeholder="@KeyPlaceholder" />
-                <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" Style="margin-top: .5rem;"
+                <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" Style="margin: .5rem 0;"
                               OnClick="@(() => AddKey(client))">Add key</FluentButton>
+                @* What happened to this app's keys is said here, beside the button, not at the top of the page. *@
+                @if (_noteFor == client.Id)
+                {
+                    @Note
+                }
             </div>
         </section>
     }
@@ -138,6 +145,10 @@ else
                         <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="Register"
                                       data-testid="api-client-register">Request access</FluentButton>
                     </div>
+                    @if (_noteFor == RegisterForm)
+                    {
+                        @Note
+                    }
                 </FluentStack>
             </li>
             <li>
@@ -160,6 +171,21 @@ else
     private string? _key;
     private string? _message;
     private string? _error;
+
+    /// <summary>Where the message or error is shown: an app's id, <see cref="RegisterForm"/>, or null for the top of the page.</summary>
+    private int? _noteFor;
+    private const int RegisterForm = -1;
+
+    private RenderFragment Note => @<div aria-live="polite">
+        @if (_message is not null)
+        {
+            <p class="form-note form-note-good" data-testid="api-access-message">@_message</p>
+        }
+        @if (_error is not null)
+        {
+            <p class="form-note form-note-bad" role="alert" data-testid="api-access-error">@_error</p>
+        }
+    </div>;
     private bool _busy;
 
     private const string KeyPlaceholder = "-----BEGIN CERTIFICATE----- ... or a JWK with \"exp\"";
@@ -188,31 +214,39 @@ else
         _clients = await Clients.ListMineAsync(await Me());
     }
 
-    private Task Register() => Do(async me =>
+    private Task Register() => Do(RegisterForm, async me =>
     {
         var client = await Clients.RegisterAsync(me, _name, _key);
         _name = _key = null;
+        // The new app's panel is where the reader looks next.
+        _noteFor = client.Id;
         return $"'{client.Name}' is registered as {client.ClientId} and is waiting for approval.";
     });
 
-    private Task AddKey(ApiClient client) => Do(async me =>
+    private Task AddKey(ApiClient client) => Do(client.Id, async me =>
     {
-        await Clients.AddKeysAsync(me, client.Id, _newKey.GetValueOrDefault(client.Id));
+        var (added, redated) = await Clients.AddKeysAsync(me, client.Id, _newKey.GetValueOrDefault(client.Id));
         _newKey[client.Id] = null;
-        return $"The key was added to '{client.Name}'.";
+        return (added, redated) switch
+        {
+            (0, _) => "The app already had that key. Its expiry is now the one you uploaded.",
+            (_, 0) => $"The key was added to '{client.Name}'. It is listed above by its key ID, with its expiry.",
+            _ => $"The new key was added to '{client.Name}', and the key it already had took the expiry you uploaded.",
+        };
     });
 
-    private Task RemoveKey(ApiClient client, ApiClientKey key) => Do(async me =>
+    private Task RemoveKey(ApiClient client, ApiClientKey key) => Do(client.Id, async me =>
     {
         await Clients.RemoveKeyAsync(me, client.Id, key.Id);
         return $"The key was removed from '{client.Name}'. Tokens already given with it stop working within "
             + $"{ApiAccess.AccessTokenLifetime.TotalMinutes:0} minutes.";
     });
 
-    private async Task Do(Func<System.Security.Claims.ClaimsPrincipal, Task<string>> work)
+    private async Task Do(int where, Func<System.Security.Claims.ClaimsPrincipal, Task<string>> work)
     {
         _busy = true;
         _message = _error = null;
+        _noteFor = where;
         try
         {
             _message = await work(await Me());

@@ -511,7 +511,8 @@ public class ApiAccessTests(PortalApp app)
         await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.RegisterAsync(owner, " ", TestKeys.Certificate(key))));
         (await WithServiceAsync(s => s.ListMineAsync(owner))).ShouldBeEmpty();
 
-        var client = await WithServiceAsync(s => s.RegisterAsync(owner, "  My app ", TestKeys.Certificate(key)));
+        var certificate = TestKeys.Certificate(key);
+        var client = await WithServiceAsync(s => s.RegisterAsync(owner, "  My app ", certificate));
 
         client.Name.ShouldBe("My app");
         client.Status.ShouldBe(ApiClientStatus.Pending);
@@ -519,8 +520,36 @@ public class ApiAccessTests(PortalApp app)
         client.DecidedBy.ShouldBeNull();
         // Nothing private was kept.
         client.Keys.ShouldHaveSingleItem().KeyJson.ShouldNotContain("\"d\"");
-        (await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, TestKeys.Certificate(key)))))
+        (await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, certificate))))
             .Message.ShouldContain("already has that key");
+    }
+
+    [Fact]
+    public async Task AKeyUploadedAgainWithAnotherExpiry_TakesThatExpiry()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var owner = await NewOwnerAsync();
+        var client = await RegisterAsync(TestKeys.Certificate(key, DateTimeOffset.UtcNow.AddDays(10)), approve: true, owner);
+        var later = DateTimeOffset.UtcNow.AddDays(300);
+
+        // The same key in a new certificate, together with a key the app does not have yet.
+        var change = await WithServiceAsync(s => s.AddKeysAsync(owner, client.Id,
+            TestKeys.Certificate(key, later) + "\n" + TestKeys.Certificate(other)));
+
+        change.ShouldBe((1, 1));
+        var keys = (await WithServiceAsync(s => s.ListMineAsync(owner))).ShouldHaveSingleItem().Keys;
+        keys.Count.ShouldBe(2);
+        keys[0].Id.ShouldBe(client.Keys[0].Id);
+        keys[0].KeyId.ShouldBe(client.Keys[0].KeyId);
+        keys[0].ExpiresAt.ShouldBe(later.UtcDateTime, TimeSpan.FromSeconds(1));
+        // Each key keeps what was uploaded for it, and the first now holds the newer certificate.
+        keys[0].Uploaded!.ShouldStartWith("-----BEGIN CERTIFICATE-----");
+        keys[0].Uploaded.ShouldNotBe(client.Keys[0].Uploaded);
+        keys[1].Uploaded!.ShouldStartWith("-----BEGIN CERTIFICATE-----");
+        using var http = Api();
+        (await TokenAsync(http, Assertion(client, key))).Status.ShouldBe(HttpStatusCode.OK);
+        (await app.AuditEventsAsync(owner.Identity!.Name!)).ShouldContain(e => e.Detail!.Contains("new expiry for"));
     }
 
     [Fact]
