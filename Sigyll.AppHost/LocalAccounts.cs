@@ -52,6 +52,8 @@ internal static class LocalAccounts
         if (IsAnswering(port))
         {
             Console.WriteLine($"[sigyll] An accounts service already answers on port {port}; the portal signs in through it and none is started here.");
+            if (settings["RateLimits"] is { Length: > 0 })
+                Console.WriteLine("[sigyll] LocalAccounts:RateLimits has no effect on it: whatever started that accounts service set its limits.");
             PointPortalAt(portal, settings, origin);
             return;
         }
@@ -93,6 +95,11 @@ internal static class LocalAccounts
             .WithReference(database, connectionName: "Accounts")
             .WithEnvironment("Accounts__BootstrapAdmin__Email", settings["AdminEmail"] ?? "admin@sigyll.dev.localhost")
             .WithEnvironment("Accounts__BootstrapAdmin__Password", setupPassword)
+            // On a developer's machine everything comes from one address, so the accounts server's limits on how
+            // often an address may sign in, sign up or reset a password would stop ordinary work and repeated
+            // test runs. They are off unless a run is there to prove them. The lock after wrong passwords
+            // belongs to the account, not the address, and stays on either way.
+            .WithEnvironment("RateLimits__Enabled", RateLimitsAreOn(settings) ? "true" : "false")
             .WaitForCompletion(flyway);
 
         if (mailServer is not null)
@@ -129,6 +136,17 @@ internal static class LocalAccounts
             .WithEnvironment("Auth__Provider__SecondFactor__Acr__0", SecondStepAcr)
             .WithEnvironment("Auth__Provider__EmergencyAdminSignIn",
                 string.Equals(settings["EmergencyAdminSignIn"], "false", StringComparison.OrdinalIgnoreCase) ? "false" : "true");
+
+    /// <summary>
+    /// Whether the accounts server started here keeps its limits per address: only when <c>RateLimits</c> is "on".
+    /// </summary>
+    private static bool RateLimitsAreOn(IConfigurationSection settings) =>
+        settings["RateLimits"]?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "off" => false,
+            "on" => true,
+            var other => throw new InvalidOperationException($"LocalAccounts:RateLimits is \"{other}\"; use \"off\" or \"on\"."),
+        };
 
     private static bool IsAnswering(int port)
     {
