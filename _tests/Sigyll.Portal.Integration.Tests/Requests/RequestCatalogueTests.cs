@@ -12,8 +12,10 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sigyll.Contracts;
+using Sigyll.Portal.Data;
 using Sigyll.Portal.Services;
 using Sigyll.Tests;
 
@@ -218,6 +220,10 @@ public class RequestCatalogueTests(PortalApp app)
             userId, null, CatalogueCa.TrustDomain, CatalogueCa.UdapClient, "CN=app", sans, "-----BEGIN CERTIFICATE REQUEST-----");
         taken.Id.ShouldBeGreaterThan(0);
         taken.TrustDomainName.ShouldBe(CatalogueCa.TrustDomain);
+
+        // The staff queue is shared with the other tests: leave nothing waiting in it.
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        await db.CertificateRequests.Where(r => r.Id == taken.Id).ExecuteDeleteAsync();
     }
 
     [Fact]
