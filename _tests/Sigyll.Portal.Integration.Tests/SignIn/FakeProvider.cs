@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using Sigyll.Portal.Services.SignIn;
 
 namespace Sigyll.Portal.Integration.Tests.SignIn;
 
@@ -122,7 +123,9 @@ public sealed class FakeProvider : IAsyncDisposable
                     ValidIssuer = ClientId,
                     ValidAudiences = [Issuer, Issuer + "/token"],
                 });
+                // As strict as the strictest provider: the token must say it is a client's proof of itself.
                 if (!assertion.IsValid || form.ContainsKey("client_secret") ||
+                    ((JsonWebToken)assertion.SecurityToken).Typ != ProviderOptions.ClientAssertionType ||
                     form["client_assertion_type"] != "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
                 {
                     return Results.Json(new { error = "invalid_client" }, statusCode: 401);

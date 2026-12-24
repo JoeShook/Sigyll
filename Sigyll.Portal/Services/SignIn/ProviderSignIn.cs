@@ -100,6 +100,15 @@ public sealed class ProviderOptions
     /// <summary>Whether everyone signs in through the provider and the portal keeps no credentials of its own in use.</summary>
     public bool IsOnlyWay => IsEnabled && !EmergencyAdminSignIn;
 
+    /// <summary>
+    /// Where administrators find the portal's own sign-in while the emergency sign-in is open. The login page
+    /// does not link to it or mention it: with a provider, the login page offers the provider and nothing else.
+    /// </summary>
+    public const string EmergencyLoginPath = "/Account/EmergencyLogin";
+
+    /// <summary>The <c>typ</c> of the token the portal signs to prove itself to the provider (RFC 7523 as revised).</summary>
+    public const string ClientAssertionType = "client-authentication+jwt";
+
     public bool IsEnabled => !string.IsNullOrWhiteSpace(Issuer) && !string.IsNullOrWhiteSpace(ClientId);
 
     /// <summary>
@@ -243,6 +252,9 @@ public static class ProviderSignIn
                 request.ClientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
                 request.ClientAssertion = new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false }.CreateToken(new SecurityTokenDescriptor
                 {
+                    // Says what the token is for, so it can't be mistaken for another kind signed with the same key.
+                    // Some providers take nothing else (OpenIddict 7); the others don't look.
+                    TokenType = ProviderOptions.ClientAssertionType,
                     Issuer = provider.ClientId,
                     Audience = audience,
                     Claims = new Dictionary<string, object> { ["sub"] = provider.ClientId!, ["jti"] = Guid.NewGuid().ToString("N") },
@@ -251,6 +263,19 @@ public static class ProviderSignIn
                     Expires = now.AddMinutes(2),
                     SigningCredentials = clientKey,
                 });
+            };
+            // A sign-in the provider did not finish (it refused the portal, or the person turned back) ends on a
+            // page that says so, not on the error page. The reason is the provider's own words: logged, not shown.
+            options.Events.OnRemoteFailure = context =>
+            {
+                context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ProviderSignIn))
+                    .LogError(context.Failure, "The sign-in through {Provider} was not finished", provider.Issuer);
+                context.Response.Cookies.Append(Sigyll.Portal.Components.Account.IdentityRedirectManager.StatusCookieName,
+                    $"Error: {provider.DisplayName} did not finish the sign-in. The portal's log has the reason.",
+                    new CookieOptions { SameSite = SameSiteMode.Strict, HttpOnly = true, IsEssential = true, Secure = true, MaxAge = TimeSpan.FromSeconds(5) });
+                context.Response.Redirect(context.HttpContext.User.Identity?.IsAuthenticated == true ? "/Account/Manage/ExternalLogins" : "/Account/Login");
+                context.HandleResponse();
+                return Task.CompletedTask;
             };
             options.Events.OnRedirectToIdentityProviderForSignOut = context =>
             {
@@ -281,7 +306,9 @@ public static class ProviderSignIn
     /// When the provider is the only way in (<see cref="ProviderOptions.IsOnlyWay"/>), closes the portal's own
     /// sign-in: its pages lead back to the login page or the profile, and nothing posted to them is taken. With
     /// the emergency sign-in on they are open again, except registering; who may then use them to sign in is
-    /// decided at sign-in (<c>PortalSignInManager</c>).
+    /// decided at sign-in (<c>PortalSignInManager</c>). With a provider the login page itself never takes a
+    /// password or passkey: the emergency sign-in has its own address (<see cref="ProviderOptions.EmergencyLoginPath"/>),
+    /// which is there only while the emergency sign-in is open.
     /// </summary>
     public static WebApplication UseProviderOnlySignIn(this WebApplication app)
     {
@@ -289,13 +316,29 @@ public static class ProviderSignIn
         {
             var path = context.Request.Path;
             var provider = context.RequestServices.GetRequiredService<IOptions<ProviderOptions>>().Value;
-            if (!path.StartsWithSegments("/Account") || !provider.IsEnabled)
+            if (!path.StartsWithSegments("/Account"))
             {
                 await next();
                 return;
             }
 
             var reading = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method);
+            if (path.Equals(ProviderOptions.EmergencyLoginPath, StringComparison.OrdinalIgnoreCase)
+                && !(provider.IsEnabled && provider.EmergencyAdminSignIn))
+            {
+                // No emergency sign-in to offer: without a provider the login page is the portal's own sign-in already.
+                if (reading)
+                    context.Response.Redirect("/Account/Login");
+                else
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            if (!provider.IsEnabled)
+            {
+                await next();
+                return;
+            }
+
             // Nobody registers here once there is a provider, the emergency sign-in included: it is for accounts
             // that are administrators already.
             if (provider.IsOnlyWay ? OwnSignInPaths.Any(own => path.StartsWithSegments(own)) : path.StartsWithSegments("/Account/Register"))
@@ -307,7 +350,7 @@ public static class ProviderSignIn
                 return;
             }
             // The login page itself stays, to show the provider's button, but takes no password or passkey.
-            if (provider.IsOnlyWay && !reading && path.Equals("/Account/Login", StringComparison.OrdinalIgnoreCase))
+            if (!reading && path.Equals("/Account/Login", StringComparison.OrdinalIgnoreCase))
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;

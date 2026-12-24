@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
+using Sigyll.Portal.Services.SignIn;
 using Sigyll.Tests;
 
 namespace Sigyll.Portal.Integration.Tests;
@@ -208,7 +209,7 @@ public class PortalLookScreenshots(PortalApp app)
                     });
                     var page = await context.NewPageAsync();
                     page.SetDefaultTimeout(60_000);
-                    foreach (var (name, path) in new[] { ("landing", "/"), ("sign-in", "/Account/Login") })
+                    foreach (var (name, path) in new[] { ("landing", "/"), ("sign-in", emergency == "true" ? ProviderOptions.EmergencyLoginPath : "/Account/Login") })
                     {
                         var picture = $"{shape}-{theme}-{mode}-{name}";
                         if (only.Length > 0 && !only.Any(picture.Contains)) continue;

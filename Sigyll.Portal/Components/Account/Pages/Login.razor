@@ -1,4 +1,5 @@
 ﻿@page "/Account/Login"
+@page "/Account/EmergencyLogin"
 
 @using System.ComponentModel.DataAnnotations
 @using Microsoft.AspNetCore.Authentication
@@ -16,11 +17,17 @@
 @inject Microsoft.Extensions.Options.IOptions<Sigyll.Portal.Services.SignIn.ProviderOptions> Provider
 
 <PageTitle>Log in</PageTitle>
+@if (emergency)
+{
+    <HeadContent>
+        <meta name="robots" content="noindex" />
+    </HeadContent>
+}
 
 <h1>Log in</h1>
-@if (Provider.Value.IsOnlyWay)
+@if (!OwnSignIn)
 {
-    @* Everyone signs in through the provider: the portal takes no password or passkey of its own. *@
+    @* With a provider this page offers the provider and nothing else, whether or not the emergency sign-in is open. *@
     <div class="row">
         <div class="col-lg-6">
             <section>
@@ -117,6 +124,13 @@ else
     private string? errorMessage;
     private EditContext editContext = default!;
     private List<DemoLogin> demoLogins = [];
+    private bool emergency;
+
+    /// <summary>
+    /// Whether this page takes the portal's own password or passkey: always without a provider; with one, only at
+    /// the emergency sign-in's own address, which the middleware serves only while that sign-in is open.
+    /// </summary>
+    private bool OwnSignIn => !Provider.Value.IsEnabled || emergency;
 
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
@@ -130,6 +144,7 @@ else
     protected override async Task OnInitializedAsync()
     {
         Input ??= new();
+        emergency = HttpContext.Request.Path.Equals(Sigyll.Portal.Services.SignIn.ProviderOptions.EmergencyLoginPath, StringComparison.OrdinalIgnoreCase);
 
         editContext = new EditContext(Input);
 
@@ -147,7 +162,7 @@ else
 
     public async Task LoginUser()
     {
-        if (Provider.Value.IsOnlyWay)
+        if (!OwnSignIn)
         {
             errorMessage = $"Error: This portal signs you in through {Provider.Value.DisplayName}.";
             return;
