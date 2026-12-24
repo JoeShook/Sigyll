@@ -66,6 +66,16 @@ public static class E2ESettings
 
 public sealed record ExistingAccount(string Email, string Password, string AuthenticatorKey);
 
+/// <summary>A test that needs only a running portal, and signs nobody in.</summary>
+public sealed class PortalFactAttribute : FactAttribute
+{
+    public PortalFactAttribute()
+    {
+        if (E2ESettings.PortalUrl is null)
+            Skip = "Set SIGYLL_PORTAL_URL to the portal under test.";
+    }
+}
+
 /// <summary>A test that reads the accounts server's emails. Skipped without SIGYLL_PORTAL_URL and SIGYLL_MAILPIT_URL.</summary>
 public sealed class MailboxFactAttribute : FactAttribute
 {
