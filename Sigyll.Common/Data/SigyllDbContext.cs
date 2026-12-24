@@ -28,6 +28,7 @@ public class SigyllDbContext : DbContext
     public DbSet<RecurringJob> RecurringJobs => Set<RecurringJob>();
     public DbSet<CertificateRevocation> CertificateRevocations => Set<CertificateRevocation>();
     public DbSet<CertificateProfile> CertificateProfiles => Set<CertificateProfile>();
+    public DbSet<TrustDomainCertificateProfile> TrustDomainCertificateProfiles => Set<TrustDomainCertificateProfile>();
     public DbSet<SanList> SanLists => Set<SanList>();
     public DbSet<DidTemplate> DidTemplates => Set<DidTemplate>();
     public DbSet<DidDocument> DidDocuments => Set<DidDocument>();
@@ -112,6 +113,23 @@ public class SigyllDbContext : DbContext
             entity.HasIndex(e => e.Name).IsUnique();
             entity.Property(e => e.VaultNamespace).HasMaxLength(200);
             entity.Property(e => e.VaultLastBackupBy).HasMaxLength(256);
+        });
+
+        // TrustDomainCertificateProfile: the profiles a trust domain offers
+        modelBuilder.Entity<TrustDomainCertificateProfile>(entity =>
+        {
+            entity.HasKey(e => new { e.TrustDomainId, e.CertificateProfileId });
+            entity.HasIndex(e => e.CertificateProfileId);
+
+            entity.HasOne(e => e.TrustDomain)
+                .WithMany(t => t.OfferedProfiles)
+                .HasForeignKey(e => e.TrustDomainId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.CertificateProfile)
+                .WithMany()
+                .HasForeignKey(e => e.CertificateProfileId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         // VaultExportSettings — the one row saying where certificates can be exported in Vault
@@ -341,5 +359,110 @@ public class SigyllDbContext : DbContext
                 .HasForeignKey(e => e.IssuerDidDocumentId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
+    }
+
+    private HashSet<TrustDomain>? _startWithListedProfiles;
+
+    /// <summary>
+    /// A new trust domain starts with every certificate profile. Call this for one that is to start with only the
+    /// rows already in its <see cref="TrustDomain.OfferedProfiles"/>, such as an import whose file carries the list.
+    /// </summary>
+    public void StartWithListedProfilesOnly(TrustDomain newTrustDomain) =>
+        (_startWithListedProfiles ??= []).Add(newTrustDomain);
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        using var detection = DetectChangesOnce();
+        if (NewTrustDomainsAndProfiles() is var (trustDomains, profiles))
+        {
+            OfferByDefault(trustDomains, profiles,
+                trustDomains.Count == 0 ? [] : CertificateProfiles.Select(p => p.Id).ToList(),
+                profiles.Count == 0 ? [] : TrustDomains.Select(t => t.Id).ToList());
+        }
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        using var detection = DetectChangesOnce();
+        if (NewTrustDomainsAndProfiles() is var (trustDomains, profiles))
+        {
+            OfferByDefault(trustDomains, profiles,
+                trustDomains.Count == 0 ? [] : await CertificateProfiles.Select(p => p.Id).ToListAsync(cancellationToken),
+                profiles.Count == 0 ? [] : await TrustDomains.Select(t => t.Id).ToListAsync(cancellationToken));
+        }
+        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    /// <summary>
+    /// Looks for changes now and not again until the save is over, so adding the default rows below does not
+    /// make every save look twice.
+    /// </summary>
+    private ChangeDetectionPause DetectChangesOnce()
+    {
+        var wasOn = ChangeTracker.AutoDetectChangesEnabled;
+        if (wasOn)
+        {
+            ChangeTracker.DetectChanges();
+            ChangeTracker.AutoDetectChangesEnabled = false;
+        }
+        return new ChangeDetectionPause(this, wasOn);
+    }
+
+    private readonly struct ChangeDetectionPause(SigyllDbContext db, bool wasOn) : IDisposable
+    {
+        public void Dispose() => db.ChangeTracker.AutoDetectChangesEnabled = wasOn;
+    }
+
+    /// <summary>
+    /// The trust domains about to be created that start with every profile, and the profiles about to be created;
+    /// null when there is neither, which is nearly every save.
+    /// </summary>
+    private (List<TrustDomain> TrustDomains, List<CertificateProfile> Profiles)? NewTrustDomainsAndProfiles()
+    {
+        var trustDomains = ChangeTracker.Entries<TrustDomain>()
+            .Where(e => e.State == EntityState.Added && _startWithListedProfiles?.Contains(e.Entity) != true)
+            .Select(e => e.Entity).ToList();
+        var profiles = ChangeTracker.Entries<CertificateProfile>()
+            .Where(e => e.State == EntityState.Added).Select(e => e.Entity).ToList();
+        return trustDomains.Count == 0 && profiles.Count == 0 ? null : (trustDomains, profiles);
+    }
+
+    /// <summary>
+    /// The rule behind <see cref="Services.TrustDomainProfiles"/>: a new trust domain offers every profile, stored or
+    /// new, and a new profile is offered by every stored trust domain. Rows that are already there are left alone.
+    /// </summary>
+    private void OfferByDefault(List<TrustDomain> newTrustDomains, List<CertificateProfile> newProfiles,
+        List<int> storedProfileIds, List<int> storedTrustDomainIds)
+    {
+        var tracked = ChangeTracker.Entries<TrustDomainCertificateProfile>()
+            .Where(e => e.State != EntityState.Deleted).Select(e => e.Entity).ToList();
+        var deletedProfileIds = ChangeTracker.Entries<CertificateProfile>()
+            .Where(e => e.State == EntityState.Deleted).Select(e => e.Entity.Id).ToHashSet();
+        var deletedTrustDomainIds = ChangeTracker.Entries<TrustDomain>()
+            .Where(e => e.State == EntityState.Deleted).Select(e => e.Entity.Id).ToHashSet();
+
+        foreach (var trustDomain in newTrustDomains)
+        {
+            foreach (var profileId in storedProfileIds.Where(id => !deletedProfileIds.Contains(id)))
+            {
+                if (!tracked.Any(o => o.TrustDomain == trustDomain && o.CertificateProfileId == profileId))
+                    Add(new TrustDomainCertificateProfile { TrustDomain = trustDomain, CertificateProfileId = profileId });
+            }
+            foreach (var profile in newProfiles)
+            {
+                if (!tracked.Any(o => o.TrustDomain == trustDomain && o.CertificateProfile == profile))
+                    Add(new TrustDomainCertificateProfile { TrustDomain = trustDomain, CertificateProfile = profile });
+            }
+        }
+
+        foreach (var profile in newProfiles)
+        {
+            foreach (var trustDomainId in storedTrustDomainIds.Where(id => !deletedTrustDomainIds.Contains(id)))
+            {
+                if (!tracked.Any(o => o.CertificateProfile == profile && o.TrustDomainId == trustDomainId))
+                    Add(new TrustDomainCertificateProfile { TrustDomainId = trustDomainId, CertificateProfile = profile });
+            }
+        }
     }
 }

@@ -46,7 +46,11 @@ public sealed record TreeImportPreview(
 }
 
 public sealed record TreeImportResult(
-    int TrustDomainId, string TrustDomainName, int CaCount, int CertificateCount, int CrlCount, int KeyCount, int ProfilesCreated);
+    int TrustDomainId, string TrustDomainName, int CaCount, int CertificateCount, int CrlCount, int KeyCount, int ProfilesCreated)
+{
+    /// <summary>What the import left out without stopping, such as an offered certificate profile that is not here.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+}
 
 /// <summary>The file can't be imported; <see cref="Problems"/> says why, one reason each.</summary>
 public sealed class TreeImportRefusedException(IReadOnlyList<string> problems)
@@ -150,6 +154,24 @@ public class TreeImportService
             db.CertificateProfiles.Add(profile);
             profiles[profile.Name] = profile;
             profilesCreated++;
+        }
+
+        // The file's own list of the profiles the trust domain offers; a file without one gets every profile.
+        var warnings = new List<string>();
+        if (isTrustDomain && manifest.TrustDomain.CertificateProfiles is { } offeredNames)
+        {
+            db.StartWithListedProfilesOnly(trustDomain!);
+            var notHere = new List<string>();
+            foreach (var name in offeredNames.Distinct(StringComparer.Ordinal))
+            {
+                if (profiles.TryGetValue(name, out var offered))
+                    trustDomain!.OfferedProfiles.Add(new TrustDomainCertificateProfile { CertificateProfile = offered });
+                else
+                    notHere.Add(name);
+            }
+            if (notHere.Count > 0)
+                warnings.Add($"Trust domain '{trustDomain!.Name}' offered certificate profiles that are not here, so they were left out: " +
+                             $"{string.Join(", ", notHere)}. Create them, then add them in the trust domain's settings.");
         }
 
         var keysImported = 0;
@@ -283,13 +305,14 @@ public class TreeImportService
         await db.SaveChangesAsync(ct);
 
         var result = new TreeImportResult(trustDomain!.Id, trustDomain.Name, newCas.Count, manifest.Certificates.Count,
-            manifest.Crls.Count, keysImported, profilesCreated);
+            manifest.Crls.Count, keysImported, profilesCreated) { Warnings = warnings };
         var exportedCa = manifest.ExportedCaThumbprint != null ? cas.GetValueOrDefault(manifest.ExportedCaThumbprint) : null;
         await _audit.RecordAsync(identity, AuditActions.TreeImported,
             exportedCa != null ? AuditTarget.Of(exportedCa) : AuditTarget.Of(trustDomain),
             $"Imported {result.CaCount} CAs, {result.CertificateCount} certificates, {result.CrlCount} CRLs and " +
             $"{result.KeyCount} private keys from an export made {manifest.ExportedAt:u}" +
-            $"{(profilesCreated > 0 ? $"; created {profilesCreated} certificate profiles" : "")}.", ct: ct);
+            $"{(profilesCreated > 0 ? $"; created {profilesCreated} certificate profiles" : "")}." +
+            $"{(warnings.Count > 0 ? " " + string.Join(" ", warnings) : "")}", ct: ct);
         _logger.LogInformation("Imported {Scope} export into trust domain '{Name}': {Cas} CAs, {Certs} certificates, {Keys} keys",
             manifest.Scope, trustDomain.Name, result.CaCount, result.CertificateCount, result.KeyCount);
         return result;
@@ -430,7 +453,9 @@ public class TreeImportService
                 problems.Add($"Trust domain '{target.Name}' requires CA keys held in an HSM, and the file holds the key of CA '{ca.Name}'.");
         }
 
-        var profileNames = manifest.Profiles.Select(p => p.Name).ToList();
+        // The profiles the file brings, and those its trust domain offers by name.
+        var profileNames = manifest.Profiles.Select(p => p.Name)
+            .Concat(manifest.TrustDomain.CertificateProfiles ?? []).Distinct().ToList();
         var existingProfiles = await db.CertificateProfiles.Where(p => profileNames.Contains(p.Name))
             .ToDictionaryAsync(p => p.Name, ct);
 

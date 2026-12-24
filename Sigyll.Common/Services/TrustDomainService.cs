@@ -233,6 +233,43 @@ public class TrustDomainService
                 : "API clients must now send a CSR; Sigyll no longer makes keys for them.", ct: ct);
     }
 
+    /// <summary>
+    /// Every certificate profile, each with whether this trust domain offers it, by certificate type and name.
+    /// </summary>
+    public async Task<List<OfferedProfileViewModel>> GetOfferedProfilesAsync(int id, CancellationToken ct = default)
+    {
+        await _operator.DemandAsync(Permission.View);
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var offered = TrustDomainProfiles.OfferedIn(db, id);
+        return await db.CertificateProfiles
+            .OrderBy(p => p.CertificateType).ThenBy(p => p.Name)
+            .Select(p => new OfferedProfileViewModel(p.Id, p.Name, p.Description, p.CertificateType, offered.Any(o => o.Id == p.Id)))
+            .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Sets the certificate profiles a trust domain offers. From then on a certificate is issued in it only from
+    /// one of them, by an operator or for the portal.
+    /// </summary>
+    public async Task SetOfferedProfilesAsync(int id, IEnumerable<int> profileIds, CancellationToken ct = default)
+    {
+        var identity = await _operator.DemandAsync(Permission.Administer);
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var entity = await db.TrustDomains.FindAsync([id], ct)
+            ?? throw new ArgumentException("Trust domain not found.");
+        var (added, removed) = await TrustDomainProfiles.SetAsync(db, id, profileIds, ct);
+        if (added.Count == 0 && removed.Count == 0) return;
+
+        await db.SaveChangesAsync(ct);
+        var changes = new List<string>();
+        if (added.Count > 0) changes.Add($"Now offered: {string.Join(", ", added)}.");
+        if (removed.Count > 0) changes.Add($"No longer offered: {string.Join(", ", removed)}.");
+        await _audit.RecordAsync(identity, AuditActions.TrustDomainProfilesChanged, AuditTarget.Of(entity),
+            "Certificate profiles changed. " + string.Join(" ", changes), ct: ct);
+    }
+
     public async Task DeleteAsync(int id, CancellationToken ct = default)
     {
         var identity = await _operator.DemandAsync(Permission.Administer);

@@ -40,3 +40,7 @@ public class BaseUrlViewModel
     public string Url { get; set; } = string.Empty;
     public string? PublishingBasePath { get; set; }
 }
+
+/// <summary>A certificate profile, and whether a trust domain offers it.</summary>
+public sealed record OfferedProfileViewModel(
+    int Id, string Name, string? Description, Sigyll.Common.Data.Entities.CertificateType CertificateType, bool Offered);
