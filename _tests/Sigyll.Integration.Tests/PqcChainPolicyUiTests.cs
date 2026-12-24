@@ -331,24 +331,24 @@ public class PqcChainPolicyUiTests
             await warning.First.WaitForAsync();
 
             // ---- Downloading the leaf's .p12 asks the Admin to confirm it's them first ----
-            // Straight to the confirm page, with no "your role does not allow" on the way: watch for it across the navigation.
+            // Straight to the prompt, with no "your role does not allow" on the way: watch for it.
             await page.EvaluateAsync("""
                 () => new MutationObserver(() => {
                     if (document.body.innerText.includes('does not allow')) sessionStorage.setItem('sawRoleError', '1');
                 }).observe(document.body, { childList: true, subtree: true, characterData: true })
                 """);
             await page.Locator("fluent-button[title='Download certificate + private key (.p12)']").ClickAsync();
-            await page.WaitForURLAsync(url => url.Contains("/Account/Confirm", StringComparison.Ordinal));
+            // The prompt opens over the page, which stays where it is.
+            var confirmCode = page.Locator("#dialog-confirm-its-you #confirm-its-you-code input");
+            await confirmCode.WaitForAsync();
             (await page.EvaluateAsync<string?>("() => sessionStorage.getItem('sawRoleError')")).ShouldBeNull();
-            await page.Locator("input[name='Input.Code']").WaitForAsync();
             await Shot("9-confirm");
 
-            await page.Locator("input[name='Input.Code']").FillAsync(Totp.Code(totpKey));
-            await page.Locator("input[name='Input.Code']").PressAsync("Enter");
+            await confirmCode.FillAsync(Totp.Code(totpKey));
+            await confirmCode.PressAsync("Enter");
 
-            // Back on the Explorer, the same certificate selected and the .p12 dialog open again.
-            await page.WaitForURLAsync(url => url.Contains($"/trust-domains/{warn.TrustDomainId}", StringComparison.Ordinal));
-            new Uri(page.Url).Query.ShouldContain(leafThumbprint);
+            // Still on the Explorer, the same certificate selected and the .p12 dialog open.
+            new Uri(page.Url).AbsolutePath.ShouldBe($"/trust-domains/{warn.TrustDomainId}");
             var downloadButton = page.Locator("fluent-dialog", new() { HasText = "Download .p12" })
                 .Locator("fluent-button", new() { HasText = "Download" }).First;
             await downloadButton.WaitForAsync();
