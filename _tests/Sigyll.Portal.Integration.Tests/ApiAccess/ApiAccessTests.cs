@@ -274,6 +274,16 @@ public class ApiAccessTests(PortalApp app)
         // The query is not part of the address a proof names.
         (await CallAsync(http, held, "DPoP", Proof(dpop, "GET", ProfilesUrl + "?a=b#c", held))).StatusCode.ShouldBe(HttpStatusCode.OK);
 
+        // A call with no token, or with something that is no token of the portal's, is told to come with DPoP.
+        var none = await http.GetAsync(Profiles);
+        none.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        none.Headers.WwwAuthenticate.ShouldAllBe(challenge => challenge.Scheme == "DPoP");
+        none.Headers.WwwAuthenticate.ToString().ShouldContain("algs=\"ES256 ");
+        var unknown = await CallAsync(http, "not-a-token", "DPoP");
+        unknown.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        unknown.Headers.WwwAuthenticate.ShouldAllBe(challenge => challenge.Scheme == "DPoP");
+        unknown.Headers.WwwAuthenticate.ToString().ShouldContain("algs=\"ES256 ");
+
         // A copied token is no use as a plain Bearer token, without a proof, or with another key's proof.
         var bearer = await CallAsync(http, held, "Bearer");
         bearer.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);

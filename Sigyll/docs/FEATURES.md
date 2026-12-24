@@ -738,7 +738,8 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
   be accepted, so this holds on every instance
 - **Refusals**: the token endpoint answers `400` with `invalid_dpop_proof`. The API answers `401` with
   `WWW-Authenticate: DPoP error="invalid_token"` or `error="invalid_dpop_proof"`, the reason, and the accepted `algs`;
-  the body is a problem document with code `invalid-token` or `invalid-dpop-proof`
+  the body is a problem document with code `invalid-token` or `invalid-dpop-proof`. A call with no token, or with
+  one that is expired or not the portal's, is challenged with `DPoP` and the `algs` too, never `Bearer` alone
 - **Required**: a token request without a proof is refused, and so is a token that is not bound to a key. A portal
   that must still serve apps without DPoP sets `ApiAccess:RequireDpop` to `false`; it then gives a plain `Bearer`
   token to a request without a proof and takes it as `Authorization: Bearer`
