@@ -9,7 +9,10 @@
 
 using System.Net;
 using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Sigyll.Portal.Data;
+using Sigyll.Portal.Data.Entities;
 using Sigyll.Portal.Services;
 using Sigyll.Portal.Services.Staff;
 using Sigyll.Tests;
@@ -135,6 +138,22 @@ public class StaffTests(PortalApp app)
         queue.Url.AbsolutePath.ShouldBe("/ra/queue");
         queue.Html.ShouldNotContain("href=\"ra/staff\"");
 
+        // The queue also opens when a request is waiting, with a reason box for it.
+        var requestId = await PendingRequestAsync(email);
+        try
+        {
+            var waiting = await Browser.GetAsync(browser, "/ra/queue");
+            waiting.Status.ShouldBe(HttpStatusCode.OK);
+            waiting.Html.ShouldContain("CN=queue.example.test");
+            waiting.Html.ShouldContain($"ra-reason-{requestId}");
+        }
+        finally
+        {
+            using var scope = app.Factory.Services.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<PortalDbContext>()
+                .CertificateRequests.Where(r => r.Id == requestId).ExecuteDeleteAsync();
+        }
+
         var staff = await Browser.GetAsync(browser, "/ra/staff");
         staff.Url.AbsolutePath.ShouldNotBe("/ra/staff");
     }
@@ -153,5 +172,23 @@ public class StaffTests(PortalApp app)
     {
         await using var scope = app.Factory.Services.CreateAsyncScope();
         return await work(scope.ServiceProvider.GetRequiredService<StaffService>());
+    }
+
+    private async Task<int> PendingRequestAsync(string requesterEmail)
+    {
+        var request = new CertificateRequest
+        {
+            RequesterId = (await app.FindUserAsync(requesterEmail))!.Id,
+            SubjectDn = "CN=queue.example.test",
+            TrustDomainName = "Test Trust",
+            ProfileName = "TLS Server",
+            CsrPem = "-----BEGIN CERTIFICATE REQUEST-----",
+            Status = RequestStatus.PendingRaApproval,
+        };
+        using var scope = app.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        db.CertificateRequests.Add(request);
+        await db.SaveChangesAsync();
+        return request.Id;
     }
 }
