@@ -202,12 +202,26 @@ public static class ApiAccess
 
     /// <summary>
     /// Lets the API read a token sent as <c>Authorization: DPoP &lt;token&gt;</c>, and remembers that it came that
-    /// way. Goes before authentication.
+    /// way. Also names DPoP in the challenge of a call refused before its token was looked at more closely (no token,
+    /// or one that is expired or not the portal's). Goes before authentication.
     /// </summary>
     public static IApplicationBuilder UseApiAccessDpop(this IApplicationBuilder app) => app.Use(async (http, next) =>
     {
-        if (http.Request.Path.StartsWithSegments("/api/v1") &&
-            http.Request.Headers.Authorization is [{ } authorization] &&
+        if (!http.Request.Path.StartsWithSegments("/api/v1"))
+        {
+            await next(http);
+            return;
+        }
+
+        http.Response.OnStarting(() =>
+        {
+            if (http.Response.StatusCode == StatusCodes.Status401Unauthorized)
+                http.Response.Headers.WWWAuthenticate = DpopChallenges(http.Response.Headers.WWWAuthenticate,
+                    Dpop.IsRequired(http.RequestServices.GetRequiredService<IConfiguration>()));
+            return Task.CompletedTask;
+        });
+
+        if (http.Request.Headers.Authorization is [{ } authorization] &&
             authorization.StartsWith(Dpop.Name + " ", StringComparison.OrdinalIgnoreCase))
         {
             var token = authorization[(Dpop.Name.Length + 1)..].Trim();
@@ -216,6 +230,35 @@ public static class ApiAccess
         }
         await next(http);
     });
+
+    /// <summary>
+    /// The token handler challenges with Bearer, which is not how this API takes a token. Each such challenge
+    /// becomes a DPoP one with the same error and the accepted algorithms (RFC 9449, section 7.1); the Bearer one
+    /// stays beside it only where Bearer tokens are still taken.
+    /// </summary>
+    internal static Microsoft.Extensions.Primitives.StringValues DpopChallenges(
+        Microsoft.Extensions.Primitives.StringValues challenges, bool dpopRequired)
+    {
+        const string bearer = "Bearer";
+        var algs = $"algs=\"{string.Join(' ', Dpop.Algorithms)}\"";
+        var named = new List<string>();
+        foreach (var challenge in challenges)
+        {
+            if (challenge is null || !challenge.StartsWith(bearer, StringComparison.OrdinalIgnoreCase) ||
+                (challenge.Length > bearer.Length && challenge[bearer.Length] != ' '))
+            {
+                if (challenge is not null)
+                    named.Add(challenge);
+                continue;
+            }
+
+            var said = challenge[bearer.Length..].Trim();
+            named.Add(said.Length == 0 ? $"{Dpop.Name} {algs}" : $"{Dpop.Name} {said}, {algs}");
+            if (!dpopRequired)
+                named.Add(challenge);
+        }
+        return named.Count == 0 ? $"{Dpop.Name} {algs}" : named.ToArray();
+    }
 
     private const string DpopTokenItem = "Sigyll.Portal.ApiAccess.DpopToken";
     private const string BoundTokenItem = "Sigyll.Portal.ApiAccess.BoundToken";
