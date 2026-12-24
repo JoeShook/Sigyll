@@ -65,7 +65,9 @@ else
         <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">1. Make this portal's key</FluentLabel>
         <div class="provider-hint">
             The portal proves itself to the provider by signing with this key. The private half stays here, encrypted, and
-            is never shown. To change keys later: make a new one, add it at the provider, then put it in use.
+            is never shown. A key is good for a year, and what you copy to the provider says so: a certificate the key
+            signed itself, or a JSON Web Key with an expiry. To change keys: make a new one, add it at the provider,
+            then put it in use.
         </div>
         @if (_view.Keys.Count == 0)
         {
@@ -78,9 +80,30 @@ else
                     @Badge(each.InUse, "In use", "Waiting")
                     <span style="opacity: .7;"> @each.Algorithm, made @each.CreatedAt.ToString("u") by @each.CreatedBy</span>
                     <div style="overflow-wrap: anywhere; margin: .3rem 0;"><span style="opacity: .7;">Key id @each.KeyId</span></div>
+                    <div style="margin: .3rem 0;" data-testid="provider-key-expiry">
+                        @if (each.ExpiresAt is not { } expires)
+                        {
+                            <span class="state state-warn">No expiry</span>
+                            <span style="opacity: .7;"> Made before keys had one. A provider that asks for a dated key will not take it: make a new key.</span>
+                        }
+                        else if (each.Expired(DateTime.UtcNow))
+                        {
+                            <span class="state state-bad">Expired</span>
+                            <span style="opacity: .7;"> on @expires.ToString("d MMM yyyy"). Make a new key, add it at the provider, then put it in use.</span>
+                        }
+                        else if (each.ExpiresSoon(DateTime.UtcNow))
+                        {
+                            <span class="state state-warn">Expires soon</span>
+                            <span style="opacity: .7;"> on @expires.ToString("d MMM yyyy"). Make a new key, add it at the provider, then put it in use.</span>
+                        }
+                        else
+                        {
+                            <span style="opacity: .7;">Expires @expires.ToString("d MMM yyyy")</span>
+                        }
+                    </div>
                     <div style="display: flex; gap: .4rem; flex-wrap: wrap;">
                         @Copy(each.PublicJwkSet, "Public key, as a JSON Web Key Set", "Public key (JWKS)")
-                        @Copy(each.PublicPem, "Public key, as PEM", "Public key (PEM)")
+                        @Copy(each.PublicPem, each.ExpiresAt is null ? "Public key, as PEM" : "Public key, as a certificate (PEM)", each.ExpiresAt is null ? "Public key (PEM)" : "Certificate (PEM)")
                         @Copy(each.KeyId, "Key id", "Key id")
                     </div>
                 </div>
@@ -129,7 +152,11 @@ else
                     {
                         @Record("How the app proves itself", $"Its own signing key (private_key_jwt), {shown.Algorithm}", null, copy: false)
                         @Record($"Public key, as a JSON Web Key Set{(waiting is not null ? " (the waiting key)" : "")}", shown.PublicJwkSet, "provider-jwks")
-                        @Record("The same key, as PEM", shown.PublicPem, "provider-pem")
+                        @Record(shown.ExpiresAt is null ? "The same key, as PEM" : "The same key, as a certificate it signed itself (PEM)", shown.PublicPem, "provider-pem")
+                        @if (shown.ExpiresAt is { } keyEnds)
+                        {
+                            @Record("Key expires", keyEnds.ToString("u"), null, copy: false)
+                        }
                         @Record("Key id", shown.KeyId, null)
                     }
                 </tbody>
