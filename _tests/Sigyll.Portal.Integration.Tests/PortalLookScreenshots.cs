@@ -194,8 +194,8 @@ public class PortalLookScreenshots(PortalApp app)
                     await member.GotoAsync("/ra/api-clients");
                     // Other tests leave apps of their own on the page; this run's is the one named Test tool.
                     var domains = member.Locator("section[aria-label='Test tool']").First.GetByTestId("grant-domain");
-                    await domains.First.WaitForAsync();
-                    (await domains.CountAsync()).ShouldBe(2);
+                    // The page is drawn once by the server and again when it comes alive, so the count is waited for.
+                    await Assertions.Expect(domains).ToHaveCountAsync(2);
                     await member.WaitForTimeoutAsync(1500);
                     await domains.Last.Locator("fluent-button", new() { HasText = "Add a certificate profile" }).ClickAsync();
                     await member.GetByTestId("grant-profile").WaitForAsync();
