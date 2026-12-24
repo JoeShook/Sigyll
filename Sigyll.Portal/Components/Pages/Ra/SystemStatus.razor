@@ -145,34 +145,10 @@ else
                 <dd data-testid="status-signed-out" style="word-break: break-all;"><code>@Address(_status.SignIn.SignedOutCallbackPath)</code></dd>
             </dl>
 
-            <details class="status-how" open="@(_status.SignIn.Provider is null)">
-                <summary>@(_status.SignIn.Provider is null ? "Hand sign-in to an OpenID Connect provider" : "How this was set up")</summary>
-                <ol>
-                    <li>
-                        At the provider, register this portal as an app that signs people in with the authorization code
-                        flow and PKCE. Give it the two addresses above, and let it ask for <code>openid</code> and <code>email</code>.
-                        Give the provider the public half of a signing key this portal will hold; the provider gives a client id.
-                    </li>
-                    <li>
-                        On this portal, set these (as environment variables, with <code>__</code> between the parts):
-                        <ul>
-                            <li><code>Auth__Provider__Issuer</code>: the <code>issuer</code> value in the provider's discovery document, exactly, the last slash included.</li>
-                            <li><code>Auth__Provider__ClientId</code>: the client id from the provider.</li>
-                            <li><code>Auth__Provider__ClientKeyPath</code> (a file) or <code>Auth__Provider__ClientKey</code>: the private key, PEM, EC or RSA. <code>Auth__Provider__ClientKeyId</code> when the provider knows the key by an id.</li>
-                            <li><code>Auth__Provider__DisplayName</code>: the name on the sign-in button.</li>
-                            <li><code>Auth__Provider__SecondFactor__Acr__0</code> or <code>Auth__Provider__SecondFactor__Amr__0</code>: how the provider says a second factor was used, when it is not <code>amr</code> containing <code>mfa</code>. Staff are let in only with one.</li>
-                            <li><code>Auth__Provider__EmergencyAdminSignIn</code> = <code>true</code>, for now.</li>
-                        </ul>
-                    </li>
-                    <li>Restart the portal and come back here: this card then says whether the provider answers and whether the issuer matches.</li>
-                    <li>
-                        Each administrator from before the provider signs in once the old way, through the emergency sign-in on
-                        the login page, and adds the provider under Account, External logins. From then on they come in through
-                        the provider. After that, set <code>Auth__Provider__EmergencyAdminSignIn</code> to <code>false</code>.
-                    </li>
-                </ol>
-                <p style="opacity: .7; margin: 0;">Every setting, and what happens to existing accounts: "Portal Sign-In Through an OpenID Connect Provider" in <code>Sigyll/docs/FEATURES.md</code>.</p>
-            </details>
+            <div style="margin-top: 1rem; font-size: .92rem;">
+                <a href="ra/sign-in-provider" data-testid="status-provider-setup">@(_status.SignIn.Provider is null ? "Hand sign-in to an OpenID Connect provider" : "Sign-in provider settings")</a>
+                <span style="opacity: .7;"> A provider can also be fixed in the deployment's settings (<code>Auth:Provider</code>, see <code>Sigyll/docs/FEATURES.md</code>).</span>
+            </div>
         </FluentCard>
     </div>
 
@@ -186,10 +162,6 @@ else
     .status-list { display: grid; grid-template-columns: minmax(9rem, auto) 1fr; gap: .35rem .9rem; margin: 0; font-size: .92rem; }
     .status-list dt { opacity: .7; }
     .status-list dd { margin: 0; }
-    .status-how { margin-top: 1rem; font-size: .92rem; max-width: 60rem; }
-    .status-how summary { cursor: pointer; font-weight: 600; }
-    .status-how ol { margin: .6rem 0; padding-left: 1.3rem; display: grid; gap: .5rem; }
-    .status-how ul { margin: .35rem 0 0; padding-left: 1.1rem; display: grid; gap: .25rem; }
 </style>
 
 @code {

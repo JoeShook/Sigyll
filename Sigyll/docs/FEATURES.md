@@ -565,9 +565,28 @@ person is and their roles, and the provider keeps the passwords, passkeys and se
 - `max_age` when a recent sign-in is asked for, and RP-initiated logout when the provider publishes an
   `end_session_endpoint`
 
-A portal admin sees the setup on **System Status**, in the Sign-in card: the redirect and signed-out addresses to
-register at the provider (from the address the portal is reached on), the steps and setting names, and, once a
-provider is set, its settings without any secret and whether it answers under the issuer that was set.
+### Set up from the portal (Sign-in Provider page)
+A portal admin sets the provider up on the **Sign-in Provider** page; no deployment setting is needed.
+- The page shows the redirect and signed-out addresses to register at the provider, from the address the portal is
+  reached on
+- **The key**: the portal makes an EC P-384 key (ES384, `private_key_jwt`) and shows its public half as a JSON Web
+  Key Set and as PEM, for the provider. The private half is stored encrypted with the portal's data protection
+  keys (`ISignInKeyProtector`; those keys are themselves encrypted when `KeyProtection:MasterKey` is set) and is
+  never shown or logged. A new key waits beside the one in use until an admin puts it in use; the old one is then
+  deleted. A public client (PKCE alone) can be chosen instead
+- **The provider**: issuer, client id, button name, what counts as a second factor, whether someone new gets an
+  account, the emergency sign-in, and an on/off switch
+- A provider is switched on only when it answers under the issuer entered, exactly. The emergency sign-in closes
+  only for an admin whose own account is already connected to the provider (Account, External logins)
+- A saved change is in force on that instance at once, and on other instances within
+  `Auth:Provider:RefreshSeconds` (30 unless set; 0 never looks again). Every change is in the audit trail
+- A provider named in the deployment's settings (below) wins, and the page then shows it and changes nothing.
+  With a saved provider, `Auth:Provider:EmergencyAdminSignIn` = `true` in the deployment's settings still opens the
+  emergency sign-in: the way back in if a saved provider locks every admin out. `Scopes`, `MaxAgeSeconds`,
+  `OtherAddresses` and `ClientAssertionAudience` are deployment settings in both cases
+
+**System Status** shows the provider in force in its Sign-in card, without any secret, and whether it answers under
+the issuer that was set.
 
 ### Settings (`Auth:Provider`)
 | Setting | |

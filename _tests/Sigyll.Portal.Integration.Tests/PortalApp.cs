@@ -56,6 +56,9 @@ public sealed class PortalApp : IAsyncLifetime
         Environment.SetEnvironmentVariable("ConnectionStrings__PortalDb", _postgres.GetConnectionString());
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", BootstrapAdmin);
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Password", Password);
+        // A saved sign-in provider is taken up when a portal starts and when it is saved there, never by this
+        // shared portal looking again: one test's provider must not turn up under another test.
+        Environment.SetEnvironmentVariable("Auth__Provider__RefreshSeconds", "0");
         _factory = new WebApplicationFactory<Program>();
         _ = _factory.Server;   // start it now, not in the first test's time
     }

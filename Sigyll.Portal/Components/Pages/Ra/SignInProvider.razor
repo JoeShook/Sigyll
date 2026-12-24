@@ -1,0 +1,256 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@page "/ra/sign-in-provider"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "PortalAdmin")]
+@using Microsoft.AspNetCore.Authorization
+@using Sigyll.Portal.Services.SignIn
+@inject SignInProviderService Provider
+@inject AuthenticationStateProvider AuthState
+@inject NavigationManager Navigation
+
+<PageTitle>Sign-in provider</PageTitle>
+<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">Sign-in provider</FluentLabel>
+<FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8;">
+    Hand the portal's sign-in to an OpenID Connect provider, such as an accounts server. People then sign in there,
+    and the portal keeps no passwords or passkeys in use. A saved change is in force at once.
+</FluentLabel>
+
+@if (_message is not null)
+{
+    <FluentCard data-testid="provider-message" Style="margin-bottom: 1rem; border-left: 4px solid var(--accent-fill-rest);">@_message</FluentCard>
+}
+@if (_error is not null)
+{
+    <FluentCard role="alert" data-testid="provider-error" Style="margin-bottom: 1rem; border-left: 4px solid var(--error, #c62828);">@_error</FluentCard>
+}
+
+@if (_view is null)
+{
+    <FluentProgressRing />
+}
+else
+{
+    var locked = _busy || _view.SetByDeployment;
+
+    <FluentCard Style="margin-bottom: 1.25rem;">
+        <dl class="provider-facts">
+            <dt>In force now</dt>
+            <dd data-testid="provider-in-force">
+                @(_view.InForce is { } issuer ? $"People sign in through {issuer}" : "The portal signs people in itself")
+            </dd>
+            @if (_view.UpdatedAt is { } at)
+            {
+                <dt>Last saved</dt>
+                <dd>@at.ToString("u") by @_view.UpdatedBy</dd>
+            }
+        </dl>
+        @if (_view.SetByDeployment)
+        {
+            <div style="margin-top: .75rem;">
+                This provider is set in the deployment's settings (<code>Auth:Provider</code>) and is changed there.
+                Take it out of those settings to set the provider up here.
+            </div>
+        }
+    </FluentCard>
+
+    <FluentCard Style="margin-bottom: 1.25rem;">
+        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">1. Register this portal at the provider</FluentLabel>
+        <div class="provider-hint">
+            As an app that signs people in with the authorization code flow and PKCE, asking for <code>openid</code> and
+            <code>email</code>, at these two addresses. The provider gives a client id.
+        </div>
+        <dl class="provider-facts">
+            <dt>Redirect address</dt>
+            <dd data-testid="provider-redirect"><code>@Address(_view.CallbackPath)</code></dd>
+            <dt>Signed-out address</dt>
+            <dd data-testid="provider-signed-out"><code>@Address(_view.SignedOutCallbackPath)</code></dd>
+        </dl>
+    </FluentCard>
+
+    <FluentCard Style="margin-bottom: 1.25rem;">
+        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">2. The key this portal proves itself with</FluentLabel>
+        <div class="provider-hint">
+            The portal makes the key and keeps the private half, encrypted; it is never shown. Give the provider the public
+            half below, then put the key in use. To change keys later, make a new one, add it at the provider, and put it in use.
+        </div>
+        @if (_view.Keys.Count == 0)
+        {
+            <div style="margin-bottom: .75rem;">No key yet.</div>
+        }
+        @foreach (var key in _view.Keys)
+        {
+            <div data-testid="provider-key" class="provider-key">
+                <div style="display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; justify-content: space-between;">
+                    <div>
+                        <span style="font-weight: 600;">@(key.InUse ? "In use" : "Waiting: not in use yet")</span>
+                        <span style="opacity: .7;"> @key.Algorithm, made @key.CreatedAt.ToString("u") by @key.CreatedBy</span>
+                        <div style="opacity: .7; word-break: break-all;">Key id @key.KeyId</div>
+                    </div>
+                    <div style="white-space: nowrap;">
+                        @if (!key.InUse)
+                        {
+                            <FluentButton Appearance="Appearance.Accent" Disabled="@locked" OnClick="@(() => UseKey(key))">Put in use</FluentButton>
+                        }
+                        <FluentButton Appearance="Appearance.Outline" Disabled="@locked" Style="margin-left: .4rem;" OnClick="@(() => RemoveKey(key))">Delete</FluentButton>
+                    </div>
+                </div>
+                <details style="margin-top: .5rem;">
+                    <summary>Public half, for the provider</summary>
+                    <FluentLabel Style="margin-top: .5rem;">As a JSON Web Key Set</FluentLabel>
+                    <pre class="provider-public">@key.PublicJwkSet</pre>
+                    <FluentLabel>As PEM</FluentLabel>
+                    <pre class="provider-public">@key.PublicPem</pre>
+                </details>
+            </div>
+        }
+        <FluentButton Id="provider-make-key" Appearance="Appearance.Outline" Disabled="@locked" OnClick="MakeKey">
+            @(_view.Keys.Count == 0 ? "Make a key" : "Make a new key")
+        </FluentButton>
+    </FluentCard>
+
+    <FluentCard Style="margin-bottom: 1.25rem;">
+        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">3. The provider</FluentLabel>
+        <div style="display: grid; gap: .9rem; max-width: 44rem;">
+            <div>
+                <FluentTextField @bind-Value="_form.Issuer" Immediate="true" Label="Issuer" Id="provider-issuer" Disabled="@locked"
+                                 Placeholder="https://accounts.example.org/" AutoComplete="off" Style="width: 100%;" />
+                <div class="provider-hint">
+                    The <code>issuer</code> value in the provider's discovery document, exactly, the last slash included.
+                    <FluentButton Id="provider-check" Appearance="Appearance.Lightweight" Disabled="@(_busy || string.IsNullOrWhiteSpace(_form.Issuer))" OnClick="Check">Ask the provider</FluentButton>
+                </div>
+                @if (_check is not null)
+                {
+                    <div data-testid="provider-check-result" style="color: @(_check.Ok ? "var(--success, #2e7d32)" : "var(--error, #c62828)");">@_check.Text</div>
+                }
+            </div>
+            <FluentTextField @bind-Value="_form.ClientId" Immediate="true" Label="Client id" Id="provider-client-id" Disabled="@locked" AutoComplete="off" Style="width: 100%;" />
+            <FluentTextField @bind-Value="_form.DisplayName" Label="Name on the sign-in button" Id="provider-name" Disabled="@locked"
+                             Placeholder="Single sign-on" AutoComplete="off" Style="width: 100%;" />
+            <div>
+                <FluentRadioGroup TValue="bool" @bind-Value="_form.PublicClient" Label="The portal proves itself with" Disabled="@locked" Orientation="Orientation.Vertical">
+                    <FluentRadio TValue="bool" Value="false">Its key in use (private_key_jwt)</FluentRadio>
+                    <FluentRadio TValue="bool" Value="true">Nothing: a public client, protected by PKCE alone</FluentRadio>
+                </FluentRadioGroup>
+            </div>
+            <div>
+                <FluentTextField @bind-Value="_form.SecondFactorAcr" Label="A second factor was used when acr is one of" Id="provider-acr" Disabled="@locked"
+                                 AutoComplete="off" Style="width: 100%;" />
+                <FluentTextField @bind-Value="_form.SecondFactorAmr" Label="or amr contains one of" Id="provider-amr" Disabled="@locked"
+                                 AutoComplete="off" Style="width: 100%; margin-top: .5rem;" />
+                <div class="provider-hint">
+                    Values separated by spaces. Staff are let in only when the provider reports a second factor. With both
+                    empty, <code>amr</code> containing <code>mfa</code> counts.
+                </div>
+            </div>
+            <FluentCheckbox @bind-Value="_form.AllowNewAccounts" Disabled="@locked" Label="Someone new gets a portal account on their first sign-in" />
+            <div>
+                <FluentCheckbox @bind-Value="_form.EmergencyAdminSignIn" Disabled="@locked" Id="provider-emergency"
+                                Label="Keep the emergency sign-in open for portal administrators" />
+                <div class="provider-hint">
+                    Open, portal administrators can still sign in with the portal's own password and second factor. Keep it open
+                    until every administrator has signed in the old way and added the provider under Account, External logins.
+                    @(_view.LinkedToMe ? "Your own account is connected to this provider." : "Your own account is not connected to this provider yet, so it cannot be closed by you.")
+                </div>
+            </div>
+            <FluentSwitch @bind-Value="_form.Enabled" Disabled="@locked" Id="provider-enabled" Label="People sign in through this provider" />
+            <div>
+                <FluentButton Id="provider-save" Appearance="Appearance.Accent" Disabled="@locked" OnClick="Save">Save</FluentButton>
+            </div>
+        </div>
+    </FluentCard>
+}
+
+<style>
+    .provider-facts { display: grid; grid-template-columns: minmax(9rem, auto) 1fr; gap: .35rem .9rem; margin: 0; font-size: .92rem; }
+    .provider-facts dt { opacity: .7; }
+    .provider-facts dd { margin: 0; overflow-wrap: anywhere; }
+    .provider-hint { font-size: .88rem; opacity: .8; margin: .25rem 0 .6rem; }
+    .provider-key { border: 1px solid var(--neutral-stroke-divider-rest); border-radius: 6px; padding: .75rem; margin-bottom: .75rem; }
+    .provider-public { white-space: pre-wrap; word-break: break-all; font-size: .82rem; padding: .5rem; margin: .25rem 0 .75rem;
+        background: var(--neutral-layer-2); border-radius: 4px; user-select: all; }
+</style>
+
+@code {
+    private SignInProviderView? _view;
+    private SignInProviderForm _form = new();
+    private SignInProviderCheck? _check;
+    private string? _message;
+    private string? _error;
+    private bool _busy;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+        await Load(keepForm: false);
+        StateHasChanged();
+    }
+
+    private async Task<System.Security.Claims.ClaimsPrincipal> Me() =>
+        (await AuthState.GetAuthenticationStateAsync()).User;
+
+    /// <summary>What was typed and not saved stays through a key being made, used or deleted.</summary>
+    private async Task Load(bool keepForm)
+    {
+        _view = await Provider.GetAsync(await Me());
+        if (!keepForm)
+            _form = _view.Form;
+    }
+
+    private string Address(string path) => Navigation.BaseUri.TrimEnd('/') + path;
+
+    private Task Check() => Do(keepForm: true, async me =>
+    {
+        _check = await Provider.CheckAsync(me, _form.Issuer);
+        return null;
+    });
+
+    private Task Save() => Do(keepForm: false, async me =>
+    {
+        await Provider.SaveAsync(me, _form);
+        _check = null;
+        return _form.Enabled
+            ? "Saved. People now sign in through the provider."
+            : "Saved, switched off. The portal signs people in itself.";
+    });
+
+    private Task MakeKey() => Do(keepForm: true, async me =>
+    {
+        await Provider.MakeKeyAsync(me);
+        return "Key made. Give its public half to the provider, then put it in use.";
+    });
+
+    private Task UseKey(SignInProviderKeyView key) => Do(keepForm: true, async me =>
+    {
+        await Provider.UseKeyAsync(me, key.Id);
+        return "That key is now the key in use.";
+    });
+
+    private Task RemoveKey(SignInProviderKeyView key) => Do(keepForm: true, async me =>
+    {
+        await Provider.RemoveKeyAsync(me, key.Id);
+        return "Key deleted.";
+    });
+
+    private async Task Do(bool keepForm, Func<System.Security.Claims.ClaimsPrincipal, Task<string?>> work)
+    {
+        _busy = true;
+        _message = _error = null;
+        var done = false;
+        try
+        {
+            _message = await work(await Me());
+            done = true;
+        }
+        catch (SignInProviderException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            // After a refused save the form keeps what was typed, to be put right.
+            await Load(keepForm || !done);
+            _busy = false;
+        }
+    }
+}

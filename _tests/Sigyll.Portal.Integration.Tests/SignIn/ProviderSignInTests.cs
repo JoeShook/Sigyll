@@ -452,7 +452,7 @@ public class ProviderSignInTests(PortalApp app)
             new Dictionary<string, string> { ["provider"] = ProviderSignIn.Scheme, ["returnUrl"] = returnUrl });
 
     /// <summary>The portal set up for the stand-in provider, by settings alone.</summary>
-    private Rig Start(params (string Key, string Value)[] settings)
+    private ProviderRig Start(params (string Key, string Value)[] settings)
     {
         var idp = new FakeProvider();
         var portal = app.Factory.WithWebHostBuilder(host =>
@@ -467,36 +467,7 @@ public class ProviderSignInTests(PortalApp app)
             host.ConfigureTestServices(services => services.Configure<OpenIdConnectOptions>(ProviderSignIn.Scheme,
                 options => options.BackchannelHttpHandler = idp.Handler()));
         });
-        return new Rig(portal, idp);
-    }
-
-    private sealed class Rig(WebApplicationFactory<Program> portal, FakeProvider idp) : IAsyncDisposable
-    {
-        public FakeProvider Idp => idp;
-
-        /// <summary>A browser that reaches both the portal and the provider, keeps cookies and follows redirects.</summary>
-        public HttpClient Browser() => new(new RedirectHandler(20)
-        {
-            InnerHandler = new CookieContainerHandler { InnerHandler = new Router(portal.Server.CreateHandler(), idp.Handler()) },
-        })
-        {
-            BaseAddress = new Uri("https://localhost"),
-        };
-
-        public async ValueTask DisposeAsync()
-        {
-            await portal.DisposeAsync();
-            await idp.DisposeAsync();
-        }
-    }
-
-    private sealed class Router(HttpMessageHandler portal, HttpMessageHandler idp) : HttpMessageHandler
-    {
-        private readonly HttpMessageInvoker _portal = new(portal);
-        private readonly HttpMessageInvoker _idp = new(idp);
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            (request.RequestUri!.Host == new Uri(FakeProvider.Issuer).Host ? _idp : _portal).SendAsync(request, cancellationToken);
+        return new ProviderRig(portal, idp);
     }
 
     private static class StaffMfaTestPaths
