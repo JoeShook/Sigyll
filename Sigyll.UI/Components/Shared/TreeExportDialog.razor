@@ -12,19 +12,18 @@
 @inject Microsoft.JSInterop.IJSRuntime JS
 @inject IToastService ToastService
 
-<FluentDialog Id="@TrustDomainDialogs.Export" @bind-Hidden="@hidden" Modal="true" TrapFocus="true" Style="min-width: 560px; max-width: 720px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>@(scope.CaCertificateId != null ? "Export CA" : "Export trust domain")</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.Export" @bind-Hidden="@hidden" Style="min-width: 560px; max-width: 720px;" Resizable="true">
+    <Header>@(scope.CaCertificateId != null ? "Export CA" : "Export trust domain")</Header>
+    <Body>
         @if (plan == null)
         {
             @if (error != null)
             {
-                <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@error</FluentMessageBar>
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false">@error</FluentMessageBar>
             }
             else
             {
-                <FluentProgressRing />
+                <FluentSpinner />
             }
         }
         else
@@ -89,11 +88,11 @@
             @if (includeKeys)
             {
                 <div style="margin-top: 0.75rem;">
-                    <FluentTextField @bind-Value="password" Immediate="true" AutoComplete="new-password"
-                                     TextFieldType="@(showPassword ? TextFieldType.Text : TextFieldType.Password)"
+                    <FluentTextInput @bind-Value="password" Immediate="true" AutoComplete="new-password"
+                                     TextInputType="@(showPassword ? TextInputType.Text : TextInputType.Password)"
                                      Label="Password for the keys in this file" Style="width: 100%;" />
-                    <FluentTextField @bind-Value="passwordAgain" Immediate="true" AutoComplete="new-password"
-                                     TextFieldType="@(showPassword ? TextFieldType.Text : TextFieldType.Password)"
+                    <FluentTextInput @bind-Value="passwordAgain" Immediate="true" AutoComplete="new-password"
+                                     TextInputType="@(showPassword ? TextInputType.Text : TextInputType.Password)"
                                      Label="The same password again" Style="width: 100%; margin-top: 0.5rem;" />
                     <FluentCheckbox @bind-Value="showPassword" Label="Show the password" Style="margin-top: 0.25rem;" />
                     <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
@@ -116,27 +115,27 @@
 
             @if (error != null)
             {
-                <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
             }
             @if (downloaded != null)
             {
-                <FluentMessageBar Intent="MessageIntent.Success" AllowDismiss="false" Style="margin-top: 0.75rem;">
+                <FluentMessageBar Intent="MessageBarIntent.Success" AllowDismiss="false" Style="margin-top: 0.75rem;">
                     Saved as <code>@downloaded</code>. Drop it on the other Sigyll's Trust Domains page, where a certificate file is imported.
                 </FluentMessageBar>
             }
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
+    </Body>
+    <Footer>
         @if (plan != null)
         {
-            <FluentButton Appearance="Appearance.Accent" OnClick="ExportAsync" Loading="@isBusy"
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ExportAsync" Loading="@isBusy"
                           Disabled="@(isBusy || (includeKeys && PasswordProblem != null))">
                 Export
             </FluentButton>
         }
-        <FluentButton Appearance="Appearance.Outline" OnClick="Close" Disabled="@isBusy">@(downloaded != null ? "Close" : "Cancel")</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="Close" Disabled="@isBusy">@(downloaded != null ? "Close" : "Cancel")</FluentButton>
+    </Footer>
+</SgDialog>
 
 @code {
     private bool hidden = true;

@@ -17,7 +17,7 @@
 @if (_offerings is null)
 {
     <h1>Request a certificate</h1>
-    <FluentProgressRing />
+    <FluentSpinner />
 }
 else if (_offerings.Count == 0)
 {
@@ -66,7 +66,7 @@ else if (Chosen is not { } chosen)
                         <span class="sg-item-side">
                             <span class="state state-@(offering.IssuedOnDomainProof ? RequestWording.Good : RequestWording.Quiet)"
                                   title="@offering.HowIssuedDetail">@offering.HowIssued</span>
-                            <FluentAnchor Href="@Address(offering)" Appearance="Appearance.Outline">Choose</FluentAnchor>
+                            <FluentAnchorButton Href="@Address(offering)" Appearance="ButtonAppearance.Outline">Choose</FluentAnchorButton>
                         </span>
                     </li>
                 }
@@ -91,47 +91,46 @@ else
         <span class="state state-@(chosen.IssuedOnDomainProof ? RequestWording.Good : RequestWording.Quiet)">@chosen.HowIssued</span>
     </section>
 
-    @* AreaRestricted=false: the card otherwise cuts its drop-downs off at its edge when they open. *@
-    <FluentCard AreaRestricted="false" Style="max-width: 760px; margin-top: 1.25rem;">
+    <FluentCard Style="max-width: 760px; margin-top: 1.25rem;">
         <FluentStack Orientation="Orientation.Vertical" VerticalGap="14">
             @if (_trustDomainNames.Count == 1)
             {
-                <div><FluentLabel Typo="Typography.Body">Trust domain: <strong>@_trustDomain</strong></FluentLabel></div>
+                <div><FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body">Trust domain: <strong>@_trustDomain</strong></FluentText></div>
             }
             else
             {
-                <FluentSelect TOption="string" Items="@_trustDomainNames" @bind-SelectedOption="_trustDomain"
+                <FluentSelect TOption="string" TValue="string" Items="@_trustDomainNames" @bind-Value="_trustDomain"
                               Label="Trust domain" Style="width: 100%;" />
             }
 
             <FluentTextArea @bind-Value="_csrPem" Label="Certificate signing request (CSR, PKCS #10, PEM)"
-                            Rows="9" Style="width: 100%; font-family: monospace; font-size: 12px;"
+                            Height="11.5rem" Style="width: 100%; font-family: monospace; font-size: 12px;"
                             Placeholder="-----BEGIN CERTIFICATE REQUEST-----" />
-            <FluentLabel Typo="Typography.Body" Style="opacity: 0.75; margin-top: -8px;">
+            <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="opacity: 0.75; margin-top: -8px;">
                 Make the key and the CSR on the machine that will use the certificate. The private key never comes here.
-            </FluentLabel>
-            <FluentButton Appearance="Appearance.Outline" OnClick="ParseCsr"
+            </FluentText>
+            <FluentButton Appearance="ButtonAppearance.Outline" OnClick="ParseCsr"
                           Disabled="@string.IsNullOrWhiteSpace(_csrPem)"
                           IconStart="@(new Icons.Regular.Size20.DocumentSearch())">Read the names from the CSR</FluentButton>
 
             @if (!string.IsNullOrEmpty(_subjectDn))
             {
-                <FluentTextField Value="@_subjectDn" Label="Subject (from the CSR)" ReadOnly="true" Style="width: 100%;" />
+                <FluentTextInput Value="@_subjectDn" Label="Subject (from the CSR)" ReadOnly="true" Style="width: 100%;" />
             }
 
             <div>
-                <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 6px;">Subject alternative names</FluentLabel>
+                <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: 6px;">Subject alternative names</FluentText>
                 @foreach (var san in _sans)
                 {
                     <FluentStack HorizontalGap="8" Style="margin-bottom: 6px;" VerticalAlignment="VerticalAlignment.Center">
-                        <FluentSelect TOption="string" Items="@Offering.KnownSanTypes" OptionText="@CsrParser.SanTypeDisplayName"
-                                      @bind-SelectedOption="san.Type" Style="width: 140px;" />
-                        <FluentTextField @bind-Value="san.Value" Style="flex: 1;" />
-                        <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => _sans.Remove(san))"
+                        <FluentSelect TOption="string" TValue="string" Items="@Offering.KnownSanTypes" OptionText="@CsrParser.SanTypeDisplayName"
+                                      @bind-Value="san.Type" Style="width: 140px;" />
+                        <FluentTextInput @bind-Value="san.Value" Style="flex: 1;" />
+                        <FluentButton Appearance="ButtonAppearance.Subtle" OnClick="@(() => _sans.Remove(san))"
                                       IconStart="@(new Icons.Regular.Size20.Delete())" Title="Remove" />
                     </FluentStack>
                 }
-                <FluentButton Appearance="Appearance.Outline"
+                <FluentButton Appearance="ButtonAppearance.Outline"
                               OnClick="@(() => _sans.Add(new ApiSanEntry { Type = chosen.SanTypes.FirstOrDefault() ?? "Dns" }))"
                               IconStart="@(new Icons.Regular.Size20.Add())">Add a name</FluentButton>
             </div>
@@ -141,7 +140,7 @@ else
                 <FluentCard Style="border-left: 4px solid var(--error, #e94560);">@_error</FluentCard>
             }
 
-            <FluentButton Appearance="Appearance.Accent" OnClick="Submit" Disabled="@(_submitting || !CanSubmit)">
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="Submit" Disabled="@(_submitting || !CanSubmit)">
                 @(_submitting ? "Sending…" : "Send the request")
             </FluentButton>
         </FluentStack>

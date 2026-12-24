@@ -10,11 +10,11 @@
 
 <PageTitle>Sigyll - Settings</PageTitle>
 
-<FluentLabel Typo="Typography.PageTitle">Settings</FluentLabel>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">Settings</FluentText>
 
 @if (!string.IsNullOrEmpty(Section) && Sections.All(s => !IsOpen(s)))
 {
-    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-top: 1rem;">
+    <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 1rem;">
         There's no settings card called "@Section".
     </FluentMessageBar>
 }

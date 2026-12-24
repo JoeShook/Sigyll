@@ -1,0 +1,77 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@* A field for a whole number (int, or int? where it may be left empty). FluentNumberInput is not used: it
+   fetches a script from a public CDN when it is drawn, which this site's content security policy refuses and
+   a CA should not do. This is a text field that takes digits, keeps the number within Min and Max, and puts
+   the last good number back when what was typed is not one. *@
+
+@using System.Globalization
+@typeparam TValue
+
+<FluentTextInput @key="version" TextInputType="TextInputType.Number" InputMode="TextInputMode.Numeric"
+                 Value="@text" ValueChanged="OnChangedAsync" Label="@Label" Placeholder="@Placeholder"
+                 Disabled="@Disabled" Style="@Style" @attributes="AdditionalAttributes" />
+
+@code {
+    private string? text;
+    private int version;
+
+    [Parameter] public TValue Value { get; set; } = default!;
+    [Parameter] public EventCallback<TValue> ValueChanged { get; set; }
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public string? Placeholder { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public string? Style { get; set; }
+    [Parameter] public int? Min { get; set; }
+    [Parameter] public int? Max { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)]
+    public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private static bool AllowsEmpty => Nullable.GetUnderlyingType(typeof(TValue)) is not null;
+
+    private string? Shown => Value is null ? null : Convert.ToString(Value, CultureInfo.InvariantCulture);
+
+    protected override void OnInitialized()
+    {
+        var type = Nullable.GetUnderlyingType(typeof(TValue)) ?? typeof(TValue);
+        if (type != typeof(int))
+            throw new InvalidOperationException($"{nameof(SgNumberInput<TValue>)} takes int or int?, not {typeof(TValue).Name}.");
+    }
+
+    protected override void OnParametersSet() => text = Shown;
+
+    private async Task OnChangedAsync(string? typed)
+    {
+        if (string.IsNullOrWhiteSpace(typed))
+        {
+            if (AllowsEmpty) await ValueChanged.InvokeAsync(default!);
+            else PutBack();
+            return;
+        }
+
+        if (!int.TryParse(typed.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
+        {
+            PutBack();
+            return;
+        }
+
+        var kept = number;
+        if (Min is { } min && kept < min) kept = min;
+        if (Max is { } max && kept > max) kept = max;
+        // The field is drawn again when the number it keeps is not the one that was typed.
+        if (kept != number) version++;
+        text = kept.ToString(CultureInfo.InvariantCulture);
+        await ValueChanged.InvokeAsync((TValue)(object)kept);
+    }
+
+    // What was typed is not a number this field can keep: show the number it still has.
+    private void PutBack()
+    {
+        text = Shown;
+        version++;
+    }
+}

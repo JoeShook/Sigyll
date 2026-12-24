@@ -10,6 +10,7 @@
 
 using Microsoft.AspNetCore.Components;
 using Microsoft.FluentUI.AspNetCore.Components;
+using Sigyll.UI.Services;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Did.Services;
 using Sigyll.UI.Security;
@@ -106,10 +107,9 @@ public partial class DidTemplates
     {
         if (t.IsPreset) return;
 
-        var dialog = await DialogService.ShowConfirmationAsync(
+        var result = await DialogService.ShowConfirmationAsync(
             $"Delete DID template '{t.Name}'?",
-            "Delete", "Cancel", "Confirm Delete");
-        var result = await dialog.Result;
+            "Confirm Delete", "Delete", "Cancel");
 
         if (!result.Cancelled)
         {

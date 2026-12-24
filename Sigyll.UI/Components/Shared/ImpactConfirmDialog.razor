@@ -5,10 +5,9 @@
 
 @using Sigyll.Common.ViewModels
 
-<FluentDialog Id="@TrustDomainDialogs.Impact" Hidden="@Hidden" Modal="true" TrapFocus="true" Style="min-width: 480px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>@Title</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.Impact" Hidden="@Hidden" Style="min-width: 480px;" Resizable="true">
+    <Header>@Title</Header>
+    <Body>
         @if (!string.IsNullOrEmpty(Message))
         {
             <p style="margin: 0 0 0.75rem 0;">@Message</p>
@@ -30,19 +29,19 @@
         {
             <p style="font-size: 0.85rem; opacity: 0.7; margin: 0;">No dependents detected.</p>
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
+    </Body>
+    <Footer>
         @* What this dialog confirms cannot be undone, so its button is red (look.css). *@
-        <FluentButton Appearance="Appearance.Accent" Class="sg-danger"
+        <FluentButton Appearance="ButtonAppearance.Primary" Class="sg-danger"
                       OnClick="ConfirmAsync"
                       Disabled="@IsBusy">
             @(IsBusy ? "Working..." : ConfirmLabel)
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="CancelAsync" Disabled="@IsBusy">
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="CancelAsync" Disabled="@IsBusy">
             Cancel
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>
 
 @code {
     [Parameter] public bool Hidden { get; set; } = true;
@@ -69,12 +68,12 @@
     private bool IsCritical() =>
         Impacts?.Any(i => i.Severity == ImpactSeverity.Critical) == true;
 
-    private MessageIntent DialogIntent()
+    private MessageBarIntent DialogIntent()
     {
-        if (Impacts == null) return MessageIntent.Info;
-        if (Impacts.Any(i => i.Severity == ImpactSeverity.Critical)) return MessageIntent.Error;
-        if (Impacts.Any(i => i.Severity == ImpactSeverity.Warning)) return MessageIntent.Warning;
-        return MessageIntent.Info;
+        if (Impacts == null) return MessageBarIntent.Info;
+        if (Impacts.Any(i => i.Severity == ImpactSeverity.Critical)) return MessageBarIntent.Error;
+        if (Impacts.Any(i => i.Severity == ImpactSeverity.Warning)) return MessageBarIntent.Warning;
+        return MessageBarIntent.Info;
     }
 
     private static string SeverityColor(ImpactSeverity s) => s switch

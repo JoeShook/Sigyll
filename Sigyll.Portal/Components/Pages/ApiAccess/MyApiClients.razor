@@ -10,16 +10,16 @@
 @inject NavigationManager Nav
 
 <PageTitle>API Access</PageTitle>
-<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">API Access</FluentLabel>
-<FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8; max-width: 760px;">
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: .5rem;">API Access</FluentText>
+<FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8; max-width: 760px;">
     Register an app that calls the portal on its own. Make a key pair where the app runs and upload the public key
     here; the private key stays with the app. Once staff approve the app, it signs a short request with its private
     key to get an access token from <code>@TokenEndpoint</code>.
-</FluentLabel>
+</FluentText>
 
 @if (_message is not null)
 {
-    <FluentCard data-testid="api-access-message" Style="margin-bottom: 1rem; border-left: 4px solid var(--accent-fill-rest);">@_message</FluentCard>
+    <FluentCard data-testid="api-access-message" Style="margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);">@_message</FluentCard>
 }
 @if (_error is not null)
 {
@@ -28,21 +28,21 @@
 
 @if (_clients is null)
 {
-    <FluentProgressRing />
+    <FluentSpinner />
 }
 else
 {
     @if (_clients.Count == 0)
     {
-        <FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem;">You have not registered an app yet.</FluentLabel>
+        <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem;">You have not registered an app yet.</FluentText>
     }
 
     @foreach (var client in _clients)
     {
         <FluentCard data-testid="api-client" Style="margin-bottom: 1rem; max-width: 900px;">
             <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="10">
-                <FluentLabel Typo="Typography.H5">@client.Name</FluentLabel>
-                <FluentBadge BackgroundColor="@StatusColor(client.Status)" Color="white">@client.Status</FluentBadge>
+                <FluentText As="TextTag.H5" Block="true" Class="sg-typo-h5">@client.Name</FluentText>
+                <FluentBadge BackgroundColor="@StatusColor(client.Status)" Style="color: white;">@client.Status</FluentBadge>
             </FluentStack>
             <p style="margin: .5rem 0;">Client ID: <code data-testid="api-client-id">@client.ClientId</code></p>
             <p style="margin: .5rem 0; opacity: .8;">@StatusNote(client)</p>
@@ -64,7 +64,7 @@ else
                             <td><code style="word-break: break-all;">@key.KeyId</code></td>
                             <td>@key.AddedAt.ToString("u")</td>
                             <td style="text-align: right;">
-                                <FluentButton Appearance="Appearance.Outline" Disabled="@(_busy || client.Keys.Count == 1)"
+                                <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@(_busy || client.Keys.Count == 1)"
                                               Title="@(client.Keys.Count == 1 ? "Add the new key first, then remove this one" : "Remove this key")"
                                               OnClick="@(() => RemoveKey(client, key))">Remove</FluentButton>
                             </td>
@@ -75,27 +75,27 @@ else
 
             @* Value and ValueChanged, not @bind-Value: a binding cannot be indexed by a property of the loop variable. *@
             <FluentTextArea Value="@_newKey.GetValueOrDefault(client.Id)" ValueChanged="@(text => _newKey[client.Id] = text)"
-                            Label="Add a public key" Rows="4"
+                            Label="Add a public key" Height="5.5rem"
                             Style="width: 100%; font-family: monospace; font-size: 12px;"
                             Placeholder="JWK, JWK Set or -----BEGIN PUBLIC KEY-----" />
-            <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" Style="margin-top: .5rem;"
+            <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" Style="margin-top: .5rem;"
                           OnClick="@(() => AddKey(client))">Add key</FluentButton>
         </FluentCard>
     }
 
     <FluentCard Style="max-width: 900px;">
-        <FluentLabel Typo="Typography.H5" Style="margin-bottom: .5rem;">Register an app</FluentLabel>
+        <FluentText As="TextTag.H5" Block="true" Class="sg-typo-h5" Style="margin-bottom: .5rem;">Register an app</FluentText>
         <FluentStack Orientation="Orientation.Vertical" VerticalGap="12">
-            <FluentTextField @bind-Value="_name" Label="App name" Maxlength="@ApiClientService.MaxNameLength"
+            <FluentTextInput @bind-Value="_name" Label="App name" MaxLength="@ApiClientService.MaxNameLength"
                              Style="width: 100%;" data-testid="api-client-name" />
-            <FluentTextArea @bind-Value="_key" Label="Public key" data-testid="api-client-key" Rows="6"
+            <FluentTextArea @bind-Value="_key" Label="Public key" data-testid="api-client-key" Height="8rem"
                             Style="width: 100%; font-family: monospace; font-size: 12px;"
                             Placeholder="JWK, JWK Set or -----BEGIN PUBLIC KEY-----" />
-            <FluentLabel Typo="Typography.Body" Style="opacity: .75;">
+            <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="opacity: .75;">
                 Accepted: @ApiClientKeyParser.AcceptedKinds. Never paste a private key.
-            </FluentLabel>
+            </FluentText>
             <div>
-                <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="Register"
+                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="Register"
                               data-testid="api-client-register">Request access</FluentButton>
             </div>
         </FluentStack>
@@ -180,6 +180,6 @@ else
     {
         ApiClientStatus.Approved => "var(--success, #2e7d32)",
         ApiClientStatus.Suspended => "var(--error, #c62828)",
-        _ => "var(--neutral-foreground-hint, #616161)",
+        _ => "var(--colorNeutralForeground3, #616161)",
     };
 }

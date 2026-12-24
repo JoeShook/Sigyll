@@ -9,7 +9,7 @@
                 @key="@($"ca-{Node.Id}")"
                 Id="@($"tree-{Node.Thumbprint}")"
                 Data="@Node"
-                InitiallyExpanded="true"
+                Expanded="true"
                 Style="@(IsError(Node) ? $"color: {NodeColor(Node)};" : "")">
     <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
         @if (Node.CertificateRole == "RootCA")

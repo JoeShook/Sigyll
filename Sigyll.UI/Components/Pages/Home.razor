@@ -16,7 +16,7 @@
 
 @if (isLoading)
 {
-    <FluentProgressRing Style="margin: 2rem auto; display: block;" />
+    <FluentSpinner Style="margin: 2rem auto; display: block;" />
 }
 else
 {
@@ -93,22 +93,22 @@ else
 
     @* --- Actions --- *@
     <div class="sg-actions">
-        <FluentButton Appearance="Appearance.Accent"
+        <FluentButton Appearance="ButtonAppearance.Primary"
                       IconStart="@(new Icons.Regular.Size16.Organization())"
                       OnClick="@(() => Navigation.NavigateTo("/trust-domains?then=add-trust-domain"))">
             Create trust domain
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline"
+        <FluentButton Appearance="ButtonAppearance.Outline"
                       IconStart="@(new Icons.Regular.Size16.ArrowImport())"
                       OnClick="@(() => Navigation.NavigateTo("/trust-domains"))">
             Import certificate
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline"
+        <FluentButton Appearance="ButtonAppearance.Outline"
                       IconStart="@(new Icons.Regular.Size16.ShieldKeyhole())"
                       OnClick="@(() => Navigation.NavigateTo("/trust-domains"))">
             New root CA
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline"
+        <FluentButton Appearance="ButtonAppearance.Outline"
                       IconStart="@(new Icons.Regular.Size16.DocumentBulletList())"
                       OnClick="@(() => Navigation.NavigateTo("/certificate-profiles?action=new"))">
             New profile
@@ -138,30 +138,30 @@ else
     @if (expiringCerts.Count > 0)
     {
         <FluentCard id="expiring">
-            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: 0.5rem;">
                 <FluentIcon Value="@(new Icons.Regular.Size16.Warning())" Color="Color.Custom" CustomColor="#ff9800" Style="margin-right: 0.35rem;" />
                 Expiring Soon (@expiringCerts.Count)
-            </FluentLabel>
+            </FluentText>
             <FluentDataGrid Items="@expiringCerts.AsQueryable()" Class="dashboard-grid" Style="width: 100%;" GridTemplateColumns="1fr 0.6fr 0.8fr 0.5fr 0.5fr">
-                <TemplateColumn Title="Name" Align="Align.Start">
+                <TemplateColumn Title="Name" Align="DataGridCellAlignment.Start">
                     <a href="/trust-domains/@context.TrustDomainId?thumbprint=@context.Thumbprint" style="color: var(--sg-link); cursor: pointer;"
                        @onclick="() => NavigateToCert(context.TrustDomainId, context.Thumbprint)" @onclick:preventDefault>
                         @context.Name
                     </a>
                 </TemplateColumn>
-                <PropertyColumn Property="@(c => c.TrustDomainName)" Title="Trust Domain" Align="Align.Start" />
-                <TemplateColumn Title="Expires" Align="Align.Start">
+                <PropertyColumn Property="@(c => c.TrustDomainName)" Title="Trust Domain" Align="DataGridCellAlignment.Start" />
+                <TemplateColumn Title="Expires" Align="DataGridCellAlignment.Start">
                     <span style="color: @(context.DaysRemaining <= 7 ? "#e94560" : context.DaysRemaining <= 30 ? "#ff9800" : "inherit");">
                         @TimeDisplay.FormatShort(context.NotAfter)
                     </span>
                 </TemplateColumn>
-                <TemplateColumn Title="Days Left" Align="Align.Start">
+                <TemplateColumn Title="Days Left" Align="DataGridCellAlignment.Start">
                     <FluentBadge BackgroundColor="@(context.DaysRemaining <= 7 ? "#e94560" : context.DaysRemaining <= 30 ? "#ff9800" : "var(--sg-good)")"
-                                 Color="white" Style="font-size: 0.75rem;">
+                                 Style="color: white; font-size: 0.75rem;">
                         @context.DaysRemaining d
                     </FluentBadge>
                 </TemplateColumn>
-                <PropertyColumn Property="@(c => c.CertType)" Title="Type" Align="Align.Start" />
+                <PropertyColumn Property="@(c => c.CertType)" Title="Type" Align="DataGridCellAlignment.Start" />
             </FluentDataGrid>
         </FluentCard>
     }
@@ -170,27 +170,27 @@ else
     @if (expiredCerts.Count > 0)
     {
         <FluentCard id="expired">
-            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: 0.5rem;">
                 <FluentIcon Value="@(new Icons.Regular.Size16.ErrorCircle())" Color="Color.Custom" CustomColor="#e94560" Style="margin-right: 0.35rem;" />
                 Expired Certificates (@expiredCerts.Count)
-            </FluentLabel>
+            </FluentText>
             <FluentDataGrid Items="@expiredCerts.AsQueryable()" Class="dashboard-grid" Style="width: 100%;" GridTemplateColumns="1fr 0.6fr 0.8fr 0.5fr 0.5fr">
-                <TemplateColumn Title="Name" Align="Align.Start">
+                <TemplateColumn Title="Name" Align="DataGridCellAlignment.Start">
                     <a href="/trust-domains/@context.TrustDomainId?thumbprint=@context.Thumbprint" style="color: var(--sg-link); cursor: pointer;"
                        @onclick="() => NavigateToCert(context.TrustDomainId, context.Thumbprint)" @onclick:preventDefault>
                         @context.Name
                     </a>
                 </TemplateColumn>
-                <PropertyColumn Property="@(c => c.TrustDomainName)" Title="Trust Domain" Align="Align.Start" />
-                <TemplateColumn Title="Expired On" Align="Align.Start">
+                <PropertyColumn Property="@(c => c.TrustDomainName)" Title="Trust Domain" Align="DataGridCellAlignment.Start" />
+                <TemplateColumn Title="Expired On" Align="DataGridCellAlignment.Start">
                     <span style="color: #e94560;">@TimeDisplay.FormatShort(context.NotAfter)</span>
                 </TemplateColumn>
-                <TemplateColumn Title="Days Ago" Align="Align.Start">
-                    <FluentBadge BackgroundColor="#e94560" Color="white" Style="font-size: 0.75rem;">
+                <TemplateColumn Title="Days Ago" Align="DataGridCellAlignment.Start">
+                    <FluentBadge BackgroundColor="#e94560" Style="color: white; font-size: 0.75rem;">
                         @(Math.Abs(context.DaysRemaining)) d ago
                     </FluentBadge>
                 </TemplateColumn>
-                <PropertyColumn Property="@(c => c.CertType)" Title="Type" Align="Align.Start" />
+                <PropertyColumn Property="@(c => c.CertType)" Title="Type" Align="DataGridCellAlignment.Start" />
             </FluentDataGrid>
         </FluentCard>
     }
@@ -199,28 +199,28 @@ else
     @if (notRenewingCerts.Count > 0)
     {
         <FluentCard id="left-to-expire">
-            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: 0.5rem;">
                 <FluentIcon Value="@(new Icons.Regular.Size16.Info())" Color="Color.Custom" CustomColor="#9e9e9e" Style="margin-right: 0.35rem;" />
                 Left to Expire (@notRenewingCerts.Count)
-            </FluentLabel>
+            </FluentText>
             <p style="margin: 0 0 0.5rem; font-size: 0.85rem; color: #9e9e9e;">The expiry warning is off for these, so they are left to expire on purpose and raise no warning.</p>
             <FluentDataGrid Items="@notRenewingCerts.AsQueryable()" Class="dashboard-grid" Style="width: 100%;" GridTemplateColumns="1fr 0.6fr 0.8fr 0.5fr 0.5fr">
-                <TemplateColumn Title="Name" Align="Align.Start">
+                <TemplateColumn Title="Name" Align="DataGridCellAlignment.Start">
                     <a href="/trust-domains/@context.TrustDomainId?thumbprint=@context.Thumbprint" style="color: var(--sg-link); cursor: pointer;"
                        @onclick="() => NavigateToCert(context.TrustDomainId, context.Thumbprint)" @onclick:preventDefault>
                         @context.Name
                     </a>
                 </TemplateColumn>
-                <PropertyColumn Property="@(c => c.TrustDomainName)" Title="Trust Domain" Align="Align.Start" />
-                <TemplateColumn Title="Expires" Align="Align.Start">
+                <PropertyColumn Property="@(c => c.TrustDomainName)" Title="Trust Domain" Align="DataGridCellAlignment.Start" />
+                <TemplateColumn Title="Expires" Align="DataGridCellAlignment.Start">
                     <span style="color: #9e9e9e;">@TimeDisplay.FormatShort(context.NotAfter)</span>
                 </TemplateColumn>
-                <TemplateColumn Title="Status" Align="Align.Start">
-                    <FluentBadge BackgroundColor="#9e9e9e" Color="white" Style="font-size: 0.75rem;">
+                <TemplateColumn Title="Status" Align="DataGridCellAlignment.Start">
+                    <FluentBadge BackgroundColor="#9e9e9e" Style="color: white; font-size: 0.75rem;">
                         @(context.IsExpired ? $"Expired {Math.Abs(context.DaysRemaining)} d ago" : $"{context.DaysRemaining} d left")
                     </FluentBadge>
                 </TemplateColumn>
-                <PropertyColumn Property="@(c => c.CertType)" Title="Type" Align="Align.Start" />
+                <PropertyColumn Property="@(c => c.CertType)" Title="Type" Align="DataGridCellAlignment.Start" />
             </FluentDataGrid>
         </FluentCard>
     }
@@ -229,24 +229,24 @@ else
     @if (overdueCrls.Count > 0)
     {
         <FluentCard id="overdue-crls">
-            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: 0.5rem;">
                 <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Color="Color.Custom" CustomColor="#e94560" Style="margin-right: 0.35rem;" />
                 Overdue CRLs (@overdueCrls.Count)
-            </FluentLabel>
+            </FluentText>
             <FluentDataGrid Items="@overdueCrls.AsQueryable()" Class="dashboard-grid" Style="width: 100%;" GridTemplateColumns="0.4fr 1fr 0.8fr 0.8fr 0.5fr">
-                <TemplateColumn Title="CRL #" Align="Align.Start">
+                <TemplateColumn Title="CRL #" Align="DataGridCellAlignment.Start">
                     <a href="/trust-domains/@context.TrustDomainId?thumbprint=@context.CaThumbprint" style="color: var(--sg-link); cursor: pointer;"
                        @onclick="() => NavigateToCert(context.TrustDomainId, context.CaThumbprint)" @onclick:preventDefault>
                         #@context.CrlNumber
                     </a>
                 </TemplateColumn>
-                <PropertyColumn Property="@(c => c.CaName)" Title="Issuing CA" Align="Align.Start" />
-                <PropertyColumn Property="@(c => c.TrustDomainName)" Title="Trust Domain" Align="Align.Start" />
-                <TemplateColumn Title="Next Update" Align="Align.Start">
+                <PropertyColumn Property="@(c => c.CaName)" Title="Issuing CA" Align="DataGridCellAlignment.Start" />
+                <PropertyColumn Property="@(c => c.TrustDomainName)" Title="Trust Domain" Align="DataGridCellAlignment.Start" />
+                <TemplateColumn Title="Next Update" Align="DataGridCellAlignment.Start">
                     <span style="color: #e94560;">@TimeDisplay.FormatShort(context.NextUpdate)</span>
                 </TemplateColumn>
-                <TemplateColumn Title="Overdue" Align="Align.Start">
-                    <FluentBadge BackgroundColor="#e94560" Color="white" Style="font-size: 0.75rem;">
+                <TemplateColumn Title="Overdue" Align="DataGridCellAlignment.Start">
+                    <FluentBadge BackgroundColor="#e94560" Style="color: white; font-size: 0.75rem;">
                         @context.DaysOverdue d
                     </FluentBadge>
                 </TemplateColumn>

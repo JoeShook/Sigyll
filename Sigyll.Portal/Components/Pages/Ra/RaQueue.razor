@@ -14,20 +14,20 @@
 @inject AuthenticationStateProvider AuthState
 
 <PageTitle>RA Queue</PageTitle>
-<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: 1rem;">Registration Authority — Pending Requests</FluentLabel>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: 1rem;">Registration Authority — Pending Requests</FluentText>
 
 @if (_message is not null)
 {
-    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--accent-fill-rest);">@_message</FluentCard>
+    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);">@_message</FluentCard>
 }
 
 @if (_pending is null)
 {
-    <FluentProgressRing />
+    <FluentSpinner />
 }
 else if (_pending.Count == 0)
 {
-    <FluentLabel Typo="Typography.Body">No requests are awaiting approval.</FluentLabel>
+    <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body">No requests are awaiting approval.</FluentText>
 }
 else
 {
@@ -41,10 +41,10 @@ else
         </TemplateColumn>
         <TemplateColumn Title="Decision">
             <FluentStack Orientation="Orientation.Vertical" VerticalGap="6">
-                <FluentTextField @bind-Value="_reasons[context.Id]" Placeholder="reason" Style="width: 100%;" />
+                <FluentTextInput @bind-Value="_reasons[context.Id]" Placeholder="reason" Style="width: 100%;" />
                 <FluentStack HorizontalGap="6">
-                    <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="@(() => Approve(context.Id))">Approve</FluentButton>
-                    <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => Reject(context.Id))">Reject</FluentButton>
+                    <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="@(() => Approve(context.Id))">Approve</FluentButton>
+                    <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => Reject(context.Id))">Reject</FluentButton>
                 </FluentStack>
             </FluentStack>
         </TemplateColumn>

@@ -287,7 +287,8 @@ public partial class CertificateExplorer : IDisposable
     };
 
     // Tree context menu
-    private bool contextMenuOpen;
+    private FluentMenu? contextMenu;
+    private bool pendingContextMenuOpen;
     private int contextMenuX;
     private int contextMenuY;
     private CertificateChainNodeViewModel? contextMenuNode;
@@ -471,6 +472,19 @@ public partial class CertificateExplorer : IDisposable
             catch (JSDisconnectedException) { return; }
         }
 
+        // The menu opens after the render that moved its anchor to the pointer or the tree item.
+        if (pendingContextMenuOpen)
+        {
+            pendingContextMenuOpen = false;
+            try
+            {
+                if (contextMenu != null)
+                    await contextMenu.OpenMenuAsync(TrustDomainTree.ContextAnchorId);
+            }
+            catch (JSException) { }
+            catch (JSDisconnectedException) { return; }
+        }
+
         if (pendingContextMenuFocus)
         {
             pendingContextMenuFocus = false;
@@ -491,7 +505,7 @@ public partial class CertificateExplorer : IDisposable
             contextMenuX = x;
             contextMenuY = y;
             await SelectTrustDomainNodeAsync();
-            contextMenuOpen = true;
+            pendingContextMenuOpen = true;
             if (fromKeyboard) pendingContextMenuFocus = true;
             StateHasChanged();
             return;
@@ -518,7 +532,7 @@ public partial class CertificateExplorer : IDisposable
         contextMenuX = x;
         contextMenuY = y;
         await SelectNode(node);
-        contextMenuOpen = true;
+        pendingContextMenuOpen = true;
         if (fromKeyboard) pendingContextMenuFocus = true;
         StateHasChanged();
     }
@@ -1938,10 +1952,9 @@ public partial class CertificateExplorer : IDisposable
     {
         if (selectedNode == null) return;
 
-        var dialog = await DialogService.ShowConfirmationAsync(
+        var result = await DialogService.ShowConfirmationAsync(
             $"Archive '{selectedNode.Name}'? It will be hidden from the tree but preserved in the database.",
-            "Archive", "Cancel", "Confirm Archive");
-        var result = await dialog.Result;
+            "Confirm Archive", "Archive", "Cancel");
 
         if (result.Cancelled) return;
 
@@ -3115,10 +3128,9 @@ public partial class CertificateExplorer : IDisposable
             if (warnings.Count > 0)
             {
                 var warningList = string.Join("\n", warnings.Select(w => $"  \u2022 {w}"));
-                var dialog = await DialogService.ShowConfirmationAsync(
+                var dialogResult = await DialogService.ShowConfirmationAsync(
                     $"The following issue(s) were detected:\n\n{warningList}\n\nCertificates issued without valid CDP/AIA endpoints may cause chain validation failures. Continue anyway?",
-                    "Issue Anyway", "Cancel", "Endpoint Warnings");
-                var dialogResult = await dialog.Result;
+                    "Endpoint Warnings", "Issue Anyway", "Cancel");
                 if (dialogResult.Cancelled)
                 {
                     return;

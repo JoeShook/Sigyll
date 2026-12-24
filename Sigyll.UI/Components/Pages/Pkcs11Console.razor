@@ -9,7 +9,7 @@
 
 <PageTitle>Sigyll - PKCS #11 Terminal</PageTitle>
 
-<FluentLabel Typo="Typography.PageTitle">PKCS #11 Terminal</FluentLabel>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">PKCS #11 Terminal</FluentText>
 <p class="pk-intro">
     See what an HSM or token offers and check that it signs. It only looks: nothing here initializes a token, sets a
     PIN, or keeps a key. Only the libraries in configuration can be loaded. Type <code>help</code> for the commands.
@@ -17,7 +17,7 @@
 
 @if (libraries is { Count: 0 })
 {
-    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 0.75rem;">
+    <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-bottom: 0.75rem;">
         No PKCS #11 libraries are configured. Set <code>Pkcs11:LibraryPath</code>, or add entries to
         <code>Pkcs11:TerminalLibraries</code> with a <code>Name</code> and a <code>Path</code>.
     </FluentMessageBar>
@@ -26,12 +26,12 @@
 <div class="pk-quick">
     @foreach (var library in libraries ?? [])
     {
-        <FluentButton Appearance="Appearance.Outline" Disabled="@(busy || pinPrompt != null)" OnClick="@(() => RunAsync($"use {library.Name}"))"
+        <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@(busy || pinPrompt != null)" OnClick="@(() => RunAsync($"use {library.Name}"))"
                       Title="@library.Path">use @library.Name</FluentButton>
     }
     @foreach (var command in QuickCommands)
     {
-        <FluentButton Appearance="Appearance.Stealth" Disabled="@(busy || pinPrompt != null)" OnClick="@(() => RunAsync(command))">@command</FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Subtle" Disabled="@(busy || pinPrompt != null)" OnClick="@(() => RunAsync(command))">@command</FluentButton>
     }
 </div>
 

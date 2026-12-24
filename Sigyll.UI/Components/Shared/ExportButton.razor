@@ -6,27 +6,28 @@
 @* A download button that, once an Admin turns on export to Vault, opens a menu of destinations: the file, or
    Vault. Without Vault it downloads straight away, as before. *@
 
-<FluentButton Id="@anchorId" Appearance="Appearance.Outline" IconStart="@(new Icons.Regular.Size16.ArrowDownload())"
+<FluentButton Id="@anchorId" Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.ArrowDownload())"
               OnClick="OnClickAsync" Disabled="@Disabled" title="@Title">
     @ChildContent
 </FluentButton>
 @if (VaultEnabled)
 {
-    <FluentMenu Anchor="@anchorId" @bind-Open="@menuOpen" VerticalThreshold="170">
-        <FluentMenuItem OnClick="OnFile">
-            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowDownload())" slot="start" />
-            Download file
-        </FluentMenuItem>
-        <FluentMenuItem OnClick="OnVault" Disabled="@VaultDisabled" title="@VaultTitle">
-            <FluentIcon Value="@(new Icons.Regular.Size16.CloudArrowUp())" slot="start" />
-            Export to Vault
-        </FluentMenuItem>
+    <FluentMenu Trigger="@anchorId">
+        <FluentMenuList>
+            <FluentMenuItem OnClick="OnFile">
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowDownload())" Slot="start" Color="Color.Primary" />
+                Download file
+            </FluentMenuItem>
+            <FluentMenuItem OnClick="OnVault" Disabled="@VaultDisabled" title="@VaultTitle">
+                <FluentIcon Value="@(new Icons.Regular.Size16.CloudArrowUp())" Slot="start" Color="Color.Primary" />
+                Export to Vault
+            </FluentMenuItem>
+        </FluentMenuList>
     </FluentMenu>
 }
 
 @code {
     private readonly string anchorId = $"export-{Guid.NewGuid():N}";
-    private bool menuOpen;
 
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public string? Title { get; set; }
@@ -42,9 +43,8 @@
 
     private async Task OnClickAsync()
     {
-        if (VaultEnabled)
-            menuOpen = !menuOpen;
-        else
+        // With Vault on, the menu opens from this button by itself.
+        if (!VaultEnabled)
             await OnFile.InvokeAsync();
     }
 }

@@ -14,32 +14,32 @@
 @inject AuthenticationStateProvider AuthState
 
 <PageTitle>Exchange Purposes</PageTitle>
-<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">Exchange Purposes by Subscriber</FluentLabel>
-<FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8;">
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: .5rem;">Exchange Purposes by Subscriber</FluentText>
+<FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8;">
     A subscriber's certificates may only carry SANs for the exchange purposes recorded here; requests for any other
     are flagged and cannot be approved. Withdrawing an exchange purpose lets you revoke every certificate of the
     subscriber that carries it (reason privilegeWithdrawn); the CA publishes a new CRL.
-</FluentLabel>
+</FluentText>
 
 @if (_message is not null)
 {
-    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--accent-fill-rest);">@_message</FluentCard>
+    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);">@_message</FluentCard>
 }
 
 @if (_orgs is null)
 {
-    <FluentProgressRing />
+    <FluentSpinner />
 }
 else if (_orgs.Count == 0)
 {
-    <FluentLabel Typo="Typography.Body">No subscriber organizations exist yet.</FluentLabel>
+    <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body">No subscriber organizations exist yet.</FluentText>
 }
 else
 {
     @foreach (var org in _orgs)
     {
         <FluentCard Style="margin-bottom: 1rem;">
-            <FluentLabel Typo="Typography.H5">@org.Name @(org.Enabled ? "" : "(disabled)")</FluentLabel>
+            <FluentText As="TextTag.H5" Block="true" Class="sg-typo-h5">@org.Name @(org.Enabled ? "" : "(disabled)")</FluentText>
 
             @if (org.ExchangePurposes.Count == 0)
             {
@@ -57,7 +57,7 @@ else
                                 <td>@xp.ApprovedBy</td>
                                 <td>@xp.ApprovedAt.ToString("u")</td>
                                 <td style="text-align: right;">
-                                    <FluentButton Appearance="Appearance.Outline" Disabled="@_busy"
+                                    <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy"
                                                   OnClick="@(() => Withdraw(org.Id, xp.Code))">Withdraw</FluentButton>
                                 </td>
                             </tr>
@@ -67,13 +67,13 @@ else
             }
 
             <FluentStack HorizontalGap="6" VerticalAlignment="VerticalAlignment.Bottom" Style="margin-top: .5rem;">
-                <FluentTextField @bind-Value="_newCode[org.Id]" Label="Authorize exchange purpose" Placeholder="T-TRTMNT" />
-                <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="@(() => Authorize(org.Id))">Authorize</FluentButton>
+                <FluentTextInput @bind-Value="_newCode[org.Id]" Label="Authorize exchange purpose" Placeholder="T-TRTMNT" />
+                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="@(() => Authorize(org.Id))">Authorize</FluentButton>
             </FluentStack>
 
             <FluentStack HorizontalGap="6" VerticalAlignment="VerticalAlignment.Bottom" Style="margin-top: .75rem;">
-                <FluentTextField @bind-Value="_revokeCode[org.Id]" Label="Revoke certificates carrying" Placeholder="T-TRTMNT" />
-                <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => Find(org.Id))">Find certificates</FluentButton>
+                <FluentTextInput @bind-Value="_revokeCode[org.Id]" Label="Revoke certificates carrying" Placeholder="T-TRTMNT" />
+                <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => Find(org.Id))">Find certificates</FluentButton>
             </FluentStack>
 
             @if (_found.TryGetValue(org.Id, out var found))
@@ -94,7 +94,7 @@ else
                     {
                         <p style="color: #ff9800;">@org.Name is still authorized for @found.Code; withdraw it first unless these certificates must go regardless.</p>
                     }
-                    <FluentButton Appearance="Appearance.Accent" Disabled="@_busy"
+                    <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy"
                                   OnClick="@(() => Revoke(org.Id, found.Code))">Revoke @found.Requests.Count certificate(s)</FluentButton>
                 }
             }

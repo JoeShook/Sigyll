@@ -13,18 +13,18 @@
 @* The label sits above the row: beside the field it leaves too little room for the path. *@
 <div style="font-size: 0.85rem;">@FieldLabel</div>
 <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: center;">
-    <FluentTextField Value="@Value" ValueChanged="OnValueChangedAsync" Immediate="true"
+    <FluentTextInput Value="@Value" ValueChanged="OnValueChangedAsync" Immediate="true"
                      AriaLabel="@FieldLabel"
                      Placeholder="@(allowed is { AllowedRoots.Count: > 0 } ? allowed.AllowedRoots[0] : "../Sigyll.Certificate.Server/wwwroot")"
                      Class="publishing-path" Style="flex: 1; min-width: 0;" />
     @if (allowed is not { BucketsOnly: true })
     {
-        <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                       IconStart="@(new Icons.Regular.Size16.FolderOpen())"
                       OnClick="OnBrowse" Disabled="@(!Access.CanAdminister)"
                       title="Browse for a folder on the server Sigyll runs on" />
     }
-    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small" OnClick="TestAsync" Loading="@isTesting"
+    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" OnClick="TestAsync" Loading="@isTesting"
                   Disabled="@(isTesting || !Access.CanAdminister || string.IsNullOrWhiteSpace(Value))"
                   title="@(Access.CanAdminister ? "Write a small file there, check it arrived, and remove it" : "Testing a publishing location needs the Admin role.")">
         Test
@@ -48,7 +48,7 @@
                 @* A long location must wrap inside the dialog, which a button's label won't. *@
                 <div>
                     <span role="button" tabindex="0" class="publishing-root" title="Use this location"
-                          style="word-break: break-all; font-family: monospace; cursor: pointer; text-decoration: underline; color: var(--accent-foreground-rest);"
+                          style="word-break: break-all; font-family: monospace; cursor: pointer; text-decoration: underline; color: var(--colorBrandForeground1);"
                           @onclick="@(() => UseRootAsync(root))">@root</span>
                 </div>
             }

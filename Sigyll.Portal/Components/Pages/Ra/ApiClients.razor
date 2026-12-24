@@ -11,16 +11,16 @@
 @inject AuthenticationStateProvider AuthState
 
 <PageTitle>API Clients</PageTitle>
-<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">API Clients</FluentLabel>
-<FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8;">
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: .5rem;">API Clients</FluentText>
+<FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8;">
     Apps that portal accounts registered to call the portal on their own. An app can get a token only while it is
     approved. Suspending one stops new tokens at once and makes the API refuse the tokens it already holds.
     An approved app can ask for certificates only from the trust domains and certificate profiles it is granted here.
-</FluentLabel>
+</FluentText>
 
 @if (_message is not null)
 {
-    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--accent-fill-rest);">@_message</FluentCard>
+    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);">@_message</FluentCard>
 }
 @if (_error is not null)
 {
@@ -29,7 +29,7 @@
 
 @if (_clients is null)
 {
-    <FluentProgressRing />
+    <FluentSpinner />
 }
 else if (_clients.Count == 0)
 {
@@ -49,11 +49,11 @@ else
                 </div>
                 @if (client.Status != ApiClientStatus.Approved)
                 {
-                    <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="@(() => Approve(client))">Approve</FluentButton>
+                    <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="@(() => Approve(client))">Approve</FluentButton>
                 }
                 else
                 {
-                    <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => Suspend(client))">Suspend</FluentButton>
+                    <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => Suspend(client))">Suspend</FluentButton>
                 }
             </header>
 
@@ -64,7 +64,7 @@ else
                         <code>@client.ClientId</code>
                         <button type="button" class="copy-button" data-copy="@client.ClientId"
                                 aria-label="Copy: client ID of @client.Name" title="Copy the client ID">
-                            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Neutral" />
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Default" />
                             <span data-copy-label>Copy</span>
                         </button>
                     </dd>
@@ -106,7 +106,7 @@ else
                                 var held = grant;
                                 <li>
                                     <span>@held.ProfileName</span>
-                                    <FluentButton Appearance="Appearance.Stealth" Disabled="@_busy"
+                                    <FluentButton Appearance="ButtonAppearance.Subtle" Disabled="@_busy"
                                                   Title="@($"Remove {held.ProfileName} in {held.TrustDomainName}")"
                                                   OnClick="@(() => RemoveGrant(client, held))">Remove</FluentButton>
                                 </li>
@@ -114,7 +114,7 @@ else
                         </ul>
                         @if (!(adding && _grantFixedDomain == trustDomain))
                         {
-                            <FluentButton Appearance="Appearance.Stealth" Disabled="@_busy" OnClick="@(() => OpenGrant(client, trustDomain))"
+                            <FluentButton Appearance="ButtonAppearance.Subtle" Disabled="@_busy" OnClick="@(() => OpenGrant(client, trustDomain))"
                                           IconStart="@(new Icons.Regular.Size16.Add())">Add a certificate profile</FluentButton>
                         }
                         else
@@ -129,7 +129,7 @@ else
                 }
                 else
                 {
-                    <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => OpenGrant(client, null))"
+                    <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => OpenGrant(client, null))"
                                   IconStart="@(new Icons.Regular.Size16.Add())">@(client.Grants.Count == 0 ? "Add a trust domain" : "Add another trust domain")</FluentButton>
                 }
             </div>
@@ -219,9 +219,9 @@ else
                     }
                 </select>
             </label>
-            <FluentButton Appearance="Appearance.Accent" Disabled="@(_busy || string.IsNullOrEmpty(_grantTrustDomain) || string.IsNullOrEmpty(_grantProfile))"
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(_busy || string.IsNullOrEmpty(_grantTrustDomain) || string.IsNullOrEmpty(_grantProfile))"
                           OnClick="@(() => AddGrant(client))">Grant</FluentButton>
-            <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => _grantFor = null)">Close</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => _grantFor = null)">Close</FluentButton>
         </div>;
 
     private Task AddGrant(ApiClient client) => Do(async me =>

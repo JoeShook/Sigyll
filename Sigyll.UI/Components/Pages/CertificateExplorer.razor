@@ -17,18 +17,17 @@
 <PageTitle>Sigyll - Trust Domains</PageTitle>
 
 <FluentStack Orientation="Orientation.Horizontal" Style="align-items: center; gap: 0.75rem;" Wrap="true">
-    <FluentLabel Typo="Typography.PageTitle">Trust Domains</FluentLabel>
+    <FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">Trust Domains</FluentText>
     @if (trustDomainList.Count > 0)
     {
         @* Keyed on the list: a picker that outlives a reloaded list keeps showing its old choice. *@
-        <FluentSelect TOption="TrustDomainOption"
+        <FluentSelect TOption="TrustDomainOption" TValue="TrustDomainOption"
                       @key="@trustDomainListVersion"
                       Items="@trustDomainList"
-                      OptionValue="@(o => o.Id.ToString())"
+                      OptionSelectedComparer="@(OptionComparer.By<TrustDomainOption, int>(o => o.Id))"
                       OptionText="@(o => o.Name)"
-                      SelectedOptionChanged="OnTrustDomainSelected"
-                      SelectedOption="@selectedTrustDomain"
-                      Position="SelectPosition.Below"
+                      ValueChanged="OnTrustDomainSelected"
+                      Value="@selectedTrustDomain"
                       AriaLabel="Trust domain"
                       Placeholder="Select a trust domain..."
                       Style="min-width: 250px;" />
@@ -38,31 +37,31 @@
     {
         @if (CanBackUpToVault)
         {
-            <FluentButton Appearance="Appearance.Outline"
+            <FluentButton Appearance="ButtonAppearance.Outline"
                           IconStart="@(new Icons.Regular.Size16.CloudArrowUp())"
                           OnClick="@(() => vaultBackupDialog.ShowAsync(TrustDomainId))" Disabled="@(!CanExportToVault)"
                           title="@VaultBackupTitle">
                 Back up to Vault
             </FluentButton>
         }
-        <FluentButton Appearance="Appearance.Outline"
+        <FluentButton Appearance="ButtonAppearance.Outline"
                       IconStart="@(new Icons.Regular.Size16.ArrowExportUp())"
                       OnClick="@(() => treeExportDialog.ShowAsync(TrustDomainId))" Disabled="@(!Access.CanOperate)"
                       title="Save this trust domain as one file that another Sigyll can import">
             Export
         </FluentButton>
-        <FluentButton Appearance="Appearance.Accent"
+        <FluentButton Appearance="ButtonAppearance.Primary"
                       IconStart="@(new Icons.Regular.Size16.ArrowImport())"
                       OnClick="@(() => showDropZone = !showDropZone)" Disabled="@(!Access.CanOperate)">
             Import Certificate
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline"
+        <FluentButton Appearance="ButtonAppearance.Outline"
                       IconStart="@(new Icons.Regular.Size16.ShieldKeyhole())"
                       OnClick="@(() => ShowIssuanceDialog(null, null))" Disabled="@(!Access.CanOperate)">
             New Root CA
         </FluentButton>
     }
-    <FluentButton Appearance="Appearance.Outline"
+    <FluentButton Appearance="ButtonAppearance.Outline"
                   IconStart="@(new Icons.Regular.Size16.Add())"
                   OnClick="@(() => trustDomainEditor.ShowAdd())" Disabled="@(!Access.CanAdminister)"
                   title="@(Access.CanAdminister ? "Create a new trust domain" : "Adding a trust domain requires the Admin role.")">
@@ -72,11 +71,11 @@
 
 @if (TrustDomainId > 0 && pendingVaultUpdates.Count > 0)
 {
-    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-top: 0.75rem;">
+    <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.75rem;">
         @pendingVaultUpdates.Count @(pendingVaultUpdates.Count == 1 ? "certificate was" : "certificates were") renewed or
         rekeyed since @(pendingVaultUpdates.Count == 1 ? "it was" : "they were") written to Vault:
         @string.Join(", ", pendingVaultUpdates.Take(5).Select(p => p.Name))@(pendingVaultUpdates.Count > 5 ? ", …" : "").
-        <FluentButton Appearance="Appearance.Accent" Style="margin-left: 0.5rem;"
+        <FluentButton Appearance="ButtonAppearance.Primary" Style="margin-left: 0.5rem;"
                       Disabled="@(!CanExportToVault)" title="@VaultExportTitle"
                       OnClick="@(() => vaultUpdateDialog.ShowAsync(TrustDomainId))">
             Update Vault
@@ -89,9 +88,9 @@
 {
     <FluentCard Style="margin-top: 1rem;">
         <FluentStack Orientation="Orientation.Horizontal" Style="align-items: center;">
-            <FluentLabel Typo="Typography.Subject">Import Certificates</FluentLabel>
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Import Certificates</FluentText>
             <FluentSpacer />
-            <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
+            <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small"
                           IconStart="@(new Icons.Regular.Size16.Dismiss())"
                           OnClick="@(() => showDropZone = false)"
                           Title="Close import area" />
@@ -111,10 +110,10 @@
                              Accept=".pfx,.p12,.cer,.crt,.pem,.der,.crl,.zip"
                              OnCompleted="OnFilesCompleted"
                              DragDropZoneVisible="true"
-                             Style="height: 120px; border: 2px dashed var(--accent-fill-rest); border-radius: 8px; cursor: pointer;">
+                             Style="height: 120px; border: 2px dashed var(--colorBrandBackground); border-radius: 8px; cursor: pointer;">
                 <ChildContent>
                     <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; opacity: 0.7; pointer-events: none;">
-                        <FluentIcon Value="@(new Icons.Regular.Size24.ArrowUpload())" />
+                        <FluentIcon Value="@(new Icons.Regular.Size24.ArrowUpload())" Color="Color.Primary" />
                         <span>Drag & drop files or click to select</span>
                     </div>
                 </ChildContent>
@@ -122,7 +121,7 @@
 
             <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: center;">
                 <span style="opacity: 0.5; font-size: 0.85rem;">or</span>
-                <FluentButton Appearance="Appearance.Outline"
+                <FluentButton Appearance="ButtonAppearance.Outline"
                               IconStart="@(new Icons.Regular.Size16.Folder())"
                               OnClick="TriggerFolderUpload" Disabled="@(!Access.CanOperate)">
                     Upload Folder
@@ -141,7 +140,7 @@
         @if (isImportingBatch)
         {
             <div style="margin-top: 0.5rem;">
-                <FluentProgress Value="@importProgress" Max="@importTotal" />
+                <FluentProgressBar Value="@importProgress" Max="@importTotal" />
                 <span style="font-size: 0.8rem; opacity: 0.7;">
                     Processing @importProgress of @importTotal files...
                 </span>
@@ -150,7 +149,7 @@
 
         @if (importErrors.Count > 0)
         {
-            <FluentMessageBar Intent="MessageIntent.Warning" Style="margin-top: 0.5rem;">
+            <FluentMessageBar Intent="MessageBarIntent.Warning" Style="margin-top: 0.5rem;">
                 @importErrors.Count error(s) during import
             </FluentMessageBar>
             <ul style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
@@ -163,7 +162,7 @@
 
         @if (alreadyPresent.Count > 0)
         {
-            <FluentMessageBar Intent="MessageIntent.Warning" Style="margin-top: 0.5rem;">
+            <FluentMessageBar Intent="MessageBarIntent.Warning" Style="margin-top: 0.5rem;">
                 @alreadyPresent.Count file(s) already present
             </FluentMessageBar>
             <ul style="font-size: 0.85rem; margin-top: 0.25rem;">
@@ -171,7 +170,7 @@
                 {
                     <li>
                         @message
-                        <FluentButton Appearance="Appearance.Lightweight" Size="ButtonSize.Small"
+                        <FluentButton Appearance="ButtonAppearance.Transparent" Size="ButtonSize.Small"
                                       OnClick="@(() => ShowExistingAsync(location))">Show it</FluentButton>
                     </li>
                 }
@@ -180,11 +179,11 @@
 
         @if (importError != null)
         {
-            <FluentMessageBar Intent="MessageIntent.Error" Style="margin-top: 0.5rem;">
+            <FluentMessageBar Intent="MessageBarIntent.Error" Style="margin-top: 0.5rem;">
                 @importError
                 @if (refusedExisting != null)
                 {
-                    <FluentButton Appearance="Appearance.Lightweight" Size="ButtonSize.Small"
+                    <FluentButton Appearance="ButtonAppearance.Transparent" Size="ButtonSize.Small"
                                   OnClick="@(() => ShowExistingAsync(refusedExisting))">Show it</FluentButton>
                 }
             </FluentMessageBar>
@@ -193,50 +192,48 @@
 }
 
 @* Password dialog for PFX files *@
-<FluentDialog Id="@TrustDomainDialogs.Password" @bind-Hidden="@passwordDialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 400px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>PFX Password Required</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.Password" @bind-Hidden="@passwordDialogHidden"
+              Style="min-width: 400px;" Resizable="true">
+    <Header>PFX Password Required</Header>
+    <Body>
         <p style="font-size: 0.9rem;">Enter the password for <code>@pendingFileName</code></p>
         @if (pendingPasswordQueue.Count > 0)
         {
             <p style="font-size: 0.8rem; opacity: 0.5;">@pendingPasswordQueue.Count more file(s) waiting</p>
         }
-        <FluentTextField @bind-Value="pfxPassword"
+        <FluentTextInput @bind-Value="pfxPassword"
                          Label="Password"
-                         TextFieldType="TextFieldType.Password"
+                         TextInputType="TextInputType.Password"
                          Style="width: 100%;" />
         @if (passwordError != null)
         {
-            <FluentMessageBar Intent="MessageIntent.Error" Style="margin-top: 0.5rem;">
+            <FluentMessageBar Intent="MessageBarIntent.Error" Style="margin-top: 0.5rem;">
                 @passwordError
             </FluentMessageBar>
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="ImportWithPasswordAsync" Disabled="@(!Access.CanOperate)">Import</FluentButton>
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ImportWithPasswordAsync" Disabled="@(!Access.CanOperate)">Import</FluentButton>
         @if (pendingPasswordQueue.Count > 0)
         {
-            <FluentButton Appearance="Appearance.Outline" OnClick="SkipPasswordFile">Skip</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Outline" OnClick="SkipPasswordFile">Skip</FluentButton>
         }
-        <FluentButton Appearance="Appearance.Outline" OnClick="CancelPasswordDialog">Cancel</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="CancelPasswordDialog">Cancel</FluentButton>
+    </Footer>
+</SgDialog>
 
 @* Confirm import dialog showing parsed cert details *@
-<FluentDialog Id="@TrustDomainDialogs.Import" @bind-Hidden="@confirmDialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 500px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Confirm Import</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.Import" @bind-Hidden="@confirmDialogHidden"
+              Style="min-width: 500px;" Resizable="true">
+    <Header>Confirm Import</Header>
+    <Body>
         @if (parsedCert != null)
         {
             <div style="display: grid; grid-template-columns: 130px 1fr; gap: 0.4rem; font-size: 0.9rem;">
                 <strong>File</strong>
                 <span>@parsedCert.FileName</span>
                 <strong>Detected Role</strong>
-                <FluentBadge BackgroundColor="@GetRoleBadgeColor(parsedCert.DetectedRole)" Color="white">
+                <FluentBadge BackgroundColor="@GetRoleBadgeColor(parsedCert.DetectedRole)" Style="color: white;">
                     @parsedCert.DetectedRole
                 </FluentBadge>
                 <strong>Subject</strong>
@@ -256,19 +253,19 @@
                 }
             </div>
 
-            <FluentTextField @bind-Value="importName"
+            <FluentTextInput @bind-Value="importName"
                              Label="Certificate name"
                              Style="width: 100%; margin-top: 1rem;" />
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="ConfirmImportAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ConfirmImportAsync"
                       Disabled="@(string.IsNullOrWhiteSpace(importName) || !Access.CanOperate)">
             Import
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="CancelConfirmDialog">Cancel</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="CancelConfirmDialog">Cancel</FluentButton>
+    </Footer>
+</SgDialog>
 
 @* Export to Vault (when an Admin turned it on) *@
 <TreeExportDialog @ref="treeExportDialog" CanExportKeys="@Access.CanExportKeys" />
@@ -281,11 +278,10 @@
                    OnUpdated="@(() => RefreshPendingVaultUpdatesAsync(TrustDomainId, prompt: false))" />
 
 @* .p12 download options dialog *@
-<FluentDialog Id="@TrustDomainDialogs.P12" @bind-Hidden="@p12DialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 440px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Download .p12</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.P12" @bind-Hidden="@p12DialogHidden"
+              Style="min-width: 440px;" Resizable="true">
+    <Header>Download .p12</Header>
+    <Body>
         <p style="font-size: 0.9rem;">
             Download <code>@selectedNode?.Name</code> as a PKCS#12 file.
             Only this certificate's private key is exported — chain certificates
@@ -294,11 +290,11 @@
         <FluentCheckbox @bind-Value="p12IncludeChain"
                         Label="Include certificate chain (issuing CA public certs)" />
         <div style="margin-top: 0.75rem;">
-            <FluentTextField Id="p12-file-password" @bind-Value="p12Password" Immediate="true" AutoComplete="new-password"
-                             TextFieldType="@(p12ShowPassword ? TextFieldType.Text : TextFieldType.Password)"
+            <FluentTextInput Id="p12-file-password" @bind-Value="p12Password" Immediate="true" AutoComplete="new-password"
+                             TextInputType="@(p12ShowPassword ? TextInputType.Text : TextInputType.Password)"
                              Label="Password for this file (optional)" Style="width: 100%;" />
-            <FluentTextField Id="p12-file-password-again" @bind-Value="p12PasswordAgain" Immediate="true" AutoComplete="new-password"
-                             TextFieldType="@(p12ShowPassword ? TextFieldType.Text : TextFieldType.Password)"
+            <FluentTextInput Id="p12-file-password-again" @bind-Value="p12PasswordAgain" Immediate="true" AutoComplete="new-password"
+                             TextInputType="@(p12ShowPassword ? TextInputType.Text : TextInputType.Password)"
                              Label="The same password again" Style="width: 100%; margin-top: 0.5rem;" />
             <FluentCheckbox @bind-Value="p12ShowPassword" Label="Show the password" Style="margin-top: 0.25rem;" />
             <div id="p12-password-note" style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
@@ -316,45 +312,42 @@
                 }
             </div>
         </div>
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="DownloadP12Async" Disabled="@(!Access.CanExportKeys || P12PasswordsDiffer)">
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="DownloadP12Async" Disabled="@(!Access.CanExportKeys || P12PasswordsDiffer)">
             Download
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => p12DialogHidden = true)">Cancel</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => p12DialogHidden = true)">Cancel</FluentButton>
+    </Footer>
+</SgDialog>
 
 @* Move to trust domain dialog *@
-<FluentDialog Id="@TrustDomainDialogs.Move" @bind-Hidden="@moveDialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 400px; overflow: visible; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Move to Trust Domain</FluentDialogHeader>
-    <FluentDialogBody Style="overflow: visible;">
+<SgDialog Id="@TrustDomainDialogs.Move" @bind-Hidden="@moveDialogHidden"
+              Style="min-width: 400px; overflow: visible;" Resizable="true">
+    <Header>Move to Trust Domain</Header>
+    <Body>
         <p style="font-size: 0.9rem;">Move <code>@selectedNode?.Name</code> to:</p>
-        <FluentSelect TOption="TrustDomainOption"
+        <FluentSelect TOption="TrustDomainOption" TValue="TrustDomainOption"
                       Items="@trustDomainList.Where(c => c.Id != TrustDomainId).ToList()"
-                      OptionValue="@(o => o.Id.ToString())"
+                      OptionSelectedComparer="@(OptionComparer.By<TrustDomainOption, int>(o => o.Id))"
                       OptionText="@(o => o.Name)"
-                      @bind-SelectedOption="moveTargetTrustDomain"
-                      Position="SelectPosition.Below"
+                      @bind-Value="moveTargetTrustDomain"
                       Style="width: 100%; margin-top: 0.5rem;" />
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="MoveSelectedAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="MoveSelectedAsync"
                       Disabled="@(moveTargetTrustDomain == null || !Access.CanOperate)">
             Move
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => moveDialogHidden = true)">Cancel</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => moveDialogHidden = true)">Cancel</FluentButton>
+    </Footer>
+</SgDialog>
 
 @* CA selection dialog for unmatched certs *@
-<FluentDialog Id="@TrustDomainDialogs.CaSelect" @bind-Hidden="@caSelectDialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 500px; overflow: visible; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Select Issuing CA</FluentDialogHeader>
-    <FluentDialogBody Style="overflow: visible;">
+<SgDialog Id="@TrustDomainDialogs.CaSelect" @bind-Hidden="@caSelectDialogHidden"
+              Style="min-width: 500px; overflow: visible;" Resizable="true">
+    <Header>Select Issuing CA</Header>
+    <Body>
         <p style="font-size: 0.9rem;">
             No matching issuing CA was found for <code>@pendingFileName</code>.
         </p>
@@ -366,12 +359,11 @@
         {
             <p style="font-size: 0.8rem; opacity: 0.5;">@pendingCaSelectQueue.Count more file(s) waiting</p>
         }
-        <FluentSelect TOption="CaSelectOption"
+        <FluentSelect TOption="CaSelectOption" TValue="CaSelectOption"
                       Items="@availableCas"
-                      OptionValue="@(o => o.Id.ToString())"
+                      OptionSelectedComparer="@(OptionComparer.By<CaSelectOption, int>(o => o.Id))"
                       OptionText="@(o => o.DisplayName)"
-                      @bind-SelectedOption="selectedCaForAssignment"
-                      Position="SelectPosition.Below"
+                      @bind-Value="selectedCaForAssignment"
                       Style="width: 100%; margin-top: 0.5rem;" />
         @if (selectedCaForAssignment != null)
         {
@@ -379,25 +371,24 @@
                 <strong>Subject:</strong> @selectedCaForAssignment.Subject
             </div>
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="ConfirmCaAssignmentAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ConfirmCaAssignmentAsync"
                       Disabled="@(selectedCaForAssignment == null || !Access.CanOperate)">
             Assign
         </FluentButton>
         @if (pendingCaSelectQueue.Count > 0)
         {
-            <FluentButton Appearance="Appearance.Outline" OnClick="SkipCaAssignment">Skip</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Outline" OnClick="SkipCaAssignment">Skip</FluentButton>
         }
-        <FluentButton Appearance="Appearance.Outline" OnClick="CancelCaAssignment">Cancel</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="CancelCaAssignment">Cancel</FluentButton>
+    </Footer>
+</SgDialog>
 
 @* Issue Certificate dialog *@
-<FluentDialog Id="@TrustDomainDialogs.Issue" @bind-Hidden="@issuanceDialogHidden" Modal="true" TrapFocus="true"
-              Style="--dialog-width: 900px; min-width: 700px; max-width: 95vw; max-height: 80vh; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>
+<SgDialog Id="@TrustDomainDialogs.Issue" @bind-Hidden="@issuanceDialogHidden"
+              Style="--dialog-width: 900px; min-width: 700px; max-width: 95vw; max-height: 80vh;" Resizable="true">
+    <Header>
         @if (issuingCaIdForIssuance == null)
         {
             <span>New Root CA (Self-Signed)</span>
@@ -406,19 +397,19 @@
         {
             <span>Issue Certificate — signed by @issuingCaNameForIssuance</span>
         }
-    </FluentDialogHeader>
-    <FluentDialogBody>
+    </Header>
+    <Body>
         <div style="max-width: 100%; min-width: 0; overflow-x: hidden;">
         @if (noBaseUrlsWarning)
         {
             <FluentMessageBar Title="Trust Domain has no Base URLs"
-                              Intent="@MessageIntent.Error"
+                              Intent="@MessageBarIntent.Error"
                               Style="margin-bottom: 0.5rem;">
                 <p style="margin: 0.25rem 0;">
                     The profile uses <code>{BaseUrl}</code> in CDP/AIA URLs but this trust domain has no Base URLs configured.
                     Add one and reopen this dialog, or enter absolute URLs manually in the Extensions section.
                 </p>
-                <FluentButton Appearance="Appearance.Accent" Size="ButtonSize.Small"
+                <FluentButton Appearance="ButtonAppearance.Primary" Size="ButtonSize.Small"
                               IconStart="@(new Icons.Regular.Size16.Edit())"
                               OnClick="EditTrustDomainFromIssuance">
                     Edit Trust Domain
@@ -427,19 +418,19 @@
         }
         <FluentAccordion>
             <FluentAccordionItem Expanded="true">
-                <HeadingTemplate>
+                <HeaderTemplate>
                     <span style="display: inline-flex; align-items: baseline; gap: 0.5rem; width: 100%;">
                         <strong>Identity &amp; Validity</strong>
                         <span style="opacity: 0.6; font-size: 0.8rem; font-weight: normal;">@IdentitySummary()</span>
                     </span>
-                </HeadingTemplate>
+                </HeaderTemplate>
                 <ChildContent>
                     <div style="display: flex; flex-direction: column; gap: 0.75rem; padding-top: 0.5rem;">
-                        <FluentSelect TOption="CertificateProfile"
+                        <FluentSelect TOption="CertificateProfile" TValue="CertificateProfile"
                                       Items="@availableProfiles"
                                       OptionText="@(t => ProfileOptionText(t))"
-                                      SelectedOption="@selectedProfile"
-                                      SelectedOptionChanged="OnProfileSelected"
+                                      Value="@selectedProfile"
+                                      ValueChanged="OnProfileSelected"
                                       Label="Profile"
                                       Style="width: 100%;" />
                         @if (selectedProfile?.Description != null)
@@ -448,12 +439,12 @@
                         }
                         @if (noCompatibleRenewalProfile && IdentityLocked)
                         {
-                            <FluentMessageBar Intent="@MessageIntent.Warning" AllowDismiss="false">
+                            <FluentMessageBar Intent="@MessageBarIntent.Warning" AllowDismiss="false">
                                 No profile issues the same kind of certificate (CA flag, key usages, extended key usages
                                 and required SAN types). Check the profile before issuing.
                             </FluentMessageBar>
                         }
-                        <FluentTextField @bind-Value="issuanceSubjectDn"
+                        <FluentTextInput @bind-Value="issuanceSubjectDn"
                                          ReadOnly="@IdentityLocked"
                                          Label="@(IdentityLocked ? "Subject Distinguished Name (kept from the certificate)" : "Subject Distinguished Name (required)")"
                                          Required="true"
@@ -465,17 +456,17 @@
                                 A Subject DN (at minimum a CN=) is required to issue the certificate.
                             </div>
                         }
-                        <FluentTextField @bind-Value="issuanceCertName" Label="Display Name (optional)"
+                        <FluentTextInput @bind-Value="issuanceCertName" Label="Display Name (optional)"
                                          Placeholder="Defaults to CN value"
                                          Style="width: 100%;" />
                         <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
-                            <FluentDatePicker @bind-Value="issuanceNotBeforeNullable" Label="Not Before" Style="flex: 1; min-width: 180px;" />
-                            <FluentDatePicker @bind-Value="issuanceNotAfterNullable" Label="Not After" Style="flex: 1; min-width: 180px;" />
+                            <FluentDatePicker TValue="DateTime?" @bind-Value="issuanceNotBeforeNullable" Label="Not Before" Style="flex: 1; min-width: 180px;" />
+                            <FluentDatePicker TValue="DateTime?" @bind-Value="issuanceNotAfterNullable" Label="Not After" Style="flex: 1; min-width: 180px;" />
                         </div>
                         @if (urlChangeWarnings.Count > 0)
                         {
                             <FluentMessageBar Title="Profile changes CDP/AIA URLs"
-                                              Intent="@MessageIntent.Warning"
+                                              Intent="@MessageBarIntent.Warning"
                                               Style="margin: 0.5rem 0;">
                                 <ul style="margin: 0.25rem 0; padding-left: 1.25rem;">
                                     @foreach (var w in urlChangeWarnings)
@@ -487,7 +478,7 @@
                         }
                         @if (selectedProfile != null)
                         {
-                            <div style="border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; padding: 0.5rem; font-size: 0.8rem; opacity: 0.7;">
+                            <div style="border: 1px solid var(--colorNeutralStroke1); border-radius: 4px; padding: 0.5rem; font-size: 0.8rem; opacity: 0.7;">
                                 <strong>Profile:</strong>
                                 <span id="profile-key-summary">@PqcAlgorithms.DescribeProfileKey(selectedProfile.KeyAlgorithm, selectedProfile.KeySize, selectedProfile.EcdsaCurve, selectedProfile.HashAlgorithm)</span>
                                 | @selectedProfile.ValidityDays days
@@ -506,28 +497,28 @@
             </FluentAccordionItem>
 
             <FluentAccordionItem>
-                <HeadingTemplate>
+                <HeaderTemplate>
                     <span style="display: inline-flex; align-items: baseline; gap: 0.5rem; width: 100%;">
                         <strong>Extensions</strong>
                         <span style="opacity: 0.6; font-size: 0.8rem; font-weight: normal;">@ExtensionsSummary()</span>
                     </span>
-                </HeadingTemplate>
+                </HeaderTemplate>
                 <ChildContent>
                     <div style="display: flex; flex-direction: column; gap: 0.75rem; padding-top: 0.5rem;">
                         @if (selectedProfile?.IncludeCdp == true)
                         {
-                            <FluentLabel Typo="Typography.Subject">CRL Distribution Point URLs</FluentLabel>
+                            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">CRL Distribution Point URLs</FluentText>
                             @foreach (var cdp in issuanceCdpUrls)
                             {
                                 <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end;">
-                                    <FluentTextField @bind-Value="cdp.Value" Style="flex: 1;"
+                                    <FluentTextInput @bind-Value="cdp.Value" Style="flex: 1;"
                                                      Placeholder="http://crl.example.com/my.crl" />
-                                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                                   IconStart="@(new Icons.Regular.Size16.Delete())"
                                                   OnClick="@(() => issuanceCdpUrls.Remove(cdp))" />
                                 </FluentStack>
                             }
-                            <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                            <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                           IconStart="@(new Icons.Regular.Size16.Add())"
                                           OnClick="@(() => issuanceCdpUrls.Add(new IssuanceUrlEntry()))">
                                 Add CDP URL
@@ -535,24 +526,24 @@
                         }
                         @if (selectedProfile?.IncludeAia == true)
                         {
-                            <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.25rem;">Authority Information Access URLs</FluentLabel>
+                            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.25rem;">Authority Information Access URLs</FluentText>
                             @foreach (var aia in issuanceAiaUrls)
                             {
                                 <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end;">
-                                    <FluentTextField @bind-Value="aia.Value" Style="flex: 1;"
+                                    <FluentTextInput @bind-Value="aia.Value" Style="flex: 1;"
                                                      Placeholder="http://certs.example.com/ca.cer" />
-                                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                                   IconStart="@(new Icons.Regular.Size16.Delete())"
                                                   OnClick="@(() => issuanceAiaUrls.Remove(aia))" />
                                 </FluentStack>
                             }
-                            <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                            <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                           IconStart="@(new Icons.Regular.Size16.Add())"
                                           OnClick="@(() => issuanceAiaUrls.Add(new IssuanceUrlEntry()))">
                                 Add AIA URL
                             </FluentButton>
                         }
-                        <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.25rem;">Subject Alternative Names</FluentLabel>
+                        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.25rem;">Subject Alternative Names</FluentText>
                         @if (IdentityLocked)
                         {
                             <div id="renewal-identity-note" style="font-size: 0.8rem; opacity: 0.7;">
@@ -565,7 +556,7 @@
                             <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; margin-bottom: 0.5rem; flex-wrap: wrap;">
                                 @foreach (var sl in profileSanLists)
                                 {
-                                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                                   IconStart="@(new Icons.Regular.Size16.ListBar())"
                                                   OnClick="@(() => ShowSanListPickerDialog(sl))">
                                         @sl.Name
@@ -576,17 +567,17 @@
                         @foreach (var san in issuanceSans)
                         {
                             <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end;">
-                                <FluentSelect TOption="SanType"
+                                <FluentSelect TOption="SanType" TValue="SanType"
                                               Items="@sanTypeOptions"
                                               OptionText="@(s => Sigyll.Common.Validators.IssuanceValidator.SanTypeDisplayName(s))"
-                                              @bind-SelectedOption="san.Type"
+                                              @bind-Value="san.Type"
                                               Disabled="@IdentityLocked"
                                               Style="width: 120px;" />
-                                <FluentTextField @bind-Value="san.Value" Style="flex: 1;" ReadOnly="@IdentityLocked"
+                                <FluentTextInput @bind-Value="san.Value" Style="flex: 1;" ReadOnly="@IdentityLocked"
                                                  Placeholder="@GetSanPlaceholder(san.Type)" />
                                 @if (!IdentityLocked)
                                 {
-                                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                                   IconStart="@(new Icons.Regular.Size16.Delete())"
                                                   OnClick="@(() => RemoveSanEntry(san))" />
                                 }
@@ -594,7 +585,7 @@
                         }
                         @if (!IdentityLocked)
                         {
-                            <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                            <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                           IconStart="@(new Icons.Regular.Size16.Add())"
                                           OnClick="AddSanEntry">
                                 Add SAN
@@ -619,36 +610,36 @@
             </FluentAccordionItem>
 
             <FluentAccordionItem>
-                <HeadingTemplate>
+                <HeaderTemplate>
                     <span style="display: inline-flex; align-items: baseline; gap: 0.5rem; width: 100%;">
                         <strong>Key &amp; Storage</strong>
                         <span style="opacity: 0.6; font-size: 0.8rem; font-weight: normal;">@KeyStorageSummary()</span>
                     </span>
-                </HeadingTemplate>
+                </HeaderTemplate>
                 <ChildContent>
                     <div style="display: flex; flex-direction: column; gap: 0.75rem; padding-top: 0.5rem;">
                         @if (availableKeyStorageProviders.Count > 1)
                         {
-                            <FluentSelect TOption="string"
+                            <FluentSelect TOption="string" TValue="string"
                                           Items="@availableKeyStorageProviders"
                                           OptionText="@(s => s switch { "vault-transit" => "Vault Transit (remote signing)", "gcp-kms" => "GCP Cloud KMS (remote signing)", "pkcs11" => "PKCS #11 token (HSM signing)", _ => "Local (PFX)" })"
-                                          @bind-SelectedOption="issuanceKeyStorage"
+                                          @bind-Value="issuanceKeyStorage"
                                           Label="Key Storage"
                                           Style="width: 100%;" />
                         }
                         @if (issuanceKeyStorage == "local")
                         {
-                            <FluentTextField @bind-Value="issuancePfxPassword"
+                            <FluentTextInput @bind-Value="issuancePfxPassword"
                                              Label="PFX Password (for private key storage)"
-                                             TextFieldType="TextFieldType.Password"
+                                             TextInputType="TextInputType.Password"
                                              Style="width: 100%;" />
                             <FluentCheckbox @bind-Value="rememberIssuancePassword"
                                             Label="Remember password for this session" />
                         }
                         else
                         {
-                            <div style="border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; padding: 0.5rem; font-size: 0.8rem; color: var(--accent-fill-rest);">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" Style="vertical-align: middle;" />
+                            <div style="border: 1px solid var(--colorNeutralStroke1); border-radius: 4px; padding: 0.5rem; font-size: 0.8rem; color: var(--colorBrandBackground);">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" Style="vertical-align: middle;" Color="Color.Primary" />
                                 Private key will be generated and stored in @KeyStorageSummary() — it never leaves the provider.
                             </div>
                         }
@@ -657,27 +648,26 @@
             </FluentAccordionItem>
         </FluentAccordion>
         </div>
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="IssueCertificateAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="IssueCertificateAsync"
                       Disabled="@(isIssuing || string.IsNullOrWhiteSpace(issuanceSubjectDn) || (issuanceKeyStorage == "local" && string.IsNullOrWhiteSpace(issuancePfxPassword)) || selectedProfile == null || MissingRequiredSanTypes().Count > 0 || InvalidSanError() != null || !Access.CanOperate)">
             @(isIssuing ? "Generating..." : "Generate Certificate")
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => issuanceDialogHidden = true)"
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => issuanceDialogHidden = true)"
                       Disabled="@isIssuing">
             Cancel
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>
 
 @* Issue Direct PQC Pair dialog *@
-<FluentDialog Id="@TrustDomainDialogs.DirectPair" @bind-Hidden="@directPairDialogHidden" Modal="true" TrapFocus="true"
-              Style="--dialog-width: 760px; max-width: 95vw; max-height: 85vh; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>
+<SgDialog Id="@TrustDomainDialogs.DirectPair" @bind-Hidden="@directPairDialogHidden"
+              Style="--dialog-width: 760px; max-width: 95vw; max-height: 85vh;" Resizable="true" BodyStyle="max-height: 62vh; overflow-y: auto;">
+    <Header>
         <span>@(directPairRekey != null ? "Re-key Direct PQC Pair" : "Issue Direct PQC Pair") — signed by @directPairCaName</span>
-    </FluentDialogHeader>
-    <FluentDialogBody Style="max-height: 62vh; overflow-y: auto;">
+    </Header>
+    <Body>
         <div class="direct-pair" style="display: flex; flex-direction: column; gap: 0.75rem;">
             <p style="margin: 0; font-size: 0.85rem; opacity: 0.8;">
                 ML-DSA only signs and ML-KEM only encrypts, so a Direct address needs two certificates.
@@ -686,7 +676,7 @@
             </p>
             @if (directPairRekey != null)
             {
-                <FluentMessageBar Id="direct-rekey-notice" Intent="@MessageIntent.Info" AllowDismiss="false" Title="Re-keying both halves">
+                <FluentMessageBar Id="direct-rekey-notice" Intent="@MessageBarIntent.Info" AllowDismiss="false" Title="Re-keying both halves">
                     <div style="display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.25rem;">
                         <div>
                             The new encryption certificate carries the RFC 9763 Related Certificate extension
@@ -705,7 +695,7 @@
                 var urlWarnings = DirectPairUrlWarnings;
                 @if (urlWarnings.Count > 0 && directPairResult?.Success != true)
                 {
-                    <FluentMessageBar Id="direct-url-changes" Title="Profile changes CDP/AIA URLs" Intent="@MessageIntent.Warning">
+                    <FluentMessageBar Id="direct-url-changes" Title="Profile changes CDP/AIA URLs" Intent="@MessageBarIntent.Warning">
                         <ul style="margin: 0.25rem 0; padding-left: 1.25rem;">
                             @foreach (var w in urlWarnings)
                             {
@@ -720,38 +710,38 @@
                 <FluentRadio Value="@nameof(DirectBinding.Address)">Address-bound (rfc822Name)</FluentRadio>
                 <FluentRadio Value="@nameof(DirectBinding.Domain)">Domain-bound (dNSName)</FluentRadio>
             </FluentRadioGroup>
-            <FluentTextField Id="direct-identifier" @bind-Value="directPairIdentifier" Immediate="true"
+            <FluentTextInput Id="direct-identifier" @bind-Value="directPairIdentifier" Immediate="true"
                              Label="@(directPairBinding == DirectBinding.Address ? "Direct address" : "Direct domain")"
                              Placeholder="@(directPairBinding == DirectBinding.Address ? "alice@direct.example.org" : "direct.example.org")"
                              Disabled="@(directPairResult?.Success == true || directPairRekey != null)" Style="width: 100%;" />
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
-                <FluentSelect TOption="CertificateProfile" Id="direct-signing-profile"
+                <FluentSelect TOption="CertificateProfile" TValue="CertificateProfile" Id="direct-signing-profile"
                               Label="Signing profile (ML-DSA)"
                               Items="@directSigningProfiles"
-                              OptionText="@(t => t.Name)" OptionValue="@(t => t.Id.ToString())"
-                              @bind-SelectedOption="directSigningProfile"
+                              OptionText="@(t => t.Name)" OptionSelectedComparer="@(OptionComparer.By<CertificateProfile, int>(t => t.Id))"
+                              @bind-Value="directSigningProfile"
                               Disabled="@(directPairResult?.Success == true)" Style="width: 100%;" />
-                <FluentSelect TOption="CertificateProfile" Id="direct-encryption-profile"
+                <FluentSelect TOption="CertificateProfile" TValue="CertificateProfile" Id="direct-encryption-profile"
                               Label="Encryption profile (ML-KEM)"
                               Items="@directEncryptionProfiles"
-                              OptionText="@(t => t.Name)" OptionValue="@(t => t.Id.ToString())"
-                              @bind-SelectedOption="directEncryptionProfile"
+                              OptionText="@(t => t.Name)" OptionSelectedComparer="@(OptionComparer.By<CertificateProfile, int>(t => t.Id))"
+                              @bind-Value="directEncryptionProfile"
                               Disabled="@(directPairResult?.Success == true)" Style="width: 100%;" />
             </div>
             @if (directSigningProfiles.Count == 0 || directEncryptionProfiles.Count == 0)
             {
-                <FluentMessageBar Intent="@MessageIntent.Warning" AllowDismiss="false">
+                <FluentMessageBar Intent="@MessageBarIntent.Warning" AllowDismiss="false">
                     Needs an ML-DSA signing profile (digitalSignature only) and an ML-KEM profile (keyEncipherment only).
                     The presets "Direct Signing (ML-DSA-87)" and "Direct Encryption (ML-KEM-1024)" are created at startup.
                 </FluentMessageBar>
             }
-            <FluentTextField Id="direct-pfx-password" @bind-Value="directPairPassword" Immediate="true"
-                             Label="PFX password (both private keys)" TextFieldType="TextFieldType.Password"
+            <FluentTextInput Id="direct-pfx-password" @bind-Value="directPairPassword" Immediate="true"
+                             Label="PFX password (both private keys)" TextInputType="TextInputType.Password"
                              Disabled="@(directPairResult?.Success == true)" Style="width: 100%;" />
 
             @if (directPairResult?.Success == true)
             {
-                <FluentMessageBar Intent="@MessageIntent.Success" AllowDismiss="false" Title="@(directPairRekey != null ? "Pair re-keyed" : "Pair issued")">
+                <FluentMessageBar Intent="@MessageBarIntent.Success" AllowDismiss="false" Title="@(directPairRekey != null ? "Pair re-keyed" : "Pair issued")">
                     Signing certificate #@directPairResult.SigningCertificateId and encryption certificate
                     #@directPairResult.EncryptionCertificateId for @directPairIdentifier.Trim().
                 </FluentMessageBar>
@@ -759,7 +749,7 @@
 
             @if (directRoundTrip != null)
             {
-                <div id="direct-round-trip" style="border: 1px solid var(--neutral-stroke-rest); border-radius: 6px; padding: 0.5rem 0.75rem;">
+                <div id="direct-round-trip" style="border: 1px solid var(--colorNeutralStroke1); border-radius: 6px; padding: 0.5rem 0.75rem;">
                     <strong>Round trip: @(directRoundTrip.Passed ? "passed" : "failed")</strong>
                     <ol style="margin: 0.4rem 0 0; padding-left: 1.4rem; display: flex; flex-direction: column; gap: 0.3rem;">
                         @foreach (var step in directRoundTrip.Steps)
@@ -775,37 +765,36 @@
                 </div>
             }
         </div>
-    </FluentDialogBody>
-    <FluentDialogFooter>
+    </Body>
+    <Footer>
         @if (directPairResult?.Success == true)
         {
-            <FluentButton Id="direct-run-round-trip" Appearance="Appearance.Accent" OnClick="RunDirectRoundTripAsync"
+            <FluentButton Id="direct-run-round-trip" Appearance="ButtonAppearance.Primary" OnClick="RunDirectRoundTripAsync"
                           Disabled="@(isRunningRoundTrip || !Access.CanOperate)">
                 @(isRunningRoundTrip ? "Running..." : "Run Round-Trip Test")
             </FluentButton>
         }
         else
         {
-            <FluentButton Id="direct-issue-pair" Appearance="Appearance.Accent" OnClick="IssueDirectPairAsync"
+            <FluentButton Id="direct-issue-pair" Appearance="ButtonAppearance.Primary" OnClick="IssueDirectPairAsync"
                           Disabled="@(!CanIssueDirectPair || !Access.CanOperate)">
                 @(isIssuingDirectPair ? (directPairRekey != null ? "Re-keying..." : "Issuing...") : (directPairRekey != null ? "Re-key Pair" : "Issue Pair"))
             </FluentButton>
         }
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => directPairDialogHidden = true)"
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => directPairDialogHidden = true)"
                       Disabled="@(isIssuingDirectPair || isRunningRoundTrip)">
             Close
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>
 
 @* Re-sign Certificate dialog *@
-<FluentDialog Id="@TrustDomainDialogs.Resign" @bind-Hidden="@resignDialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 500px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Re-sign Certificate (Same Key)</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.Resign" @bind-Hidden="@resignDialogHidden"
+              Style="min-width: 500px;" Resizable="true">
+    <Header>Re-sign Certificate (Same Key)</Header>
+    <Body>
         <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-            <FluentMessageBar Intent="MessageIntent.Info">
+            <FluentMessageBar Intent="MessageBarIntent.Info">
                 Re-signing creates a new certificate with the <strong>same key pair</strong> and extensions
                 but a new serial number and validity period. Downstream certificates that chain to this
                 certificate via AKI/SKI will continue to validate without re-issuance.
@@ -822,35 +811,34 @@
             }
 
             <div style="display: flex; gap: 1rem;">
-                <FluentDatePicker @bind-Value="resignNotBefore" Label="Not Before" Style="flex: 1;" />
-                <FluentDatePicker @bind-Value="resignNotAfter" Label="Not After" Style="flex: 1;" />
+                <FluentDatePicker TValue="DateTime?" @bind-Value="resignNotBefore" Label="Not Before" Style="flex: 1;" />
+                <FluentDatePicker TValue="DateTime?" @bind-Value="resignNotAfter" Label="Not After" Style="flex: 1;" />
             </div>
 
-            <FluentTextField @bind-Value="resignPfxPassword"
+            <FluentTextInput @bind-Value="resignPfxPassword"
                              Label="PFX Password (for private key storage)"
-                             TextFieldType="TextFieldType.Password"
+                             TextInputType="TextInputType.Password"
                              Style="width: 100%;" />
         </div>
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="ResignCertificateAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ResignCertificateAsync"
                       Disabled="@(isResigning || string.IsNullOrWhiteSpace(resignPfxPassword) || !Access.CanOperate)">
             @(isResigning ? "Re-signing..." : "Re-sign Certificate")
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => resignDialogHidden = true)"
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => resignDialogHidden = true)"
                       Disabled="@isResigning">
             Cancel
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>
 
-<FluentDialog Id="@TrustDomainDialogs.Revoke" @bind-Hidden="@revokeDialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 450px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Revoke Certificate</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.Revoke" @bind-Hidden="@revokeDialogHidden"
+              Style="min-width: 450px;" Resizable="true">
+    <Header>Revoke Certificate</Header>
+    <Body>
         <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-            <FluentMessageBar Intent="MessageIntent.Warning">
+            <FluentMessageBar Intent="MessageBarIntent.Warning">
                 Revoking a certificate is permanent. The certificate will be marked as revoked
                 and included in the next CRL generation.
             </FluentMessageBar>
@@ -869,7 +857,7 @@
 
             @if (revokeImpacts is { Count: > 0 })
             {
-                <FluentMessageBar Title="Downstream impact" Intent="MessageIntent.Error">
+                <FluentMessageBar Title="Downstream impact" Intent="MessageBarIntent.Error">
                     <ul style="margin: 0.25rem 0; padding-left: 1.25rem;">
                         @foreach (var item in revokeImpacts)
                         {
@@ -879,31 +867,31 @@
                 </FluentMessageBar>
             }
 
-            <FluentSelect TOption="RevokeReasonOption"
+            <FluentSelect TOption="RevokeReasonOption" TValue="RevokeReasonOption"
                           Items="@revokeReasonOptions"
                           OptionText="@(r => r.Label)"
-                          @bind-SelectedOption="selectedRevokeReason"
+                          @bind-Value="selectedRevokeReason"
                           Label="Revocation Reason"
                           Style="width: 100%;" />
         </div>
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" Class="sg-revoke" OnClick="RevokeCertificateAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" Class="sg-revoke" OnClick="RevokeCertificateAsync"
                       Disabled="@(isRevoking || !Access.CanOperate)">
             @(isRevoking ? "Revoking..." : "Revoke Certificate")
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => revokeDialogHidden = true)"
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => revokeDialogHidden = true)"
                       Disabled="@isRevoking">
             Cancel
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>
 
 @if (isLoadingTree && treeNodes.Count == 0 && trustDomainDetails == null)
 {
     <FluentCard Style="margin-top: 1rem; text-align: center; padding: 2rem;">
-        <FluentProgressRing />
-        <FluentLabel Typo="Typography.Body" Style="margin-top: 0.5rem; opacity: 0.7;">Loading certificates...</FluentLabel>
+        <FluentSpinner />
+        <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-top: 0.5rem; opacity: 0.7;">Loading certificates...</FluentText>
     </FluentCard>
 }
 else if (TrustDomainId > 0 && trustDomainDetails != null)
@@ -911,10 +899,10 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
     RenderFragment treePanel = @<text>
             <FluentCard Style="height: 100%; display: flex; flex-direction: column;">
                 <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem;">
-                    <FluentLabel Typo="Typography.Subject" Style="flex: 1; min-width: 0;">
+                    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="flex: 1; min-width: 0;">
                         Certificate authorities
-                    </FluentLabel>
-                    <FluentButton Appearance="@(IsTreeFilterActive ? Appearance.Accent : Appearance.Stealth)"
+                    </FluentText>
+                    <FluentButton Appearance="@(IsTreeFilterActive ? ButtonAppearance.Primary : ButtonAppearance.Subtle)"
                                   Size="ButtonSize.Small"
                                   OnClick="ToggleTreeFilterAsync"
                                   Title="Filter certificates and CRLs"
@@ -923,20 +911,20 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                 @if (treeFilterExpanded)
                 {
                     <div style="display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.5rem;">
-                        <FluentSearch @bind-Value="treeFilterText"
+                        <FluentTextInput @bind-Value="treeFilterText"
                                       @bind-Value:after="OnTreeFilterChanged"
                                       Immediate="true"
                                       ImmediateDelay="150"
                                       Placeholder="Filter by CN, subject, thumbprint..."
-                                      Style="width: 100%;" />
+                                      Style="width: 100%;"><StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" Color="Color.Primary" /></StartTemplate></FluentTextInput>
                         <div style="display: flex; gap: 0.35rem; align-items: end;">
-                            <FluentSelect TOption="TreeStatusFilterOption"
+                            <FluentSelect TOption="TreeStatusFilterOption" TValue="TreeStatusFilterOption"
                                           Items="@treeStatusFilterOptions"
                                           OptionText="@(o => o.Label)"
-                                          SelectedOption="@selectedTreeStatusFilter"
-                                          SelectedOptionChanged="OnTreeStatusFilterChanged"
+                                          Value="@selectedTreeStatusFilter"
+                                          ValueChanged="OnTreeStatusFilterChanged"
                                           Style="flex: 1; min-width: 0;" />
-                            <FluentButton Appearance="Appearance.Stealth"
+                            <FluentButton Appearance="ButtonAppearance.Subtle"
                                           Size="ButtonSize.Small"
                                           OnClick="ClearTreeFilter"
                                           Disabled="@(!IsTreeFilterActive)"
@@ -1008,7 +996,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                     Expanded="@IsExpanded(TrustDomainNodeKey(trustDomainDetails.Id))"
                                     ExpandedChanged="@(expanded => OnNodeExpandedChangedAsync(TrustDomainNodeKey(trustDomainDetails.Id), expanded))">
                         <span slot="start" style="display: flex; align-items: center; gap: 0.35rem;">
-                            <FluentIcon Value="@(new Icons.Regular.Size16.Organization())" />
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Organization())" Color="Color.Primary" />
                         </span>
                     @foreach (var root in VisibleRoots())
                     {
@@ -1075,28 +1063,28 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                     <div id="trust-domain-details">
                     <FluentStack Orientation="Orientation.Horizontal"
                                  Style="align-items: center; gap: 0.5rem; background-color: var(--sg-band); border-left: 3px solid var(--sg-accent-line); border-radius: 0 4px 4px 0; margin: -0.5rem -0.5rem 0 -0.5rem; padding: 0.5rem;">
-                        <FluentIcon Value="@(new Icons.Regular.Size20.Organization())" />
-                        <FluentLabel Typo="Typography.Subject">@td.Name</FluentLabel>
+                        <FluentIcon Value="@(new Icons.Regular.Size20.Organization())" Color="Color.Primary" />
+                        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">@td.Name</FluentText>
                         <FluentSpacer />
-                        <FluentBadge BackgroundColor="var(--sg-tag)" Color="white">Trust Domain</FluentBadge>
+                        <FluentBadge BackgroundColor="var(--sg-tag)" Style="color: white;">Trust Domain</FluentBadge>
                         @if (td.Enabled)
                         {
-                            <FluentBadge BackgroundColor="#4caf50" Color="white">Enabled</FluentBadge>
+                            <FluentBadge BackgroundColor="#4caf50" Style="color: white;">Enabled</FluentBadge>
                         }
                         else
                         {
-                            <FluentBadge BackgroundColor="#666" Color="white">Disabled</FluentBadge>
+                            <FluentBadge BackgroundColor="#666" Style="color: white;">Disabled</FluentBadge>
                         }
                     </FluentStack>
 
                     <FluentStack Class="sg-toolbar" Orientation="Orientation.Horizontal" Style="margin-top: 0.5rem; gap: 0.5rem;" Wrap="true">
-                        <FluentButton Appearance="Appearance.Outline"
+                        <FluentButton Appearance="ButtonAppearance.Outline"
                                       IconStart="@(new Icons.Regular.Size16.Edit())"
                                       OnClick="EditTrustDomain"
                                       title="Change the name, description, publishing and policies of this trust domain">
                             Edit
                         </FluentButton>
-                        <FluentButton Appearance="Appearance.Outline"
+                        <FluentButton Appearance="ButtonAppearance.Outline"
                                       IconStart="@(new Icons.Regular.Size16.ArrowExportUp())"
                                       OnClick="@(() => treeExportDialog.ShowAsync(TrustDomainId))" Disabled="@(!Access.CanOperate)"
                                       title="Export this trust domain as one zip file that another Sigyll can import">
@@ -1106,7 +1094,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             @if (CanBackUpToVault)
                             {
                                 <FluentMenuItem OnClick="@(() => vaultBackupDialog.ShowAsync(TrustDomainId))" Disabled="@(!CanExportToVault)">
-                                    <FluentIcon Value="@(new Icons.Regular.Size16.CloudArrowUp())" slot="start" />
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.CloudArrowUp())" Slot="start" Color="Color.Primary" />
                                     Back up to Vault
                                 </FluentMenuItem>
                                 <FluentDivider />
@@ -1114,7 +1102,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             <div class="sg-menu-heading">Permanent</div>
                             <FluentMenuItem Class="sg-menu-danger" OnClick="DeleteTrustDomainAsync" Disabled="@(!Access.CanAdminister)"
                                             title="Delete this trust domain and every certificate and CRL in it">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="var(--sg-bad)" slot="start" />
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="var(--sg-bad)" Slot="start" />
                                 Delete…
                             </FluentMenuItem>
                         </MoreActions>
@@ -1126,7 +1114,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             No certificates found in this trust domain.
                             @if (Access.CanOperate)
                             {
-                                <FluentAnchor Href="javascript:void(0)" OnClick="@(() => showDropZone = true)">Import a certificate</FluentAnchor>
+                                <FluentLink Href="javascript:void(0)" OnClick="@(() => showDropZone = true)">Import a certificate</FluentLink>
                                 <text>or create a new root CA to get started.</text>
                             }
                         </p>
@@ -1145,12 +1133,12 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         <span>
                             @if (td.RequireHardwareKeys)
                             {
-                                <FluentBadge BackgroundColor="#1565c0" Color="white">HSM only</FluentBadge>
+                                <FluentBadge BackgroundColor="#1565c0" Style="color: white;">HSM only</FluentBadge>
                                 <span style="margin-left: 0.35rem;">New CA keys must be held in an HSM; CAs with keys elsewhere cannot issue.</span>
                             }
                             else
                             {
-                                <FluentBadge BackgroundColor="#666" Color="white">Any</FluentBadge>
+                                <FluentBadge BackgroundColor="#666" Style="color: white;">Any</FluentBadge>
                                 <span style="margin-left: 0.35rem;">CA keys are not required to be held in an HSM.</span>
                             }
                         </span>
@@ -1159,15 +1147,15 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             @switch (td.PqcChainPolicy)
                             {
                                 case PqcChainPolicy.Require:
-                                    <FluentBadge BackgroundColor="#6a1b9a" Color="white">Required</FluentBadge>
+                                    <FluentBadge BackgroundColor="#6a1b9a" Style="color: white;">Required</FluentBadge>
                                     <span style="margin-left: 0.35rem;">A post-quantum certificate can't be issued under a classical (RSA or ECDSA) CA.</span>
                                     break;
                                 case PqcChainPolicy.Warn:
-                                    <FluentBadge BackgroundColor="#b26a00" Color="white">Warn</FluentBadge>
+                                    <FluentBadge BackgroundColor="#b26a00" Style="color: white;">Warn</FluentBadge>
                                     <span style="margin-left: 0.35rem;">A post-quantum certificate under a classical CA is issued with a warning.</span>
                                     break;
                                 default:
-                                    <FluentBadge BackgroundColor="#666" Color="white">Off</FluentBadge>
+                                    <FluentBadge BackgroundColor="#666" Style="color: white;">Off</FluentBadge>
                                     <span style="margin-left: 0.35rem;">A post-quantum certificate under a classical CA is issued without a check.</span>
                                     break;
                             }
@@ -1180,7 +1168,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         <span>@TimeDisplay.Format(td.CreatedAt)</span>
                     </div>
 
-                    <FluentLabel Typo="Typography.Subject" Style="margin-top: 1rem;">Publishing</FluentLabel>
+                    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 1rem;">Publishing</FluentText>
                     @if (td.BaseUrls.Count == 0)
                     {
                         <p style="font-size: 0.9rem; opacity: 0.7; margin: 0.25rem 0 0;">
@@ -1207,16 +1195,16 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                 @* CRL Detail Panel *@
                 <FluentCard Style="height: auto;">
                     <FluentStack Orientation="Orientation.Horizontal" Style="align-items: center; gap: 0.5rem;">
-                        <FluentLabel Typo="Typography.Subject">CRL #@selectedCrl.CrlNumber</FluentLabel>
+                        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">CRL #@selectedCrl.CrlNumber</FluentText>
                         <FluentSpacer />
                         <CrlBadge Status="@selectedCrl.TimeStatus" />
                         @if (selectedCrl.SignatureValid)
                         {
-                            <FluentBadge BackgroundColor="#4caf50" Color="white" Style="font-size: 0.75rem;">Sig Valid</FluentBadge>
+                            <FluentBadge BackgroundColor="#4caf50" Style="color: white; font-size: 0.75rem;">Sig Valid</FluentBadge>
                         }
                         else
                         {
-                            <FluentBadge BackgroundColor="#e94560" Color="white" Style="font-size: 0.75rem;">Sig INVALID</FluentBadge>
+                            <FluentBadge BackgroundColor="#e94560" Style="color: white; font-size: 0.75rem;">Sig INVALID</FluentBadge>
                         }
                     </FluentStack>
 
@@ -1230,21 +1218,21 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         <MoreActions>
                             <FluentMenuItem OnClick="ArchiveSelectedAsync" Disabled="@(!Access.CanOperate)"
                                             title="Archive this CRL (hidden but preserved)">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.Archive())" slot="start" />
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Archive())" Slot="start" Color="Color.Primary" />
                                 Archive
                             </FluentMenuItem>
                             <FluentDivider />
                             <div class="sg-menu-heading">Permanent</div>
                             <FluentMenuItem Class="sg-menu-danger" OnClick="DeleteSelectedAsync" Disabled="@(!Access.CanAdminister)"
                                             title="Permanently delete this CRL">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="var(--sg-bad)" slot="start" />
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="var(--sg-bad)" Slot="start" />
                                 Delete…
                             </FluentMenuItem>
                         </MoreActions>
                     </FluentStack>
 
                     <FluentAccordion Style="margin-top: 1rem;">
-                        <FluentAccordionItem Heading="General Information" Expanded="true">
+                        <FluentAccordionItem Header="General Information" Expanded="true">
                             <div style="display: grid; grid-template-columns: 150px 1fr; gap: 0.5rem; font-size: 0.9rem;">
                                 <strong>CRL Number</strong>
                                 <span>@selectedCrl.CrlNumber</span>
@@ -1273,7 +1261,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
 
                         @if (selectedCrl.RevokedCertificates.Count > 0)
                         {
-                            <FluentAccordionItem Heading="@($"Revoked Certificates ({selectedCrl.RevokedCertificates.Count})")" Expanded="true">
+                            <FluentAccordionItem Header="@($"Revoked Certificates ({selectedCrl.RevokedCertificates.Count})")" Expanded="true">
                                 <FluentDataGrid Items="@selectedCrl.RevokedCertificates.AsQueryable()" Style="font-size: 0.85rem;">
                                     <PropertyColumn Property="@(r => r.SerialNumber)" Title="Serial Number" />
                                     <PropertyColumn Property="@(r => TimeDisplay.FormatMedium(r.RevocationDate))" Title="@($"Revocation Date ({TimeDisplay.Label})")" />
@@ -1282,7 +1270,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             </FluentAccordionItem>
                         }
 
-                        <FluentAccordionItem Heading="ASN.1 Structure">
+                        <FluentAccordionItem Header="ASN.1 Structure">
                             <Asn1TreeView RootNode="@asn1Root" />
                         </FluentAccordionItem>
                     </FluentAccordion>
@@ -1296,16 +1284,16 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                  Style="align-items: center; gap: 0.5rem; background-color: var(--sg-band); border-left: 3px solid var(--sg-accent-line); border-radius: 0 4px 4px 0; margin: -0.5rem -0.5rem 0 -0.5rem; padding: 0.5rem;">
                         @if (isRenaming)
                         {
-                            <FluentTextField @bind-Value="renamingValue"
+                            <FluentTextInput @bind-Value="renamingValue"
                                              Style="flex: 1; font-size: 1rem;"
                                              Autofocus="true"
                                              @onkeydown="OnRenameKeyDown" />
-                            <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
+                            <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small"
                                           IconStart="@(new Icons.Regular.Size16.Checkmark())"
                                           OnClick="SaveRenameAsync" Disabled="@(!Access.CanOperate)"
                                           Title="Save name"
                                           Style="min-width: 24px; padding: 2px;" />
-                            <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
+                            <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small"
                                           IconStart="@(new Icons.Regular.Size16.Dismiss())"
                                           OnClick="CancelRename"
                                           Title="Cancel rename"
@@ -1313,8 +1301,8 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         }
                         else
                         {
-                            <FluentLabel Typo="Typography.Subject">@selectedNode?.Name</FluentLabel>
-                            <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
+                            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">@selectedNode?.Name</FluentText>
+                            <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small"
                                           IconStart="@(new Icons.Regular.Size16.Edit())"
                                           OnClick="StartRename" Disabled="@(!Access.CanOperate)"
                                           Title="Rename certificate"
@@ -1323,15 +1311,15 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         <FluentSpacer />
                         @if (selectedNodeHasPrivateKey)
                         {
-                            <FluentBadge BackgroundColor="var(--sg-good)" Color="white" Style="font-size: 0.75rem;">Operational</FluentBadge>
+                            <FluentBadge BackgroundColor="var(--sg-good)" Style="color: white; font-size: 0.75rem;">Operational</FluentBadge>
                         }
                         else if (selectedNodeHasRemoteKey)
                         {
-                            <FluentBadge BackgroundColor="#1565c0" Color="white" Style="font-size: 0.75rem;">Vault Transit</FluentBadge>
+                            <FluentBadge BackgroundColor="#1565c0" Style="color: white; font-size: 0.75rem;">Vault Transit</FluentBadge>
                         }
                         else
                         {
-                            <FluentBadge BackgroundColor="#666" Color="white" Style="font-size: 0.75rem;">Trust Only</FluentBadge>
+                            <FluentBadge BackgroundColor="#666" Style="color: white; font-size: 0.75rem;">Trust Only</FluentBadge>
                         }
                         <CertBadge Status="@(selectedNode?.Status ?? CertificateStatus.Valid)" Quiet="@(selectedNode?.LeftToExpire == true)" />
                     </FluentStack>
@@ -1342,7 +1330,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         }
                         @if (isSigningCa)
                         {
-                            <FluentButton Appearance="Appearance.Accent"
+                            <FluentButton Appearance="ButtonAppearance.Primary"
                                           IconStart="@(new Icons.Regular.Size16.Add())"
                                           OnClick="@(() => ShowIssuanceDialog(selectedNode!.Id, selectedNode.Name))" Disabled="@(!Access.CanOperate)"
                                           title="Issue a new certificate signed by this CA">
@@ -1364,7 +1352,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                 .p12
                             </ExportButton>
                         }
-                        <FluentButton Appearance="Appearance.Outline"
+                        <FluentButton Appearance="ButtonAppearance.Outline"
                                       IconStart="@(new Icons.Regular.Size16.Certificate())"
                                       OnClick="CopyCertBase64Async"
                                       title="Copy certificate as base64-encoded DER (for x5c header)">
@@ -1372,7 +1360,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         </FluentButton>
                         @if (isSigningCa)
                         {
-                            <FluentButton Appearance="Appearance.Outline"
+                            <FluentButton Appearance="ButtonAppearance.Outline"
                                           IconStart="@(new Icons.Regular.Size16.DocumentArrowRight())"
                                           OnClick="ShowPublishCrlDialog"
                                           Disabled="@(isGeneratingCrl || !Access.CanOperate)"
@@ -1386,31 +1374,31 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             {
                                 <FluentMenuItem OnClick="@(() => ShowDirectPairDialog(selectedNode!.Id, selectedNode.Name))" Disabled="@(!Access.CanOperate)"
                                                 title="Issue the two post-quantum certificates a Direct address or domain needs: ML-DSA signing + ML-KEM encryption">
-                                    <FluentIcon Value="@(new Icons.Regular.Size16.MailShield())" slot="start" />
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.MailShield())" Slot="start" Color="Color.Primary" />
                                     Issue Direct PQC Pair
                                 </FluentMenuItem>
                             }
                             <FluentMenuItem OnClick="ShowSimilarDialog" Disabled="@(!Access.CanOperate)"
                                             title="Issue a new certificate pre-populated with this certificate's metadata">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" slot="start" />
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Slot="start" Color="Color.Primary" />
                                 Issue Similar
                             </FluentMenuItem>
                             <FluentMenuItem OnClick="ShowRenewDialog" Disabled="@(!Access.CanOperate)"
                                             title="Re-key: new key pair, new serial, new validity. Downstream certs need re-issuance.">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" slot="start" />
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" Slot="start" Color="Color.Primary" />
                                 Re-key
                             </FluentMenuItem>
                             @if (isSigningCa)
                             {
                                 <FluentMenuItem OnClick="ShowResignDialog" Disabled="@(!Access.CanOperate)"
                                                 title="Re-sign: same key, new serial and validity. Downstream certs remain valid.">
-                                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" slot="start" />
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" Slot="start" Color="Color.Primary" />
                                     Re-sign
                                 </FluentMenuItem>
                             }
                             <FluentMenuItem OnClick="ShowCsrDialog" Disabled="@(!Access.CanOperate)"
                                             title="Create a PKCS#10 certificate signing request modeled on this certificate, to submit to an external CA">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" slot="start" />
+                                <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Slot="start" Color="Color.Primary" />
                                 Create CSR
                             </FluentMenuItem>
                             @if (isSigningCa)
@@ -1419,28 +1407,28 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                 <div class="sg-menu-heading">CRL and AIA</div>
                                 <FluentMenuItem OnClick="GenerateCrlForSelectedAsync" Disabled="@(isGeneratingCrl || !Access.CanOperate)"
                                                 title="@(SelectedCaHasCrl ? "Regenerate CRL signed by this certificate, using the trust domain validity setting" : "Generate the first CRL signed by this certificate, using the trust domain validity setting")">
-                                    <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" slot="start" />
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" Slot="start" Color="Color.Primary" />
                                     @(SelectedCaHasCrl ? "Regen CRL" : "Generate CRL")
                                 </FluentMenuItem>
                                 @if (GetLatestCrlNode() is { } latestCrlNode)
                                 {
                                     <FluentMenuItem OnClick="@(() => DownloadAsync($"/api/crl/{latestCrlNode.Id}/download"))"
                                                     title="@($"Download the latest CRL ({latestCrlNode.Name}) to hand to an external CA or CDP host")">
-                                        <FluentIcon Value="@(new Icons.Regular.Size16.ArrowDownload())" slot="start" />
+                                        <FluentIcon Value="@(new Icons.Regular.Size16.ArrowDownload())" Slot="start" Color="Color.Primary" />
                                         Download CRL
                                     </FluentMenuItem>
                                     @if (vaultExportEnabled)
                                     {
                                         <FluentMenuItem OnClick="@(() => ExportToVaultAsync("Crl", latestCrlNode.Id, VaultExportArtifact.Crl, latestCrlNode.Name))"
                                                         Disabled="@(!CanExportToVault)" title="@VaultExportTitle">
-                                            <FluentIcon Value="@(new Icons.Regular.Size16.CloudArrowUp())" slot="start" />
+                                            <FluentIcon Value="@(new Icons.Regular.Size16.CloudArrowUp())" Slot="start" Color="Color.Primary" />
                                             Export CRL to Vault
                                         </FluentMenuItem>
                                     }
                                 }
                                 <FluentMenuItem OnClick="PublishAiaForSelectedAsync" Disabled="@(isPublishingAia || !Access.CanOperate)"
                                                 title="Publish this CA's public certificate to AIA endpoints">
-                                    <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" slot="start" />
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" Slot="start" Color="Color.Primary" />
                                     @(isPublishingAia ? "Publishing..." : "Publish AIA")
                                 </FluentMenuItem>
                             }
@@ -1450,19 +1438,19 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                 <div class="sg-menu-heading">Export</div>
                                 <FluentMenuItem OnClick="CopyPrivateKeyAsync" Disabled="@(!Access.CanExportKeys)"
                                                 title="@(Access.CanExportKeys ? "Copy private key as PKCS#8 PEM to clipboard" : OperatorAccess.ExportKeysHint)">
-                                    <FluentIcon Value="@(new Icons.Regular.Size16.Key())" slot="start" />
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.Key())" Slot="start" Color="Color.Primary" />
                                     Copy Key
                                 </FluentMenuItem>
                                 <FluentDivider />
                             }
                             <div class="sg-menu-heading">Organize</div>
                             <FluentMenuItem OnClick="ShowMoveDialog" Disabled="@(!Access.CanOperate)" title="Move to another trust domain">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowForward())" slot="start" />
+                                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowForward())" Slot="start" Color="Color.Primary" />
                                 Move…
                             </FluentMenuItem>
                             <FluentMenuItem OnClick="ArchiveSelectedAsync" Disabled="@(!Access.CanOperate)"
                                             title="Archive this certificate (hidden but preserved)">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.Archive())" slot="start" />
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Archive())" Slot="start" Color="Color.Primary" />
                                 Archive
                             </FluentMenuItem>
                             <FluentDivider />
@@ -1471,13 +1459,13 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             {
                                 <FluentMenuItem Class="sg-menu-revoke" OnClick="ShowRevokeDialog" Disabled="@(!Access.CanOperate)"
                                                 title="Revoke this certificate">
-                                    <FluentIcon Value="@(new Icons.Regular.Size16.ShieldDismiss())" Color="Color.Custom" CustomColor="#9c27b0" slot="start" />
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.ShieldDismiss())" Color="Color.Custom" CustomColor="#9c27b0" Slot="start" />
                                     Revoke…
                                 </FluentMenuItem>
                             }
                             <FluentMenuItem Class="sg-menu-danger" OnClick="DeleteSelectedAsync" Disabled="@(!Access.CanAdminister)"
                                             title="Permanently delete this certificate">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="var(--sg-bad)" slot="start" />
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="var(--sg-bad)" Slot="start" />
                                 Delete…
                             </FluentMenuItem>
                         </MoreActions>
@@ -1489,7 +1477,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                     }
 
                     <FluentAccordion Style="margin-top: 1rem;">
-                        <FluentAccordionItem Heading="General Information" Expanded="true">
+                        <FluentAccordionItem Header="General Information" Expanded="true">
                             <div style="display: grid; grid-template-columns: 150px 1fr; gap: 0.5rem; font-size: 0.9rem;">
                                 <strong>Subject</strong>
                                 <span>@selectedCert.Subject</span>
@@ -1498,7 +1486,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                     @selectedCert.Issuer
                                     @if (selectedCert.Subject != selectedCert.Issuer)
                                     {
-                                        <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
+                                        <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small"
                                                       IconStart="@(new Icons.Regular.Size16.Link())"
                                                       OnClick="LoadIssuerDetailsAsync"
                                                       Title="View issuer certificate details"
@@ -1550,7 +1538,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
 
                         @if (subjectAltNames.Count > 0)
                         {
-                            <FluentAccordionItem Heading="Subject Alternative Names" Expanded="true">
+                            <FluentAccordionItem Header="Subject Alternative Names" Expanded="true">
                                 <ul style="margin: 0; padding-left: 1.5rem; font-size: 0.9rem;">
                                     @foreach (var san in subjectAltNames)
                                     {
@@ -1562,18 +1550,18 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
 
                         @if (SelectedIsEndEntity)
                         {
-                            <FluentAccordionItem Heading="@TefcaHeading()" Expanded="@(tefcaResults != null)">
+                            <FluentAccordionItem Header="@TefcaHeading()" Expanded="@(tefcaResults != null)">
                                 <FluentStack Orientation="Orientation.Horizontal" Style="margin-bottom: 0.75rem; gap: 0.5rem; align-items: center;">
-                                    <FluentButton Id="tefca-check" Appearance="Appearance.Outline" OnClick="@(() => RunTefcaCheckAsync(false))"
+                                    <FluentButton Id="tefca-check" Appearance="ButtonAppearance.Outline" OnClick="@(() => RunTefcaCheckAsync(false))"
                                                   title="Check this certificate against the TEFCA FHIR certificate profile (no network access)"
                                                   Disabled="isCheckingTefca">
-                                        <FluentIcon Value="new Icons.Regular.Size16.ShieldTask()" />
+                                        <FluentIcon Value="new Icons.Regular.Size16.ShieldTask()" Color="Color.Primary" />
                                         @(isCheckingTefca ? "Checking..." : "TEFCA Check")
                                     </FluentButton>
-                                    <FluentButton Id="tefca-check-online" Appearance="Appearance.Outline" OnClick="@(() => RunTefcaCheckAsync(true))"
+                                    <FluentButton Id="tefca-check-online" Appearance="ButtonAppearance.Outline" OnClick="@(() => RunTefcaCheckAsync(true))"
                                                   title="Run the TEFCA check and also fetch every CDP and AIA URL to confirm it answers"
                                                   Disabled="@(isCheckingTefca || !TefcaConformance.CanProbeReachability)">
-                                        <FluentIcon Value="new Icons.Regular.Size16.Globe()" />
+                                        <FluentIcon Value="new Icons.Regular.Size16.Globe()" Color="Color.Primary" />
                                         Check Online
                                     </FluentButton>
                                 </FluentStack>
@@ -1587,7 +1575,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                     {
                                         <div style="border-left: 3px solid @TefcaColor(check.Outcome); padding: 0.35rem 0.75rem; margin-bottom: 0.4rem; font-size: 0.85rem;">
                                             <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: center;">
-                                                <FluentBadge BackgroundColor="@TefcaColor(check.Outcome)" Color="white" Style="font-size: 0.7rem;">@check.Outcome</FluentBadge>
+                                                <FluentBadge BackgroundColor="@TefcaColor(check.Outcome)" Style="color: white; font-size: 0.7rem;">@check.Outcome</FluentBadge>
                                                 <strong>@check.Name</strong>
                                             </FluentStack>
                                             <div style="word-break: break-word;">@check.Detail</div>
@@ -1599,45 +1587,45 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
 
                         @if (chainValidation != null)
                         {
-                            <FluentAccordionItem Heading="@($"Chain Validation {(chainValidation.IsValid ? "(Trusted)" : "(UNTRUSTED)")}")" Expanded="true">
+                            <FluentAccordionItem Header="@($"Chain Validation {(chainValidation.IsValid ? "(Trusted)" : "(UNTRUSTED)")}")" Expanded="true">
                                 <FluentStack Orientation="Orientation.Horizontal" Style="margin-bottom: 0.75rem; gap: 0.5rem; align-items: center;">
-                                    <FluentButton Appearance="Appearance.Outline" OnClick="RevalidateSelectedAsync"
+                                    <FluentButton Appearance="ButtonAppearance.Outline" OnClick="RevalidateSelectedAsync"
                                                   Title="Re-run chain validation using stored CRLs"
                                                   Disabled="isRevalidating || isValidatingOnline">
-                                        <FluentIcon Value="new Icons.Regular.Size16.ArrowSync()" />
+                                        <FluentIcon Value="new Icons.Regular.Size16.ArrowSync()" Color="Color.Primary" />
                                         @(isRevalidating ? "Validating..." : "Revalidate")
                                     </FluentButton>
-                                    <FluentButton Appearance="Appearance.Outline" OnClick="ValidateOnlineAsync"
+                                    <FluentButton Appearance="ButtonAppearance.Outline" OnClick="ValidateOnlineAsync"
                                                   Title="Validate chain by resolving CRL and AIA URLs online — only the root CA trust anchor is used from the database"
                                                   Disabled="isRevalidating || isValidatingOnline">
-                                        <FluentIcon Value="new Icons.Regular.Size16.Globe()" />
+                                        <FluentIcon Value="new Icons.Regular.Size16.Globe()" Color="Color.Primary" />
                                         @(isValidatingOnline ? "Resolving..." : "Validate Online")
                                     </FluentButton>
                                     @if (chainValidation.IsValid)
                                     {
-                                        <FluentBadge BackgroundColor="#4caf50" Color="white">Chain Valid</FluentBadge>
+                                        <FluentBadge BackgroundColor="#4caf50" Style="color: white;">Chain Valid</FluentBadge>
                                     }
                                     else
                                     {
-                                        <FluentBadge BackgroundColor="#d32f2f" Color="white">Chain Invalid</FluentBadge>
+                                        <FluentBadge BackgroundColor="#d32f2f" Style="color: white;">Chain Invalid</FluentBadge>
                                     }
                                     @if (chainValidation.ReachedTrustAnchor)
                                     {
-                                        <FluentBadge BackgroundColor="var(--sg-good)" Color="white">Trust Anchor Found</FluentBadge>
+                                        <FluentBadge BackgroundColor="var(--sg-good)" Style="color: white;">Trust Anchor Found</FluentBadge>
                                     }
                                     else
                                     {
-                                        <FluentBadge BackgroundColor="#e94560" Color="white">No Trust Anchor</FluentBadge>
+                                        <FluentBadge BackgroundColor="#e94560" Style="color: white;">No Trust Anchor</FluentBadge>
                                     }
                                 </FluentStack>
 
                                 @if (chainValidation.Error != null)
                                 {
-                                    <FluentMessageBar Intent="MessageIntent.Error">@chainValidation.Error</FluentMessageBar>
+                                    <FluentMessageBar Intent="MessageBarIntent.Error">@chainValidation.Error</FluentMessageBar>
                                 }
                                 @foreach (var warning in chainValidation.Warnings)
                                 {
-                                    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Class="chain-warning"
+                                    <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Class="chain-warning"
                                                       Style="margin-bottom: 0.5rem;">@warning</FluentMessageBar>
                                 }
 
@@ -1648,30 +1636,30 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                             <strong>@link.Name</strong>
                                             @if (link.PublicKeyAlgorithm != null)
                                             {
-                                                <FluentBadge BackgroundColor="@(PqcAlgorithms.IsPqc(link.KeyAlgorithm) ? "#6a1b9a" : "#455a64")" Color="white"
-                                                             Style="font-size: 0.7rem;" title="Key algorithm">@link.PublicKeyAlgorithm</FluentBadge>
+                                                <FluentBadge BackgroundColor="@(PqcAlgorithms.IsPqc(link.KeyAlgorithm) ? "#6a1b9a" : "#455a64")"
+                                                             Style="color: white; font-size: 0.7rem;" title="Key algorithm">@link.PublicKeyAlgorithm</FluentBadge>
                                             }
                                             @if (link.ClassicalAbovePostQuantum)
                                             {
-                                                <FluentBadge BackgroundColor="#ff9800" Color="white" Style="font-size: 0.7rem;"
+                                                <FluentBadge BackgroundColor="#ff9800" Style="color: white; font-size: 0.7rem;"
                                                              title="A classical CA above a post-quantum certificate: forging its signature forges the chain">Mixed chain: classical CA</FluentBadge>
                                             }
                                             @if (link.IsTrustAnchor)
                                             {
-                                                <FluentBadge BackgroundColor="var(--sg-tag)" Color="white" Style="font-size: 0.7rem;">Root</FluentBadge>
+                                                <FluentBadge BackgroundColor="var(--sg-tag)" Style="color: white; font-size: 0.7rem;">Root</FluentBadge>
                                             }
                                             @if (link.SignatureValid == true)
                                             {
-                                                <FluentBadge BackgroundColor="#4caf50" Color="white" Style="font-size: 0.7rem;">Sig OK</FluentBadge>
+                                                <FluentBadge BackgroundColor="#4caf50" Style="color: white; font-size: 0.7rem;">Sig OK</FluentBadge>
                                             }
                                             else if (link.SignatureValid == false)
                                             {
-                                                <FluentBadge BackgroundColor="#e94560" Color="white" Style="font-size: 0.7rem;">Sig Fail</FluentBadge>
+                                                <FluentBadge BackgroundColor="#e94560" Style="color: white; font-size: 0.7rem;">Sig Fail</FluentBadge>
                                             }
                                             @switch (link.CrlStatus)
                                             {
                                                 case CrlCheckStatus.Good:
-                                                    <FluentBadge BackgroundColor="#4caf50" Color="white" Style="font-size: 0.7rem;"
+                                                    <FluentBadge BackgroundColor="#4caf50" Style="color: white; font-size: 0.7rem;"
                                                                  title="@(link.CrlSource == CrlSource.Downloaded ? $"Downloaded from {link.CrlSourceUrl}" : "From stored CRL")">
                                                         CRL OK
                                                     </FluentBadge>
@@ -1682,16 +1670,16 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                                     }
                                                     break;
                                                 case CrlCheckStatus.Revoked:
-                                                    <FluentBadge BackgroundColor="#9c27b0" Color="white" Style="font-size: 0.7rem;">REVOKED</FluentBadge>
+                                                    <FluentBadge BackgroundColor="#9c27b0" Style="color: white; font-size: 0.7rem;">REVOKED</FluentBadge>
                                                     break;
                                                 case CrlCheckStatus.NoCrlAvailable:
-                                                    <FluentBadge BackgroundColor="#ff9800" Color="white" Style="font-size: 0.7rem;">No CRL</FluentBadge>
+                                                    <FluentBadge BackgroundColor="#ff9800" Style="color: white; font-size: 0.7rem;">No CRL</FluentBadge>
                                                     break;
                                                 case CrlCheckStatus.CrlExpired:
-                                                    <FluentBadge BackgroundColor="#ff9800" Color="white" Style="font-size: 0.7rem;">CRL Expired</FluentBadge>
+                                                    <FluentBadge BackgroundColor="#ff9800" Style="color: white; font-size: 0.7rem;">CRL Expired</FluentBadge>
                                                     break;
                                                 case CrlCheckStatus.CrlFetchFailed:
-                                                    <FluentBadge BackgroundColor="#e94560" Color="white" Style="font-size: 0.7rem;">CRL Fetch Failed</FluentBadge>
+                                                    <FluentBadge BackgroundColor="#e94560" Style="color: white; font-size: 0.7rem;">CRL Fetch Failed</FluentBadge>
                                                     break;
                                             }
                                         </FluentStack>
@@ -1724,11 +1712,11 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             </FluentAccordionItem>
                         }
 
-                        <FluentAccordionItem Heading="Extensions">
+                        <FluentAccordionItem Header="Extensions">
                             <ExtensionTable Certificate="@selectedCert" />
                         </FluentAccordionItem>
 
-                        <FluentAccordionItem Heading="ASN.1 Structure">
+                        <FluentAccordionItem Header="ASN.1 Structure">
                             <Asn1TreeView RootNode="@asn1Root" />
                         </FluentAccordionItem>
                     </FluentAccordion>
@@ -1742,17 +1730,17 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         <FluentStack Orientation="Orientation.Horizontal"
                                      Style="align-items: center; gap: 0.5rem; background-color: rgba(25, 118, 210, 0.3); border-left: 3px solid #1976d2; border-radius: 0 4px 4px 0; margin: -0.5rem -0.5rem 0 -0.5rem; padding: 0.5rem;">
                             <FluentIcon Value="@(new Icons.Regular.Size16.Link())" Color="Color.Custom" CustomColor="#1976d2" />
-                            <FluentLabel Typo="Typography.Subject">@issuerNode?.Name</FluentLabel>
-                            <FluentBadge BackgroundColor="#1976d2" Color="white" Style="font-size: 0.7rem;">Issuer</FluentBadge>
+                            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">@issuerNode?.Name</FluentText>
+                            <FluentBadge BackgroundColor="#1976d2" Style="color: white; font-size: 0.7rem;">Issuer</FluentBadge>
                             <FluentSpacer />
-                            <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
+                            <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small"
                                           IconStart="@(new Icons.Regular.Size16.Dismiss())"
                                           OnClick="CloseIssuerDetailsAsync"
                                           Title="Close issuer details" />
                         </FluentStack>
 
                         <FluentAccordion Style="margin-top: 0.75rem;">
-                            <FluentAccordionItem Heading="General Information" Expanded="true">
+                            <FluentAccordionItem Header="General Information" Expanded="true">
                                 <div style="display: grid; grid-template-columns: 150px 1fr; gap: 0.5rem; font-size: 0.9rem;">
                                     <strong>Subject</strong>
                                     <span>@issuerCert.Subject</span>
@@ -1761,7 +1749,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                         @issuerCert.Issuer
                                         @if (issuerCert.Subject != issuerCert.Issuer)
                                         {
-                                            <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
+                                            <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small"
                                                           IconStart="@(new Icons.Regular.Size16.Link())"
                                                           OnClick="LoadIssuerOfIssuerDetailsAsync"
                                                           Title="View this issuer's issuer"
@@ -1783,11 +1771,11 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                 </div>
                             </FluentAccordionItem>
 
-                            <FluentAccordionItem Heading="Extensions">
+                            <FluentAccordionItem Header="Extensions">
                                 <ExtensionTable Certificate="@issuerCert" />
                             </FluentAccordionItem>
 
-                            <FluentAccordionItem Heading="ASN.1 Structure">
+                            <FluentAccordionItem Header="ASN.1 Structure">
                                 <Asn1TreeView RootNode="@issuerAsn1Root" />
                             </FluentAccordionItem>
                         </FluentAccordion>
@@ -1814,17 +1802,14 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
     }
     else
     {
-        <FluentSplitter Orientation="Orientation.Horizontal"
-                        Panel1Size="33%"
-                        Panel1MinSize="200px"
-                        Panel2MinSize="300px"
-                        BarSize="6"
-                        BarHandle="true"
-                        Class="explorer-split"
-                        Style="margin-top: 1rem; height: calc(100vh - 200px);">
-            <Panel1>@treePanel</Panel1>
-            <Panel2>@detailPanel</Panel2>
-        </FluentSplitter>
+        <FluentMultiSplitter Orientation="Orientation.Horizontal"
+                             BarSize="6px"
+                             Class="explorer-split"
+                             Height="calc(100vh - 200px)"
+                             Style="margin-top: 1rem;">
+            <FluentMultiSplitterPane Size="33%" Min="200px">@treePanel</FluentMultiSplitterPane>
+            <FluentMultiSplitterPane Min="300px">@detailPanel</FluentMultiSplitterPane>
+        </FluentMultiSplitter>
     }
 }
 else if (TrustDomainId <= 0)
@@ -1857,43 +1842,44 @@ else if (TrustDomainId <= 0)
                      OnCancel="OnImpactDialogCancel" />
 
 @* Escape in an editing dialog with unsaved changes asks before closing. *@
-<FluentDialog Id="@TrustDomainDialogs.Discard" @bind-Hidden="@discardDialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 420px; position: relative;">
-    <FluentDialogHeader>Discard unsaved changes?</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.Discard" @bind-Hidden="@discardDialogHidden"
+              Style="min-width: 420px;">
+    <Header>Discard unsaved changes?</Header>
+    <Body>
         <p style="margin: 0;">This dialog has changes that have not been saved. Discard them, or keep editing.</p>
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="DiscardChangesAsync">Discard changes</FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => discardDialogHidden = true)">Keep editing</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="DiscardChangesAsync">Discard changes</FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => discardDialogHidden = true)">Keep editing</FluentButton>
+    </Footer>
+</SgDialog>
 
 @* Tree right-click context menu (single shared instance, anchored at cursor) *@
 <div id="@TrustDomainTree.ContextAnchorId" tabindex="-1"
      style="@($"position: fixed; left: {contextMenuX}px; top: {contextMenuY}px; width: 1px; height: 1px; pointer-events: none;")"></div>
 
-<FluentMenu Id="@TrustDomainTree.ContextMenuId" Anchor="@TrustDomainTree.ContextAnchorId" @bind-Open="@contextMenuOpen" VerticalThreshold="170">
+<FluentMenu @ref="contextMenu" Id="@TrustDomainTree.ContextMenuId">
+<FluentMenuList>
     @if (contextMenuOnTrustDomain)
     {
         <FluentMenuItem OnClick="EditTrustDomain">
-            <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" slot="start" />
+            <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Slot="start" Color="Color.Primary" />
             Edit…
         </FluentMenuItem>
         <FluentMenuItem OnClick="@(() => treeExportDialog.ShowAsync(TrustDomainId))" Disabled="@(!Access.CanOperate)">
-            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowExportUp())" slot="start" />
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowExportUp())" Slot="start" Color="Color.Primary" />
             Export…
         </FluentMenuItem>
         @if (CanBackUpToVault)
         {
             <FluentMenuItem OnClick="@(() => vaultBackupDialog.ShowAsync(TrustDomainId))" Disabled="@(!CanExportToVault)">
-                <FluentIcon Value="@(new Icons.Regular.Size16.CloudArrowUp())" slot="start" />
+                <FluentIcon Value="@(new Icons.Regular.Size16.CloudArrowUp())" Slot="start" Color="Color.Primary" />
                 Back up to Vault
             </FluentMenuItem>
         }
         <FluentDivider />
         <FluentMenuItem OnClick="DeleteTrustDomainAsync" Disabled="@(!Access.CanAdminister)">
-            <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" slot="start" />
+            <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Slot="start" Color="Color.Primary" />
             Delete…
         </FluentMenuItem>
     }
@@ -1906,7 +1892,7 @@ else if (TrustDomainId <= 0)
         @if (isCa && selectedNodeCanSign)
         {
             <FluentMenuItem OnClick="@(() => ShowIssuanceDialog(n.Id, n.Name))" Disabled="@(!Access.CanOperate)">
-                <FluentIcon Value="@(new Icons.Regular.Size16.Add())" slot="start" />
+                <FluentIcon Value="@(new Icons.Regular.Size16.Add())" Slot="start" Color="Color.Primary" />
                 Issue Certificate
             </FluentMenuItem>
             <FluentDivider />
@@ -1915,30 +1901,30 @@ else if (TrustDomainId <= 0)
         @if (!isCrl)
         {
             <FluentMenuItem OnClick="ShowSimilarDialog" Disabled="@(!Access.CanOperate)">
-                <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" slot="start" />
+                <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Slot="start" Color="Color.Primary" />
                 Issue Similar
             </FluentMenuItem>
             <FluentMenuItem OnClick="ShowRenewDialog" Disabled="@(!Access.CanOperate)">
-                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" slot="start" />
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" Slot="start" Color="Color.Primary" />
                 Re-key
             </FluentMenuItem>
             @if (isCa && selectedNodeCanSign)
             {
                 <FluentMenuItem OnClick="ShowResignDialog" Disabled="@(!Access.CanOperate)">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" slot="start" />
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRepeatAll())" Slot="start" Color="Color.Primary" />
                     Re-sign
                 </FluentMenuItem>
             }
             <FluentMenuItem OnClick="StartRename" Disabled="@(!Access.CanOperate)">
-                <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" slot="start" />
+                <FluentIcon Value="@(new Icons.Regular.Size16.Edit())" Slot="start" Color="Color.Primary" />
                 Rename
             </FluentMenuItem>
             <FluentMenuItem OnClick="CopySubjectDnAsync">
-                <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" slot="start" />
+                <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Slot="start" Color="Color.Primary" />
                 Copy Subject DN
             </FluentMenuItem>
             <FluentMenuItem OnClick="ShowMoveDialog" Disabled="@(!Access.CanOperate)">
-                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowForward())" slot="start" />
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowForward())" Slot="start" Color="Color.Primary" />
                 Move…
             </FluentMenuItem>
             <FluentDivider />
@@ -1947,15 +1933,15 @@ else if (TrustDomainId <= 0)
         @if (isCa && selectedNodeCanSign)
         {
             <FluentMenuItem OnClick="GenerateCrlForSelectedAsync" Disabled="@(isGeneratingCrl || !Access.CanOperate)">
-                <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" slot="start" />
+                <FluentIcon Value="@(new Icons.Regular.Size16.ShieldKeyhole())" Slot="start" Color="Color.Primary" />
                 @(SelectedCaHasCrl ? "Regen CRL" : "Generate CRL")
             </FluentMenuItem>
             <FluentMenuItem OnClick="ShowPublishCrlDialog" Disabled="@(isGeneratingCrl || !Access.CanOperate)">
-                <FluentIcon Value="@(new Icons.Regular.Size16.DocumentArrowRight())" slot="start" />
+                <FluentIcon Value="@(new Icons.Regular.Size16.DocumentArrowRight())" Slot="start" Color="Color.Primary" />
                 Publish CRL…
             </FluentMenuItem>
             <FluentMenuItem OnClick="PublishAiaForSelectedAsync" Disabled="@(isPublishingAia || !Access.CanOperate)">
-                <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" slot="start" />
+                <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" Slot="start" Color="Color.Primary" />
                 Publish AIA
             </FluentMenuItem>
             <FluentDivider />
@@ -1964,13 +1950,13 @@ else if (TrustDomainId <= 0)
         @if (isCrl)
         {
             <FluentMenuItem OnClick="DownloadCrlAsync">
-                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowDownload())" slot="start" />
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowDownload())" Slot="start" Color="Color.Primary" />
                 Download .crl
             </FluentMenuItem>
             @if (n.IsLatestCrl)
             {
                 <FluentMenuItem OnClick="RepublishCrlAsync" Disabled="@(!Access.CanOperate)">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.DocumentArrowRight())" slot="start" />
+                    <FluentIcon Value="@(new Icons.Regular.Size16.DocumentArrowRight())" Slot="start" Color="Color.Primary" />
                     Re-publish to CDP
                 </FluentMenuItem>
             }
@@ -1980,26 +1966,27 @@ else if (TrustDomainId <= 0)
         @if (!isCrl && n.Status != CertificateStatus.Revoked)
         {
             <FluentMenuItem OnClick="ShowRevokeDialog" Disabled="@(!Access.CanOperate)">
-                <FluentIcon Value="@(new Icons.Regular.Size16.ShieldDismiss())" slot="start" />
+                <FluentIcon Value="@(new Icons.Regular.Size16.ShieldDismiss())" Slot="start" Color="Color.Primary" />
                 Revoke…
             </FluentMenuItem>
         }
         @if (isCa)
         {
             <FluentMenuItem OnClick="@(() => treeExportDialog.ShowAsync(TrustDomainId, n.Id))" Disabled="@(!Access.CanOperate)">
-                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowExportUp())" slot="start" />
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowExportUp())" Slot="start" Color="Color.Primary" />
                 Export…
             </FluentMenuItem>
         }
         <FluentMenuItem OnClick="ArchiveSelectedAsync" Disabled="@(!Access.CanOperate)">
-            <FluentIcon Value="@(new Icons.Regular.Size16.Archive())" slot="start" />
+            <FluentIcon Value="@(new Icons.Regular.Size16.Archive())" Slot="start" Color="Color.Primary" />
             Archive
         </FluentMenuItem>
         <FluentMenuItem OnClick="DeleteSelectedAsync" Disabled="@(!Access.CanAdminister)">
-            <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" slot="start" />
+            <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Slot="start" Color="Color.Primary" />
             Delete…
         </FluentMenuItem>
     }
+</FluentMenuList>
 </FluentMenu>
 
 @code {
@@ -2070,9 +2057,9 @@ else if (TrustDomainId <= 0)
                 </div>
                 @if (all.Count > 6)
                 {
-                    <FluentSearch @bind-Value="issuedSearch" Immediate="true" ImmediateDelay="150"
+                    <FluentTextInput @bind-Value="issuedSearch" Immediate="true" ImmediateDelay="150"
                                   Placeholder="Search these certificates" Class="sg-issued-search"
-                                  aria-label="Search these certificates" />
+                                  aria-label="Search these certificates"><StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" Color="Color.Primary" /></StartTemplate></FluentTextInput>
                 }
             </div>
 
@@ -2132,7 +2119,7 @@ else if (TrustDomainId <= 0)
     {
         <button type="button" class="sg-crl" data-node-id="@($"tree-crl-{crl.Id}")" title="@crl.Name"
                 @onclick="@(() => SelectNode(crl))">
-            <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" />
+            <FluentIcon Value="@(new Icons.Regular.Size16.DocumentBulletList())" Color="Color.Primary" />
             <span class="sg-crl-name">@crl.Name</span>
             <CrlBadge Status="@(crl.Status == CertificateStatus.Expired ? CrlTimeStatus.Expired : crl.Status == CertificateStatus.Expiring ? CrlTimeStatus.ExpiringSoon : CrlTimeStatus.Valid)" />
         </button>
@@ -2196,20 +2183,19 @@ else if (TrustDomainId <= 0)
 }
 
 @* SAN List Picker Dialog *@
-<FluentDialog Id="@TrustDomainDialogs.San" @bind-Hidden="@sanPickerDialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 600px; max-height: 80vh; overflow: auto; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>@(sanListForPicker?.Name ?? "Select SANs")</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.San" @bind-Hidden="@sanPickerDialogHidden"
+              Style="min-width: 600px; max-height: 80vh; overflow: auto;" Resizable="true">
+    <Header>@(sanListForPicker?.Name ?? "Select SANs")</Header>
+    <Body>
         @if (sanListForPicker?.Description != null)
         {
-            <FluentLabel Style="opacity: 0.7; margin-bottom: 0.5rem;">@sanListForPicker.Description</FluentLabel>
+            <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="opacity: 0.7; margin-bottom: 0.5rem;">@sanListForPicker.Description</FluentText>
         }
         <FluentCheckbox Value="@sanPickerSelectAll"
                         ValueChanged="ToggleSanPickerSelectAll"
                         Label="Select All"
                         Style="font-weight: bold; margin-bottom: 0.5rem;" />
-        <div style="border-top: 1px solid var(--neutral-stroke-rest); padding-top: 0.5rem; max-height: 400px; overflow-y: auto;">
+        <div style="border-top: 1px solid var(--colorNeutralStroke1); padding-top: 0.5rem; max-height: 400px; overflow-y: auto;">
             @foreach (var item in sanPickerItems)
             {
                 <FluentCheckbox @bind-Value="item.Selected"
@@ -2217,23 +2203,22 @@ else if (TrustDomainId <= 0)
                                 Style="display: block; margin-bottom: 0.15rem; font-size: 0.85rem;" />
             }
         </div>
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="ApplySanListPicker">
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ApplySanListPicker">
             Apply
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => sanPickerDialogHidden = true)">
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => sanPickerDialogHidden = true)">
             Cancel
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>
 
 @* Create CSR dialog — form lives in the shared CsrBuilder component *@
-<FluentDialog Id="@TrustDomainDialogs.Csr" @bind-Hidden="@csrDialogHidden" Modal="true" TrapFocus="true"
-              Style="--dialog-width: 780px; min-width: 560px; max-width: 95vw; max-height: 85vh; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Create Certificate Signing Request</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.Csr" @bind-Hidden="@csrDialogHidden"
+              Style="--dialog-width: 780px; min-width: 560px; max-width: 95vw; max-height: 85vh;" Resizable="true">
+    <Header>Create Certificate Signing Request</Header>
+    <Body>
         @if (!csrDialogHidden && selectedNode != null && selectedCert != null)
         {
             <CsrBuilder Certificate="@selectedCert"
@@ -2242,24 +2227,23 @@ else if (TrustDomainId <= 0)
                         Generate="GenerateCsrForSelectedAsync"
                         OnClose="CloseCsrDialog" />
         }
-    </FluentDialogBody>
-</FluentDialog>
+    </Body>
+</SgDialog>
 
 @* Publish CRL Dialog *@
-<FluentDialog Id="@TrustDomainDialogs.Crl" @bind-Hidden="@crlOverrideDialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 400px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Publish CRL</FluentDialogHeader>
-    <FluentDialogBody>
-        <FluentLabel Typo="Typography.Subject">Override Expiration</FluentLabel>
-        <FluentDatePicker @bind-Value="crlOverrideNextUpdate" Label="Next Update (UTC)" />
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="GenerateCrlWithOverrideAsync" Disabled="@(!Access.CanOperate)">
+<SgDialog Id="@TrustDomainDialogs.Crl" @bind-Hidden="@crlOverrideDialogHidden"
+              Style="min-width: 400px;" Resizable="true">
+    <Header>Publish CRL</Header>
+    <Body>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Override Expiration</FluentText>
+        <FluentDatePicker TValue="DateTime?" @bind-Value="crlOverrideNextUpdate" Label="Next Update (UTC)" />
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="GenerateCrlWithOverrideAsync" Disabled="@(!Access.CanOperate)">
             Publish
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => crlOverrideDialogHidden = true)">
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => crlOverrideDialogHidden = true)">
             Cancel
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>

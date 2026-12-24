@@ -9,21 +9,21 @@
 @inject AuthenticationStateProvider AuthState
 
 <PageTitle>API Certificates</PageTitle>
-<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">API Certificates</FluentLabel>
-<FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8;">
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: .5rem;">API Certificates</FluentText>
+<FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8;">
     Every certificate an app asked for through the API: which app, whose app it is, who the app said it was asking
     for, and what came of it. Where the CA made the key, the key and its P12 went to the app once and are not kept.
-</FluentLabel>
+</FluentText>
 
 <form @onsubmit="Load" style="display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin-bottom: 1rem;">
-    <FluentTextField @bind-Value="_search" Label="Search" Placeholder="Serial, subject, name, requester or app"
+    <FluentTextInput @bind-Value="_search" Label="Search" Placeholder="Serial, subject, name, requester or app"
                      Style="min-width: min(22rem, 100%);" data-testid="api-certificates-search" />
-    <FluentButton Type="ButtonType.Submit" Appearance="Appearance.Accent" Disabled="@_busy">Search</FluentButton>
+    <FluentButton Type="ButtonType.Submit" Appearance="ButtonAppearance.Primary" Disabled="@_busy">Search</FluentButton>
 </form>
 
 @if (_message is not null)
 {
-    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--accent-fill-rest);">@_message</FluentCard>
+    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);">@_message</FluentCard>
 }
 @if (_error is not null)
 {
@@ -32,11 +32,11 @@
 
 @if (_records is null)
 {
-    <FluentProgressRing />
+    <FluentSpinner />
 }
 else if (_records.Count == 0)
 {
-    <FluentLabel Typo="Typography.Body">No requests found.</FluentLabel>
+    <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body">No requests found.</FluentText>
 }
 else
 {
@@ -55,7 +55,7 @@ else
                 @foreach (var listing in _records)
                 {
                     var record = listing.Certificate;
-                    <tr data-testid="api-certificate-row" style="border-top: 1px solid var(--neutral-stroke-divider-rest); vertical-align: top;">
+                    <tr data-testid="api-certificate-row" style="border-top: 1px solid var(--colorNeutralStroke2); vertical-align: top;">
                         <td style="padding: .6rem .6rem .6rem 0;">
                             <div style="white-space: nowrap;">@record.CreatedAt.ToString("u")</div>
                             @if (record.Requester is not null)
@@ -84,7 +84,7 @@ else
                             }
                         </td>
                         <td style="padding: .6rem;">
-                            <FluentBadge BackgroundColor="@StatusColor(record.Status)" Color="white">@record.Status</FluentBadge>
+                            <FluentBadge BackgroundColor="@StatusColor(record.Status)" Style="color: white;">@record.Status</FluentBadge>
                             @if (record.Status == ApiCertificateStatus.Revoked)
                             {
                                 <div style="font-size: .85rem; opacity: .8; word-break: break-all;">
@@ -111,13 +111,13 @@ else
                                                 }
                                             </select>
                                         </label>
-                                        <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="@(() => Revoke(listing))">Revoke it</FluentButton>
-                                        <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => _revoking = null)">Keep it</FluentButton>
+                                        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="@(() => Revoke(listing))">Revoke it</FluentButton>
+                                        <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => _revoking = null)">Keep it</FluentButton>
                                     </div>
                                 }
                                 else
                                 {
-                                    <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => Ask(record))">Revoke</FluentButton>
+                                    <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => Ask(record))">Revoke</FluentButton>
                                 }
                             }
                         </td>
@@ -176,6 +176,6 @@ else
     {
         ApiCertificateStatus.Issued => "var(--success, #2e7d32)",
         ApiCertificateStatus.Revoked or ApiCertificateStatus.Failed => "var(--error, #c62828)",
-        _ => "var(--neutral-foreground-hint, #616161)",
+        _ => "var(--colorNeutralForeground3, #616161)",
     };
 }

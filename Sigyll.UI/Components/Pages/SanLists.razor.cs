@@ -10,6 +10,7 @@
 
 using Microsoft.AspNetCore.Components;
 using Microsoft.FluentUI.AspNetCore.Components;
+using Sigyll.UI.Services;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Services;
 using Sigyll.UI.Security;
@@ -89,10 +90,9 @@ public partial class SanLists
 
     private async Task DeleteSanListAsync(SanList list)
     {
-        var dialog = await DialogService.ShowConfirmationAsync(
+        var result = await DialogService.ShowConfirmationAsync(
             $"Delete SAN list '{list.Name}'?",
-            "Delete", "Cancel", "Confirm Delete");
-        var result = await dialog.Result;
+            "Confirm Delete", "Delete", "Cancel");
 
         if (!result.Cancelled)
         {

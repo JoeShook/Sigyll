@@ -9,37 +9,37 @@
 
 <PageTitle>Sigyll - Audit Trail</PageTitle>
 
-<FluentLabel Typo="Typography.PageTitle">Audit Trail</FluentLabel>
-<FluentLabel Style="opacity: 0.7; margin-bottom: 1rem;">
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">Audit Trail</FluentText>
+<FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="opacity: 0.7; margin-bottom: 1rem;">
     Every issuance, revocation, key export, deletion, Vault write and operator change, newest first.
     Entries can't be edited or removed.
-</FluentLabel>
+</FluentText>
 
 <div style="display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; margin-bottom: 0.75rem;">
     <div style="flex: 0 1 220px; min-width: 0;">
-        <FluentSelect TOption="string"
+        <FluentSelect TOption="string" TValue="string"
                       Label="Action"
                       Items="@actionOptions"
                       OptionText="@(a => a.Length == 0 ? "All actions" : a)"
-                      SelectedOption="@action"
-                      SelectedOptionChanged="OnActionChanged"
+                      Value="@action"
+                      ValueChanged="OnActionChanged"
                       Style="width: 100%; min-width: 0;" />
     </div>
     <div style="flex: 0 1 220px; min-width: 0;">
-        <FluentSearch Label="Actor" @bind-Value="actor" @bind-Value:after="SearchAsync"
+        <FluentTextInput Label="Actor" @bind-Value="actor" @bind-Value:after="SearchAsync"
                       Immediate="true" ImmediateDelay="300" Placeholder="Operator or job"
-                      Style="width: 100%;" />
+                      Style="width: 100%;"><StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" Color="Color.Primary" /></StartTemplate></FluentTextInput>
     </div>
     <div style="flex: 1 1 280px; min-width: 0;">
-        <FluentSearch Label="Certificate or detail" @bind-Value="text" @bind-Value:after="SearchAsync"
+        <FluentTextInput Label="Certificate or detail" @bind-Value="text" @bind-Value:after="SearchAsync"
                       Immediate="true" ImmediateDelay="300" Placeholder="Name, subject, thumbprint or detail"
-                      Style="width: 100%;" />
+                      Style="width: 100%;"><StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" Color="Color.Primary" /></StartTemplate></FluentTextInput>
     </div>
 </div>
 
 @if (results == null)
 {
-    <FluentProgressRing Style="margin: 2rem auto; display: block;" />
+    <FluentSpinner Style="margin: 2rem auto; display: block;" />
 }
 else if (results.Total == 0)
 {
@@ -65,7 +65,7 @@ else
             else
             {
                 <code>@context.Action</code>
-                <FluentBadge BackgroundColor="#c62828" Color="white" Style="margin-left: 0.35rem;">Failed</FluentBadge>
+                <FluentBadge BackgroundColor="#c62828" Style="color: white; margin-left: 0.35rem;">Failed</FluentBadge>
             }
         </TemplateColumn>
         <TemplateColumn Title="Record" Class="multiline-text">
@@ -92,8 +92,8 @@ else
     </FluentDataGrid>
 
     <div style="display: flex; align-items: center; gap: 0.75rem; margin-top: 0.75rem;">
-        <FluentButton Appearance="Appearance.Outline" Disabled="@(skip == 0)" OnClick="NewerAsync">Newer</FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@(skip == 0)" OnClick="NewerAsync">Newer</FluentButton>
         <span style="opacity: 0.7;">@(skip + 1)–@(skip + results.Events.Count) of @results.Total</span>
-        <FluentButton Appearance="Appearance.Outline" Disabled="@(skip + results.Events.Count >= results.Total)" OnClick="OlderAsync">Older</FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@(skip + results.Events.Count >= results.Total)" OnClick="OlderAsync">Older</FluentButton>
     </div>
 }

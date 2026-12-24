@@ -35,7 +35,15 @@ if (useServiceDefaults)
 // Add services to the container.
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
-builder.Services.AddFluentUIComponents();
+builder.Services.AddFluentUIComponents(config =>
+{
+    // FluentStack no longer puts a gap between its items by itself; the pages were laid out with 10px.
+    config.DefaultValues.For<FluentStack>().Set(p => p.HorizontalGap, "10px");
+    config.DefaultValues.For<FluentStack>().Set(p => p.VerticalGap, "10px");
+    // A folding section has its mark at the end of its heading, and the heading is as wide as the section.
+    config.DefaultValues.For<FluentAccordion>().Set(p => p.MarkerPosition, AccordionItemMarkerPosition.End);
+    config.DefaultValues.For<FluentAccordion>().Set(p => p.Block, true);
+});
 
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddScoped<IdentityRedirectManager>();

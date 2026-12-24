@@ -10,19 +10,19 @@
 
 <FluentCard Class="@CardClass">
     <div class="settings-card-header">
-        <FluentIcon Value="@(new Icons.Regular.Size20.CloudArrowUp())" />
-        <FluentLabel Typo="Typography.Subject">Export to Vault</FluentLabel>
+        <FluentIcon Value="@(new Icons.Regular.Size20.CloudArrowUp())" Color="Color.Primary" />
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Export to Vault</FluentText>
         @if (!isLoading)
         {
-            <FluentBadge Appearance="@(enabled ? Appearance.Accent : Appearance.Neutral)">@(enabled ? "On" : "Off")</FluentBadge>
+            <FluentBadge Color="@(enabled ? BadgeColor.Brand : BadgeColor.Informative)">@(enabled ? "On" : "Off")</FluentBadge>
         }
         <FluentSpacer />
-        <FluentButton Appearance="Appearance.Lightweight" OnClick="Toggle">@(IsOpen ? "Close" : "Configure")</FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Transparent" OnClick="Toggle">@(IsOpen ? "Close" : "Configure")</FluentButton>
     </div>
 
     @if (isLoading)
     {
-        <FluentProgressRing Style="margin: 1rem auto; display: block;" />
+        <FluentSpinner Style="margin: 1rem auto; display: block;" />
     }
     else if (!IsOpen)
     {
@@ -47,7 +47,7 @@
             token, so Vault's policies decide what they can write. Secrets land at
             <code>&lt;mount&gt;/&lt;namespace&gt;/&lt;trust domain&gt;/&lt;root CA&gt;/…/&lt;certificate&gt;</code>.
         </p>
-        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 1rem;">
+        <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-bottom: 1rem;">
             Exporting private keys as P12 (PKCS #12, RFC 7292) is for development and lab CAs. In production, keep CA and server keys in an
             HSM (or Vault Transit / cloud KMS): Sigyll never holds those keys, so there's nothing to export, and only
             certificates leave the CA, such as an end-entity certificate a customer requested with a CSR.
@@ -56,15 +56,15 @@
         <h4 class="vault-settings-heading">Vault server</h4>
         <FluentStack Orientation="Orientation.Vertical" Style="gap: 0.75rem;">
             <FluentSwitch @bind-Value="enabled" Label="Offer Vault on the export buttons" />
-            <FluentTextField @bind-Value="address" Label="Vault address" Placeholder="https://vault.example.org:8200"
+            <FluentTextInput @bind-Value="address" Label="Vault address" Placeholder="https://vault.example.org:8200"
                              Style="width: 100%;" />
-            <FluentTextField @bind-Value="mount" Label="KV v2 mount" Placeholder="secret" Style="width: 240px;" />
+            <FluentTextInput @bind-Value="mount" Label="KV v2 mount" Placeholder="secret" Style="width: 240px;" />
             @if (settingsError != null)
             {
-                <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@settingsError</FluentMessageBar>
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false">@settingsError</FluentMessageBar>
             }
             <FluentStack Orientation="Orientation.Horizontal" VerticalAlignment="VerticalAlignment.Center" Style="gap: 1rem;">
-                <FluentButton Appearance="Appearance.Accent" OnClick="SaveSettingsAsync">Save</FluentButton>
+                <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveSettingsAsync">Save</FluentButton>
                 @if (updatedBy != null)
                 {
                     <span style="font-size: 0.8rem; opacity: 0.6;">Last changed by @updatedBy, @TimeDisplay.Format(updatedAt)</span>
@@ -84,11 +84,11 @@
             <PropertyColumn Property="@(n => n.TrustDomainName)" Title="Trust domain" />
             <TemplateColumn Title="Namespace">
                 <FluentStack Orientation="Orientation.Horizontal" VerticalAlignment="VerticalAlignment.Center" Style="gap: 0.5rem; width: 100%;">
-                    <FluentTextField @bind-Value="@context.Editable" Placeholder="(not set)" title="@context.Editable"
+                    <FluentTextInput @bind-Value="@context.Editable" Placeholder="(not set)" title="@context.Editable"
                                      Style="flex: 1; min-width: 0; width: 100%; font-family: monospace;" />
                     @if ((context.Editable ?? "") != (context.Original ?? ""))
                     {
-                        <FluentButton Appearance="Appearance.Accent" OnClick="@(() => SaveNamespaceAsync(context))">Save</FluentButton>
+                        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="@(() => SaveNamespaceAsync(context))">Save</FluentButton>
                     }
                 </FluentStack>
                 @if (context.Error != null)
