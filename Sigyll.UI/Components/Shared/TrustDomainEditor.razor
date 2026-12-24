@@ -102,6 +102,7 @@
                 @PqcChainRule.HardwareConflict
             </FluentMessageBar>
         }
+        <TrustDomainProfilesSection @ref="offeredProfiles" TrustDomainId="@editTrustDomainId" Open="@(!editDialogHidden)" />
         <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.5rem;">Certificate Server Base URLs</FluentLabel>
         @foreach (var url in editTrustDomainBaseUrls)
         {

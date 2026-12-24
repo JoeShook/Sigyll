@@ -55,6 +55,17 @@ public sealed class SigyllApp : IAsyncLifetime
     /// <summary>The key the job trigger's issuer signs identity tokens with.</summary>
     public RsaSecurityKey JobTriggerIssuerKey { get; } = new(RSA.Create(2048)) { KeyId = "test" };
 
+    /// <summary>The key the RA API takes in this run: random, made when the fixture is.</summary>
+    public string RaApiKey { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+
+    /// <summary>A caller of the RA API, as the portal is: no cookies, the API key on every call.</summary>
+    public HttpClient RaClient()
+    {
+        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        client.DefaultRequestHeaders.Add("X-RA-ApiKey", RaApiKey);
+        return client;
+    }
+
     /// <summary>Runs something with the app's services, as a test's arrange or assert step.</summary>
     public async Task<T> WithServicesAsync<T>(Func<IServiceProvider, Task<T>> work)
     {
@@ -81,6 +92,7 @@ public sealed class SigyllApp : IAsyncLifetime
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", SetupAccount);
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Password", Password);
         Environment.SetEnvironmentVariable("Auth__Session__MaxSessionLength", MaxSessionLength.ToString());
+        Environment.SetEnvironmentVariable("Ra__ApiKey", RaApiKey);
         Environment.SetEnvironmentVariable("Jobs__Trigger__Issuer", JobTriggerIssuer);
         Environment.SetEnvironmentVariable("Jobs__Trigger__Audience", JobTriggerAudience);
         Environment.SetEnvironmentVariable("Jobs__Trigger__Email", JobTriggerCaller);

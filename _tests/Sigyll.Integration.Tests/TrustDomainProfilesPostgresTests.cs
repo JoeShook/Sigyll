@@ -1,0 +1,246 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//                    Joseph.Shook@Surescripts.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
+using Sigyll.Common.Data;
+using Sigyll.Common.Data.Entities;
+using Sigyll.Common.Security;
+using Sigyll.Common.Services;
+using Sigyll.Common.ViewModels;
+using Sigyll.Contracts;
+using Sigyll.Tests;
+
+namespace Sigyll.Integration.Tests;
+
+/// <summary>
+/// A trust domain's own list of certificate profiles, on PostgreSQL with the schema Flyway builds: the rows a new
+/// trust domain and a new profile get, what the upgrade gives the ones already there, and the RA API, which names
+/// each trust domain's profiles in its catalog and refuses to issue from one a trust domain does not offer.
+/// </summary>
+[Collection(SigyllAppCollection.Name)]
+public class TrustDomainProfilesPostgresTests(SigyllApp app)
+{
+    private const string Password = "issuance-test-pw";
+
+    private static string NotOffered(string profile, string trustDomain) =>
+        $"Certificate Profile '{profile}' is not offered in Trust Domain '{trustDomain}'. Add it in the trust domain's settings.";
+
+    [Fact]
+    public async Task ANewTrustDomainAndANewProfile_AreLinked_AndDeletingEitherTakesItsRowsAlong()
+    {
+        var lab = await Lab.CreateAsync(app);
+
+        await lab.WithDbAsync(async db =>
+        {
+            // The new trust domain offers every profile there is, the presets included.
+            var all = await db.CertificateProfiles.CountAsync();
+            all.ShouldBeGreaterThan(4);
+            (await TrustDomainProfiles.OfferedIn(db, lab.TrustDomainId).CountAsync()).ShouldBe(all);
+
+            // A profile made afterwards joins it.
+            var late = new CertificateProfile { Name = $"Late {lab.Tag}", CertificateType = CertificateType.EndEntityServer };
+            db.CertificateProfiles.Add(late);
+            await db.SaveChangesAsync();
+            (await TrustDomainProfiles.OffersAsync(db, lab.TrustDomainId, late.Id)).ShouldBeTrue();
+
+            db.CertificateProfiles.Remove(late);
+            await db.SaveChangesAsync();
+            (await db.TrustDomainCertificateProfiles.AnyAsync(o => o.CertificateProfileId == late.Id)).ShouldBeFalse();
+        });
+
+        var other = await Lab.CreateAsync(app, withCa: false);
+        await other.WithDbAsync(async db =>
+        {
+            db.TrustDomains.Remove(await db.TrustDomains.SingleAsync(t => t.Id == other.TrustDomainId));
+            await db.SaveChangesAsync();
+            (await db.TrustDomainCertificateProfiles.AnyAsync(o => o.TrustDomainId == other.TrustDomainId)).ShouldBeFalse();
+        });
+    }
+
+    [Fact]
+    public async Task TheUpgrade_GivesEveryTrustDomainEveryProfile()
+    {
+        var lab = await Lab.CreateAsync(app, withCa: false);
+        var migration = await FlywaySchema.ReadScriptAsync("sigil", "V19__trust_domain_certificate_profiles.sql");
+        var fill = migration[migration.IndexOf("INSERT INTO", StringComparison.Ordinal)..];
+
+        // As a database is before the upgrade: trust domains and profiles, and no rows between them.
+        await app.ExecuteSqlAsync("SET search_path TO sigil; DELETE FROM \"TrustDomainCertificateProfiles\";");
+        await app.ExecuteSqlAsync($"SET search_path TO sigil; {fill}");
+
+        await lab.WithDbAsync(async db =>
+        {
+            var trustDomains = await db.TrustDomains.CountAsync();
+            var profiles = await db.CertificateProfiles.CountAsync();
+            (await db.TrustDomainCertificateProfiles.CountAsync()).ShouldBe(trustDomains * profiles);
+            (await TrustDomainProfiles.OfferedIn(db, lab.TrustDomainId).CountAsync()).ShouldBe(profiles);
+        });
+    }
+
+    [Fact]
+    public async Task TheCatalog_NamesTheEndEntityProfilesEachTrustDomainOffers()
+    {
+        var lab = await Lab.CreateAsync(app, withCa: false);
+        var open = await Lab.CreateAsync(app, withCa: false);
+        await lab.OfferOnlyAsync(lab.Root, lab.Server);
+        using var ra = app.RaClient();
+
+        var catalog = (await ra.GetFromJsonAsync<CatalogResponse>("/api/ra/catalog"))!;
+
+        // The top-level list is every end-entity profile, whatever a trust domain offers.
+        catalog.Profiles.Select(p => p.Name).ShouldContain(lab.Client);
+        catalog.Profiles.Select(p => p.Name).ShouldNotContain(lab.Root);
+        // CA profiles are not named, offered or not.
+        catalog.TrustDomains.Single(t => t.Name == lab.TrustDomainName).ProfileNames.ShouldBe([lab.Server]);
+        var everything = catalog.TrustDomains.Single(t => t.Name == open.TrustDomainName).ProfileNames!;
+        everything.ShouldContain(lab.Client);
+        everything.ShouldContain(open.Client);
+        everything.Count.ShouldBe(catalog.Profiles.Count);
+
+        catalog.Offers(lab.TrustDomainName, lab.Server).ShouldBeTrue();
+        catalog.Offers(lab.TrustDomainName, lab.Client).ShouldBeFalse();
+        catalog.Offers(open.TrustDomainName, lab.Client).ShouldBeTrue();
+
+        using var stranger = app.Browser();
+        (await stranger.GetAsync("/api/ra/catalog")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task TheRaApi_IssuesFromAProfileTheTrustDomainOffers_AndRefusesOneItDoesNot()
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=ra.example.test", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        List<ApiSanEntry> sans = [new() { Type = "Uri", Value = "https://ra.example.test/fhir" }];
+
+        IssuanceApiRequest Reviewed(string profile) => new()
+        {
+            CsrPem = csr, ProfileName = profile, TrustDomainName = lab.TrustDomainName, RequesterRef = "tester",
+            RaApprovalRef = "approved in a test", RequestedSans = sans,
+        };
+        ClientIssuanceApiRequest ForClient(string profile) => new()
+        {
+            CsrPem = csr, ProfileName = profile, TrustDomainName = lab.TrustDomainName, ClientRef = "client-1", RequestedSans = sans,
+        };
+
+        var issued = await ra.PostAsJsonAsync("/api/ra/issue", Reviewed(lab.Client));
+        issued.StatusCode.ShouldBe(HttpStatusCode.OK, await issued.Content.ReadAsStringAsync());
+        var forClient = await ra.PostAsJsonAsync("/api/ra/issue-for-client", ForClient(lab.Client));
+        forClient.StatusCode.ShouldBe(HttpStatusCode.OK, await forClient.Content.ReadAsStringAsync());
+
+        await lab.OfferOnlyAsync(lab.Root, lab.Server);
+
+        var refused = await ra.PostAsJsonAsync("/api/ra/issue", Reviewed(lab.Client));
+        refused.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadFromJsonAsync<IssuanceApiResult>())!.Error.ShouldBe(NotOffered(lab.Client, lab.TrustDomainName));
+
+        var refusedForClient = await ra.PostAsJsonAsync("/api/ra/issue-for-client", ForClient(lab.Client));
+        refusedForClient.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var result = (await refusedForClient.Content.ReadFromJsonAsync<ClientIssuanceApiResult>())!;
+        result.Error.ShouldBe(NotOffered(lab.Client, lab.TrustDomainName));
+        result.Refused.ShouldBeFalse();
+
+        // The profile it still offers is issued as before.
+        var stillOffered = await ra.PostAsJsonAsync("/api/ra/issue", Reviewed(lab.Server));
+        stillOffered.StatusCode.ShouldBe(HttpStatusCode.OK, await stillOffered.Content.ReadAsStringAsync());
+
+        await lab.WithDbAsync(async db =>
+            (await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId)).ShouldBe(3));
+    }
+
+    /// <summary>A trust domain of its own with four profiles of its own, all offered, and a root CA when asked for.</summary>
+    private sealed class Lab
+    {
+        private SigyllApp _app = null!;
+
+        public string Tag { get; } = Guid.NewGuid().ToString("N")[..8];
+        public string TrustDomainName => $"Offers {Tag}";
+        public string Root => $"Root {Tag}";
+        public string Client => $"Client {Tag}";
+        public string Server => $"Server {Tag}";
+        public int TrustDomainId { get; private set; }
+
+        public static async Task<Lab> CreateAsync(SigyllApp app, bool withCa = true)
+        {
+            var lab = new Lab { _app = app };
+            await lab.WithServicesAsync(async (dbFactory, operatorContext) =>
+            {
+                await using (var db = await dbFactory.CreateDbContextAsync())
+                {
+                    db.CertificateProfiles.AddRange(
+                        Profile(lab.Root, CertificateType.RootCa), Profile(lab.Client, CertificateType.EndEntityClient),
+                        Profile(lab.Server, CertificateType.EndEntityServer));
+                    var trustDomain = new TrustDomain { Name = lab.TrustDomainName };
+                    db.TrustDomains.Add(trustDomain);
+                    await db.SaveChangesAsync();
+                    lab.TrustDomainId = trustDomain.Id;
+                }
+
+                if (!withCa) return;
+                await using var read = await dbFactory.CreateDbContextAsync();
+                var rootProfile = await read.CertificateProfiles.SingleAsync(p => p.Name == lab.Root);
+                var root = await new CertificateIssuanceService(dbFactory, operatorContext, NullLogger<CertificateIssuanceService>.Instance)
+                    .IssueCertificateAsync(new CertificateIssuanceRequest
+                    {
+                        ProfileId = rootProfile.Id, TrustDomainId = lab.TrustDomainId, SubjectDn = $"CN=Root {lab.Tag}",
+                        PfxPassword = Password,
+                    });
+                root.Success.ShouldBeTrue(root.Error);
+            });
+            return lab;
+        }
+
+        /// <summary>Narrows the trust domain to the named profiles, as an administrator does in its settings.</summary>
+        public Task OfferOnlyAsync(params string[] profileNames) => WithServicesAsync(async (dbFactory, operatorContext) =>
+        {
+            await using var db = await dbFactory.CreateDbContextAsync();
+            var ids = await db.CertificateProfiles.Where(p => profileNames.Contains(p.Name)).Select(p => p.Id).ToListAsync();
+            await new TrustDomainService(dbFactory, operatorContext, NullLogger<TrustDomainService>.Instance)
+                .SetOfferedProfilesAsync(TrustDomainId, ids);
+        });
+
+        public Task WithDbAsync(Func<SigyllDbContext, Task> work) => WithServicesAsync(async (dbFactory, _) =>
+        {
+            await using var db = await dbFactory.CreateDbContextAsync();
+            await work(db);
+        });
+
+        private Task WithServicesAsync(Func<IDbContextFactory<SigyllDbContext>, IOperatorContext, Task> work) =>
+            _app.WithServicesAsync(async services =>
+            {
+                var operatorContext = new OperatorContext();
+                operatorContext.RunAs(OperatorIdentity.System("test", Enum.GetValues<Permission>()));
+                await work(services.GetRequiredService<IDbContextFactory<SigyllDbContext>>(), operatorContext);
+                return true;
+            });
+
+        private static CertificateProfile Profile(string name, CertificateType type) => new()
+        {
+            Name = name,
+            CertificateType = type,
+            KeyAlgorithm = "ECDSA",
+            KeySize = 256,
+            EcdsaCurve = "nistP256",
+            ValidityDays = 365,
+            IsBasicConstraintsCa = type == CertificateType.RootCa,
+            KeyUsageFlags = (int)(type == CertificateType.RootCa
+                ? X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign
+                : X509KeyUsageFlags.DigitalSignature),
+        };
+    }
+}
