@@ -751,3 +751,116 @@ body[data-theme="dark"] .state {
 }
 .request-chosen p { margin: 0 0 0.3rem; }
 .request-chosen > div { flex: 1 1 20rem; min-width: 0; }
+
+/* A button that copies a value (portal.js, data-copy). */
+.copy-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.15rem 0.6rem;
+    border: 1px solid var(--neutral-stroke-rest);
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.82rem;
+    cursor: pointer;
+}
+.copy-button:hover { background: var(--neutral-fill-stealth-hover); }
+.copy-button:focus-visible { outline: 2px solid var(--sg-accent-line); outline-offset: 2px; }
+
+/* API Clients: one panel for each app; what it may issue is listed under each trust domain. */
+.app-panel { margin-bottom: 1.25rem; }
+.app-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+}
+.app-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    min-width: 0;
+}
+.portal-main .app-name h2 { margin: 0; overflow-wrap: anywhere; }
+.app-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    gap: 0.75rem 1.5rem;
+    margin: 1rem 0 0;
+}
+.app-facts dt {
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--neutral-foreground-hint);
+}
+.app-facts dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.6rem;
+    margin: 0.1rem 0 0;
+    overflow-wrap: anywhere;
+}
+.app-facts code { color: inherit; font-size: 0.88rem; }
+.app-grants {
+    margin-top: 1.1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--sg-line);
+}
+.portal-main .app-grants h3 { margin: 0 0 0.6rem; font-size: 1.05rem; }
+.app-grants .panel-empty { margin-bottom: 0.75rem; }
+.grant-domain {
+    margin-bottom: 0.75rem;
+    padding: 0.7rem 0.9rem 0.6rem;
+    border: 1px solid var(--sg-line);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--sg-canvas) 55%, var(--sg-card));
+}
+.grant-domain-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.2rem 0.6rem;
+    overflow-wrap: anywhere;
+}
+.grant-domain-kind {
+    font-size: 0.8rem;
+    color: var(--neutral-foreground-hint);
+}
+.grant-profiles {
+    list-style: none;
+    margin: 0.4rem 0 0.2rem;
+    padding: 0;
+}
+.grant-profiles li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.15rem 0 0.15rem 0.85rem;
+    border-left: 2px solid var(--sg-accent-line);
+    margin-bottom: 0.3rem;
+    overflow-wrap: anywhere;
+}
+.grant-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.6rem;
+    margin-top: 0.5rem;
+}
+.grant-form label { display: grid; gap: 0.2rem; font-size: 0.85rem; }
+.grant-form select {
+    min-width: 13rem;
+    max-width: 100%;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--neutral-stroke-rest);
+    border-radius: 6px;
+    background: var(--sg-card);
+    color: inherit;
+    font: inherit;
+}

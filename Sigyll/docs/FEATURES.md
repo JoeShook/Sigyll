@@ -768,6 +768,9 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
 - An approved app can ask for nothing until staff grant it something. On **API Clients** (`/ra/api-clients`) RA staff
   and portal admins add and remove **grants**: one Trust Domain with one Certificate Profile, picked from what the CA
   offers. Grants go to the audit trail (`api-client.grant-added`, `api-client.grant-removed`)
+- The page shows each app as its own panel: name, status, client ID (with a Copy button), who registered and approved
+  it, its keys, and then what it may issue from, listed by Trust Domain with that domain's Certificate Profiles under
+  it. A profile is added under a trust domain the app already has, or together with a new trust domain
 - `GET /api/v1/profiles` lists the app's grants that the CA still offers:
   `{"profiles":[{"trustDomain","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[]}]}`.
   `serverMadeKey` says whether the trust domain lets the CA make the key; `keyAlgorithms` is empty when it does not
