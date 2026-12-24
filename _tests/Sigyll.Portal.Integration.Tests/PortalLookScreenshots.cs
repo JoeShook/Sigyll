@@ -223,6 +223,10 @@ public class PortalLookScreenshots(PortalApp app)
                     (await warning.InnerTextAsync()).ShouldContain("A key expires on");
                     await member.WaitForTimeoutAsync(1500);
                     await member.Context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
+                    // What Add key did is said inside the app's own panel, beside the button.
+                    var tool = member.Locator("section[aria-label='Test tool']").First;
+                    await tool.GetByRole(AriaRole.Button, new() { Name = "Add key" }).ClickAsync();
+                    await Assertions.Expect(tool.GetByTestId("api-access-error")).ToContainTextAsync("Paste a public key");
                     // The box a key is pasted into can be dragged taller, and it grows when it is.
                     var box = member.GetByTestId("api-client-key").Locator("textarea");
                     (await box.EvaluateAsync<string>("e => getComputedStyle(e).resize")).ShouldBe("vertical");

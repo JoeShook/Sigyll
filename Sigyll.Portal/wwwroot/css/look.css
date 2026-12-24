@@ -933,3 +933,15 @@ fluent-text-area::part(control) {
     resize: vertical;
     min-height: 3.5rem;
 }
+
+/* What a form's button did, said beside the button. */
+.form-note {
+    margin: 0.4rem 0 0;
+    padding: 0.55rem 0.8rem;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--note) 45%, transparent);
+    background: color-mix(in srgb, var(--note) 12%, transparent);
+    overflow-wrap: anywhere;
+}
+.form-note-good { --note: var(--sg-good); }
+.form-note-bad { --note: var(--sg-bad); }
