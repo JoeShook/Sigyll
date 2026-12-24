@@ -103,7 +103,8 @@ public class PortalSignInTests(BrowserFixture browser, ITestOutputHelper output)
     private sealed record Person(string Email, string Password, AuthenticatorApp Authenticator);
 
     /// <summary>
-    /// A new account, the way a person makes one: registered, its address confirmed from the email, an
+    /// A new account, the way a person makes one: registered from the portal's own sign-in (an account made at
+    /// the accounts server directly belongs to no app, and the portal's sign-in turns it away), its address confirmed from the email, an
     /// authenticator app set up on the first sign-in (the portal asks for a second step), signed in to the portal
     /// once and out again.
     /// </summary>
@@ -114,7 +115,8 @@ public class PortalSignInTests(BrowserFixture browser, ITestOutputHelper output)
         var password = "first " + Guid.NewGuid().ToString("N");
         output.WriteLine($"{Portal} signs people in at {accounts}; the new account is {email}.");
 
-        await page.GotoAsync($"{accounts}/Account/Register");
+        await StartSignInAsync(page);
+        await page.GetByTestId("login-register").ClickAsync();
         await page.GetByTestId("register-name").FillAsync("Regression Person");
         await page.GetByTestId("register-email").FillAsync(email);
         await page.GetByTestId("register-password").FillAsync(password);
