@@ -31,7 +31,7 @@ else if (_pending.Count == 0)
 }
 else
 {
-    <FluentDataGrid Items="@_pending.AsQueryable()" GridTemplateColumns="0.4fr 1.6fr 1fr 1fr 1.4fr 2fr">
+    <FluentDataGrid Items="@_pending.AsQueryable()" MultiLine="true" GridTemplateColumns="0.4fr 1.6fr 1fr 1fr 1.4fr 2fr">
         <PropertyColumn Property="@(r => r.Id)" Title="#" />
         <PropertyColumn Property="@(r => r.SubjectDn)" Title="Subject" />
         <PropertyColumn Property="@(r => r.ProfileName)" Title="Certificate Profile" />
@@ -41,7 +41,10 @@ else
         </TemplateColumn>
         <TemplateColumn Title="Decision">
             <FluentStack Orientation="Orientation.Vertical" VerticalGap="6">
-                <FluentTextField @bind-Value="_reasons[context.Id]" Placeholder="reason" Style="width: 100%;" />
+                @* Value and ValueChanged, not @bind-Value: the first draw can't name a field held in a dictionary. *@
+                <FluentTextField Id="@($"ra-reason-{context.Id}")" Value="@_reasons.GetValueOrDefault(context.Id)"
+                                 ValueChanged="@(reason => _reasons[context.Id] = reason)"
+                                 Placeholder="Reason" AriaLabel="@($"Reason for request {context.Id}")" Style="width: 100%;" />
                 <FluentStack HorizontalGap="6">
                     <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="@(() => Approve(context.Id))">Approve</FluentButton>
                     <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => Reject(context.Id))">Reject</FluentButton>
