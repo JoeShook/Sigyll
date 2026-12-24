@@ -605,6 +605,10 @@ person is and their roles, and the provider keeps the passwords, passkeys and se
 A portal admin sets the provider up on the **Sign-in Provider** page; no deployment setting is needed.
 - The page shows the redirect and signed-out addresses to register at the provider, from the address the portal is
   reached on
+- **The key expires**: a key the portal makes is good for one year (`V14__sign_in_key_expiry.sql`). Its public
+  half is given out as a certificate the key signed itself, ending on that date, and as a JSON Web Key with `exp`,
+  so a provider that asks for a dated key takes either. The page shows the date and calls the key out 30 days
+  before it, and when it has passed. A key made earlier has no date and is marked so
 - **The key**: the portal makes an EC P-384 key (ES384, `private_key_jwt`) and shows its public half as a JSON Web
   Key Set and as PEM, for the provider. The private half is stored encrypted with the portal's data protection
   keys (`ISignInKeyProtector`; those keys are themselves encrypted when `KeyProtection:MasterKey` is set) and is
