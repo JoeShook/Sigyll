@@ -1,0 +1,191 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@page "/api-access/{Id:int}"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using Microsoft.AspNetCore.Authorization
+@using Sigyll.Portal.Data.Entities
+@using Sigyll.Portal.Services.ApiAccess
+@inject ApiClientService Clients
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>@(_client?.Name ?? "API Access")</PageTitle>
+<p class="page-back"><a href="api-access">API Access</a></p>
+
+@if (!_loaded)
+{
+    <FluentSpinner />
+}
+else if (_client is null)
+{
+    <section class="panel"><p class="panel-empty" data-testid="api-client-missing">That app is not one of yours.</p></section>
+}
+else
+{
+    var client = _client;
+    var now = DateTime.UtcNow;
+    var urgent = ApiKeyExpiry.MostUrgent(client, now);
+    <section class="panel app-panel @(urgent is null ? null : "panel-attention")" data-testid="api-client" aria-label="@client.Name">
+        <header class="app-head">
+            <div class="app-name">
+                <h1>@client.Name</h1>
+                <span class="state state-@ApiClientWording.Tone(client.Status)">@client.Status</span>
+            </div>
+        </header>
+        @if (Registered && client.Status == ApiClientStatus.Pending)
+        {
+            <p class="form-note form-note-good" data-testid="api-access-message">'@client.Name' is registered and waiting for approval.</p>
+        }
+        <p class="app-note">@ApiClientWording.StatusNote(client)</p>
+        <dl class="app-facts">
+            <div>
+                <dt>Client ID</dt>
+                <dd><code data-testid="api-client-id">@client.ClientId</code> <CopyButton Value="@client.ClientId" What="@($"client ID of {client.Name}")" /></dd>
+            </div>
+            <div>
+                <dt>Registered</dt>
+                <dd>@Day(client.CreatedAt)</dd>
+            </div>
+        </dl>
+
+        <div class="app-grants" data-testid="api-client-grants">
+            <h2>May issue certificates from</h2>
+            @if (client.Grants.Count == 0)
+            {
+                <p class="panel-empty">Nothing yet. Staff choose the trust domains and certificate profiles when they approve the app.</p>
+            }
+            @foreach (var domain in client.Grants.GroupBy(g => g.TrustDomainName).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                <div class="grant-domain" data-testid="grant-domain">
+                    <div class="grant-domain-head">
+                        <span class="grant-domain-kind">Trust domain</span>
+                        <strong>@domain.Key</strong>
+                    </div>
+                    <ul class="grant-profiles">
+                        @foreach (var grant in domain)
+                        {
+                            <li>@grant.ProfileName</li>
+                        }
+                    </ul>
+                </div>
+            }
+        </div>
+
+        <div class="app-grants">
+            <h2>@(client.Keys.Count == 1 ? "Key" : "Keys")</h2>
+            <p class="key-dates" style="margin: 0 0 .75rem;">
+                Each key is listed by its key ID: the name the app gives in the <code>kid</code> header of the
+                request it signs. For a certificate, it is a fingerprint of the public key. What you uploaded is
+                kept as it was, under each key, so you can check it against your own copy.
+            </p>
+            @if (urgent is not null)
+            {
+                <p class="key-warning" data-testid="api-key-warning">
+                    @(urgent.ExpiresAt <= now
+                        ? $"A key expired on {Day(urgent.ExpiresAt)} and no longer gets tokens."
+                        : $"A key expires on {Day(urgent.ExpiresAt)}.")
+                    Add a new key below, switch the app to it, then remove the old one. Both work until you do.
+                </p>
+            }
+            <ul class="key-list">
+                @foreach (var key in client.Keys)
+                {
+                    var expiry = ApiKeyExpiry.Of(key, now);
+                    <li class="key-row" data-testid="api-key">
+                        <div class="key-what">
+                            <strong>@key.Kind</strong>
+                            <span class="state state-@expiry.Tone" data-testid="api-key-state">@expiry.Label</span>
+                            <div class="key-id"><span class="key-dates">Key ID</span> <code>@key.KeyId</code> <CopyButton Value="@key.KeyId" What="key ID" /></div>
+                            <div class="key-dates">Added @Day(key.AddedAt). @(expiry.Tone == "bad" ? "Expired" : "Expires") @Day(key.ExpiresAt).</div>
+                            <UploadedKey Key="key" />
+                        </div>
+                        <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@(_busy || client.Keys.Count == 1)"
+                                      Title="@(client.Keys.Count == 1 ? "Add the new key first, then remove this one" : "Remove this key")"
+                                      OnClick="@(() => RemoveKey(key))">Remove</FluentButton>
+                    </li>
+                }
+            </ul>
+
+            <FluentTextArea @bind-Value="_newKey" Label="Add a key, to replace one without a gap" Height="7rem" data-testid="api-client-key"
+                            Style="width: 100%; font-family: monospace; font-size: 12px;"
+                            Placeholder="@ApiClientWording.KeyPlaceholder" />
+            <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" Style="margin: .5rem 0;" OnClick="AddKey">Add key</FluentButton>
+            <div aria-live="polite">
+                @if (_message is not null)
+                {
+                    <p class="form-note form-note-good" data-testid="api-access-message">@_message</p>
+                }
+                @if (_error is not null)
+                {
+                    <p class="form-note form-note-bad" role="alert" data-testid="api-access-error">@_error</p>
+                }
+            </div>
+        </div>
+    </section>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    /// <summary>Set when the reader has just registered this app.</summary>
+    [SupplyParameterFromQuery] public bool Registered { get; set; }
+
+    private ApiClient? _client;
+    private bool _loaded;
+    private string? _newKey;
+    private string? _message;
+    private string? _error;
+    private bool _busy;
+
+    protected override async Task OnParametersSetAsync() => await Load();
+
+    private async Task<System.Security.Claims.ClaimsPrincipal> Me() =>
+        (await AuthState.GetAuthenticationStateAsync()).User;
+
+    private async Task Load()
+    {
+        _client = (await Clients.ListMineAsync(await Me())).FirstOrDefault(c => c.Id == Id);
+        _loaded = true;
+    }
+
+    private static string Day(DateTime when) => when.ToString(ApiClientKeyParser.DateFormat);
+
+    private Task AddKey() => Do(async me =>
+    {
+        var (added, redated) = await Clients.AddKeysAsync(me, Id, _newKey);
+        _newKey = null;
+        return (added, redated) switch
+        {
+            (0, _) => "The app already had that key. Its expiry is now the one you uploaded.",
+            (_, 0) => "The key was added. It is listed above by its key ID, with its expiry.",
+            _ => "The new key was added, and the key the app already had took the expiry you uploaded.",
+        };
+    });
+
+    private Task RemoveKey(ApiClientKey key) => Do(async me =>
+    {
+        await Clients.RemoveKeyAsync(me, Id, key.Id);
+        return $"The key was removed. Tokens already given with it stop working within {ApiAccess.AccessTokenLifetime.TotalMinutes:0} minutes.";
+    });
+
+    private async Task Do(Func<System.Security.Claims.ClaimsPrincipal, Task<string>> work)
+    {
+        _busy = true;
+        _message = _error = null;
+        try
+        {
+            _message = await work(await Me());
+        }
+        catch (ApiClientException ex)
+        {
+            _error = ex.Message;
+            // A private key pasted by mistake does not stay on the page.
+            if (ex.HoldsPrivateKey)
+                _newKey = null;
+        }
+        finally
+        {
+            await Load();
+            _busy = false;
+        }
+    }
+}

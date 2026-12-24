@@ -511,7 +511,8 @@ public class ApiAccessTests(PortalApp app)
         await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.RegisterAsync(owner, " ", TestKeys.Certificate(key))));
         (await WithServiceAsync(s => s.ListMineAsync(owner))).ShouldBeEmpty();
 
-        var client = await WithServiceAsync(s => s.RegisterAsync(owner, "  My app ", TestKeys.Certificate(key)));
+        var certificate = TestKeys.Certificate(key);
+        var client = await WithServiceAsync(s => s.RegisterAsync(owner, "  My app ", certificate));
 
         client.Name.ShouldBe("My app");
         client.Status.ShouldBe(ApiClientStatus.Pending);
@@ -519,8 +520,36 @@ public class ApiAccessTests(PortalApp app)
         client.DecidedBy.ShouldBeNull();
         // Nothing private was kept.
         client.Keys.ShouldHaveSingleItem().KeyJson.ShouldNotContain("\"d\"");
-        (await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, TestKeys.Certificate(key)))))
+        (await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, certificate))))
             .Message.ShouldContain("already has that key");
+    }
+
+    [Fact]
+    public async Task AKeyUploadedAgainWithAnotherExpiry_TakesThatExpiry()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var owner = await NewOwnerAsync();
+        var client = await RegisterAsync(TestKeys.Certificate(key, DateTimeOffset.UtcNow.AddDays(10)), approve: true, owner);
+        var later = DateTimeOffset.UtcNow.AddDays(300);
+
+        // The same key in a new certificate, together with a key the app does not have yet.
+        var change = await WithServiceAsync(s => s.AddKeysAsync(owner, client.Id,
+            TestKeys.Certificate(key, later) + "\n" + TestKeys.Certificate(other)));
+
+        change.ShouldBe((1, 1));
+        var keys = (await WithServiceAsync(s => s.ListMineAsync(owner))).ShouldHaveSingleItem().Keys;
+        keys.Count.ShouldBe(2);
+        keys[0].Id.ShouldBe(client.Keys[0].Id);
+        keys[0].KeyId.ShouldBe(client.Keys[0].KeyId);
+        keys[0].ExpiresAt.ShouldBe(later.UtcDateTime, TimeSpan.FromSeconds(1));
+        // Each key keeps what was uploaded for it, and the first now holds the newer certificate.
+        keys[0].Uploaded!.ShouldStartWith("-----BEGIN CERTIFICATE-----");
+        keys[0].Uploaded.ShouldNotBe(client.Keys[0].Uploaded);
+        keys[1].Uploaded!.ShouldStartWith("-----BEGIN CERTIFICATE-----");
+        using var http = Api();
+        (await TokenAsync(http, Assertion(client, key))).Status.ShouldBe(HttpStatusCode.OK);
+        (await app.AuditEventsAsync(owner.Identity!.Name!)).ShouldContain(e => e.Detail!.Contains("new expiry for"));
     }
 
     [Fact]
@@ -589,7 +618,10 @@ public class ApiAccessTests(PortalApp app)
         var mine = await Browser.GetAsync(browser, "/api-access");
         mine.Url.AbsolutePath.ShouldBe("/api-access");
         mine.Html.ShouldContain("API Access");
-        mine.Html.ShouldContain("Register an app");
+        // With no app yet, the page says how it works and leads to the page that registers one.
+        mine.Html.ShouldContain("Register your first app");
+        mine.Html.ShouldContain("href=\"api-access/new\"");
+        (await Browser.GetAsync(browser, "/api-access/new")).Html.ShouldContain("openssl req -x509");
         (await Browser.GetAsync(browser, "/ra/api-clients")).Url.AbsolutePath.ShouldBe("/Account/AccessDenied");
 
         // With an app registered, the page lists it with its client identifier and key.
@@ -598,8 +630,21 @@ public class ApiAccessTests(PortalApp app)
             Principal((await app.FindUserAsync(email))!.Id, email));
         var listed = await Browser.GetAsync(browser, "/api-access");
         listed.Html.ShouldContain(client.ClientId);
-        listed.Html.ShouldContain("EC P-256");
-        listed.Html.ShouldContain("Waiting for staff to approve it");
+        listed.Html.ShouldContain($"href=\"api-access/{client.Id}\"");
+        listed.Html.ShouldNotContain("Register your first app");
+
+        // The app's own page has its key, and what was uploaded for it.
+        var own = await Browser.GetAsync(browser, $"/api-access/{client.Id}");
+        own.Html.ShouldContain(client.ClientId);
+        own.Html.ShouldContain("EC P-256");
+        own.Html.ShouldContain("Waiting for staff to approve it");
+        own.Html.ShouldContain("-----BEGIN CERTIFICATE-----");
+
+        // Another account's app is not shown.
+        var stranger = await RegisterAsync(TestKeys.Certificate(key), approve: false);
+        var others = await Browser.GetAsync(browser, $"/api-access/{stranger.Id}");
+        others.Html.ShouldContain("not one of yours");
+        others.Html.ShouldNotContain(stranger.ClientId);
     }
 
     // ---- helpers ----

@@ -1,250 +1,82 @@
 @* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
 @page "/api-access"
-@rendermode InteractiveServer
 @attribute [Authorize]
 @using Microsoft.AspNetCore.Authorization
 @using Sigyll.Portal.Data.Entities
+@using Sigyll.Portal.Services
 @using Sigyll.Portal.Services.ApiAccess
 @inject ApiClientService Clients
-@inject AuthenticationStateProvider AuthState
-@inject NavigationManager Nav
 
 <PageTitle>API Access</PageTitle>
-<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: .5rem;">API Access</FluentText>
-<FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8; max-width: 760px;">
-    Register an app that calls the portal on its own. The app keeps a private key; the portal keeps the matching
-    public key, and every key has an expiry of at most one year. Once staff approve the app, it signs a short request
-    with its private key to get an access token.
-</FluentText>
-
-<section class="panel app-panel api-facts">
-    <dl class="app-facts" style="margin-top: 0;">
-        <div>
-            <dt>Token address</dt>
-            <dd><code>@TokenEndpoint</code> @Copy(TokenEndpoint, "token address")</dd>
-        </div>
-        <div>
-            <dt>How the app proves itself</dt>
-            <dd>A request signed with its own key (private_key_jwt), with DPoP</dd>
-        </div>
-    </dl>
-</section>
-
-@if (_message is not null)
-{
-    <FluentCard data-testid="api-access-message" Style="margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);">@_message</FluentCard>
-}
-@if (_error is not null)
-{
-    <FluentCard data-testid="api-access-error" role="alert" Style="margin-bottom: 1rem; border-left: 4px solid var(--error, #c62828);">@_error</FluentCard>
-}
-
-@if (_clients is null)
-{
-    <FluentSpinner />
-}
-else
-{
-    var now = DateTime.UtcNow;
-    @foreach (var client in _clients)
+<div class="home-top">
+    <div>
+        <h1>API Access</h1>
+        <p class="home-who">Apps of yours that call the portal on their own, each with a key of its own.</p>
+    </div>
+    @if (_clients is { Count: > 0 })
     {
-        var urgent = ApiKeyExpiry.MostUrgent(client, now);
-        <section class="panel app-panel @(urgent is null ? null : "panel-attention")" data-testid="api-client" aria-label="@client.Name">
-            <header class="app-head">
-                <div class="app-name">
-                    <h2>@client.Name</h2>
-                    <span class="state state-@StatusTone(client.Status)">@client.Status</span>
-                </div>
-            </header>
-            <p class="app-note">@StatusNote(client)</p>
-            <dl class="app-facts">
-                <div>
-                    <dt>Client ID</dt>
-                    <dd><code data-testid="api-client-id">@client.ClientId</code> @Copy(client.ClientId, $"client ID of {client.Name}")</dd>
-                </div>
-            </dl>
-
-            <div class="app-grants">
-                <h3>@(client.Keys.Count == 1 ? "Key" : "Keys")</h3>
-                @if (urgent is not null)
-                {
-                    <p class="key-warning" data-testid="api-key-warning">
-                        @(urgent.ExpiresAt <= now
-                            ? $"A key expired on {Day(urgent.ExpiresAt)} and no longer gets tokens."
-                            : $"A key expires on {Day(urgent.ExpiresAt)}.")
-                        Add a new key below, switch the app to it, then remove the old one. Both work until you do.
-                    </p>
-                }
-                <ul class="key-list">
-                    @foreach (var key in client.Keys)
-                    {
-                        var expiry = ApiKeyExpiry.Of(key, now);
-                        <li class="key-row" data-testid="api-key">
-                            <div class="key-what">
-                                <strong>@key.Kind</strong>
-                                <span class="state state-@expiry.Tone" data-testid="api-key-state">@expiry.Label</span>
-                                <div class="key-id"><code>@key.KeyId</code> @Copy(key.KeyId, "key ID")</div>
-                                <div class="key-dates">Added @Day(key.AddedAt). @(expiry.Tone == "bad" ? "Expired" : "Expires") @Day(key.ExpiresAt).</div>
-                            </div>
-                            <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@(_busy || client.Keys.Count == 1)"
-                                          Title="@(client.Keys.Count == 1 ? "Add the new key first, then remove this one" : "Remove this key")"
-                                          OnClick="@(() => RemoveKey(client, key))">Remove</FluentButton>
-                        </li>
-                    }
-                </ul>
-
-                @* Value and ValueChanged, not @bind-Value: a binding cannot be indexed by a property of the loop variable. *@
-                <FluentTextArea Value="@_newKey.GetValueOrDefault(client.Id)" ValueChanged="@(text => _newKey[client.Id] = text)"
-                                Label="Add a key, to replace one without a gap" Height="5.5rem"
-                                Style="width: 100%; font-family: monospace; font-size: 12px;"
-                                Placeholder="@KeyPlaceholder" />
-                <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" Style="margin-top: .5rem;"
-                              OnClick="@(() => AddKey(client))">Add key</FluentButton>
-            </div>
-        </section>
+        <FluentAnchorButton Href="api-access/new" Appearance="ButtonAppearance.Primary" data-testid="api-client-new">Register an app</FluentAnchorButton>
     }
+</div>
 
-    <section class="panel app-panel" id="register">
-        <h2>Register an app</h2>
-        @if (_clients.Count == 0)
-        {
-            <p class="panel-empty" style="margin-bottom: .75rem;">You have not registered an app yet.</p>
-        }
+@if (_clients is { Count: 0 })
+{
+    <section class="panel app-panel" data-testid="api-access-first">
+        <h2>Register your first app</h2>
         <ol class="key-steps">
-            <li>
-                <strong>Make a key and a certificate for it, where the app runs.</strong>
-                The certificate is signed by the key itself and its end date is the key's expiry: at most one year.
-                With OpenSSL 3:
-                <div class="command">
-                    <code data-testid="api-key-command">@MakeKeyCommand</code>
-                    @Copy(MakeKeyCommand, "command that makes a key and a certificate")
-                </div>
-                <span class="key-dates">
-                    <code>app-key.pem</code> is the private key: it stays with the app. An app that makes its own keys can
-                    upload a JWK with an <code>exp</code> member in place of the certificate.
-                </span>
-            </li>
-            <li>
-                <strong>Name the app and paste the certificate.</strong>
-                Paste what is in <code>app-cert.pem</code>, with or without its BEGIN and END lines.
-                <FluentStack Orientation="Orientation.Vertical" VerticalGap="12" Style="margin-top: .6rem;">
-                    <FluentTextInput @bind-Value="_name" Label="App name" MaxLength="@ApiClientService.MaxNameLength"
-                                     Style="width: 100%;" data-testid="api-client-name" />
-                    <FluentTextArea @bind-Value="_key" Label="Certificate or JWK" data-testid="api-client-key" Height="8rem"
-                                    Style="width: 100%; font-family: monospace; font-size: 12px;"
-                                    Placeholder="@KeyPlaceholder" />
-                    <span class="key-dates">Accepted: @ApiClientKeyParser.AcceptedKinds. Never paste a private key.</span>
-                    <div>
-                        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="Register"
-                                      data-testid="api-client-register">Request access</FluentButton>
-                    </div>
-                </FluentStack>
-            </li>
-            <li>
-                <strong>Wait for staff to approve it.</strong>
-                They also choose which trust domains and certificate profiles the app may ask for certificates from.
-            </li>
-            <li>
-                <strong>Before the key expires, replace it.</strong>
-                Make a new key and certificate, add it to the app here, switch the app over, then remove the old key.
-                This page warns you @ApiKeyExpiry.SoonWindow.Days days ahead.
-            </li>
+            <li><strong>Make a key where the app runs.</strong> The private key stays there. The portal only ever gets the public half.</li>
+            <li><strong>Register the app here</strong> with a certificate for that key. Its end date is when the key expires: at most one year.</li>
+            <li><strong>Staff approve it</strong> and choose which trust domains and certificate profiles it may ask for certificates from.</li>
+            <li><strong>The app asks for a token</strong> by signing a short request with its key, then asks for certificates.</li>
         </ol>
+        <p style="margin: 1rem 0 0;">
+            <FluentAnchorButton Href="api-access/new" Appearance="ButtonAppearance.Primary" data-testid="api-client-new">Register an app</FluentAnchorButton>
+        </p>
+    </section>
+}
+else if (_clients is not null)
+{
+    <section class="panel app-panel" aria-label="Your apps">
+        <ul class="sg-list">
+            @foreach (var client in _clients)
+            {
+                var urgent = ApiKeyExpiry.MostUrgent(client, _now);
+                <li class="sg-item" data-testid="api-client">
+                    <a class="sg-item-title" href="@($"api-access/{client.Id}")">@client.Name</a>
+                    <span class="sg-item-detail">
+                        <code data-testid="api-client-id">@client.ClientId</code>
+                        <span class="sg-item-line">@KeysLine(client, urgent)</span>
+                    </span>
+                    <span class="sg-item-side">
+                        <span class="state state-@ApiClientWording.Tone(client.Status)">@client.Status</span>
+                        @if (urgent is not null)
+                        {
+                            <span class="state state-@ApiKeyExpiry.Of(urgent, _now).Tone" data-testid="api-key-state">Key: @ApiKeyExpiry.Of(urgent, _now).Label.ToLowerInvariant()</span>
+                        }
+                    </span>
+                </li>
+            }
+        </ul>
     </section>
 }
 
+<ApiAccessFacts />
+
 @code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = null!;
+
     private List<ApiClient>? _clients;
-    private readonly Dictionary<int, string?> _newKey = new();
-    private string? _name;
-    private string? _key;
-    private string? _message;
-    private string? _error;
-    private bool _busy;
+    private readonly DateTime _now = DateTime.UtcNow;
 
-    private const string KeyPlaceholder = "-----BEGIN CERTIFICATE----- ... or a JWK with \"exp\"";
+    protected override async Task OnInitializedAsync() =>
+        _clients = await Clients.ListMineAsync((await AuthState).User);
 
-    private const string MakeKeyCommand =
-        "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -keyout app-key.pem -out app-cert.pem -days 365 -subj \"/CN=my-app\"";
-
-    private static string Day(DateTime when) => when.ToString(ApiClientKeyParser.DateFormat);
-
-    /// <summary>A button that copies <paramref name="value"/>; <paramref name="what"/> names it for a screen reader.</summary>
-    private static RenderFragment Copy(string value, string what) => @<button type="button" class="copy-button" data-copy="@value"
-            aria-label="Copy: @what" title="Copy the @what">
-        <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Default" />
-        <span data-copy-label>Copy</span>
-    </button>;
-
-    private string TokenEndpoint => Nav.ToAbsoluteUri(ApiAccess.TokenPath).ToString();
-
-    protected override async Task OnInitializedAsync() => await Load();
-
-    private async Task<System.Security.Claims.ClaimsPrincipal> Me() =>
-        (await AuthState.GetAuthenticationStateAsync()).User;
-
-    private async Task Load()
+    private string KeysLine(ApiClient client, ApiClientKey? urgent)
     {
-        _clients = await Clients.ListMineAsync(await Me());
+        var count = client.Keys.Count == 1 ? "1 key" : $"{client.Keys.Count} keys";
+        var next = client.Keys.Where(k => k.ExpiresAt > _now).MinBy(k => k.ExpiresAt);
+        return next is null
+            ? $"{count}, none still good."
+            : $"{count}. {(client.Keys.Count == 1 ? "It expires" : "The next expires")} {next.ExpiresAt.ToString(ApiClientKeyParser.DateFormat)}.";
     }
-
-    private Task Register() => Do(async me =>
-    {
-        var client = await Clients.RegisterAsync(me, _name, _key);
-        _name = _key = null;
-        return $"'{client.Name}' is registered as {client.ClientId} and is waiting for approval.";
-    });
-
-    private Task AddKey(ApiClient client) => Do(async me =>
-    {
-        await Clients.AddKeysAsync(me, client.Id, _newKey.GetValueOrDefault(client.Id));
-        _newKey[client.Id] = null;
-        return $"The key was added to '{client.Name}'.";
-    });
-
-    private Task RemoveKey(ApiClient client, ApiClientKey key) => Do(async me =>
-    {
-        await Clients.RemoveKeyAsync(me, client.Id, key.Id);
-        return $"The key was removed from '{client.Name}'. Tokens already given with it stop working within "
-            + $"{ApiAccess.AccessTokenLifetime.TotalMinutes:0} minutes.";
-    });
-
-    private async Task Do(Func<System.Security.Claims.ClaimsPrincipal, Task<string>> work)
-    {
-        _busy = true;
-        _message = _error = null;
-        try
-        {
-            _message = await work(await Me());
-        }
-        catch (ApiClientException ex)
-        {
-            _error = ex.Message;
-            if (ex.HoldsPrivateKey)
-            {
-                // A private key pasted by mistake does not stay on the page.
-                _key = null;
-                _newKey.Clear();
-            }
-        }
-        finally
-        {
-            await Load();
-            _busy = false;
-        }
-    }
-
-    private static string StatusNote(ApiClient client) => client.Status switch
-    {
-        ApiClientStatus.Pending => "Waiting for staff to approve it. Until then it cannot get a token.",
-        ApiClientStatus.Approved => $"Approved {client.DecidedAt:u}. It can get tokens.",
-        _ => $"Suspended {client.DecidedAt:u}. It cannot get tokens; contact staff.",
-    };
-
-    private static string StatusTone(ApiClientStatus status) => status switch
-    {
-        ApiClientStatus.Approved => "good",
-        ApiClientStatus.Suspended => "bad",
-        _ => "warn",
-    };
 }

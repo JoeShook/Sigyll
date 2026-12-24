@@ -693,9 +693,11 @@ are in `V8__api_access.sql`. An approved app asks for certificates from the Trus
 staff granted it, lists the ones it was issued and revokes them.
 
 ### Registration
-- A signed-in portal account opens **API Access** (`/api-access`), names the app and uploads its public key. The
-  portal makes the `client_id` (`api-…`). The page lists the steps, with the OpenSSL command that makes a key and
-  its certificate
+- A signed-in portal account opens **API Access** (`/api-access`): a list of its apps, each with its status and its
+  nearest key expiry. **Register an app** (`/api-access/new`) lists the steps, with the OpenSSL command that makes
+  a key and its certificate; the account names the app and uploads its public key, and the portal makes the
+  `client_id` (`api-…`). Each app has a page of its own (`/api-access/{id}`) with its keys, what was uploaded for
+  each, and the trust domains and certificate profiles staff granted it. Another account's app is not shown
 - Accepted uploads: a self-signed certificate as PEM, with or without its `BEGIN CERTIFICATE` and `END CERTIFICATE`
   lines; a JWK; or a JWK Set. RSA keys of 2048 to 8192 bits and EC keys on P-256 or P-384
 - **Every key has an expiry, and the upload sets it**: the certificate's end date (`notAfter`), or the JWK's `exp`
@@ -711,7 +713,10 @@ staff granted it, lists the ones it was issued and revokes them.
 - Anything holding private key material is refused and never stored: a PEM private key, or a JWK with `d`, `p`, `q`,
   `dp`, `dq`, `qi`, `oth` or `k`. The page also clears the field
 - An app holds up to 5 keys, so a key is replaced without a gap: add the new one, switch the app, remove the old one.
-  An expired key stays listed until its owner removes it.
+  An expired key stays listed until its owner removes it. A key the app already holds, uploaded again with another
+  expiry, takes that expiry and keeps its key ID. What was uploaded for a key is kept as it was (the certificate
+  as PEM, or the JWK; `V13__api_key_upload.sql`) and shown under the key with the certificate's subject, dates,
+  serial number and SHA-256 fingerprint, for the owner and for staff to check. What a button on the page did is said beside that button
   The last key cannot be removed. An account registers up to 10 apps
 - A new app is **Pending** and cannot get a token. RA staff and portal admins approve or suspend it under
   **API Clients** (`/ra/api-clients`). Only an approved app is known to the token endpoint

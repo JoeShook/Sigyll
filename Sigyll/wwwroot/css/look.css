@@ -1139,3 +1139,10 @@ fluent-dialog fluent-accordion-item::part(button):focus-visible {
     .sg-domain { grid-template-columns: 1fr auto; }
     .sg-domain-facts { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* Every multi-line box can be dragged taller by its corner, so a long paste can be seen whole. */
+fluent-textarea {
+    resize: vertical;
+    overflow: hidden;
+    min-height: 3.5rem;
+}

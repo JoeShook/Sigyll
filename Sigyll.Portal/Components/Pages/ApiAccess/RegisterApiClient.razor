@@ -1,0 +1,95 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@page "/api-access/new"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using Microsoft.AspNetCore.Authorization
+@using Sigyll.Portal.Services.ApiAccess
+@inject ApiClientService Clients
+@inject AuthenticationStateProvider AuthState
+@inject NavigationManager Nav
+
+<PageTitle>Register an app</PageTitle>
+<p class="page-back"><a href="api-access">API Access</a></p>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: 1rem;">Register an app</FluentText>
+
+<section class="panel app-panel" id="register">
+    <ol class="key-steps">
+        <li>
+            <strong>Make a key and a certificate for it, where the app runs.</strong>
+            The certificate is signed by the key itself and its end date is the key's expiry: at most one year.
+            With OpenSSL 3:
+            <div class="command">
+                <code data-testid="api-key-command">@MakeKeyCommand</code>
+                <CopyButton Value="@MakeKeyCommand" What="command that makes a key and a certificate" />
+            </div>
+            <span class="key-dates">
+                <code>app-key.pem</code> is the private key: it stays with the app. An app that makes its own keys can
+                upload a JWK with an <code>exp</code> member in place of the certificate.
+            </span>
+        </li>
+        <li>
+            <strong>Name the app and paste the certificate.</strong>
+            Paste what is in <code>app-cert.pem</code>, with or without its BEGIN and END lines.
+            <FluentStack Orientation="Orientation.Vertical" VerticalGap="12" Style="margin-top: .6rem;">
+                <FluentTextInput @bind-Value="_name" Label="App name" MaxLength="@ApiClientService.MaxNameLength"
+                                 Style="width: 100%;" data-testid="api-client-name" />
+                <FluentTextArea @bind-Value="_key" Label="Certificate or JWK" data-testid="api-client-key" Height="10.5rem"
+                                Style="width: 100%; font-family: monospace; font-size: 12px;"
+                                Placeholder="@ApiClientWording.KeyPlaceholder" />
+                <span class="key-dates">Accepted: @ApiClientKeyParser.AcceptedKinds. Never paste a private key.</span>
+                <div>
+                    <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="Register"
+                                  data-testid="api-client-register">Request access</FluentButton>
+                </div>
+                @if (_error is not null)
+                {
+                    <p class="form-note form-note-bad" role="alert" data-testid="api-access-error">@_error</p>
+                }
+            </FluentStack>
+        </li>
+        <li>
+            <strong>Wait for staff to approve it.</strong>
+            They also choose which trust domains and certificate profiles the app may ask for certificates from.
+        </li>
+        <li>
+            <strong>Before the key expires, replace it.</strong>
+            Make a new key and certificate, add it on the app's page, switch the app over, then remove the old key.
+            The portal warns you @ApiKeyExpiry.SoonWindow.Days days ahead.
+        </li>
+    </ol>
+</section>
+
+<ApiAccessFacts />
+
+@code {
+    private const string MakeKeyCommand =
+        "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -keyout app-key.pem -out app-cert.pem -days 365 -subj \"/CN=my-app\"";
+
+    private string? _name;
+    private string? _key;
+    private string? _error;
+    private bool _busy;
+
+    private async Task Register()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var me = (await AuthState.GetAuthenticationStateAsync()).User;
+            var client = await Clients.RegisterAsync(me, _name, _key);
+            Nav.NavigateTo($"api-access/{client.Id}?registered=true");
+        }
+        catch (ApiClientException ex)
+        {
+            _error = ex.Message;
+            // A private key pasted by mistake does not stay on the page.
+            if (ex.HoldsPrivateKey)
+                _key = null;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

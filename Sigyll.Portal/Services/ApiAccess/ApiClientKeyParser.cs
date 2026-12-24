@@ -22,7 +22,14 @@ namespace Sigyll.Portal.Services.ApiAccess;
 /// <param name="Kind">The kind of key, for people: "RSA 2048", "EC P-256".</param>
 /// <param name="KeyJson">The key as a JWK holding public members only.</param>
 /// <param name="ExpiresAt">When the key stops being accepted, as the upload itself says.</param>
-public sealed record ApiClientPublicKey(string Thumbprint, string KeyId, string Kind, string KeyJson, DateTimeOffset ExpiresAt);
+public sealed record ApiClientPublicKey(string Thumbprint, string KeyId, string Kind, string KeyJson, DateTimeOffset ExpiresAt)
+{
+    /// <summary>
+    /// What was uploaded for this key, as it was: the certificate as PEM, or the JWK. A certificate pasted without
+    /// its BEGIN and END lines is given them.
+    /// </summary>
+    public string Uploaded { get; init; } = string.Empty;
+}
 
 /// <summary>An upload that cannot be used as a public key. The message is written for the person who uploaded it.</summary>
 public sealed class ApiClientKeyException(string message, bool holdsPrivateKey = false) : Exception(message)
@@ -128,10 +135,10 @@ public static class ApiClientKeyParser
         {
             var root = document.RootElement;
             if (!root.TryGetProperty("keys", out var set))
-                return [FromJwk(root)];
+                return [FromJwk(root) with { Uploaded = root.GetRawText() }];
             if (set.ValueKind != JsonValueKind.Array || set.GetArrayLength() == 0)
                 throw new ApiClientKeyException("The JWK Set has no keys.");
-            return [.. set.EnumerateArray().Select(FromJwk)];
+            return [.. set.EnumerateArray().Select(jwk => FromJwk(jwk) with { Uploaded = jwk.GetRawText() })];
         }
     }
 
@@ -195,11 +202,12 @@ public static class ApiClientKeyParser
             {
                 throw new ApiClientKeyException("The PEM block is damaged.");
             }
+            var block = rest[fields.Location].ToString();
             rest = rest[fields.Location.End..];
 
             keys.Add(label switch
             {
-                "CERTIFICATE" => FromCertificate(der),
+                "CERTIFICATE" => FromCertificate(der) with { Uploaded = block },
                 "PUBLIC KEY" or "RSA PUBLIC KEY" => throw new ApiClientKeyException(NoExpiry),
                 _ => throw new ApiClientKeyException($"A PEM block labelled \"{label}\" is not a public key."),
             });
@@ -219,7 +227,7 @@ public static class ApiClientKeyParser
         der = der[..length];
         if (IsPrivateKey(der))
             throw new ApiClientKeyException(PrivateKeyRefused, holdsPrivateKey: true);
-        return [FromCertificate(der)];
+        return [FromCertificate(der) with { Uploaded = PemEncoding.WriteString("CERTIFICATE", der) }];
     }
 
     /// <summary>Whether <paramref name="der"/> is a private key (PKCS #8, or the older RSA and EC forms).</summary>
