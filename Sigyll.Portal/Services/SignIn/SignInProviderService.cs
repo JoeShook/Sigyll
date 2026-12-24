@@ -1,0 +1,339 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+using Sigyll.Portal.Data;
+using Sigyll.Portal.Data.Entities;
+
+namespace Sigyll.Portal.Services.SignIn;
+
+/// <summary>A change to the sign-in provider the portal refuses, with the reason to show.</summary>
+public sealed class SignInProviderException(string message) : Exception(message);
+
+/// <summary>What the Sign-in provider page edits.</summary>
+public sealed class SignInProviderForm
+{
+    public bool Enabled { get; set; }
+    public string? Issuer { get; set; }
+    public string? ClientId { get; set; }
+    public string? DisplayName { get; set; }
+    public bool PublicClient { get; set; }
+    public string? SecondFactorAmr { get; set; }
+    public string? SecondFactorAcr { get; set; }
+    public bool AllowNewAccounts { get; set; } = true;
+    public bool EmergencyAdminSignIn { get; set; } = true;
+}
+
+/// <summary>One of the portal's sign-in keys, public half only.</summary>
+public sealed record SignInProviderKeyView(
+    int Id, string KeyId, string Algorithm, string PublicJwkSet, string PublicPem, bool InUse, string CreatedBy, DateTime CreatedAt);
+
+/// <summary>Whether a provider answers and is the one named, in words for the page.</summary>
+public sealed record SignInProviderCheck(bool Ok, string Text);
+
+/// <summary>Everything the Sign-in provider page shows.</summary>
+/// <param name="SetByDeployment">The deployment's settings name the provider; nothing here can be changed.</param>
+/// <param name="InForce">The provider people sign in through at this moment, or null.</param>
+/// <param name="LinkedToMe">Whether the admin looking has connected their account to the saved provider.</param>
+public sealed record SignInProviderView(
+    bool SetByDeployment,
+    string? InForce,
+    SignInProviderForm Form,
+    IReadOnlyList<SignInProviderKeyView> Keys,
+    string CallbackPath,
+    string SignedOutCallbackPath,
+    bool LinkedToMe,
+    string? UpdatedBy,
+    DateTime? UpdatedAt);
+
+/// <summary>
+/// The sign-in provider as a portal admin sets it up: which OpenID Connect provider people sign in through, and
+/// the key the portal proves itself to it with. A saved change is in force on this instance at once and on the
+/// others within <c>Auth:Provider:RefreshSeconds</c>. Every change is in the audit trail.
+/// </summary>
+/// <remarks>
+/// Two rules keep an admin from locking the portal: a provider is switched on only when it answers under the
+/// issuer entered, and the emergency sign-in is closed only by an admin whose own account is already connected
+/// to that provider.
+/// </remarks>
+public class SignInProviderService(
+    IServiceScopeFactory scopes,
+    ProviderSettings settings,
+    ISignInKeyProtector protector,
+    IOptionsMonitor<OpenIdConnectOptions> signIn,
+    ILogger<SignInProviderService> logger)
+{
+    private const string Algorithm = SecurityAlgorithms.EcdsaSha384;
+    private static readonly TimeSpan ProviderWait = TimeSpan.FromSeconds(5);
+    private static readonly HttpClient OwnWire = new();
+
+    public async Task<SignInProviderView> GetAsync(ClaimsPrincipal admin, CancellationToken ct = default)
+    {
+        DemandAdmin(admin);
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var saved = await db.SignInProviderSettings.AsNoTracking().SingleOrDefaultAsync(ct);
+        var keys = await db.SignInProviderKeys.AsNoTracking().OrderByDescending(k => k.InUse).ThenByDescending(k => k.CreatedAt).ToListAsync(ct);
+        var inForce = settings.Value;
+
+        var form = settings.SetByDeployment
+            ? new SignInProviderForm
+            {
+                Enabled = true,
+                Issuer = inForce.Issuer,
+                ClientId = inForce.ClientId,
+                DisplayName = inForce.DisplayName,
+                PublicClient = inForce.PublicClient,
+                SecondFactorAmr = string.Join(' ', inForce.SecondFactor.Amr ?? []),
+                SecondFactorAcr = string.Join(' ', inForce.SecondFactor.Acr ?? []),
+                AllowNewAccounts = inForce.AllowNewAccounts,
+                EmergencyAdminSignIn = inForce.EmergencyAdminSignIn,
+            }
+            : saved is null ? new SignInProviderForm() : new SignInProviderForm
+            {
+                Enabled = saved.Enabled,
+                Issuer = saved.Issuer,
+                ClientId = saved.ClientId,
+                DisplayName = saved.DisplayName,
+                PublicClient = saved.PublicClient,
+                SecondFactorAmr = saved.SecondFactorAmr,
+                SecondFactorAcr = saved.SecondFactorAcr,
+                AllowNewAccounts = saved.AllowNewAccounts,
+                EmergencyAdminSignIn = saved.EmergencyAdminSignIn,
+            };
+
+        return new SignInProviderView(
+            settings.SetByDeployment,
+            inForce.IsEnabled ? inForce.Issuer : null,
+            form,
+            [.. keys.Select(k => new SignInProviderKeyView(k.Id, k.KeyId, k.Algorithm, $"{{\"keys\":[{k.PublicJwk}]}}", k.PublicPem, k.InUse, k.CreatedBy, k.CreatedAt))],
+            string.IsNullOrWhiteSpace(inForce.CallbackPath) ? ProviderSignIn.CallbackPath : inForce.CallbackPath,
+            string.IsNullOrWhiteSpace(inForce.SignedOutCallbackPath) ? ProviderSignIn.SignedOutCallbackPath : inForce.SignedOutCallbackPath,
+            form.Issuer is { Length: > 0 } issuer && await IsLinkedAsync(db, admin, issuer, ct),
+            saved?.UpdatedBy, saved?.UpdatedAt);
+    }
+
+    /// <summary>Asks the provider at <paramref name="issuer"/> for its discovery document and says what came back.</summary>
+    public async Task<SignInProviderCheck> CheckAsync(ClaimsPrincipal admin, string? issuer, CancellationToken ct = default)
+    {
+        DemandAdmin(admin);
+        issuer = CleanIssuer(issuer);
+        var (found, problem) = await DiscoverAsync(issuer, ct);
+        if (found is null)
+            return new SignInProviderCheck(false, problem!);
+        return new SignInProviderCheck(true, string.IsNullOrEmpty(found.EndSessionEndpoint)
+            ? "It answers under this issuer. It offers no sign-out address, so signing out of the portal leaves its own session open."
+            : "It answers under this issuer.");
+    }
+
+    public async Task SaveAsync(ClaimsPrincipal admin, SignInProviderForm form, CancellationToken ct = default)
+    {
+        var actor = DemandAdmin(admin);
+        DemandChangeable();
+
+        var issuer = CleanIssuer(form.Issuer);
+        var clientId = form.ClientId?.Trim() ?? "";
+        if (clientId.Length is 0 or > 200)
+            throw new SignInProviderException("Enter the client id the provider gave this portal (up to 200 characters).");
+        var displayName = form.DisplayName?.Trim() is { Length: > 0 } name ? name : new ProviderOptions().DisplayName;
+        if (displayName.Length > 60)
+            throw new SignInProviderException("The name on the sign-in button can be up to 60 characters.");
+        var amr = string.Join(' ', ProviderSettings.Values(form.SecondFactorAmr));
+        var acr = string.Join(' ', ProviderSettings.Values(form.SecondFactorAcr));
+        if (amr.Length > 500 || acr.Length > 500)
+            throw new SignInProviderException("The second-factor values are too long (up to 500 characters each).");
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+
+        if (form.Enabled)
+        {
+            var (found, problem) = await DiscoverAsync(issuer, ct);
+            if (found is null)
+                throw new SignInProviderException(problem + " It is not switched on until it does; save it switched off to keep what you entered.");
+            if (!form.PublicClient && !await db.SignInProviderKeys.AnyAsync(k => k.InUse, ct))
+                throw new SignInProviderException("Make a key and put it in use first, or choose the public client. The provider needs the key's public half.");
+            if (!form.EmergencyAdminSignIn && !await IsLinkedAsync(db, admin, issuer, ct))
+                throw new SignInProviderException(
+                    "Your own account is not connected to this provider yet, so closing the emergency sign-in would lock you out. " +
+                    "Save with it open, sign in, add the provider under Account, External logins, then close it.");
+        }
+
+        var saved = await db.SignInProviderSettings.SingleOrDefaultAsync(ct);
+        if (saved is null)
+            db.SignInProviderSettings.Add(saved = new SignInProviderSettings());
+        saved.Enabled = form.Enabled;
+        saved.Issuer = issuer;
+        saved.ClientId = clientId;
+        saved.DisplayName = displayName;
+        saved.PublicClient = form.PublicClient;
+        saved.SecondFactorAmr = amr;
+        saved.SecondFactorAcr = acr;
+        saved.AllowNewAccounts = form.AllowNewAccounts;
+        saved.EmergencyAdminSignIn = form.EmergencyAdminSignIn;
+        saved.UpdatedBy = actor;
+        saved.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+
+        await scope.ServiceProvider.GetRequiredService<PortalAuditTrail>().RecordAsync(actor, PortalAuditActions.SignInProviderSaved, null,
+            $"{(form.Enabled ? "On" : "Off")}: issuer {issuer}, client id {clientId}, {(form.PublicClient ? "public client" : "signs with its key")}, " +
+            $"emergency sign-in {(form.EmergencyAdminSignIn ? "open" : "closed")}, new accounts {(form.AllowNewAccounts ? "taken" : "turned away")}.");
+        await settings.ReloadAsync(ct);
+    }
+
+    /// <summary>
+    /// Makes a key (EC P-384) and keeps it beside the one in use, waiting. Its public half goes to the provider;
+    /// then <see cref="UseKeyAsync"/> puts it in use. A key that was already waiting is replaced.
+    /// </summary>
+    public async Task<SignInProviderKeyView> MakeKeyAsync(ClaimsPrincipal admin, CancellationToken ct = default)
+    {
+        var actor = DemandAdmin(admin);
+        DemandChangeable();
+
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        var jwk = JsonWebKeyConverter.ConvertFromECDsaSecurityKey(new ECDsaSecurityKey(key));
+        var keyId = Base64UrlEncoder.Encode(jwk.ComputeJwkThumbprint());
+        var made = new SignInProviderKey
+        {
+            KeyId = keyId,
+            Algorithm = Algorithm,
+            PublicJwk = JsonSerializer.Serialize(new Dictionary<string, string>
+            {
+                ["kty"] = "EC", ["crv"] = jwk.Crv, ["x"] = jwk.X, ["y"] = jwk.Y, ["kid"] = keyId, ["use"] = "sig", ["alg"] = Algorithm,
+            }),
+            PublicPem = key.ExportSubjectPublicKeyInfoPem(),
+            ProtectedPrivateKey = protector.Protect(key.ExportPkcs8PrivateKeyPem()),
+            CreatedBy = actor,
+            CreatedAt = DateTime.UtcNow,
+        };
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        db.SignInProviderKeys.RemoveRange(await db.SignInProviderKeys.Where(k => !k.InUse).ToListAsync(ct));
+        db.SignInProviderKeys.Add(made);
+        await db.SaveChangesAsync(ct);
+        await scope.ServiceProvider.GetRequiredService<PortalAuditTrail>()
+            .RecordAsync(actor, PortalAuditActions.SignInProviderKeyMade, null, $"Key {keyId} ({Algorithm}) made; not in use yet.");
+        return new SignInProviderKeyView(made.Id, made.KeyId, made.Algorithm, $"{{\"keys\":[{made.PublicJwk}]}}", made.PublicPem, false, actor, made.CreatedAt);
+    }
+
+    /// <summary>Puts a waiting key in use. The key it replaces is deleted, private half and all.</summary>
+    public async Task UseKeyAsync(ClaimsPrincipal admin, int id, CancellationToken ct = default)
+    {
+        var actor = DemandAdmin(admin);
+        DemandChangeable();
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var keys = await db.SignInProviderKeys.ToListAsync(ct);
+        var chosen = keys.SingleOrDefault(k => k.Id == id) ?? throw new SignInProviderException("That key is gone.");
+        if (chosen.InUse)
+            return;
+        db.SignInProviderKeys.RemoveRange(keys.Where(k => k.InUse));
+        chosen.InUse = true;
+        await db.SaveChangesAsync(ct);
+        await scope.ServiceProvider.GetRequiredService<PortalAuditTrail>()
+            .RecordAsync(actor, PortalAuditActions.SignInProviderKeyInUse, null, $"Key {chosen.KeyId} is the key in use; the one before it was deleted.");
+        await settings.ReloadAsync(ct);
+    }
+
+    /// <summary>Deletes a key. The key in use stays while the provider is on and signed in to with it.</summary>
+    public async Task RemoveKeyAsync(ClaimsPrincipal admin, int id, CancellationToken ct = default)
+    {
+        var actor = DemandAdmin(admin);
+        DemandChangeable();
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var key = await db.SignInProviderKeys.SingleOrDefaultAsync(k => k.Id == id, ct);
+        if (key is null)
+            return;
+        if (key.InUse && await db.SignInProviderSettings.AnyAsync(s => s.Enabled && !s.PublicClient, ct))
+            throw new SignInProviderException("People sign in with this key. Put another key in use, or switch the provider off, before deleting it.");
+        db.SignInProviderKeys.Remove(key);
+        await db.SaveChangesAsync(ct);
+        await scope.ServiceProvider.GetRequiredService<PortalAuditTrail>()
+            .RecordAsync(actor, PortalAuditActions.SignInProviderKeyRemoved, null, $"Key {key.KeyId} deleted.");
+        await settings.ReloadAsync(ct);
+    }
+
+    /// <summary>The provider's discovery document, when it answers and names itself exactly as entered.</summary>
+    private async Task<(OpenIdConnectConfiguration? Found, string? Problem)> DiscoverAsync(string issuer, CancellationToken ct)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(ProviderWait);
+            var found = await new ConfigurationManager<OpenIdConnectConfiguration>(
+                issuer.TrimEnd('/') + "/.well-known/openid-configuration",
+                new OpenIdConnectConfigurationRetriever(),
+                new HttpDocumentRetriever(Wire()) { RequireHttps = true }).GetConfigurationAsync(timeout.Token);
+            // A sign-in is taken only from the issuer exactly as saved, to the last slash.
+            return string.Equals(found.Issuer, issuer, StringComparison.Ordinal)
+                ? (found, null)
+                : (null, $"The provider answers, but names itself \"{found.Issuer}\". Enter the issuer exactly like that.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "The sign-in provider at {Issuer} gave no discovery document", issuer);
+            return (null, $"No OpenID Connect provider answers at {issuer}.");
+        }
+    }
+
+    /// <summary>The wire the sign-in handler itself reaches the provider over, so a check sees what a sign-in will.</summary>
+    private HttpClient Wire()
+    {
+        try
+        {
+            return signIn.Get(ProviderSignIn.Scheme).Backchannel;
+        }
+        catch (InvalidOperationException)
+        {
+            // The settings in force do not add up, which is what the admin is here to put right.
+            return OwnWire;
+        }
+    }
+
+    private static string CleanIssuer(string? entered)
+    {
+        var issuer = entered?.Trim() ?? "";
+        if (!Uri.TryCreate(issuer, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || uri.Query.Length > 0 || uri.Fragment.Length > 0)
+            throw new SignInProviderException("Enter the provider's issuer: an https address, such as https://accounts.example.org/.");
+        if (issuer.Length > 128)
+            throw new SignInProviderException("The issuer can be up to 128 characters.");
+        return issuer;
+    }
+
+    private static Task<bool> IsLinkedAsync(PortalDbContext db, ClaimsPrincipal admin, string issuer, CancellationToken ct)
+    {
+        var me = admin.FindFirstValue(ClaimTypes.NameIdentifier);
+        return db.UserLogins.AnyAsync(login => login.UserId == me && login.LoginProvider == issuer, ct);
+    }
+
+    private void DemandChangeable()
+    {
+        if (settings.SetByDeployment)
+            throw new SignInProviderException("The sign-in provider is set in this deployment's settings (Auth:Provider) and is changed there.");
+    }
+
+    private static string DemandAdmin(ClaimsPrincipal admin)
+    {
+        if (admin.Identity?.IsAuthenticated != true || !admin.IsInRole("PortalAdmin"))
+            throw new UnauthorizedAccessException("Only portal admins set up the sign-in provider.");
+        return admin.Identity.Name ?? admin.FindFirstValue(ClaimTypes.NameIdentifier) ?? "unknown";
+    }
+}

@@ -52,9 +52,31 @@ public static class SecurityHeaders
     /// </param>
     public static WebApplication UseSecurityHeaders(this WebApplication app, params IEnumerable<string> formTargets)
     {
+        // Checked once, here, so an address that is not https stops the app as it starts.
+        var fixedTargets = formTargets.Select(Origin).ToArray();
+        return app.UseSecurityHeaders(() => fixedTargets);
+    }
+
+    /// <param name="formTargets">
+    /// As the other overload's, for a list that can change while the app runs: asked on each response. The policy
+    /// is put together again only when the list is a different one from last time.
+    /// </param>
+    public static WebApplication UseSecurityHeaders(this WebApplication app, Func<IEnumerable<string>> formTargets)
+    {
         var enforce = app.Configuration.GetValue("SecurityHeaders:EnforceContentSecurityPolicy", false);
         var cspHeader = enforce ? "Content-Security-Policy" : "Content-Security-Policy-Report-Only";
-        var policy = ContentSecurityPolicy(formTargets.Select(Origin).Distinct(StringComparer.OrdinalIgnoreCase));
+        Tuple<IEnumerable<string>, string>? last = null;
+        string Policy()
+        {
+            var targets = formTargets();
+            if (last is { } built && ReferenceEquals(built.Item1, targets))
+                return built.Item2;
+            var policy = ContentSecurityPolicy(targets.Select(Origin).Distinct(StringComparer.OrdinalIgnoreCase));
+            last = Tuple.Create(targets, policy);
+            return policy;
+        }
+        // Once now, so a list that is wrong from the start stops the app as it starts.
+        Policy();
 
         app.Use(async (context, next) =>
         {
@@ -66,7 +88,7 @@ public static class SecurityHeaders
                 headers["Referrer-Policy"] = "same-origin";
                 headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
                 headers["Cross-Origin-Opener-Policy"] = "same-origin";
-                headers[cspHeader] = policy;
+                headers[cspHeader] = Policy();
                 return Task.CompletedTask;
             });
             await next();

@@ -53,6 +53,10 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
     public DbSet<ApiClientGrant> ApiClientGrants => Set<ApiClientGrant>();
     public DbSet<ApiCertificate> ApiCertificates => Set<ApiCertificate>();
 
+    // The sign-in provider set up by a portal admin (V11__sign_in_provider.sql).
+    public DbSet<SignInProviderSettings> SignInProviderSettings => Set<SignInProviderSettings>();
+    public DbSet<SignInProviderKey> SignInProviderKeys => Set<SignInProviderKey>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         builder.HasDefaultSchema(Schema);
@@ -194,6 +198,28 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
             e.HasIndex(a => a.ExpiresAt);
             e.Property(a => a.ClientId).HasMaxLength(64);
             e.Property(a => a.JtiHash).HasMaxLength(64);
+        });
+
+        builder.Entity<SignInProviderSettings>(e =>
+        {
+            e.Property(s => s.Id).ValueGeneratedNever();
+            e.Property(s => s.Issuer).HasMaxLength(128).IsRequired();
+            e.Property(s => s.ClientId).HasMaxLength(200).IsRequired();
+            e.Property(s => s.DisplayName).HasMaxLength(60).IsRequired();
+            e.Property(s => s.SecondFactorAmr).HasMaxLength(500).IsRequired();
+            e.Property(s => s.SecondFactorAcr).HasMaxLength(500).IsRequired();
+            e.Property(s => s.UpdatedBy).HasMaxLength(256).IsRequired();
+        });
+
+        builder.Entity<SignInProviderKey>(e =>
+        {
+            e.HasIndex(k => k.KeyId).IsUnique();
+            e.Property(k => k.KeyId).HasMaxLength(64).IsRequired();
+            e.Property(k => k.Algorithm).HasMaxLength(16).IsRequired();
+            e.Property(k => k.PublicJwk).IsRequired();
+            e.Property(k => k.PublicPem).IsRequired();
+            e.Property(k => k.ProtectedPrivateKey).IsRequired();
+            e.Property(k => k.CreatedBy).HasMaxLength(256).IsRequired();
         });
 
         builder.Entity<ApiDpopProof>(e =>

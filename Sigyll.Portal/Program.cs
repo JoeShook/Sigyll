@@ -264,7 +264,9 @@ else
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseHttpsRedirection();
 // The sign-in and sign-out buttons are forms that end up at the sign-in provider, when there is one.
-app.UseSecurityHeaders(app.Services.GetRequiredService<IOptions<ProviderOptions>>().Value.FormTargets);
+var signInProvider = app.Services.GetRequiredService<IOptions<ProviderOptions>>();
+// Asked on each response: a portal admin can change the provider while the portal runs.
+app.UseSecurityHeaders(() => signInProvider.Value.FormTargets);
 
 // An app's key-bound access token comes as "Authorization: DPoP <token>".
 app.UseApiAccessDpop();

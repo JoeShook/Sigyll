@@ -112,7 +112,11 @@ public sealed class ProviderOptions
     /// Where the portal's sign-in and sign-out buttons may take a browser: the provider, and nowhere when there
     /// is none. The portal's content security policy names these.
     /// </summary>
-    public IEnumerable<string> FormTargets => IsEnabled ? [Issuer!, .. OtherAddresses ?? []] : [];
+    public IEnumerable<string> FormTargets => _formTargets ??= IsEnabled ? [Issuer!, .. OtherAddresses ?? []] : [];
+
+    // Kept once read: the options are not changed after they are put in force, and the same list back each
+    // time lets the content security policy be put together once.
+    private string[]? _formTargets;
 
     public bool UsesClientKey => !string.IsNullOrWhiteSpace(ClientKey) || !string.IsNullOrWhiteSpace(ClientKeyPath);
 
@@ -170,10 +174,6 @@ public static class ProviderSignIn
 
     private const string IdTokenHintItem = "sigyll.id_token_hint";
 
-    /// <summary>
-    /// Offers sign-in through the provider when <c>Auth:Provider</c> names one. The settings are read when the
-    /// portal first needs them, not while it starts, so they can come from any configuration source.
-    /// </summary>
     private static string PathOr(string? configured, string standard, string setting)
     {
         if (string.IsNullOrWhiteSpace(configured))
@@ -183,16 +183,20 @@ public static class ProviderSignIn
         return configured;
     }
 
+    /// <summary>
+    /// Offers sign-in through a provider: the one the deployment's settings name (<c>Auth:Provider</c>), or the
+    /// one a portal admin saved. <see cref="ProviderSettings"/> says which is in force, offers or withdraws the
+    /// sign-in button as that changes, and is what <see cref="IOptions{ProviderOptions}"/> resolves to.
+    /// </summary>
     public static IServiceCollection AddProviderSignIn(this IServiceCollection services)
     {
-        services.AddOptions<ProviderOptions>().BindConfiguration(ProviderOptions.Section);
+        services.TryAddSingleton<ISignInKeyProtector, DataProtectionSignInKeyProtector>();
+        services.AddSingleton<ProviderSettings>();
+        services.AddSingleton<IOptions<ProviderOptions>>(provider => provider.GetRequiredService<ProviderSettings>());
+        services.AddHostedService(provider => provider.GetRequiredService<ProviderSettings>());
+        services.AddScoped<SignInProviderService>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, OpenIdConnectPostConfigureOptions>());
         services.TryAddTransient<OpenIdConnectHandler>();
-        services.AddOptions<AuthenticationOptions>().Configure<IOptions<ProviderOptions>>((authentication, configured) =>
-        {
-            if (configured.Value.IsEnabled)
-                authentication.AddScheme<OpenIdConnectHandler>(Scheme, configured.Value.DisplayName);
-        });
         services.AddOptions<OpenIdConnectOptions>(Scheme).Configure<IOptions<ProviderOptions>>((options, configured) =>
         {
             var provider = configured.Value;
