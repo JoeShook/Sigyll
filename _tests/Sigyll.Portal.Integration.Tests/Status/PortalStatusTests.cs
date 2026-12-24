@@ -37,6 +37,9 @@ public class PortalStatusTests(PortalApp app)
         status.Version.ShouldMatch(@"^\d+\.\d+\.\d+");
         status.Revision.ShouldNotBeNullOrWhiteSpace();
         status.Started.ShouldEndWith(" UTC");
+        status.Host.OperatingSystem.ShouldNotBeNullOrWhiteSpace();
+        status.Host.Runtime.ShouldStartWith(".NET");
+        status.Host.CryptoLibrary.ShouldNotBeNullOrWhiteSpace();
         status.Database.Ok.ShouldBeTrue();
         status.Database.Text.ShouldBe("Connected");
         status.CertificateAuthority!.Text.ShouldNotBeNullOrWhiteSpace();   // no CA runs beside these tests

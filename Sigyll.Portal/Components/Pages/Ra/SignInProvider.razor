@@ -12,7 +12,7 @@
 <FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">Sign-in provider</FluentLabel>
 <FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8;">
     Hand the portal's sign-in to an OpenID Connect provider, such as an accounts server. People then sign in there,
-    and the portal keeps no passwords or passkeys in use. A saved change is in force at once.
+    and the portal keeps no passwords or passkeys in use. Four steps, in order.
 </FluentLabel>
 
 @if (_message is not null)
@@ -31,99 +31,131 @@
 else
 {
     var locked = _busy || _view.SetByDeployment;
+    var key = _view.Keys.FirstOrDefault(k => k.InUse);
+    var waiting = _view.Keys.FirstOrDefault(k => !k.InUse);
+    var shown = waiting ?? key;
 
-    <FluentCard Style="margin-bottom: 1.25rem;">
-        <dl class="provider-facts">
-            <dt>In force now</dt>
-            <dd data-testid="provider-in-force">
-                @(_view.InForce is { } issuer ? $"People sign in through {issuer}" : "The portal signs people in itself")
-            </dd>
-            @if (_view.UpdatedAt is { } at)
-            {
-                <dt>Last saved</dt>
-                <dd>@at.ToString("u") by @_view.UpdatedBy</dd>
-            }
-        </dl>
-        @if (_view.SetByDeployment)
+    @if (_view.SetByDeployment)
+    {
+        <FluentCard Style="margin-bottom: 1.25rem;">
+            This provider is set in the deployment's settings (<code>Auth:Provider</code>) and is changed there.
+            Take it out of those settings to set the provider up here.
+        </FluentCard>
+    }
+
+    <FluentCard Style="margin-bottom: 1.25rem;" data-testid="provider-progress">
+        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .6rem;">
+            @(_view.InForce is { } issuer ? $"People sign in through {issuer}" : "The portal signs people in itself")
+        </FluentLabel>
+        <ul class="provider-steps">
+            <li>@Badge(key is not null || _form.PublicClient, "Done", "To do") <a href="@Here("key")">A key in use</a>@(_form.PublicClient ? " (not needed: public client)" : "")</li>
+            <li>@Badge(null, "", "You do this there") <a href="@Here("register")">This portal registered at the provider</a></li>
+            <li>@Badge(_check?.Ok, "Verified", _check is null ? "Not checked" : "Not answering") <a href="@Here("provider")">The provider answers under the issuer entered</a></li>
+            <li>@Badge(_view.Form.Enabled && _view.InForce is not null, "On", "Off") <a href="@Here("provider")">People sign in through it</a></li>
+            <li>@Badge(_view.LinkedToMe, "Connected", "Not yet") <a href="@Here("finish")">Your own account connected to it</a></li>
+            <li>@Badge(_view.InForce is not null && !_view.Form.EmergencyAdminSignIn, "Closed", "Open") <a href="@Here("finish")">Emergency sign-in closed</a></li>
+        </ul>
+        @if (_view.UpdatedAt is { } at)
         {
-            <div style="margin-top: .75rem;">
-                This provider is set in the deployment's settings (<code>Auth:Provider</code>) and is changed there.
-                Take it out of those settings to set the provider up here.
-            </div>
+            <div class="provider-hint" style="margin-bottom: 0;">Last saved @at.ToString("u") by @_view.UpdatedBy</div>
         }
     </FluentCard>
 
-    <FluentCard Style="margin-bottom: 1.25rem;">
-        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">1. Register this portal at the provider</FluentLabel>
+    <FluentCard Style="margin-bottom: 1.25rem;" id="key">
+        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">1. Make this portal's key</FluentLabel>
         <div class="provider-hint">
-            As an app that signs people in with the authorization code flow and PKCE, asking for <code>openid</code> and
-            <code>email</code>, at these two addresses. The provider gives a client id.
-        </div>
-        <dl class="provider-facts">
-            <dt>Redirect address</dt>
-            <dd data-testid="provider-redirect"><code>@Address(_view.CallbackPath)</code></dd>
-            <dt>Signed-out address</dt>
-            <dd data-testid="provider-signed-out"><code>@Address(_view.SignedOutCallbackPath)</code></dd>
-        </dl>
-    </FluentCard>
-
-    <FluentCard Style="margin-bottom: 1.25rem;">
-        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">2. The key this portal proves itself with</FluentLabel>
-        <div class="provider-hint">
-            The portal makes the key and keeps the private half, encrypted; it is never shown. Give the provider the public
-            half below, then put the key in use. To change keys later, make a new one, add it at the provider, and put it in use.
+            The portal proves itself to the provider by signing with this key. The private half stays here, encrypted, and
+            is never shown. To change keys later: make a new one, add it at the provider, then put it in use.
         </div>
         @if (_view.Keys.Count == 0)
         {
             <div style="margin-bottom: .75rem;">No key yet.</div>
         }
-        @foreach (var key in _view.Keys)
+        @foreach (var each in _view.Keys)
         {
             <div data-testid="provider-key" class="provider-key">
-                <div style="display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; justify-content: space-between;">
-                    <div>
-                        <span style="font-weight: 600;">@(key.InUse ? "In use" : "Waiting: not in use yet")</span>
-                        <span style="opacity: .7;"> @key.Algorithm, made @key.CreatedAt.ToString("u") by @key.CreatedBy</span>
-                        <div style="opacity: .7; word-break: break-all;">Key id @key.KeyId</div>
-                    </div>
-                    <div style="white-space: nowrap;">
-                        @if (!key.InUse)
-                        {
-                            <FluentButton Appearance="Appearance.Accent" Disabled="@locked" OnClick="@(() => UseKey(key))">Put in use</FluentButton>
-                        }
-                        <FluentButton Appearance="Appearance.Outline" Disabled="@locked" Style="margin-left: .4rem;" OnClick="@(() => RemoveKey(key))">Delete</FluentButton>
+                <div>
+                    @Badge(each.InUse, "In use", "Waiting")
+                    <span style="opacity: .7;"> @each.Algorithm, made @each.CreatedAt.ToString("u") by @each.CreatedBy</span>
+                    <div style="overflow-wrap: anywhere; margin: .3rem 0;"><span style="opacity: .7;">Key id @each.KeyId</span></div>
+                    <div style="display: flex; gap: .4rem; flex-wrap: wrap;">
+                        @Copy(each.PublicJwkSet, "Public key, as a JSON Web Key Set", "Public key (JWKS)")
+                        @Copy(each.PublicPem, "Public key, as PEM", "Public key (PEM)")
+                        @Copy(each.KeyId, "Key id", "Key id")
                     </div>
                 </div>
-                <details style="margin-top: .5rem;">
-                    <summary>Public half, for the provider</summary>
-                    <FluentLabel Style="margin-top: .5rem;">As a JSON Web Key Set</FluentLabel>
-                    <pre class="provider-public">@key.PublicJwkSet</pre>
-                    <FluentLabel>As PEM</FluentLabel>
-                    <pre class="provider-public">@key.PublicPem</pre>
-                </details>
+                <div style="white-space: nowrap;">
+                    @if (!each.InUse)
+                    {
+                        <FluentButton Appearance="Appearance.Accent" Disabled="@locked" OnClick="@(() => UseKey(each))">Put in use</FluentButton>
+                    }
+                    <FluentButton Appearance="Appearance.Outline" Disabled="@locked" Style="margin-left: .4rem;" OnClick="@(() => RemoveKey(each))">Delete</FluentButton>
+                </div>
             </div>
         }
-        <FluentButton Id="provider-make-key" Appearance="Appearance.Outline" Disabled="@locked" OnClick="MakeKey">
+        @if (waiting is not null)
+        {
+            <div class="provider-hint">Add the waiting key at the provider (step 2) before you put it in use.</div>
+        }
+        <FluentButton Id="provider-make-key" Appearance="@(_view.Keys.Count == 0 ? Appearance.Accent : Appearance.Outline)" Disabled="@locked" OnClick="MakeKey">
             @(_view.Keys.Count == 0 ? "Make a key" : "Make a new key")
         </FluentButton>
     </FluentCard>
 
-    <FluentCard Style="margin-bottom: 1.25rem;">
-        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">3. The provider</FluentLabel>
+    <FluentCard Style="margin-bottom: 1.25rem;" id="register">
+        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">2. Register this portal at the provider</FluentLabel>
+        <div class="provider-hint">
+            In the provider's own administration pages, add this portal as an app with these values. It gives you a client id.
+        </div>
+        <div style="overflow-x: auto;">
+            <table class="provider-records">
+                <thead>
+                    <tr><th>The provider asks for</th><th>Give it</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @Record("Redirect address", Address(_view.CallbackPath), "provider-redirect")
+                    @Record("Signed-out address", Address(_view.SignedOutCallbackPath), "provider-signed-out")
+                    @Record("Sign-in flow", "Authorization code with PKCE", null, copy: false)
+                    @Record("Scopes", "openid email", null)
+                    @if (_form.PublicClient)
+                    {
+                        @Record("How the app proves itself", "Public client: no secret, no key", null, copy: false)
+                    }
+                    else if (shown is null)
+                    {
+                        <tr><td>Public key</td><td colspan="2" style="opacity: .7;">Make a key in step 1 first.</td></tr>
+                    }
+                    else
+                    {
+                        @Record("How the app proves itself", $"Its own signing key (private_key_jwt), {shown.Algorithm}", null, copy: false)
+                        @Record($"Public key, as a JSON Web Key Set{(waiting is not null ? " (the waiting key)" : "")}", shown.PublicJwkSet, "provider-jwks")
+                        @Record("The same key, as PEM", shown.PublicPem, "provider-pem")
+                        @Record("Key id", shown.KeyId, null)
+                    }
+                </tbody>
+            </table>
+        </div>
+    </FluentCard>
+
+    <FluentCard Style="margin-bottom: 1.25rem;" id="provider">
+        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">3. Tell this portal about the provider</FluentLabel>
         <div style="display: grid; gap: .9rem; max-width: 44rem;">
             <div>
                 <FluentTextField @bind-Value="_form.Issuer" Immediate="true" Label="Issuer" Id="provider-issuer" Disabled="@locked"
                                  Placeholder="https://accounts.example.org/" AutoComplete="off" Style="width: 100%;" />
                 <div class="provider-hint">
                     The <code>issuer</code> value in the provider's discovery document, exactly, the last slash included.
-                    <FluentButton Id="provider-check" Appearance="Appearance.Lightweight" Disabled="@(_busy || string.IsNullOrWhiteSpace(_form.Issuer))" OnClick="Check">Ask the provider</FluentButton>
                 </div>
-                @if (_check is not null)
-                {
-                    <div data-testid="provider-check-result" style="color: @(_check.Ok ? "var(--success, #2e7d32)" : "var(--error, #c62828)");">@_check.Text</div>
-                }
+                <div style="display: flex; gap: .6rem; align-items: center; flex-wrap: wrap;">
+                    <FluentButton Id="provider-check" Appearance="Appearance.Outline" Disabled="@(_busy || string.IsNullOrWhiteSpace(_form.Issuer))" OnClick="Check">Verify</FluentButton>
+                    @if (_check is not null)
+                    {
+                        @Badge(_check.Ok, "Verified", "Not verified")
+                        <span data-testid="provider-check-result">@_check.Text</span>
+                    }
+                </div>
             </div>
-            <FluentTextField @bind-Value="_form.ClientId" Immediate="true" Label="Client id" Id="provider-client-id" Disabled="@locked" AutoComplete="off" Style="width: 100%;" />
+            <FluentTextField @bind-Value="_form.ClientId" Immediate="true" Label="Client id, from the provider" Id="provider-client-id" Disabled="@locked" AutoComplete="off" Style="width: 100%;" />
             <FluentTextField @bind-Value="_form.DisplayName" Label="Name on the sign-in button" Id="provider-name" Disabled="@locked"
                              Placeholder="Single sign-on" AutoComplete="off" Style="width: 100%;" />
             <div>
@@ -138,36 +170,60 @@ else
                 <FluentTextField @bind-Value="_form.SecondFactorAmr" Label="or amr contains one of" Id="provider-amr" Disabled="@locked"
                                  AutoComplete="off" Style="width: 100%; margin-top: .5rem;" />
                 <div class="provider-hint">
-                    Values separated by spaces. Staff are let in only when the provider reports a second factor. With both
-                    empty, <code>amr</code> containing <code>mfa</code> counts.
+                    Values separated by spaces; the provider's documentation names them. Staff are let in only when the provider
+                    reports a second factor. With both empty, <code>amr</code> containing <code>mfa</code> counts.
                 </div>
             </div>
             <FluentCheckbox @bind-Value="_form.AllowNewAccounts" Disabled="@locked" Label="Someone new gets a portal account on their first sign-in" />
-            <div>
-                <FluentCheckbox @bind-Value="_form.EmergencyAdminSignIn" Disabled="@locked" Id="provider-emergency"
-                                Label="Keep the emergency sign-in open for portal administrators" />
-                <div class="provider-hint">
-                    Open, portal administrators can still sign in with the portal's own password and second factor. Keep it open
-                    until every administrator has signed in the old way and added the provider under Account, External logins.
-                    @(_view.LinkedToMe ? "Your own account is connected to this provider." : "Your own account is not connected to this provider yet, so it cannot be closed by you.")
-                </div>
-            </div>
             <FluentSwitch @bind-Value="_form.Enabled" Disabled="@locked" Id="provider-enabled" Label="People sign in through this provider" />
-            <div>
-                <FluentButton Id="provider-save" Appearance="Appearance.Accent" Disabled="@locked" OnClick="Save">Save</FluentButton>
+            <div class="provider-hint" style="margin: 0;">
+                Switched on, it is saved only if the provider answers under the issuer above. Switched off, what you entered is kept.
             </div>
         </div>
     </FluentCard>
+
+    <FluentCard Style="margin-bottom: 1.25rem;" id="finish">
+        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">4. Bring the administrators over, then close the emergency sign-in</FluentLabel>
+        <div class="provider-hint">
+            While it is open, portal administrators can still sign in with the portal's own password and second factor, from
+            the login page. Each administrator from before the provider signs in that way once and adds the provider under
+            <a href="Account/Manage/ExternalLogins">Account, External logins</a>. When all have, close it.
+        </div>
+        <div style="margin-bottom: .6rem;">
+            @Badge(_view.LinkedToMe, "Connected", "Not yet") Your own account
+            @(_view.LinkedToMe ? "is connected to this provider." : "is not connected to this provider, so the emergency sign-in cannot be closed by you yet.")
+        </div>
+        <FluentCheckbox @bind-Value="_form.EmergencyAdminSignIn" Disabled="@locked" Id="provider-emergency"
+                        Label="Keep the emergency sign-in open for portal administrators" />
+    </FluentCard>
+
+    <div style="display: flex; gap: .75rem; align-items: center; margin-bottom: 2rem;">
+        <FluentButton Id="provider-save" Appearance="Appearance.Accent" Disabled="@locked" OnClick="Save">Save</FluentButton>
+        <span class="provider-hint" style="margin: 0;">A saved change is in force at once. Nothing restarts.</span>
+    </div>
 }
 
 <style>
-    .provider-facts { display: grid; grid-template-columns: minmax(9rem, auto) 1fr; gap: .35rem .9rem; margin: 0; font-size: .92rem; }
-    .provider-facts dt { opacity: .7; }
-    .provider-facts dd { margin: 0; overflow-wrap: anywhere; }
     .provider-hint { font-size: .88rem; opacity: .8; margin: .25rem 0 .6rem; }
-    .provider-key { border: 1px solid var(--neutral-stroke-divider-rest); border-radius: 6px; padding: .75rem; margin-bottom: .75rem; }
-    .provider-public { white-space: pre-wrap; word-break: break-all; font-size: .82rem; padding: .5rem; margin: .25rem 0 .75rem;
-        background: var(--neutral-layer-2); border-radius: 4px; user-select: all; }
+    .provider-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; font-size: .95rem; }
+    .provider-steps li { display: flex; gap: .6rem; align-items: baseline; flex-wrap: wrap; }
+    .provider-badge { display: inline-block; min-width: 6.5rem; text-align: center; font-size: .78rem; font-weight: 600; padding: .1rem .5rem;
+        border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+    .provider-badge.ok { color: var(--success, #2e7d32); }
+    .provider-badge.todo { color: var(--warning, #b26a00); }
+    .provider-badge.manual { color: var(--neutral-foreground-hint, #6b6b6b); }
+    .provider-key { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; justify-content: space-between;
+        border: 1px solid var(--neutral-stroke-divider-rest); border-radius: 6px; padding: .75rem; margin-bottom: .75rem; }
+    .provider-records { width: 100%; border-collapse: collapse; font-size: .92rem; }
+    .provider-records th { text-align: left; font-weight: 600; opacity: .7; padding: .35rem .6rem .35rem 0; }
+    .provider-records td { padding: .5rem .6rem .5rem 0; border-top: 1px solid var(--neutral-stroke-divider-rest); vertical-align: top; }
+    .provider-records td:first-child { width: 16rem; }
+    .provider-records td:last-child { width: 1%; padding-right: 0; white-space: nowrap; }
+    .provider-records code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .84rem; display: block; max-height: 9rem; overflow-y: auto; }
+    .provider-copy { display: inline-flex; gap: .35rem; align-items: center; font: inherit; font-size: .82rem; padding: .2rem .7rem; border-radius: 4px; cursor: pointer;
+        color: inherit; background: transparent; border: 1px solid var(--neutral-stroke-rest); }
+    .provider-copy:hover { background: var(--neutral-fill-stealth-hover); }
+    .provider-copy:focus-visible { outline: 2px solid var(--accent-fill-rest); outline-offset: 2px; }
 </style>
 
 @code {
@@ -184,6 +240,19 @@ else
             return;
         await Load(keepForm: false);
         StateHasChanged();
+        // The provider is asked as the page opens, so its badge is true without a press.
+        if (!string.IsNullOrWhiteSpace(_form.Issuer))
+        {
+            try
+            {
+                _check = await Provider.CheckAsync(await Me(), _form.Issuer);
+            }
+            catch (SignInProviderException)
+            {
+                // What is saved is not an address to ask; the form says so when it is saved again.
+            }
+            StateHasChanged();
+        }
     }
 
     private async Task<System.Security.Claims.ClaimsPrincipal> Me() =>
@@ -199,6 +268,33 @@ else
 
     private string Address(string path) => Navigation.BaseUri.TrimEnd('/') + path;
 
+    /// <summary>A link to a step on this page. The page has a base address, so a bare #name would leave it.</summary>
+    private string Here(string step) => $"{Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0]}#{step}";
+
+    /// <summary>A step's state: done, still to do, or (null) something the portal cannot see for itself.</summary>
+    private static RenderFragment Badge(bool? done, string whenDone, string otherwise) =>
+        @<span class="provider-badge @(done switch { true => "ok", false => "todo", null => "manual" })">@(done == true ? whenDone : otherwise)</span>;
+
+    /// <summary>A button that puts <paramref name="value"/> on the clipboard and says so (portal.js, data-copy).</summary>
+    private static RenderFragment Copy(string value, string what, string label = "Copy") =>
+        @<button type="button" class="provider-copy" data-copy="@value" aria-label="Copy: @what" title="Copy: @what">
+            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Neutral" />
+            <span data-copy-label>@label</span>
+        </button>;
+
+    /// <summary>One value the provider asks for, with a button that copies it (portal.js, data-copy).</summary>
+    private static RenderFragment Record(string asks, string value, string? testId, bool copy = true) =>
+        @<tr>
+            <td>@asks</td>
+            <td><code data-testid="@testId">@value</code></td>
+            <td>
+                @if (copy)
+                {
+                    @Copy(value, asks)
+                }
+            </td>
+        </tr>;
+
     private Task Check() => Do(keepForm: true, async me =>
     {
         _check = await Provider.CheckAsync(me, _form.Issuer);
@@ -208,7 +304,8 @@ else
     private Task Save() => Do(keepForm: false, async me =>
     {
         await Provider.SaveAsync(me, _form);
-        _check = null;
+        if (_form.Enabled)
+            _check = new SignInProviderCheck(true, "It answers under this issuer.");
         return _form.Enabled
             ? "Saved. People now sign in through the provider."
             : "Saved, switched off. The portal signs people in itself.";

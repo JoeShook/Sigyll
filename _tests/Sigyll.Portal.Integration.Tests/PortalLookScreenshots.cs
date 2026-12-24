@@ -71,6 +71,7 @@ public class PortalLookScreenshots(PortalApp app)
         var totpKey = (await app.CreateUserAsync(email, authenticator: true, passkeys: 0, "RA", "PortalAdmin"))!;
 
         await RegisterAppsAsync(email);
+        await MakeSignInKeyAsync(email);
 
         var port = FreePort();
         await using var factory = app.Factory.WithWebHostBuilder(builder => builder.UseStaticWebAssets());
@@ -134,6 +135,21 @@ public class PortalLookScreenshots(PortalApp app)
                 var member = await OpenAsync(session);
                 foreach (var (name, path) in SignedIn)
                     await ShootAsync(member, name, path);
+                if (shape == "desktop" && theme == "light" && Wanted($"{shape}-{theme}-sign-in-provider"))
+                {
+                    // While a browser is on the page: its Copy buttons put their value on the clipboard and say so.
+                    await member.Context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
+                    await member.GotoAsync("/ra/sign-in-provider");
+                    var buttons = member.Locator("[data-copy]");
+                    await buttons.First.WaitForAsync();
+                    (await buttons.CountAsync()).ShouldBeGreaterThanOrEqualTo(8);
+                    foreach (var button in new[] { buttons.First, buttons.Last })
+                    {
+                        await button.ClickAsync();
+                        await Assertions.Expect(button).ToContainTextAsync("Copied");
+                        (await member.EvaluateAsync<string>("navigator.clipboard.readText()")).ShouldBe(await button.GetAttributeAsync("data-copy"));
+                    }
+                }
                 if (shape == "phone" && Wanted($"{shape}-{theme}-menu"))
                 {
                     // The menu, opened over a page by the header's button.
@@ -212,6 +228,21 @@ public class PortalLookScreenshots(PortalApp app)
     }
 
     /// <summary>Two apps for the API access pages to show: one approved, one waiting.</summary>
+    /// <summary>A sign-in key, waiting, so the Sign-in Provider page is drawn with its public half to copy.</summary>
+    private async Task MakeSignInKeyAsync(string email)
+    {
+        var user = (await app.FindUserAsync(email))!;
+        var me = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [
+                new(System.Security.Claims.ClaimTypes.NameIdentifier, user.Id),
+                new(System.Security.Claims.ClaimTypes.Name, email),
+                new(System.Security.Claims.ClaimTypes.Role, "PortalAdmin"),
+            ],
+            "look", System.Security.Claims.ClaimTypes.Name, System.Security.Claims.ClaimTypes.Role));
+        using var scope = app.Factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Services.SignIn.SignInProviderService>().MakeKeyAsync(me);
+    }
+
     private async Task RegisterAppsAsync(string email)
     {
         var user = (await app.FindUserAsync(email))!;

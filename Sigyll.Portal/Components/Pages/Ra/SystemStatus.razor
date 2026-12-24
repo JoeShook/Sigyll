@@ -40,6 +40,12 @@ else
                 }
                 <dt>Environment</dt>
                 <dd>@_status.Environment</dd>
+                <dt>Operating system</dt>
+                <dd data-testid="status-os">@_status.Host.OperatingSystem</dd>
+                <dt>Runtime</dt>
+                <dd>@_status.Host.Runtime</dd>
+                <dt>Cryptography</dt>
+                <dd data-testid="status-crypto">@_status.Host.CryptoLibrary</dd>
             </dl>
         </FluentCard>
 

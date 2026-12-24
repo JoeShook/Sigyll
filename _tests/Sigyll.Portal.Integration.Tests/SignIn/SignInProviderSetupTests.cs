@@ -32,10 +32,12 @@ public class SignInProviderSetupTests(PortalApp app) : IAsyncLifetime
 {
     private const string Login = "/Account/Login";
 
-    public Task InitializeAsync() => Task.CompletedTask;
+    // Each test starts with nothing saved, and leaves nothing for a portal another test starts.
+    public Task InitializeAsync() => ForgetAsync();
 
-    // Nothing saved here is left for a portal another test starts.
-    public Task DisposeAsync() => app.ExecuteSqlAsync(
+    public Task DisposeAsync() => ForgetAsync();
+
+    private Task ForgetAsync() => app.ExecuteSqlAsync(
         """DELETE FROM portal."SignInProviderSettings"; DELETE FROM portal."SignInProviderKeys";""");
 
     [Fact]

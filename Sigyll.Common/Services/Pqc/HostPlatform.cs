@@ -8,8 +8,7 @@
 // */
 #endregion
 
-using System.Runtime.InteropServices;
-using System.Security.Cryptography;
+using Sigyll.Contracts;
 
 namespace Sigyll.Common.Services.Pqc;
 
@@ -38,10 +37,11 @@ public sealed record HostPlatform(
     private static HostPlatform Read()
     {
         var available = PqcFamilies.Where(FamilySupported).ToArray();
+        var runtime = HostRuntime.Current;
         return new HostPlatform(
-            RuntimeInformation.OSDescription.Trim(),
-            RuntimeInformation.FrameworkDescription,
-            CryptoLibraryName(),
+            runtime.OperatingSystem,
+            runtime.Runtime,
+            runtime.CryptoLibrary,
             available,
             PqcFamilies.Except(available).ToArray());
     }
@@ -49,24 +49,6 @@ public sealed record HostPlatform(
     private static bool FamilySupported(string family) =>
         PqcAlgorithms.ForFamily(family) is { Count: > 0 } sets && PqcAlgorithms.IsSupported(sets[0].Id);
 
-    private static string CryptoLibraryName()
-    {
-        if (System.OperatingSystem.IsWindows()) return "Windows CNG";
-        if (System.OperatingSystem.IsMacOS()) return "Apple CryptoKit / Security framework";
-        try
-        {
-            return $"OpenSSL {FormatOpenSslVersion(SafeEvpPKeyHandle.OpenSslVersion)}";
-        }
-        catch (Exception e) when (e is PlatformNotSupportedException or DllNotFoundException or EntryPointNotFoundException)
-        {
-            return "OpenSSL (version unknown)";
-        }
-    }
-
-    /// <summary>
-    /// OpenSSL packs its version into one number. Since 3.0 that is 0xMNN00PP0: major, minor, patch.
-    /// 0x30500050 is 3.5.5.
-    /// </summary>
-    public static string FormatOpenSslVersion(long version) =>
-        $"{(version >> 28) & 0xF}.{(version >> 20) & 0xFF}.{(version >> 4) & 0xFF}";
+    /// <summary>OpenSSL's version number as major.minor.patch (<see cref="HostRuntime.FormatOpenSslVersion"/>).</summary>
+    public static string FormatOpenSslVersion(long version) => HostRuntime.FormatOpenSslVersion(version);
 }
