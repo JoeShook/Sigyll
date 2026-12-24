@@ -6,6 +6,7 @@
 @using Sigyll.Portal.Services.Status
 @inject PortalStatusService StatusReports
 @inject AuthenticationStateProvider AuthState
+@inject NavigationManager Navigation
 
 <PageTitle>System status</PageTitle>
 <FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">System status</FluentLabel>
@@ -97,6 +98,82 @@ else
                 <dd style="word-break: break-all;">@_status.ApiIssuer</dd>
             </dl>
         </FluentCard>
+
+        <FluentCard Style="grid-column: 1 / -1;" data-testid="status-sign-in">
+            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">Sign-in</FluentLabel>
+            <dl class="status-list">
+                @if (_status.SignIn.Provider is { } provider)
+                {
+                    <dt>People sign in through</dt>
+                    <dd data-testid="status-provider">@provider.DisplayName <span style="opacity: .7; word-break: break-all;">(@provider.Issuer)</span></dd>
+                    <dt>The provider</dt>
+                    <dd data-testid="status-provider-check">
+                        @if (_provider is { } check)
+                        {
+                            <span style="color: @Color(check.Ok);">@check.Text</span>
+                        }
+                        else
+                        {
+                            <span style="opacity: .7;">Checking…</span>
+                        }
+                    </dd>
+                    <dt>This portal's client id there</dt>
+                    <dd style="word-break: break-all;">@provider.ClientId</dd>
+                    <dt>It proves itself with</dt>
+                    <dd>@provider.Proof</dd>
+                    <dt>Asks for</dt>
+                    <dd>@provider.Scopes</dd>
+                    <dt>A second factor counts when</dt>
+                    <dd>@provider.SecondFactor</dd>
+                    <dt>Someone new</dt>
+                    <dd>@(provider.AllowNewAccounts ? "Gets an account on their first sign-in" : "Is turned away")</dd>
+                    <dt>Emergency sign-in for administrators</dt>
+                    <dd>
+                        @(provider.EmergencyAdminSignIn
+                            ? "Open: portal administrators can also sign in with the portal's own password, passkey or authenticator app. Switch it off (EmergencyAdminSignIn) once every administrator signs in through the provider."
+                            : "Closed: the provider is the only way in.")
+                    </dd>
+                }
+                else
+                {
+                    <dt>People sign in through</dt>
+                    <dd data-testid="status-provider">The portal itself: password, passkey or authenticator app. No sign-in provider is set up.</dd>
+                }
+                <dt>Redirect address</dt>
+                <dd data-testid="status-redirect" style="word-break: break-all;"><code>@Address(_status.SignIn.CallbackPath)</code></dd>
+                <dt>Signed-out address</dt>
+                <dd data-testid="status-signed-out" style="word-break: break-all;"><code>@Address(_status.SignIn.SignedOutCallbackPath)</code></dd>
+            </dl>
+
+            <details class="status-how" open="@(_status.SignIn.Provider is null)">
+                <summary>@(_status.SignIn.Provider is null ? "Hand sign-in to an OpenID Connect provider" : "How this was set up")</summary>
+                <ol>
+                    <li>
+                        At the provider, register this portal as an app that signs people in with the authorization code
+                        flow and PKCE. Give it the two addresses above, and let it ask for <code>openid</code> and <code>email</code>.
+                        Give the provider the public half of a signing key this portal will hold; the provider gives a client id.
+                    </li>
+                    <li>
+                        On this portal, set these (as environment variables, with <code>__</code> between the parts):
+                        <ul>
+                            <li><code>Auth__Provider__Issuer</code>: the <code>issuer</code> value in the provider's discovery document, exactly, the last slash included.</li>
+                            <li><code>Auth__Provider__ClientId</code>: the client id from the provider.</li>
+                            <li><code>Auth__Provider__ClientKeyPath</code> (a file) or <code>Auth__Provider__ClientKey</code>: the private key, PEM, EC or RSA. <code>Auth__Provider__ClientKeyId</code> when the provider knows the key by an id.</li>
+                            <li><code>Auth__Provider__DisplayName</code>: the name on the sign-in button.</li>
+                            <li><code>Auth__Provider__SecondFactor__Acr__0</code> or <code>Auth__Provider__SecondFactor__Amr__0</code>: how the provider says a second factor was used, when it is not <code>amr</code> containing <code>mfa</code>. Staff are let in only with one.</li>
+                            <li><code>Auth__Provider__EmergencyAdminSignIn</code> = <code>true</code>, for now.</li>
+                        </ul>
+                    </li>
+                    <li>Restart the portal and come back here: this card then says whether the provider answers and whether the issuer matches.</li>
+                    <li>
+                        Each administrator from before the provider signs in once the old way, through the emergency sign-in on
+                        the login page, and adds the provider under Account, External logins. From then on they come in through
+                        the provider. After that, set <code>Auth__Provider__EmergencyAdminSignIn</code> to <code>false</code>.
+                    </li>
+                </ol>
+                <p style="opacity: .7; margin: 0;">Every setting, and what happens to existing accounts: "Portal Sign-In Through an OpenID Connect Provider" in <code>Sigyll/docs/FEATURES.md</code>.</p>
+            </details>
+        </FluentCard>
     </div>
 
     <div style="margin-top: 1rem; display: flex; gap: .75rem; align-items: center;">
@@ -109,10 +186,15 @@ else
     .status-list { display: grid; grid-template-columns: minmax(9rem, auto) 1fr; gap: .35rem .9rem; margin: 0; font-size: .92rem; }
     .status-list dt { opacity: .7; }
     .status-list dd { margin: 0; }
+    .status-how { margin-top: 1rem; font-size: .92rem; max-width: 60rem; }
+    .status-how summary { cursor: pointer; font-weight: 600; }
+    .status-how ol { margin: .6rem 0; padding-left: 1.3rem; display: grid; gap: .5rem; }
+    .status-how ul { margin: .35rem 0 0; padding-left: 1.1rem; display: grid; gap: .25rem; }
 </style>
 
 @code {
     private PortalStatus? _status;
+    private PortalStatusCheck? _provider;
     private bool _busy;
 
     // Loaded once the page is live, not while the server first draws it: the page then arrives at once with
@@ -134,13 +216,22 @@ else
             // Everything but the CA first: asking it can take seconds when it is down.
             _status = await StatusReports.GetAsync(me, checkAuthority: false);
             StateHasChanged();
-            _status = _status with { CertificateAuthority = await StatusReports.CheckAuthorityAsync(me) };
+            // Both are asked at once: either can take seconds, and neither waits for the other.
+            _provider = null;
+            var authority = StatusReports.CheckAuthorityAsync(me);
+            var provider = StatusReports.CheckProviderAsync(me);
+            _status = _status with { CertificateAuthority = await authority };
+            StateHasChanged();
+            _provider = await provider;
         }
         finally
         {
             _busy = false;
         }
     }
+
+    /// <summary>A path on this portal as the full address a provider is given, from the address this page was reached on.</summary>
+    private string Address(string path) => Navigation.BaseUri.TrimEnd('/') + path;
 
     private static string Color(bool ok) => ok ? "var(--success, #2e7d32)" : "var(--error, #c62828)";
     private static string Number(int? value) => value?.ToString() ?? "unknown";
