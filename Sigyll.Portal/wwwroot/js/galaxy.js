@@ -724,14 +724,6 @@
                 el.classList.toggle("is-on", on);
                 if (el.classList.contains("chip")) el.setAttribute("aria-pressed", on ? "true" : "false");
             });
-            var live = root.querySelector("[data-galaxy-live]");
-            if (!live) return;
-            if (!id) {
-                live.textContent = live.dataset.idle || "";
-                return;
-            }
-            var chip = root.querySelector(".chip[data-galaxy-family='" + id + "']");
-            live.textContent = chip && chip.dataset.summary ? chip.dataset.summary : "";
         }
 
         function loop(now) {

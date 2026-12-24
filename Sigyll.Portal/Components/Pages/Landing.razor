@@ -20,7 +20,7 @@
             <p class="lede">
                 Sigyll is a production-grade private CA built for the lab. You can stand up a CA hierarchy
                 in minutes, put your systems through real certificate scenarios, and carry what works
-                straight into production.
+                straight into production. Or just use this service to start.
             </p>
 
             <div class="cta-row">
@@ -55,27 +55,12 @@
                 {
                     <li>
                         <button type="button" class="chip" data-galaxy-family="@family.Id" aria-pressed="false"
-                                aria-controls="galaxy-live" data-summary="@family.Summary">
+                                title="@family.Summary">
                             <span class="swatch swatch-@family.Id" aria-hidden="true"></span>
                             @family.Name
                         </button>
                     </li>
                 }
-            </ul>
-            <p id="galaxy-live" class="live" data-galaxy-live aria-live="polite"
-               data-idle="Every arm stays visible. Focus one to read what that certificate is for.">
-                Every arm stays visible. Focus one to read what that certificate is for.
-            </p>
-            <p class="legend">
-                A bright core is a root CA. Clusters around it are intermediate CAs. Links are issuance and
-                validation paths out to the leaf certificates.
-            </p>
-
-            <ul class="facts">
-                <li>The portal never holds a CA key</li>
-                <li>Passkey sign-in</li>
-                <li>ACME-style domain validation</li>
-                <li>An RA queue for the rest</li>
             </ul>
         </div>
     </section>
@@ -271,9 +256,7 @@
         new("mtls", "mTLS", false,
             "Client certificates a server can require during the TLS handshake.",
             "Extended key usage is client authentication, so the caller proves a key this CA certified."),
-        new("did", "DID", false,
-            "Decentralized identifiers and verifiable credentials minted by the CA.",
-            "Sigyll mints did:key documents from an Ed25519 key and signs credentials with the issuer's DID."),
+        new("did", "DID", false, "Under construction.", ""),
         new("direct", "Direct", false,
             "Direct secure messaging: an ML-DSA certificate to sign and an ML-KEM certificate to encrypt, for one address or domain.",
             "The two certificates stay linked, the way a HISP uses a signing key and an encryption key together."),

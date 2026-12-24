@@ -254,52 +254,6 @@ h1 span {
 .swatch-tefca { background: #66d6a0; background: light-dark(#127a4e, #66d6a0); }
 .swatch-pqc { background: #d6e0f4; background: light-dark(#465678, #d6e0f4); }
 
-.live {
-    margin: 0.9rem 0 0;
-    min-height: 3.2em;
-    max-width: 38rem;
-    font-size: 0.95rem;
-    line-height: 1.45;
-    color: var(--ink, #e7eef8);
-    color: light-dark(#172033, #e7eef8);
-}
-
-.legend {
-    margin: 0.35rem 0 0;
-    max-width: 38rem;
-    font-size: 0.82rem;
-    line-height: 1.45;
-    color: var(--muted);
-}
-
-.facts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem 1.15rem;
-    list-style: none;
-    padding: 0;
-    margin: 1.35rem 0 0;
-    font-size: 0.82rem;
-    line-height: 1.4;
-    color: var(--muted);
-}
-
-.facts li {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-}
-
-.facts li::before {
-    content: "";
-    width: 0.38rem;
-    height: 0.38rem;
-    border-radius: 50%;
-    background: #d4b483;
-    background: light-dark(#1f6b4a, #d4b483);
-    flex: none;
-}
-
 .band {
     padding: clamp(3rem, 7vw, 5.25rem) clamp(1.25rem, 4vw, 3.5rem);
 }
@@ -501,10 +455,6 @@ h2 {
     .stores,
     .split {
         grid-template-columns: 1fr;
-    }
-
-    .live {
-        min-height: 0;
     }
 }
 
