@@ -74,6 +74,26 @@ jobs:
           dotnet test _tests/Sigyll.Integration.Tests --no-build -c Release --logger "trx;LogFileName=integration.trx" --results-directory test-results
           dotnet test _tests/Sigyll.Portal.Integration.Tests --no-build -c Release --logger "trx;LogFileName=portal-integration.trx" --results-directory test-results
 
+      # The portal's pages in a real browser, desktop and phone, light and dark: every page opens, the account
+      # menu opens and closes, the Copy buttons copy, and each drop-down opens with all its choices in reach.
+      # The pictures it takes are kept with the run.
+      - name: Portal pages in a browser
+        env:
+          TESTCONTAINERS_RYUK_DISABLED: "true"
+          SIGYLL_LOOK_SHOTS: ${{ runner.temp }}/portal-look
+        run: |
+          pwsh _tests/Sigyll.Portal.Integration.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+          dotnet test _tests/Sigyll.Portal.Integration.Tests --no-build -c Release --filter "FullyQualifiedName~PortalLookScreenshots" --logger "trx;LogFileName=portal-browser.trx" --results-directory test-results
+
+      - name: Keep the portal's pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-look
+          path: ${{ runner.temp }}/portal-look
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Keep test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
