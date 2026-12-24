@@ -188,6 +188,8 @@ public class PortalLookScreenshots(PortalApp app)
                         (await member.EvaluateAsync<string>("navigator.clipboard.readText()")).ShouldBe(await button.GetAttributeAsync("data-copy"));
                     }
                 }
+                if (theme == "light" && Wanted($"{shape}-{theme}-selects"))
+                    await EverySelectOpensInFullAsync(member);
                 if (shape == "phone" && Wanted($"{shape}-{theme}-menu"))
                 {
                     // The menu, opened over a page by the header's button.
@@ -263,6 +265,41 @@ public class PortalLookScreenshots(PortalApp app)
 
         if (only.Length == 0)
             Directory.GetFiles(folder, "portal-*-provider-*.png").Length.ShouldBe(8);
+    }
+
+    /// <summary>
+    /// A drop-down inside a card is cut off at the card's edge unless the card lets it out. Opens each one on the
+    /// pages that have them and checks its last choice can be reached with the pointer.
+    /// </summary>
+    private static async Task EverySelectOpensInFullAsync(IPage page)
+    {
+        foreach (var (path, first) in new (string, string?)[] { ("/ra/staff", null), ("/requests/new?profile=TLS%20Server", "Add a name") })
+        {
+            await page.GotoAsync(path);
+            await page.WaitForTimeoutAsync(2500);
+            // A row of the request form's names, each with a drop-down, is there once one is added.
+            if (first is not null)
+                await page.GetByRole(AriaRole.Button, new() { Name = first }).ClickAsync();
+            var selects = page.Locator("fluent-select");
+            await selects.First.WaitForAsync();
+            for (var i = 0; i < await selects.CountAsync(); i++)
+            {
+                var select = selects.Nth(i);
+                await select.ClickAsync();
+                await page.WaitForTimeoutAsync(400);
+                var problem = await select.EvaluateAsync<string>(
+                    """
+                    select => {
+                        const last = select.querySelector('fluent-option:last-of-type');
+                        const box = last.getBoundingClientRect();
+                        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+                        return hit && select.contains(hit) ? '' : `"${last.textContent.trim()}" is cut off or covered`;
+                    }
+                    """);
+                problem.ShouldBe("", $"the drop-down {i + 1} on {path}");
+                await page.Keyboard.PressAsync("Escape");
+            }
+        }
     }
 
     /// <summary>Certificates and requests of the account's own, for its home and Certificates pages to show.</summary>

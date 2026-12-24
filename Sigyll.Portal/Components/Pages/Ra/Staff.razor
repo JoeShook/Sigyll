@@ -24,7 +24,8 @@
     <FluentCard role="alert" Style="margin-bottom: 1rem; border-left: 4px solid var(--error, #c62828);">@_error</FluentCard>
 }
 
-<FluentCard Style="margin-bottom: 1.25rem;">
+@* AreaRestricted=false: the card otherwise cuts the Role list off at its edge when it opens. *@
+<FluentCard AreaRestricted="false" Style="margin-bottom: 1.25rem;">
     <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">Make an account staff</FluentLabel>
     <div style="font-size: .9rem; opacity: .8; margin-bottom: .75rem;">
         The person registers on the portal first. Then enter the email address they registered with.

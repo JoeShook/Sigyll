@@ -91,7 +91,8 @@ else
         <span class="state state-@(chosen.IssuedOnDomainProof ? RequestWording.Good : RequestWording.Quiet)">@chosen.HowIssued</span>
     </section>
 
-    <FluentCard Style="max-width: 760px; margin-top: 1.25rem;">
+    @* AreaRestricted=false: the card otherwise cuts its drop-downs off at its edge when they open. *@
+    <FluentCard AreaRestricted="false" Style="max-width: 760px; margin-top: 1.25rem;">
         <FluentStack Orientation="Orientation.Vertical" VerticalGap="14">
             @if (_trustDomainNames.Count == 1)
             {
