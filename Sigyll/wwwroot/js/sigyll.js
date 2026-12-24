@@ -279,7 +279,8 @@ window.sigilDialogResize = (function() {
         }
         function onMove(ev) {
             var newW = Math.max(floorW, 2 * (ev.clientX - centerX));
-            panel.style.width = newW + 'px';
+            // The dialog's own width comes from a rule outside it, which an ordinary inline width would lose to.
+            panel.style.setProperty('width', newW + 'px', 'important');
         }
         function onUp() {
             document.removeEventListener('mousemove', onMove);
