@@ -82,3 +82,42 @@ document.addEventListener('click', function (e) {
     var toggle = document.getElementById('app-nav-toggle');
     if (toggle) toggle.checked = false;
 });
+
+// A bar across the top while a page is on its way (look.css, .nav-progress), so a link or a form that takes a
+// while visibly took the press. It waits a moment first: a page that arrives at once shows nothing.
+(function () {
+    var showAfter = 150;
+    var bar = document.createElement('div');
+    bar.className = 'nav-progress';
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-label', 'Loading the page');
+    bar.hidden = true;
+    var timer = 0;
+
+    function start() {
+        if (timer || !bar.hidden) return;
+        timer = window.setTimeout(function () {
+            timer = 0;
+            // Blazor swaps the body's content when a page arrives; put the bar back if it went with it.
+            if (!bar.isConnected) document.body.appendChild(bar);
+            bar.hidden = false;
+            document.documentElement.setAttribute('aria-busy', 'true');
+        }, showAfter);
+    }
+
+    function stop() {
+        window.clearTimeout(timer);
+        timer = 0;
+        bar.hidden = true;
+        document.documentElement.removeAttribute('aria-busy');
+    }
+
+    if (window.Blazor && window.Blazor.addEventListener) {
+        window.Blazor.addEventListener('enhancednavigationstart', start);
+        window.Blazor.addEventListener('enhancednavigationend', stop);
+        window.Blazor.addEventListener('enhancedload', stop);
+    }
+    // A page the browser loads whole (the sign-in redirects, a download) replaces this document, bar and all.
+    // Coming back to this one from the browser's cache must not find the bar still running.
+    window.addEventListener('pageshow', stop);
+})();

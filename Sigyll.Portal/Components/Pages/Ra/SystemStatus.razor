@@ -115,7 +115,15 @@ else
     private PortalStatus? _status;
     private bool _busy;
 
-    protected override async Task OnInitializedAsync() => await Load();
+    // Loaded once the page is live, not while the server first draws it: the page then arrives at once with
+    // its progress ring, and a slow answer (the certificate authority waking up) is waited for in view.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+        await Load();
+        StateHasChanged();
+    }
 
     private async Task Load()
     {

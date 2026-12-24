@@ -17,6 +17,9 @@ passes them by.
 - **With an account that already exists** (a deployed portal, where nobody's mail can be read): sign in with
   password and authenticator code, check the person is not staff, sign out.
 
+`PortalNavigationTests`, with nobody signed in (needs only `SIGYLL_PORTAL_URL`): a page that is held back shows
+the loading bar across the top until it arrives.
+
 ## The rule about limits
 
 Tests that set off a limit on purpose (the lock after wrong passwords, and any rate limit added later) are never
