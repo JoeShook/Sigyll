@@ -61,7 +61,7 @@ SIGYLL_LOOK_SHOTS=<folder> dotnet test _tests/Sigyll.Portal.Integration.Tests --
 python tools/sql-lint/check_sql.py
 ```
 
-Under the AppHost two more persistent containers serve the whole machine and are shared with other AppHosts that describe them the same way: `dev-mailpit` (the portal's mail, inbox at http://localhost:8025; `Mail` in `Sigyll.AppHost/appsettings.json`) and `dev-accounts` (an accounts server the portal signs people in through, https://accounts.dev.localhost:7300; `LocalAccounts`, see `Sigyll.AppHost/LocalAccounts.cs`). The accounts container is only there when its image or source is on the machine, and is not started when another accounts service already answers on that port.
+Under the AppHost, mail goes to `dev-mailpit`, a persistent container shared with other AppHosts that describe it the same way (inbox at http://localhost:8025; `Mail` in `Sigyll.AppHost/appsettings.json`). The portal signs people in through an accounts server at https://accounts.dev.localhost:7300 (`LocalAccounts`, see `Sigyll.AppHost/LocalAccounts.cs`): the one already answering on that port if there is one, otherwise the AppHost runs it as a project from its source beside this repository, and with neither the portal signs people in itself.
 
 ## Version
 Sigyll's version is `<Version>` in `Directory.Build.props` (semantic versioning, started at 1.10.0 on 2026-12-16) and shows in the System panel as `1.10.0 (commit), built ...`. Raise it in the PR that earns it: last number for a fix, middle for a new feature, first for a change that breaks an upgrade. Docs-only and test-only changes leave it alone.

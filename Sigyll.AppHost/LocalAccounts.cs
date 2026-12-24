@@ -7,7 +7,6 @@
 // */
 #endregion
 
-using System.Diagnostics;
 using System.Net.Sockets;
 using Microsoft.Extensions.Configuration;
 
@@ -15,25 +14,18 @@ namespace Sigyll.AppHost;
 
 /// <summary>
 /// An accounts server (an OpenID Connect provider) on the developer's machine, which the portal signs people in
-/// through. One for the whole machine: other AppHosts use the same one.
+/// through. One for the whole machine: other AppHosts follow the same rule.
 /// </summary>
 /// <remarks>
 /// <para>
-/// It is a persistent container with a fixed name, like PostgreSQL: the first AppHost to start creates it, it
-/// keeps running when that AppHost stops, and any AppHost that describes it the same way reuses it. The
-/// description must match exactly or Aspire recreates the container: resource name <c>accounts</c>, the container
-/// name, the image and tag, the HTTPS endpoint on the same port and not proxied, the same environment (including
-/// the connection string, so the same PostgreSQL resource name and password, and the mail server's name), and
-/// nothing else. That is why it carries no first-account settings: a setup password would differ between
-/// AppHosts. Its accounts live in the <c>accounts</c> database of the shared PostgreSQL.
+/// The rule: when something already accepts a connection on the accounts port, no second accounts server is
+/// started and the portal uses that one. Otherwise, when the accounts server's source is beside this repository,
+/// it runs here as a project, from source, with its accounts in the <c>accounts</c> database of the shared
+/// PostgreSQL. With neither, the portal signs people in itself.
 /// </para>
 /// <para>
-/// When an accounts service this AppHost did not start already answers on the port (another AppHost running it
-/// as a project, say), none is started here and the portal uses that one.
-/// </para>
-/// <para>
-/// The image is built from the accounts server's source when that is on this machine and no image is there
-/// yet. To pick up newer source: remove the container and the image, then start an AppHost.
+/// A project stops with the AppHost that started it. An AppHost that was using it then has no sign-in until it
+/// is restarted, at which point it starts its own.
 /// </para>
 /// </remarks>
 internal static class LocalAccounts
@@ -53,105 +45,65 @@ internal static class LocalAccounts
         if (mode == "none" || builder.ExecutionContext.IsPublishMode)
             return;
 
-        var containerName = settings["ContainerName"] ?? "dev-accounts";
-        var image = settings["Image"] ?? "accounts-server";
-        var tag = settings["ImageTag"] ?? "dev";
-        var port = int.TryParse(settings["Port"], out var p) ? p : 7300;
-        var origin = settings["Origin"] ?? $"https://accounts.dev.localhost:{port}";
-        var repository = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..",
-            settings["Repository"] ?? Path.Combine("..", "securedcontrols-accounts")));
-        var hasSource = File.Exists(Path.Combine(repository, "Dockerfile"));
+        // The accounts server's own launch profile and development settings use this address.
+        var origin = settings["Origin"] ?? "https://accounts.dev.localhost:7300";
+        var port = new Uri(origin).Port;
 
-        var ours = Docker("container", "inspect", containerName) == 0;
-        if (!ours && IsAnswering(port))
+        if (IsAnswering(port))
         {
             Console.WriteLine($"[sigyll] An accounts service already answers on port {port}; the portal signs in through it and none is started here.");
             PointPortalAt(portal, settings, origin);
             return;
         }
 
-        if (Docker("image", "inspect", $"{image}:{tag}") != 0)
+        var repository = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..",
+            settings["Repository"] ?? Path.Combine("..", "securedcontrols-accounts")));
+        var project = Path.Combine(repository, "src", "Accounts.Server", "Accounts.Server.csproj");
+        if (!File.Exists(project))
         {
-            if (!hasSource)
-            {
-                if (mode != "auto")
-                    throw new InvalidOperationException(
-                        $"LocalAccounts: there is no image {image}:{tag} and no accounts server source at {repository} to build it from.");
-                // No accounts server on this machine: the portal signs people in itself, as before.
-                return;
-            }
-
-            Console.WriteLine($"[sigyll] Building {image}:{tag} from {repository} (once; a few minutes).");
-            if (Docker(quiet: false, "build", "-t", $"{image}:{tag}", repository) != 0)
-                throw new InvalidOperationException($"LocalAccounts: building {image}:{tag} from {repository} failed.");
+            if (mode != "auto")
+                throw new InvalidOperationException($"LocalAccounts: nothing answers on port {port} and there is no accounts server source at {repository}.");
+            // No accounts server on this machine: the portal signs people in itself, as before.
+            return;
         }
 
         var database = postgres.AddDatabase("accounts-db", databaseName: "accounts");
 
-        var accounts = builder.AddContainer("accounts", image, tag)
-            .WithContainerName(containerName)
-            .WithLifetime(ContainerLifetime.Persistent)
-            .WithHttpsEndpoint(port: port, targetPort: port, isProxied: false)
-            .WithHttpsCertificateConfiguration(context =>
-            {
-                // Aspire hands over the machine's development certificate; Kestrel is told where it is.
-                if (context.Password is null)
-                {
-                    context.EnvironmentVariables["Kestrel__Certificates__Default__Path"] = context.CertificatePath;
-                    context.EnvironmentVariables["Kestrel__Certificates__Default__KeyPath"] = context.KeyPath;
-                }
-                else
-                {
-                    context.EnvironmentVariables["Kestrel__Certificates__Default__Path"] = context.PfxPath;
-                    context.EnvironmentVariables["Kestrel__Certificates__Default__Password"] = context.Password;
-                }
-                return Task.CompletedTask;
-            })
-            .WithEnvironment("ASPNETCORE_URLS", "https://+:" + port.ToString(System.Globalization.CultureInfo.InvariantCulture))
-            // Always its development settings, whatever this AppHost runs as: they hold the apps it knows on
-            // this machine, and the description has to be the same from every AppHost.
-            .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
-            .WithEnvironment("DOTNET_ENVIRONMENT", "Development")
-            .WithReference(database, connectionName: "Accounts");
+        // The accounts server's own schema scripts, with the settings its other AppHosts use, so they all keep one
+        // history. A database that is up to date is left alone.
+        var flyway = builder.AddContainer("accounts-flyway", "flyway/flyway", "11")
+            .WithParentRelationship(database)
+            .WithBindMount(Path.Combine(repository, "db", "migration"), "/flyway/sql", isReadOnly: true)
+            .WithEnvironment("FLYWAY_URL", $"jdbc:postgresql://{postgres.Resource.Name}:5432/accounts")
+            .WithEnvironment("FLYWAY_USER", "postgres")
+            .WithEnvironment(context => context.EnvironmentVariables["FLYWAY_PASSWORD"] = postgres.Resource.PasswordParameter)
+            .WithEnvironment("FLYWAY_LOCATIONS", "filesystem:/flyway/sql")
+            .WithEnvironment("FLYWAY_DEFAULT_SCHEMA", "flyway")
+            .WithEnvironment("FLYWAY_CONNECT_RETRIES", "10")
+            .WithArgs("migrate")
+            .WaitFor(database);
+
+        // The first account on a machine that has none, an administrator. Its setup password is made by Aspire on
+        // the first run, kept in this AppHost's user secrets and shown under Parameters in the dashboard; the
+        // first sign-in replaces it. An account that already exists is left exactly as it is.
+        var setupPassword = builder.AddParameter("accounts-setup-password",
+            new GenerateParameterDefault { MinLength = 20, Special = false }, secret: true, persist: true);
+
+        var accounts = builder.AddDotnetProject("accounts", project)
+            .WithReference(database, connectionName: "Accounts")
+            .WithEnvironment("Accounts__BootstrapAdmin__Email", settings["AdminEmail"] ?? "admin@sigyll.dev.localhost")
+            .WithEnvironment("Accounts__BootstrapAdmin__Password", setupPassword)
+            .WaitForCompletion(flyway);
 
         if (mailServer is not null)
         {
-            // The mail server answers to its resource name on the network Aspire puts both containers on.
             accounts
-                .WithEnvironment("Smtp__Host", mailServer.Resource.Name)
-                .WithEnvironment("Smtp__Port", "1025")
+                .WithEnvironment("Smtp__Host", "localhost")
+                .WithEnvironment("Smtp__Port", settings["MailPort"] ?? "1025")
                 .WithEnvironment("Smtp__UseTls", "false")
                 .WithEnvironment("Smtp__From", settings["MailFrom"] ?? "accounts@accounts.dev.localhost")
                 .WaitFor(mailServer);
         }
-
-        if (hasSource)
-        {
-            // The accounts server's own schema scripts, with the settings its other AppHosts use, so they all
-            // keep one history. Each AppHost runs them at its start; a database that is up to date is left alone.
-            var flyway = builder.AddContainer("accounts-flyway", "flyway/flyway", "11")
-                .WithParentRelationship(database)
-                .WithBindMount(Path.Combine(repository, "db", "migration"), "/flyway/sql", isReadOnly: true)
-                .WithEnvironment("FLYWAY_URL", $"jdbc:postgresql://{postgres.Resource.Name}:5432/accounts")
-                .WithEnvironment("FLYWAY_USER", "postgres")
-                .WithEnvironment(context => context.EnvironmentVariables["FLYWAY_PASSWORD"] = postgres.Resource.PasswordParameter)
-                .WithEnvironment("FLYWAY_LOCATIONS", "filesystem:/flyway/sql")
-                .WithEnvironment("FLYWAY_DEFAULT_SCHEMA", "flyway")
-                .WithEnvironment("FLYWAY_CONNECT_RETRIES", "10")
-                .WithArgs("migrate")
-                .WaitFor(database);
-            accounts.WaitForCompletion(flyway);
-        }
-        else
-        {
-            accounts.WaitFor(database);
-        }
-
-        accounts.WithUrls(context =>
-        {
-            foreach (var url in context.Urls)
-                url.Url = origin;
-        });
 
         PointPortalAt(portal, settings, origin).WaitFor(accounts);
     }
@@ -186,37 +138,6 @@ internal static class LocalAccounts
         catch (Exception)
         {
             return false;
-        }
-    }
-
-    private static int Docker(params string[] arguments) => Docker(quiet: true, arguments);
-
-    /// <summary>Runs the container runtime; -1 when it can't be run at all.</summary>
-    private static int Docker(bool quiet, params string[] arguments)
-    {
-        var runtime = Environment.GetEnvironmentVariable("ASPIRE_CONTAINER_RUNTIME") is { Length: > 0 } r ? r : "docker";
-        var start = new ProcessStartInfo(runtime) { UseShellExecute = false, RedirectStandardOutput = quiet, RedirectStandardError = quiet };
-        foreach (var argument in arguments)
-            start.ArgumentList.Add(argument);
-
-        try
-        {
-            using var process = Process.Start(start);
-            if (process is null)
-                return -1;
-            if (quiet)
-            {
-                // Read both to the end so a full pipe never holds the runtime up.
-                var error = process.StandardError.ReadToEndAsync();
-                process.StandardOutput.ReadToEnd();
-                error.Wait();
-            }
-            process.WaitForExit();
-            return process.ExitCode;
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            return -1;
         }
     }
 }
