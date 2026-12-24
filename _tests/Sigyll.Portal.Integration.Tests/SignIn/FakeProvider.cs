@@ -45,6 +45,9 @@ public sealed class FakeProvider : IAsyncDisposable
     /// <summary>For private_key_jwt: the portal's public key. Without it the client secret is asked for.</summary>
     public ECDsa? ClientPublicKey { get; set; }
 
+    /// <summary>The portal is a public client here: it sends its id and nothing to prove it.</summary>
+    public bool PublicClient { get; set; }
+
     public bool OffersEndSession { get; set; } = true;
 
     /// <summary>The query of the last authorization request, and how the client last proved itself.</summary>
@@ -105,7 +108,13 @@ public sealed class FakeProvider : IAsyncDisposable
             if (challenge != grant.Challenge)
                 return Results.Json(new { error = "invalid_grant", error_description = "PKCE" }, statusCode: 400);
 
-            if (ClientPublicKey is not null)
+            if (PublicClient)
+            {
+                if (form["client_id"] != ClientId || form.ContainsKey("client_secret") || form.ContainsKey("client_assertion"))
+                    return Results.Json(new { error = "invalid_client" }, statusCode: 401);
+                LastClientAuthentication = "none";
+            }
+            else if (ClientPublicKey is not null)
             {
                 var assertion = await new JsonWebTokenHandler().ValidateTokenAsync(form["client_assertion"].ToString(), new TokenValidationParameters
                 {

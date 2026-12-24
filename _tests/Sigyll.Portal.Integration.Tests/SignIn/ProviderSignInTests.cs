@@ -332,6 +332,40 @@ public class ProviderSignInTests(PortalApp app)
     }
 
     [Fact]
+    public async Task AsAPublicClient_AtRedirectAddressesTheProviderChose_ThePortalSignsPeopleIn()
+    {
+        await using var rig = Start(
+            ("Auth:Provider:ClientSecret", ""),
+            ("Auth:Provider:PublicClient", "true"),
+            ("Auth:Provider:CallbackPath", "/signin-oidc"),
+            ("Auth:Provider:SignedOutCallbackPath", "/signout-callback-oidc"));
+        rig.Idp.PublicClient = true;
+        var email = NewEmail();
+        rig.Idp.User = new FakeUser(NewSubject(), email, EmailVerified: true);
+        using var browser = rig.Browser();
+
+        (await SignInAsync(browser)).Html.ShouldContain(email);
+
+        rig.Idp.LastClientAuthentication.ShouldBe("none");
+        var asked = rig.Idp.LastAuthorization!;
+        asked["redirect_uri"].ToString().ShouldBe("https://localhost/signin-oidc");
+        asked["code_challenge_method"].ToString().ShouldBe("S256");
+    }
+
+    [Theory]
+    [InlineData("Auth:Provider:PublicClient", "true")] // a public client with a secret as well
+    [InlineData("Auth:Provider:CallbackPath", "https://elsewhere.example/signin")]
+    [InlineData("Auth:Provider:SignedOutCallbackPath", "//elsewhere.example")]
+    public async Task ASettingThatDoesNotAddUp_StopsSignIn_AndIsNotGuessedAt(string key, string value)
+    {
+        await using var rig = Start((key, value));
+        rig.Idp.User = new FakeUser(NewSubject(), NewEmail(), EmailVerified: true);
+        using var browser = rig.Browser();
+
+        await Should.ThrowAsync<Exception>(() => SignInAsync(browser));
+    }
+
+    [Fact]
     public async Task AnOldSignInAtTheProvider_IsNotTaken_WhenARecentOneIsAskedFor()
     {
         await using var rig = Start(("Auth:Provider:MaxAgeSeconds", "300"));

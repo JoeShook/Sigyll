@@ -55,6 +55,25 @@ public sealed class ProviderOptions
     /// </summary>
     public string ClientAssertionAudience { get; set; } = "issuer";
 
+    /// <summary>
+    /// The portal is registered at the provider as a public client: it has no secret and no key, and the
+    /// authorization code is protected by PKCE alone. Off unless set, and then neither a secret nor a key may be
+    /// given. For a provider on a developer's machine; a deployed portal proves itself with a key.
+    /// </summary>
+    public bool PublicClient { get; set; }
+
+    /// <summary>
+    /// The path of the redirect address registered at the provider, when it is not
+    /// <see cref="ProviderSignIn.CallbackPath"/>.
+    /// </summary>
+    public string? CallbackPath { get; set; }
+
+    /// <summary>
+    /// The path of the signed-out redirect address registered at the provider, when it is not
+    /// <see cref="ProviderSignIn.SignedOutCallbackPath"/>.
+    /// </summary>
+    public string? SignedOutCallbackPath { get; set; }
+
     /// <summary>The name on the sign-in button.</summary>
     public string DisplayName { get; set; } = "Single sign-on";
 
@@ -143,6 +162,15 @@ public static class ProviderSignIn
     /// Offers sign-in through the provider when <c>Auth:Provider</c> names one. The settings are read when the
     /// portal first needs them, not while it starts, so they can come from any configuration source.
     /// </summary>
+    private static string PathOr(string? configured, string standard, string setting)
+    {
+        if (string.IsNullOrWhiteSpace(configured))
+            return standard;
+        if (!configured.StartsWith('/') || configured.StartsWith("//", StringComparison.Ordinal) || configured.Contains('?') || configured.Contains('#'))
+            throw new InvalidOperationException($"{ProviderOptions.Section}:{setting} must be a path on this portal, such as {standard}.");
+        return configured;
+    }
+
     public static IServiceCollection AddProviderSignIn(this IServiceCollection services)
     {
         services.AddOptions<ProviderOptions>().BindConfiguration(ProviderOptions.Section);
@@ -160,20 +188,22 @@ public static class ProviderSignIn
                 return;
             if (provider.Issuer!.Length > 128)
                 throw new InvalidOperationException($"{ProviderOptions.Section}:Issuer is longer than 128 characters.");
-            if (provider.UsesClientKey == !string.IsNullOrEmpty(provider.ClientSecret))
+            var hasSecret = !string.IsNullOrEmpty(provider.ClientSecret);
+            if (provider.PublicClient ? provider.UsesClientKey || hasSecret : provider.UsesClientKey == hasSecret)
                 throw new InvalidOperationException(
-                    $"{ProviderOptions.Section} needs exactly one of ClientSecret, or ClientKey / ClientKeyPath for private_key_jwt.");
+                    $"{ProviderOptions.Section} needs exactly one of ClientSecret, or ClientKey / ClientKeyPath for private_key_jwt; " +
+                    "or PublicClient with neither.");
             var clientKey = provider.UsesClientKey ? ReadClientKey(provider) : null;
 
             options.Authority = provider.Issuer;
             options.ClientId = provider.ClientId;
-            options.ClientSecret = provider.ClientSecret;
+            options.ClientSecret = hasSecret ? provider.ClientSecret : null;
             options.SignInScheme = IdentityConstants.ExternalScheme;
             options.ResponseType = OpenIdConnectResponseType.Code;
             options.ResponseMode = OpenIdConnectResponseMode.Query;
             options.UsePkce = true;
-            options.CallbackPath = CallbackPath;
-            options.SignedOutCallbackPath = SignedOutCallbackPath;
+            options.CallbackPath = PathOr(provider.CallbackPath, CallbackPath, nameof(provider.CallbackPath));
+            options.SignedOutCallbackPath = PathOr(provider.SignedOutCallbackPath, SignedOutCallbackPath, nameof(provider.SignedOutCallbackPath));
             // Claims keep the names the provider gave them: sub, email, amr, acr.
             options.MapInboundClaims = false;
             options.GetClaimsFromUserInfoEndpoint = false;

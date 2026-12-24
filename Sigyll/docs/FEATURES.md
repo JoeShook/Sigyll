@@ -572,6 +572,7 @@ person is and their roles, and the provider keeps the passwords, passkeys and se
 | `ClientId` | the portal's client id at the provider |
 | `ClientSecret` | the portal's secret, for a provider that takes one |
 | `ClientKey` or `ClientKeyPath` | in place of a secret: the portal's private key (PEM, EC or RSA) for `private_key_jwt`. `ClientKeyId` sets the `kid`. Exactly one of secret or key |
+| `PublicClient` | `false` unless set: the portal is a public client at the provider, with no secret and no key, protected by PKCE alone. For a provider on a developer's machine; neither a secret nor a key may be given with it |
 | `ClientAssertionAudience` | `issuer` (default) or `token_endpoint`: what the signed assertion names as its audience |
 | `DisplayName` | the name on the button; "Single sign-on" unless set |
 | `Scopes` | `openid email` unless set |
@@ -581,7 +582,12 @@ person is and their roles, and the provider keeps the passwords, passkeys and se
 | `EmergencyAdminSignIn` | `false` unless set: opens the portal's own sign-in beside the provider, to PortalAdmin accounts only |
 
 The provider needs the portal's redirect address `https://<portal>/signin-provider` and, for sign-out,
-`https://<portal>/signout-callback-provider`.
+`https://<portal>/signout-callback-provider`. `CallbackPath` and `SignedOutCallbackPath` change those two paths
+for a provider that already has the portal registered at others.
+
+Under the AppHost, when an accounts server is on the developer's machine the portal signs in through it
+(`LocalAccounts` in `Sigyll.AppHost/appsettings.json`): one persistent container shared with other AppHosts, with
+the administrators' emergency sign-in open until it is switched off there.
 
 ### Who is let in
 - A person is known by the provider's **issuer and subject together**, kept as the account's external login. An email
