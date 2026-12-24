@@ -543,6 +543,10 @@ public class ApiAccessTests(PortalApp app)
         keys[0].Id.ShouldBe(client.Keys[0].Id);
         keys[0].KeyId.ShouldBe(client.Keys[0].KeyId);
         keys[0].ExpiresAt.ShouldBe(later.UtcDateTime, TimeSpan.FromSeconds(1));
+        // Each key keeps what was uploaded for it, and the first now holds the newer certificate.
+        keys[0].Uploaded!.ShouldStartWith("-----BEGIN CERTIFICATE-----");
+        keys[0].Uploaded.ShouldNotBe(client.Keys[0].Uploaded);
+        keys[1].Uploaded!.ShouldStartWith("-----BEGIN CERTIFICATE-----");
         using var http = Api();
         (await TokenAsync(http, Assertion(client, key))).Status.ShouldBe(HttpStatusCode.OK);
         (await app.AuditEventsAsync(owner.Identity!.Name!)).ShouldContain(e => e.Detail!.Contains("new expiry for"));

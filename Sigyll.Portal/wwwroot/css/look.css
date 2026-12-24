@@ -945,3 +945,36 @@ fluent-text-area::part(control) {
 }
 .form-note-good { --note: var(--sg-good); }
 .form-note-bad { --note: var(--sg-bad); }
+
+/* What was uploaded for a key, folded away under it. */
+.key-upload { margin-top: 0.4rem; max-width: 100%; }
+.key-upload > summary {
+    cursor: pointer;
+    font-size: 0.88rem;
+    color: var(--sg-accent-line);
+    width: fit-content;
+}
+.key-upload[open] > summary { margin-bottom: 0.5rem; }
+.key-upload .app-facts { margin-top: 0.25rem; }
+.key-upload .key-wide { grid-column: 1 / -1; }
+.key-upload-text {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+}
+.key-upload-text pre {
+    align-self: stretch;
+    margin: 0;
+    padding: 0.6rem 0.8rem;
+    max-height: 22rem;
+    overflow: auto;
+    border: 1px solid var(--sg-line);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--sg-canvas) 55%, var(--sg-card));
+    font-size: 0.8rem;
+    line-height: 1.35;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

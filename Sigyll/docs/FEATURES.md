@@ -712,7 +712,9 @@ staff granted it, lists the ones it was issued and revokes them.
   `dp`, `dq`, `qi`, `oth` or `k`. The page also clears the field
 - An app holds up to 5 keys, so a key is replaced without a gap: add the new one, switch the app, remove the old one.
   An expired key stays listed until its owner removes it. A key the app already holds, uploaded again with another
-  expiry, takes that expiry and keeps its key ID. What a button on the page did is said beside that button
+  expiry, takes that expiry and keeps its key ID. What was uploaded for a key is kept as it was (the certificate
+  as PEM, or the JWK; `V13__api_key_upload.sql`) and shown under the key with the certificate's subject, dates,
+  serial number and SHA-256 fingerprint, for the owner and for staff to check. What a button on the page did is said beside that button
   The last key cannot be removed. An account registers up to 10 apps
 - A new app is **Pending** and cannot get a token. RA staff and portal admins approve or suspend it under
   **API Clients** (`/ra/api-clients`). Only an approved app is known to the token endpoint

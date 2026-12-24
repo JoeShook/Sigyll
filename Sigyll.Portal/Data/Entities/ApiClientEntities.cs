@@ -82,6 +82,12 @@ public class ApiClientKey
     /// <c>exp</c>. The portal never chooses it.
     /// </summary>
     public DateTime ExpiresAt { get; set; }
+
+    /// <summary>
+    /// What the owner uploaded for this key, as it was: the certificate as PEM, or the JWK. Public material only.
+    /// Null for a key stored before uploads were kept.
+    /// </summary>
+    public string? Uploaded { get; set; }
 }
 
 /// <summary>

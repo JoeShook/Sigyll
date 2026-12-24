@@ -144,7 +144,10 @@ public class ApiClientService(IServiceScopeFactory scopes)
         var now = DateTime.UtcNow;
         client.Keys.AddRange(added.Select(k => ToRow(k, now)));
         foreach (var (upload, kept) in redated)
+        {
             kept.ExpiresAt = upload.ExpiresAt.UtcDateTime;
+            kept.Uploaded = upload.Uploaded;
+        }
         client.UpdatedAt = now;
         await db.SaveChangesAsync(ct);
         await SyncAsync(scope.ServiceProvider, client, ct);
@@ -338,6 +341,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
         KeyJson = key.KeyJson,
         AddedAt = now,
         ExpiresAt = key.ExpiresAt.UtcDateTime,
+        Uploaded = key.Uploaded,
     };
 
     private static string Describe(IReadOnlyCollection<ApiClientPublicKey> keys) =>

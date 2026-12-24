@@ -72,9 +72,9 @@ else
                     </p>
                 }
                 <p class="key-dates" style="margin: 0 0 .75rem;">
-                    The portal keeps the public key and the expiry from what you upload, not the certificate itself.
                     Each key is listed by its key ID: the name the app gives in the <code>kid</code> header of the
-                    request it signs. For a certificate, it is a fingerprint of the public key.
+                    request it signs. For a certificate, it is a fingerprint of the public key. What you uploaded is
+                    kept as it was, under each key, so you can check it against your own copy.
                 </p>
                 <ul class="key-list">
                     @foreach (var key in client.Keys)
@@ -86,6 +86,7 @@ else
                                 <span class="state state-@expiry.Tone" data-testid="api-key-state">@expiry.Label</span>
                                 <div class="key-id"><span class="key-dates">Key ID</span> <code>@key.KeyId</code> @Copy(key.KeyId, "key ID")</div>
                                 <div class="key-dates">Added @Day(key.AddedAt). @(expiry.Tone == "bad" ? "Expired" : "Expires") @Day(key.ExpiresAt).</div>
+                                <UploadedKey Key="key" />
                             </div>
                             <FluentButton Appearance="Appearance.Outline" Disabled="@(_busy || client.Keys.Count == 1)"
                                           Title="@(client.Keys.Count == 1 ? "Add the new key first, then remove this one" : "Remove this key")"
