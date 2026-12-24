@@ -215,7 +215,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
 
         await using var scope = scopes.CreateAsyncScope();
         var catalog = await scope.ServiceProvider.GetRequiredService<CatalogService>().GetCatalogAsync(ct);
-        if (!catalog.TrustDomains.Any(t => t.Enabled && t.Name == trustDomain) || !catalog.Profiles.Any(p => p.Name == profile))
+        if (!catalog.Offers(trustDomain, profile))
             throw new ApiClientException("The CA does not offer that trust domain and certificate profile.");
 
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();

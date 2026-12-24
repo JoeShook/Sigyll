@@ -96,7 +96,7 @@ public partial class CertificateExplorer
         directPairPassword = PasswordCache.Get(PasswordCacheKey(caId)) ?? string.Empty;
 
         await using var db = await DbFactory.CreateDbContextAsync();
-        var profiles = await db.CertificateProfiles.OrderBy(t => t.Name).ToListAsync();
+        var profiles = await TrustDomainProfiles.OfferedIn(db, TrustDomainId).OrderBy(t => t.Name).ToListAsync();
         directSigningProfiles = profiles.Where(DirectPqcPairService.IsSigningProfile).ToList();
         directEncryptionProfiles = profiles.Where(DirectPqcPairService.IsEncryptionProfile).ToList();
         directSigningProfile = directSigningProfiles.FirstOrDefault(t => t.Name.StartsWith("Direct")) ?? directSigningProfiles.FirstOrDefault();

@@ -108,6 +108,8 @@ public class TreeExportService
                 PqcChainPolicy = tree.TrustDomain.PqcChainPolicy,
                 ApiSoftwareP12 = tree.TrustDomain.ApiSoftwareP12,
                 ApiP12IncludesRoot = tree.TrustDomain.ApiP12IncludesRoot,
+                CertificateProfiles = await TrustDomainProfiles.OfferedIn(db, tree.TrustDomain.Id)
+                    .OrderBy(p => p.Name).Select(p => p.Name).ToListAsync(ct),
                 BaseUrls = tree.TrustDomain.BaseUrls.OrderBy(u => u.SortOrder).Select(u => u.Url).ToList()
             }
         };

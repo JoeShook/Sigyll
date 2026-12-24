@@ -63,6 +63,7 @@ public partial class TrustDomainEditor
     private PqcChainPolicy editOriginalPqcChainPolicy;
     private bool editApiSoftwareP12;
     private bool editApiP12IncludesRoot = true;
+    private TrustDomainProfilesSection offeredProfiles = null!;
 
     private static readonly PqcChainPolicy[] PqcChainPolicies = [PqcChainPolicy.Off, PqcChainPolicy.Warn, PqcChainPolicy.Require];
 
@@ -172,6 +173,8 @@ public partial class TrustDomainEditor
         if (Access.CanAdminister)
             await TrustDomainService.SetApiSoftwareP12Async(
                 editTrustDomainId, editApiSoftwareP12, editApiP12IncludesRoot);
+        if (Access.CanAdminister)
+            await offeredProfiles.SaveAsync();
 
         editDialogHidden = true;
         await OnSaved.InvokeAsync(editTrustDomainId);
