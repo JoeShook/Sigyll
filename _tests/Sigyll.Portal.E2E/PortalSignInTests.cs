@@ -15,13 +15,13 @@ namespace Sigyll.Portal.E2E;
 
 /// <summary>
 /// Signing in to the portal through the accounts server as someone who is not portal staff, and the accounts
-/// server's own pages on the way: a new account, its confirmed address, its authenticator app, too many wrong
-/// passwords, and a forgotten password.
+/// server's own pages on the way: a new account, its confirmed address, its authenticator app, a forgotten
+/// password, and too many wrong passwords.
 /// </summary>
 /// <remarks>
-/// Two ways to run, by what the environment offers (README.md):
-/// a mail inbox the test can read, where a new account walks the whole path; or an account that already exists,
-/// which signs in and out, for a deployed portal.
+/// What runs depends on what the environment offers (README.md): a mail inbox the test can read, where a new
+/// account walks the whole path; an account that already exists, which signs in and out, for a deployed portal.
+/// The tests of limits (a lock after wrong passwords) run on a developer's machine and nowhere else.
 /// </remarks>
 [Trait("Category", "PortalSignIn")]
 public class PortalSignInTests(BrowserFixture browser, ITestOutputHelper output) : IClassFixture<BrowserFixture>
@@ -32,66 +32,41 @@ public class PortalSignInTests(BrowserFixture browser, ITestOutputHelper output)
     private static string Portal => E2ESettings.PortalUrl!;
 
     [MailboxFact]
-    public Task ANewPerson_SignsIn_IsLockedOutByWrongPasswords_AndRecoversWithAForgottenPassword() => TracedAsync(async page =>
+    public Task ANewPerson_SignsIn_AndGetsBackInAfterAForgottenPassword() => TracedAsync(async page =>
     {
-        var mailbox = E2ESettings.Mailbox!;
-        var email = $"regression-{DateTime.UtcNow:yyyyMMdd-HHmmss}@sigyll.dev.localhost";
-        var firstPassword = "first " + Guid.NewGuid().ToString("N");
-        var secondPassword = "second " + Guid.NewGuid().ToString("N");
-
         var accounts = await AccountsOriginAsync(page);
-        output.WriteLine($"{Portal} signs people in at {accounts}; the new account is {email}.");
+        var person = await NewPersonAsync(page, accounts);
 
-        // A new account. Nobody signs in with it until its address is confirmed.
-        await page.GotoAsync($"{accounts}/Account/Register");
-        await page.GetByTestId("register-name").FillAsync("Regression Person");
-        await page.GetByTestId("register-email").FillAsync(email);
-        await page.GetByTestId("register-password").FillAsync(firstPassword);
-        await page.GetByTestId("register-password-again").FillAsync(firstPassword);
-        await page.GetByTestId("register-submit").ClickAsync();
-        await Assertions.Expect(page.GetByTestId("register-sent")).ToBeVisibleAsync();
+        var changed = await ResetForgottenPasswordAsync(page, accounts, person);
 
-        await EnterPasswordAsync(page, email, firstPassword);
+        // The old password no longer works; the new one does, with the same authenticator app.
+        await EnterPasswordAsync(page, person.Email, person.Password);
         await ExpectRefusedAsync(page);
-
-        await page.GotoAsync(await mailbox.LinkAsync(email, "ConfirmEmail", alreadyRead: 0));
-        await Assertions.Expect(page.GetByTestId("confirm-ok")).ToBeVisibleAsync();
-
-        // The portal asks for a second step, so the first sign-in sets up an authenticator app on the way.
-        await EnterPasswordAsync(page, email, firstPassword);
-        var authenticator = await SetUpAuthenticatorAsync(page);
-        await ExpectSignedInAsNonStaffAsync(page, email);
+        await SignInAsync(page, changed);
         await SignOutAsync(page);
+    });
 
-        // Too many wrong passwords lock the account: the right one is refused too.
+    /// <summary>Never against a deployed portal or accounts server: see <see cref="RateLimitFactAttribute"/>.</summary>
+    [RateLimitFact]
+    public Task TooManyWrongPasswords_LockAnAccount_UntilItsPasswordIsReset() => TracedAsync(async page =>
+    {
+        var accounts = await AccountsOriginAsync(page);
+        E2ESettings.RequireOnThisMachine(accounts, "the accounts server");
+        var person = await NewPersonAsync(page, accounts);
+
         for (var attempt = 1; attempt <= WrongPasswordsUntilLocked; attempt++)
         {
-            await EnterPasswordAsync(page, email, $"wrong {attempt} {Guid.NewGuid():N}");
+            await EnterPasswordAsync(page, person.Email, $"wrong {attempt} {Guid.NewGuid():N}");
             await ExpectRefusedAsync(page);
         }
-        await EnterPasswordAsync(page, email, firstPassword);
+
+        // Locked: the right password is refused too.
+        await EnterPasswordAsync(page, person.Email, person.Password);
         await ExpectRefusedAsync(page);
         output.WriteLine($"After {WrongPasswordsUntilLocked} wrong passwords the right one is refused.");
 
-        // A forgotten password: ask for the link, follow it, choose a new one. Holding the mailbox ends the lock.
-        var read = await mailbox.CountAsync(email);
-        await page.GotoAsync($"{accounts}/Account/ForgotPassword");
-        await page.GetByTestId("forgot-email").FillAsync(email);
-        await page.GetByTestId("forgot-submit").ClickAsync();
-        await Assertions.Expect(page.GetByTestId("forgot-sent")).ToBeVisibleAsync();
-
-        await page.GotoAsync(await mailbox.LinkAsync(email, "ResetPassword", alreadyRead: read));
-        await page.GetByTestId("reset-password").FillAsync(secondPassword);
-        await page.GetByTestId("reset-password-again").FillAsync(secondPassword);
-        await page.GetByTestId("reset-submit").ClickAsync();
-        await Assertions.Expect(page.GetByTestId("reset-done")).ToBeVisibleAsync();
-
-        // The old password no longer works; the new one does, with the same authenticator app.
-        await EnterPasswordAsync(page, email, firstPassword);
-        await ExpectRefusedAsync(page);
-        await EnterPasswordAsync(page, email, secondPassword);
-        await EnterCodeAsync(page, authenticator);
-        await ExpectSignedInAsNonStaffAsync(page, email);
+        // Holding the mailbox ends the lock: a reset password signs in straight away.
+        await SignInAsync(page, await ResetForgottenPasswordAsync(page, accounts, person));
         await SignOutAsync(page);
     });
 
@@ -101,9 +76,7 @@ public class PortalSignInTests(BrowserFixture browser, ITestOutputHelper output)
         var account = E2ESettings.Account!;
 
         await AccountsOriginAsync(page);
-        await EnterPasswordAsync(page, account.Email, account.Password);
-        await EnterCodeAsync(page, new AuthenticatorApp(account.AuthenticatorKey));
-        await ExpectSignedInAsNonStaffAsync(page, account.Email);
+        await SignInAsync(page, new Person(account.Email, account.Password, new AuthenticatorApp(account.AuthenticatorKey)));
         await SignOutAsync(page);
     });
 
@@ -124,6 +97,71 @@ public class PortalSignInTests(BrowserFixture browser, ITestOutputHelper output)
         {
             await page.Context.DisposeAsync();
         }
+    }
+
+    /// <summary>Someone with an account at the accounts server, and the authenticator app on their phone.</summary>
+    private sealed record Person(string Email, string Password, AuthenticatorApp Authenticator);
+
+    /// <summary>
+    /// A new account, the way a person makes one: registered, its address confirmed from the email, an
+    /// authenticator app set up on the first sign-in (the portal asks for a second step), signed in to the portal
+    /// once and out again.
+    /// </summary>
+    private async Task<Person> NewPersonAsync(IPage page, string accounts)
+    {
+        var mailbox = E2ESettings.Mailbox!;
+        var email = $"regression-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}@sigyll.dev.localhost";
+        var password = "first " + Guid.NewGuid().ToString("N");
+        output.WriteLine($"{Portal} signs people in at {accounts}; the new account is {email}.");
+
+        await page.GotoAsync($"{accounts}/Account/Register");
+        await page.GetByTestId("register-name").FillAsync("Regression Person");
+        await page.GetByTestId("register-email").FillAsync(email);
+        await page.GetByTestId("register-password").FillAsync(password);
+        await page.GetByTestId("register-password-again").FillAsync(password);
+        await page.GetByTestId("register-submit").ClickAsync();
+        await Assertions.Expect(page.GetByTestId("register-sent")).ToBeVisibleAsync();
+
+        // Nobody signs in with it until its address is confirmed.
+        await EnterPasswordAsync(page, email, password);
+        await ExpectRefusedAsync(page);
+
+        await page.GotoAsync(await mailbox.LinkAsync(email, "ConfirmEmail", alreadyRead: 0));
+        await Assertions.Expect(page.GetByTestId("confirm-ok")).ToBeVisibleAsync();
+
+        await EnterPasswordAsync(page, email, password);
+        var person = new Person(email, password, await SetUpAuthenticatorAsync(page));
+        await ExpectSignedInAsNonStaffAsync(page, email);
+        await SignOutAsync(page);
+        return person;
+    }
+
+    /// <summary>A forgotten password: ask for the link, follow it, choose a new one. Returns the person with it.</summary>
+    private static async Task<Person> ResetForgottenPasswordAsync(IPage page, string accounts, Person person)
+    {
+        var mailbox = E2ESettings.Mailbox!;
+        var password = "second " + Guid.NewGuid().ToString("N");
+        var read = await mailbox.CountAsync(person.Email);
+
+        await page.GotoAsync($"{accounts}/Account/ForgotPassword");
+        await page.GetByTestId("forgot-email").FillAsync(person.Email);
+        await page.GetByTestId("forgot-submit").ClickAsync();
+        await Assertions.Expect(page.GetByTestId("forgot-sent")).ToBeVisibleAsync();
+
+        await page.GotoAsync(await mailbox.LinkAsync(person.Email, "ResetPassword", alreadyRead: read));
+        await page.GetByTestId("reset-password").FillAsync(password);
+        await page.GetByTestId("reset-password-again").FillAsync(password);
+        await page.GetByTestId("reset-submit").ClickAsync();
+        await Assertions.Expect(page.GetByTestId("reset-done")).ToBeVisibleAsync();
+        return person with { Password = password };
+    }
+
+    /// <summary>Password, then the authenticator's code, and the portal has them signed in as someone who is not staff.</summary>
+    private async Task SignInAsync(IPage page, Person person)
+    {
+        await EnterPasswordAsync(page, person.Email, person.Password);
+        await EnterCodeAsync(page, person.Authenticator);
+        await ExpectSignedInAsNonStaffAsync(page, person.Email);
     }
 
     /// <summary>Where the portal sends people to sign in: the origin its sign-in button leads to.</summary>

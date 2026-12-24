@@ -10,11 +10,20 @@ passes them by.
 
 - **With a mail inbox the test can read** (a developer's machine): a new account is made at the accounts server
   each run. Its address is confirmed from the email, an authenticator app is set up on the first sign-in (the
-  portal asks for a second step), and the person signs in to the portal and out again. Five wrong passwords then
-  lock the account, so the right password is refused too. A forgotten-password email resets the password, which
-  ends the lock: the old password is refused and the new one signs in.
+  portal asks for a second step), and the person signs in to the portal and out again. A forgotten-password email
+  resets the password: the old one is refused and the new one signs in.
+- **Limits, on a developer's machine only**: five wrong passwords lock a new account, so the right password is
+  refused too, and a forgotten-password reset ends the lock.
 - **With an account that already exists** (a deployed portal, where nobody's mail can be read): sign in with
   password and authenticator code, check the person is not staff, sign out.
+
+## The rule about limits
+
+Tests that set off a limit on purpose (the lock after wrong passwords, and any rate limit added later) are never
+run against a deployed portal or accounts server: there they would lock real accounts out and look like an attack.
+Mark such a test `[RateLimitFact]`. It is skipped unless the portal is on this machine (`localhost`, a name under
+`.localhost`, or a loopback address), and it calls `E2ESettings.RequireOnThisMachine` on the accounts server's
+address before the first attempt, so a local portal pointed at a deployed accounts server stops there too.
 
 ## Run them
 
