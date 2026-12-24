@@ -5,12 +5,13 @@
 @using System.Security.Claims
 
 <FluentLayout>
-    @* Phone-width screens: ticked by the header's menu button, it opens the menu over the page (look.css). *@
+    @* The header's menu button ticks this. On a phone-width screen that opens the menu over the page (look.css);
+       on a wider one it folds the menu down to its icons and back (portal.js). *@
     <input type="checkbox" id="app-nav-toggle" class="app-nav-toggle" aria-label="Menu" />
     <FluentHeader Class="app-header">
         @if (!IsLanding)
         {
-            <label for="app-nav-toggle" class="app-menu-button" title="Menu">
+            <label for="app-nav-toggle" class="app-menu-button" title="Menu" data-testid="portal-menu-button">
                 <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
                     <path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" />
                 </svg>
@@ -73,7 +74,7 @@
         @if (!IsLanding)
         {
             <FluentNavMenu Class="app-nav" Width="240" Collapsible="true" Title="Navigation">
-                <FluentNavLink Href="/" Match="NavLinkMatch.All" Icon="@(new Icons.Regular.Size20.Home())">Home</FluentNavLink>
+                <FluentNavLink Href="/" Match="NavLinkMatch.All" Icon="@(new Icons.Regular.Size20.Home())">Overview</FluentNavLink>
                 <AuthorizeView>
                     <Authorized>
                         <FluentNavLink Href="certificates" Icon="@(new Icons.Regular.Size20.Certificate())">Certificates</FluentNavLink>
@@ -99,6 +100,9 @@
                         <FluentNavLink Href="ra/system-status" Icon="@(new Icons.Regular.Size20.HeartPulse())">System Status</FluentNavLink>
                     </Authorized>
                 </AuthorizeView>
+                @* The page that says what Sigyll is: the one a visitor sees first. *@
+                <div class="app-nav-section">Sigyll</div>
+                <FluentNavLink Href="about" Icon="@(new Icons.Regular.Size20.Info())" data-testid="portal-nav-about">About Sigyll</FluentNavLink>
             </FluentNavMenu>
         }
 
