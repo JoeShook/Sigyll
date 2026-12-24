@@ -18,17 +18,15 @@ code {
 
 
 
-/* Dialog right-edge resize handle */
-/* A FluentDialog's visible panel is the shadow part "control", sized by --dialog-width (640px by default) and
-   blind to the min-width set on the element: wider content spilled past its edge. Let it inherit the min-width,
-   so each dialog's declared minimum (and the resize handle's) sizes the panel. */
-fluent-dialog::part(control) {
-    min-width: inherit;
+/* Dialog right-edge resize handle. The handle sits on the edge of the dialog's panel, outside the part
+   that scrolls. */
+fluent-dialog.sg-dialog fluent-dialog-body {
+    position: relative;
 }
 
 .sigil-resize-handle {
     position: absolute;
-    right: -4px;
+    right: -2px;
     top: 50%;
     transform: translateY(-50%);
     width: 8px;
@@ -53,12 +51,34 @@ fluent-dialog::part(control) {
 }
 
 /* A dialog is dragged by its header (sigyll.js) */
-fluent-dialog .fluent-dialog-header {
+fluent-dialog .sg-dialog-header {
     cursor: move;
     user-select: none;
 }
-fluent-dialog .fluent-dialog-header :is(button, a, input, fluent-button, fluent-anchor) {
+fluent-dialog .sg-dialog-header :is(button, a, input, fluent-button, fluent-anchor-button) {
     cursor: revert;
+}
+/* What a dialog holds is as wide as the dialog. */
+fluent-dialog.sg-dialog fluent-dialog-body > div:not([slot]),
+fluent-dialog.sg-dialog .sg-dialog-body {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+/* The buttons at the foot of a dialog stay in a row on a narrow screen too. */
+fluent-dialog.sg-dialog fluent-dialog-body::part(actions) {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+}
+fluent-dialog.sg-dialog fluent-dialog-body[fuib] > div[slot="action"] {
+    flex-direction: row !important;
+}
+/* The buttons at the foot of a dialog start at its left edge. */
+fluent-dialog.sg-dialog fluent-dialog-body > div[slot="action"] {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    width: 100%;
 }
 
 /* Drag-drop re-key */
@@ -88,7 +108,7 @@ fluent-dialog .fluent-dialog-header :is(button, a, input, fluent-button, fluent-
     flex-direction: column;
     max-height: 50dvh;
 }
-.explorer-stack-tree > fluent-card {
+.explorer-stack-tree > .fluent-card {
     height: auto !important;
     min-height: 0;
     flex: 0 1 auto;
@@ -129,7 +149,7 @@ fluent-dialog .fluent-dialog-header :is(button, a, input, fluent-button, fluent-
         position: relative;
         height: calc(100dvh - 50px) !important;
     }
-    .app-nav {
+    :root .app-nav {
         position: absolute;
         top: 0;
         bottom: 0;
@@ -160,7 +180,9 @@ fluent-dialog .fluent-dialog-header :is(button, a, input, fluent-button, fluent-
     }
 
     /* A dialog is never wider than the screen. */
-    fluent-dialog {
-        --dialog-width: calc(100vw - 1rem) !important;
+    fluent-dialog::part(dialog) {
+        width: calc(100vw - 1rem) !important;
+        min-width: 0 !important;
+        max-width: calc(100vw - 1rem) !important;
     }
 }

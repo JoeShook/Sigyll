@@ -17,7 +17,7 @@
     --acct-success: #4caf50;
 }
 
-/* FluentUI's reboot.css paints body white; the main app re-darkens it via FluentDesignTheme,
+/* FluentUI's reboot.css paints body white; the main app re-darkens it through FluentUI's theme,
    which doesn't run on these static pages — reclaim the app's dark background here. */
 html, body {
     background-color: var(--acct-bg);

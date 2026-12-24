@@ -45,31 +45,39 @@
     --sg-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
     --sg-text: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
     --sg-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
-    --sg-link: var(--accent-foreground-rest, #3d35b8);
+    --sg-link: #2818c5;
     /* A selected row or a details heading: a wash of the accent with a line of it down the left edge. */
-    --sg-band: color-mix(in srgb, var(--accent-fill-rest, #3d35b8) 16%, transparent);
-    --sg-accent-line: var(--accent-fill-rest, #3d35b8);
+    --sg-band: color-mix(in srgb, var(--colorBrandBackground, #3d35b8) 16%, transparent);
+    --sg-accent-line: var(--colorBrandBackground, #3d35b8);
     /* A tag that names what a thing is (Root, Preset), as opposed to reporting a state. */
     --sg-tag: #4a5872;
     /* The page behind the cards, a card, and the line around one. */
     --sg-canvas: #f3f4f8;
     --sg-card: #ffffff;
     --sg-line: #e1e4ec;
+    /* What opens over the page: a panel, a menu. */
+    --sg-floating: #ffffff;
+    /* A tag's own grey. */
+    --sg-chip: #f3f3f3;
     --sg-focus: var(--sg-accent-line);
 }
 body[data-theme="dark"] {
     --sg-canvas: #0b1220;
     --sg-card: #142036;
     --sg-line: #26344e;
+    --sg-floating: #1a2842;
+    --sg-chip: #1a2842;
+    --sg-link: #dec7fa;
     --sg-tag: #3b4a66;
     --sg-focus: var(--sg-accent-on-ink);
 }
 
 /* -- Every page -- */
 
-/* FluentUI components take their font from --body-font, which the theme sets on the body itself. */
+/* FluentUI components take their font from --fontFamilyBase. */
 body {
-    --body-font: var(--sg-text) !important;
+    --fontFamilyBase: var(--sg-text) !important;
+    --fontFamilyMonospace: var(--sg-mono) !important;
     font-family: var(--sg-text);
 }
 
@@ -77,46 +85,85 @@ code, pre, kbd, samp {
     font-family: var(--sg-mono);
 }
 
-/* Page and section headings. */
-:root .fluent-typography[typo='page-title'],
-:root .fluent-typography[typo='hero-title'] {
+/* Page and section headings, and body text (FluentText with one of these classes). The element inside takes
+   the size from here, not from the browser's own h2 or p. */
+fluent-text[class*="sg-typo-"] {
+    font-family: var(--sg-text);
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 400;
+    color: var(--colorNeutralForeground1);
+}
+fluent-text[class*="sg-typo-"] > * {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    margin: 0;
+}
+:root fluent-text.sg-typo-page-title {
     font-family: var(--sg-display);
+    font-size: 32px;
+    line-height: 40px;
     font-weight: 650;
     letter-spacing: -0.015em;
 }
-:root .fluent-typography[typo='subject'],
-:root .fluent-typography[typo='header'],
-:root .fluent-typography[typo='pane-header'] {
+:root fluent-text.sg-typo-subject {
     font-family: var(--sg-display);
+    font-size: 16px;
+    line-height: 22px;
     font-weight: 600;
 }
-fluent-dialog .fluent-dialog-header,
-fluent-dialog .fluent-dialog-header .fluent-typography {
+:root fluent-text.sg-typo-h5 {
+    font-size: 20px;
+    line-height: 28px;
+    font-weight: 600;
+}
+:root fluent-text.sg-typo-bold { font-weight: 600; }
+fluent-dialog .sg-dialog-header {
     font-family: var(--sg-display);
     font-size: 1.3rem;
+    line-height: 1.3;
     font-weight: 600;
     letter-spacing: -0.01em;
 }
 /* A dialog taller than the screen scrolls inside itself instead of running off the top and bottom. */
-fluent-dialog::part(control) {
+fluent-dialog::part(dialog) {
     max-height: calc(100dvh - 2rem);
     border-radius: 12px;
 }
-fluent-dialog .fluent-dialog-body {
-    min-height: 0;
-    overflow-y: auto;
-}
 
-fluent-card {
+.fluent-card {
     border-radius: 10px;
 }
 
 /* -- Header: the same ink in the light and the dark theme -- */
 
-:root .app-header.header {
+.app-layout {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    width: 100%;
+    position: relative;
+}
+:root .app-header {
+    display: flex;
+    flex-shrink: 0;
+    z-index: 10;
+    box-sizing: border-box;
+    height: 50px;
     background-color: var(--sg-ink);
     color: var(--sg-on-ink);
+    font-family: var(--sg-text);
+    font-size: 16px;
+    line-height: 22px;
     font-weight: 500;
+}
+.app-header .header-gutters {
+    display: flex;
+    position: relative;
+    align-items: center;
+    width: 100%;
+    margin: 0.5rem 1.5rem;
 }
 .app-wordmark {
     font-family: var(--sg-display);
@@ -125,69 +172,238 @@ fluent-card {
     letter-spacing: -0.01em;
 }
 /* The account, status and settings controls sit on the ink, so they take its foreground. The panels they
-   open are not stealth buttons and keep the theme's own colours. */
-.app-header fluent-button[appearance="stealth"],
-.app-header fluent-anchor[appearance="stealth"] {
-    --neutral-foreground-rest: var(--sg-on-ink);
-    --neutral-foreground-hover: #fff;
-    --neutral-foreground-active: #fff;
-    --neutral-fill-stealth-rest: transparent;
-    --neutral-fill-stealth-hover: rgba(238, 242, 248, 0.12);
-    --neutral-fill-stealth-active: rgba(238, 242, 248, 0.2);
+   open are not subtle buttons and keep the theme's own colours. */
+.app-header :is(fluent-button, fluent-anchor-button)[appearance="subtle"] {
+    --colorNeutralForeground2: var(--sg-on-ink);
+    --colorNeutralForeground2Hover: #fff;
+    --colorNeutralForeground2Pressed: #fff;
+    --colorNeutralForeground2BrandHover: #fff;
+    --colorNeutralForeground2BrandPressed: #fff;
+    --colorSubtleBackground: transparent;
+    --colorSubtleBackgroundHover: rgba(238, 242, 248, 0.12) !important;
+    --colorSubtleBackgroundPressed: rgba(238, 242, 248, 0.2) !important;
     color: var(--sg-on-ink);
 }
-.app-header fluent-button[appearance="stealth"] svg,
-.app-header fluent-anchor[appearance="stealth"] svg {
+.app-header :is(fluent-button, fluent-anchor-button)[appearance="subtle"] svg {
     fill: var(--sg-on-ink) !important;
+}
+
+/* -- The accent: the indigo the pages have always used, in place of the ramp FluentUI works out from it -- */
+
+body {
+    --colorBrandBackground: #654eea !important;
+    --colorBrandBackgroundHover: #5a44d6 !important;
+    --colorBrandBackgroundPressed: #4f3bc2 !important;
+    --colorBrandBackgroundSelected: #5a44d6 !important;
+    --colorBrandForeground1: #654eea !important;
+    --colorBrandForeground2: #4f3bc2 !important;
+    --colorBrandForegroundLink: #2818c5 !important;
+    --colorBrandForegroundLinkHover: #1f1299 !important;
+    --colorBrandForegroundLinkPressed: #1f1299 !important;
+    --colorBrandStroke1: #654eea !important;
+    --colorCompoundBrandBackground: #654eea !important;
+    --colorCompoundBrandBackgroundHover: #5a44d6 !important;
+    --colorCompoundBrandBackgroundPressed: #4f3bc2 !important;
+    --colorCompoundBrandForeground1: #654eea !important;
+    --colorCompoundBrandForeground1Hover: #5a44d6 !important;
+    --colorCompoundBrandForeground1Pressed: #4f3bc2 !important;
+    --colorCompoundBrandStroke: #654eea !important;
+    --colorCompoundBrandStrokeHover: #5a44d6 !important;
+    --colorCompoundBrandStrokePressed: #4f3bc2 !important;
+    --colorNeutralForeground2BrandHover: #654eea !important;
+    --colorNeutralForeground2BrandPressed: #4f3bc2 !important;
+    --colorNeutralForeground2BrandSelected: #654eea !important;
+    /* Worked out again here, from the accent as it is set above and not as FluentUI set it on the page. */
+    --sg-band: color-mix(in srgb, var(--colorBrandBackground) 16%, transparent);
+    --sg-accent-line: var(--colorBrandBackground);
+    --sg-focus: var(--sg-accent-line);
+}
+/* In the dark theme the accent is a pale lavender, and what is written on it is dark. */
+body[data-theme="dark"] {
+    --colorBrandBackground: #ceb7f8 !important;
+    --colorBrandBackgroundHover: #dccbfa !important;
+    --colorBrandBackgroundPressed: #bfa5f3 !important;
+    --colorBrandBackgroundSelected: #dccbfa !important;
+    --colorNeutralForegroundOnBrand: #101b2d !important;
+    --colorBrandForeground1: #ceb7f8 !important;
+    --colorBrandForeground2: #dec7fa !important;
+    --colorBrandForegroundLink: #dec7fa !important;
+    --colorBrandForegroundLinkHover: #ece0fc !important;
+    --colorBrandForegroundLinkPressed: #ece0fc !important;
+    --colorBrandStroke1: #ceb7f8 !important;
+    --colorCompoundBrandBackground: #ceb7f8 !important;
+    --colorCompoundBrandBackgroundHover: #dccbfa !important;
+    --colorCompoundBrandBackgroundPressed: #bfa5f3 !important;
+    --colorCompoundBrandForeground1: #ceb7f8 !important;
+    --colorCompoundBrandForeground1Hover: #dccbfa !important;
+    --colorCompoundBrandForeground1Pressed: #bfa5f3 !important;
+    --colorCompoundBrandStroke: #ceb7f8 !important;
+    --colorCompoundBrandStrokeHover: #dccbfa !important;
+    --colorCompoundBrandStrokePressed: #bfa5f3 !important;
+    --colorNeutralForeground2BrandHover: #ceb7f8 !important;
+    --colorNeutralForeground2BrandPressed: #bfa5f3 !important;
+    --colorNeutralForeground2BrandSelected: #ceb7f8 !important;
+}
+
+/* -- Buttons and tags, as they were before FluentUI 5 -- */
+
+/* A button's words are regular weight, it is as wide as its words, and its icon is in the accent unless the
+   button is filled. */
+fluent-button,
+fluent-anchor-button {
+    min-width: 0;
+    font-weight: 400;
+}
+:where(fluent-button, fluent-anchor-button):not([appearance="primary"]):not([disabled]) > svg {
+    fill: var(--colorBrandForeground1) !important;
+}
+:where(fluent-button, fluent-anchor-button)[appearance="primary"] > svg {
+    fill: currentColor !important;
+}
+/* A button marked small is the size of any other, as it was: FluentUI 4 drew both the same. */
+fluent-button[size="small"] {
+    --icon-spacing: var(--spacingHorizontalSNudge);
+    min-height: 32px;
+    padding: 0 var(--spacingHorizontalM);
+    border-radius: var(--borderRadiusMedium);
+    font-size: var(--fontSizeBase300);
+    line-height: var(--lineHeightBase300);
+}
+fluent-button[size="small"][icon-only] {
+    min-width: 32px;
+    max-width: 32px;
+    padding: 0;
+}
+/* A button with no box round it reads as a link. */
+fluent-button[appearance="transparent"]:not([disabled]) {
+    color: var(--sg-link);
+}
+/* A tag (FluentBadge) is a quiet grey chip with dark words, whatever colour the page gives it: FluentUI 4 took a
+   badge's BackgroundColor only together with Fill, which no page sets, so that is how every page has looked.
+   Taking this rule out shows the colours the pages ask for. */
+fluent-badge[style*="background-color"] {
+    background-color: var(--sg-chip) !important;
+    color: var(--colorNeutralForeground1) !important;
+    border-color: transparent !important;
+    border-radius: 4px;
+    font-weight: 400;
+}
+/* A tag keeps its words on one line and its width when the row it is in runs short. */
+fluent-badge {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+/* The few tags FluentUI 4 did fill, in the accent whatever colour they were given. */
+fluent-badge.sg-badge-accent[style] {
+    background-color: var(--colorBrandBackground) !important;
+    color: var(--colorNeutralForegroundOnBrand) !important;
+}
+
+/* -- Fields and folding sections, as they were before FluentUI 5 -- */
+
+/* A field given a width fills it: FluentUI 5 puts the width on the field, and the box inside keeps its own. */
+fluent-field[style*="width"] > [slot="input"] {
+    width: 100%;
+    box-sizing: border-box;
+}
+/* Code in a line of text is a little smaller than the words round it and in the link colour, as FluentUI 4's
+   page styles had it. */
+code {
+    font-size: 0.875em;
+    color: var(--sg-link);
+}
+a > code {
+    color: inherit;
+}
+/* A field with a name over it leaves the room round it to the page. */
+fluent-field.my-3-o {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+/* A filled button that cannot be pressed yet is a pale one of its own colour. */
+fluent-button[appearance="primary"][disabled] {
+    background-color: #c9c2f8;
+    border-color: transparent;
+    color: #fff;
+}
+body[data-theme="dark"] fluent-button[appearance="primary"][disabled] {
+    background-color: #5f5878;
+    color: #101b2d;
+}
+/* A folding section is a box with a line round it, as wide as what holds it. */
+fluent-accordion-item {
+    display: block;
+    max-width: 100%;
+    border: 1px solid var(--sg-line);
+    border-radius: 4px;
+    padding: 0 8px;
+}
+fluent-accordion-item + fluent-accordion-item {
+    margin-top: 5px;
+}
+/* The mark at the end of a menu group points right while the group is shut, and down while it is open. */
+.fluent-nav .fluent-navcategoryitem > .expand-icon {
+    transform: rotate(-90deg) scale(0.7);
+}
+.fluent-nav .fluent-navcategoryitem > .expand-icon.expanded,
+.fluent-nav .fluent-navcategoryitem:has(+ .fluent-navsubitemgroup .active) > .expand-icon:not(.user-interacted) {
+    transform: scale(0.7);
 }
 
 /* -- The dark theme: FluentUI's greys, moved onto the ink -- */
 
-/* Some components set these again for themselves or for what is inside them, so they are named here too. */
-body[data-theme="dark"],
-body[data-theme="dark"] :is(fluent-card, fluent-dialog, fluent-tree-view, fluent-tree-item, fluent-accordion,
-    fluent-accordion-item, fluent-select, fluent-listbox, fluent-option, fluent-menu, fluent-menu-item, fluent-tabs) {
-    --fill-color: var(--sg-card) !important;
-    --neutral-fill-layer-rest: #142036 !important;
-    --neutral-fill-layer-hover: #1a2842 !important;
-    --neutral-fill-layer-active: #1a2842 !important;
-    --neutral-fill-input-alt-rest: #0f192b !important;
-    --neutral-fill-input-alt-hover: #132038 !important;
-    --neutral-fill-input-alt-active: #0f192b !important;
-    --neutral-fill-input-alt-focus: #0f192b !important;
-    --neutral-fill-secondary-active: #1a2842 !important;
-    --neutral-fill-layer-alt-rest: #0f192b !important;
-    --neutral-fill-stealth-rest: transparent !important;
-    --neutral-fill-stealth-hover: rgba(238, 242, 248, 0.08) !important;
-    --neutral-fill-stealth-active: rgba(238, 242, 248, 0.13) !important;
-    --neutral-fill-rest: #1d2c48 !important;
-    --neutral-fill-hover: #25365a !important;
-    --neutral-fill-active: #1a2740 !important;
-    --neutral-fill-input-rest: #0f192b !important;
-    --neutral-fill-input-hover: #132038 !important;
-    --neutral-layer-1: #142036 !important;
-    --neutral-layer-2: #0f192b !important;
-    --neutral-layer-3: #0b1220 !important;
-    --neutral-layer-4: #080e19 !important;
-    --neutral-layer-floating: #1a2842 !important;
-    --neutral-layer-card-container: #142036 !important;
-    --neutral-fill-input-rest: #0f192b !important;
-    --neutral-fill-input-hover: #132038 !important;
-    --neutral-fill-input-active: #0f192b !important;
-    --neutral-fill-input-focus: #0f192b !important;
-    --neutral-fill-rest: #1d2c48 !important;
-    --neutral-fill-hover: #25365a !important;
-    --neutral-fill-active: #1a2740 !important;
-    --neutral-fill-secondary-rest: #1a2842 !important;
-    --neutral-fill-secondary-hover: #22335a !important;
-    --neutral-fill-stealth-rest: transparent !important;
-    --neutral-fill-stealth-hover: rgba(238, 242, 248, 0.08) !important;
-    --neutral-fill-stealth-active: rgba(238, 242, 248, 0.13) !important;
-    --neutral-stroke-rest: #3a4b6b !important;
-    --neutral-stroke-hover: #50638a !important;
-    --neutral-stroke-divider-rest: #26344e !important;
-    --neutral-stroke-layer-rest: #26344e !important;
-    --neutral-stroke-input-rest: #3a4b6b !important;
+body[data-theme="dark"] {
+    --colorNeutralBackground1: #142036 !important;
+    --colorNeutralBackground1Hover: #1a2842 !important;
+    --colorNeutralBackground1Pressed: #101a2d !important;
+    --colorNeutralBackground1Selected: #1a2842 !important;
+    --colorNeutralBackground2: #0f192b !important;
+    --colorNeutralBackground2Hover: #132038 !important;
+    --colorNeutralBackground2Pressed: #0d1626 !important;
+    --colorNeutralBackground2Selected: #132038 !important;
+    --colorNeutralBackground3: #0b1220 !important;
+    --colorNeutralBackground3Hover: #0f192b !important;
+    --colorNeutralBackground3Pressed: #0a101c !important;
+    --colorNeutralBackground3Selected: #0f192b !important;
+    --colorNeutralBackground4: #080e19 !important;
+    --colorNeutralBackground4Hover: #0b1220 !important;
+    --colorNeutralBackground4Pressed: #070c15 !important;
+    --colorNeutralBackground4Selected: #0b1220 !important;
+    --colorNeutralBackground5: #060b14 !important;
+    --colorNeutralBackground6: #1a2842 !important;
+    --colorNeutralBackgroundDisabled: #111b2e !important;
+    --colorNeutralCardBackground: #142036 !important;
+    --colorNeutralCardBackgroundHover: #1a2842 !important;
+    --colorSubtleBackgroundHover: rgba(238, 242, 248, 0.08) !important;
+    --colorSubtleBackgroundPressed: rgba(238, 242, 248, 0.13) !important;
+    --colorSubtleBackgroundSelected: rgba(238, 242, 248, 0.1) !important;
+    --colorNeutralStroke1: #3a4b6b !important;
+    --colorNeutralStroke1Hover: #50638a !important;
+    --colorNeutralStroke1Pressed: #44567a !important;
+    --colorNeutralStroke1Selected: #50638a !important;
+    --colorNeutralStroke2: #26344e !important;
+    --colorNeutralStroke3: #1d2940 !important;
+    --colorNeutralStrokeAccessible: #7083a3 !important;
+    --colorNeutralStrokeAccessibleHover: #8a9cba !important;
+    --colorNeutralStrokeAccessiblePressed: #8a9cba !important;
+}
+/* A field is a well a shade deeper than the card it sits on; a plain button is a shade lighter; and what
+   opens over the page (a list of choices, a menu) is raised. */
+body[data-theme="dark"] :is(fluent-text-input, fluent-textarea, fluent-dropdown) {
+    --colorNeutralBackground1: #0f192b !important;
+    --colorNeutralBackground1Hover: #132038 !important;
+    --colorNeutralBackground1Pressed: #0f192b !important;
+}
+body[data-theme="dark"] :is(fluent-button, fluent-anchor-button, fluent-menu-button):not([appearance]) {
+    --colorNeutralBackground1: #1d2c48 !important;
+    --colorNeutralBackground1Hover: #25365a !important;
+    --colorNeutralBackground1Pressed: #1a2740 !important;
+}
+body[data-theme="dark"] :is(fluent-listbox, fluent-menu-list) {
+    --colorNeutralBackground1: #1a2842 !important;
+    --colorNeutralBackground1Hover: #22335a !important;
+    --colorNeutralBackground1Pressed: #22335a !important;
+    --colorNeutralBackground1Selected: #22335a !important;
 }
 
 /* A folding section, in a dialog or on a page, is a well a shade deeper than what it sits on. */
@@ -195,63 +411,71 @@ body[data-theme="dark"] fluent-accordion-item {
     background: #0f192b;
     border-color: var(--sg-line);
 }
-body[data-theme="dark"] fluent-accordion-item::part(icon) {
-    background: transparent;
-}
 
 /* -- The page: paper behind, cards on it -- */
 
 .app-body > main {
     background: var(--sg-canvas);
 }
-:root fluent-card {
-    --fill-color: var(--sg-card) !important;
+:root .fluent-card {
     background: var(--sg-card);
     border: 1px solid var(--sg-line);
     box-shadow: 0 1px 2px rgba(16, 27, 45, 0.05);
+    padding: 20px;
 }
-body[data-theme="dark"] fluent-card {
+body[data-theme="dark"] .fluent-card {
     box-shadow: none;
 }
 
 /* A note on a page: tinted paper in the light theme, raised ink in the dark one. */
-:root .fluent-messagebar.intent-info {
+:root fluent-message-bar[intent="info"] {
     background-color: #eef0f7;
     border-color: var(--sg-line);
 }
-:root .fluent-messagebar.dark.intent-info {
+body[data-theme="dark"] fluent-message-bar[intent="info"] {
     background-color: #1a2842;
     border-color: #33435f;
 }
 
 /* A table's column names are quieter than its rows. */
-.fluent-data-grid th {
+.fluent-data-grid th,
+.fluent-data-grid th [col-title],
+.fluent-data-grid th [col-title-text],
+.fluent-data-grid th [col-sort-button] {
     font-size: 0.8rem;
-    color: var(--neutral-foreground-hint);
+    font-weight: 600;
+    color: var(--colorNeutralForeground3);
+}
+/* A column's name starts at the left edge of its column. */
+.fluent-data-grid th[cell-type='columnheader'] {
+    text-align: start;
+}
+.fluent-data-grid th[cell-type='columnheader'] > div {
+    padding: 0 !important;
 }
 
 /* A button in a table row stays out of the way until the pointer or the keyboard reaches it. */
-.fluent-data-grid td fluent-button[appearance="outline"]::part(control) {
+.fluent-data-grid td fluent-button[appearance="outline"] {
     border-color: transparent;
     background: transparent;
 }
-.fluent-data-grid td fluent-button[appearance="outline"]:not([disabled]):hover::part(control),
-.fluent-data-grid td fluent-button[appearance="outline"]:focus-within::part(control) {
-    background: var(--neutral-fill-secondary-hover);
-    border-color: var(--neutral-stroke-rest);
+.fluent-data-grid td fluent-button[appearance="outline"]:not([disabled]):hover,
+.fluent-data-grid td fluent-button[appearance="outline"]:focus-visible {
+    background: var(--colorNeutralBackground1Hover);
+    border-color: var(--colorNeutralStroke1);
 }
 
 /* -- Details of a trust domain, a certificate or a CRL -- */
 
 /* The row of actions: soft chips instead of a wall of outlined boxes. The one filled button is the usual next step. */
-.sg-toolbar fluent-button[appearance="outline"]::part(control) {
+.sg-toolbar fluent-button[appearance="outline"] {
     border-color: transparent;
-    background: color-mix(in srgb, var(--neutral-foreground-rest) 6%, transparent);
+    background: color-mix(in srgb, var(--colorNeutralForeground1) 6%, transparent);
 }
-.sg-toolbar fluent-button[appearance="outline"]:not([disabled]):hover::part(control) {
-    background: color-mix(in srgb, var(--neutral-foreground-rest) 12%, transparent);
+.sg-toolbar fluent-button[appearance="outline"]:not([disabled]):hover {
+    background: color-mix(in srgb, var(--colorNeutralForeground1) 12%, transparent);
 }
-.sg-toolbar fluent-button[appearance="outline"]:focus-within::part(control) {
+.sg-toolbar fluent-button[appearance="outline"]:focus-visible {
     border-color: var(--sg-accent-line);
 }
 /* The menu behind a row's "More" button: groups with a small heading, the permanent actions last and coloured. */
@@ -260,10 +484,20 @@ body[data-theme="dark"] fluent-card {
     padding: 0.45rem 0.85rem 0.15rem;
     font-size: 0.72rem;
     font-weight: 600;
-    color: var(--neutral-foreground-hint);
+    color: var(--colorNeutralForeground3);
 }
 fluent-menu-item.sg-menu-danger:not([disabled]) { color: var(--sg-bad); }
 fluent-menu-item.sg-menu-revoke:not([disabled]) { color: #b04cc4; }
+/* A row of the tree is as tall as it was before FluentUI 5, and its name is shown whole. */
+#explorer-tree-scroll fluent-tree-item {
+    --tree-item-height: 32px;
+}
+#explorer-tree-scroll fluent-tree-item span[part="text"] {
+    display: block;
+    flex-shrink: 0;
+    overflow: visible;
+    white-space: nowrap;
+}
 /* The count at the end of a CA's row in the tree, with what under it has expired or is about to. */
 .sg-tree-sum {
     display: inline-flex;
@@ -272,7 +506,7 @@ fluent-menu-item.sg-menu-revoke:not([disabled]) { color: #b04cc4; }
     margin-left: 0.5rem;
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
-    color: var(--neutral-foreground-hint);
+    color: var(--colorNeutralForeground3);
     white-space: nowrap;
 }
 .sg-tree-sum-bad { color: var(--sg-bad); font-weight: 600; }
@@ -296,18 +530,18 @@ fluent-menu-item.sg-menu-revoke:not([disabled]) { color: #b04cc4; }
     border-radius: 4px;
 }
 .sg-path-step:hover { text-decoration: underline; }
-.sg-path-sep { color: var(--neutral-foreground-hint); }
-.sg-path-here { color: var(--neutral-foreground-rest); font-weight: 600; overflow-wrap: anywhere; }
+.sg-path-sep { color: var(--colorNeutralForeground3); }
+.sg-path-here { color: var(--colorNeutralForeground1); font-weight: 600; overflow-wrap: anywhere; }
 
 /* What a CA has issued: its CRLs in a line, then its certificates as a table. */
 .sg-issued { margin-top: 1rem; }
 .sg-issued-label {
     font-size: 0.8rem;
     font-weight: 600;
-    color: var(--neutral-foreground-hint);
+    color: var(--colorNeutralForeground3);
 }
-.sg-issued-none { font-size: 0.85rem; color: var(--neutral-foreground-hint); margin: 0.35rem 0 0; }
-.sg-issued-count { font-size: 0.75rem; color: var(--neutral-foreground-hint); margin: 0.35rem 0 0; }
+.sg-issued-none { font-size: 0.85rem; color: var(--colorNeutralForeground3); margin: 0.35rem 0 0; }
+.sg-issued-count { font-size: 0.75rem; color: var(--colorNeutralForeground3); margin: 0.35rem 0 0; }
 .sg-crls {
     display: flex;
     flex-wrap: wrap;
@@ -355,7 +589,7 @@ fluent-menu-item.sg-menu-revoke:not([disabled]) { color: #b04cc4; }
     color: inherit;
     cursor: pointer;
 }
-.sg-chip-n { font-variant-numeric: tabular-nums; color: var(--neutral-foreground-hint); margin-left: 0.2rem; }
+.sg-chip-n { font-variant-numeric: tabular-nums; color: var(--colorNeutralForeground3); margin-left: 0.2rem; }
 .sg-chip.warn .sg-chip-n { color: var(--sg-warn); font-weight: 600; }
 .sg-chip.bad .sg-chip-n { color: var(--sg-bad); font-weight: 600; }
 .sg-chip[aria-pressed="true"] { border-color: var(--sg-accent-line); background: var(--sg-band); }
@@ -364,7 +598,7 @@ fluent-menu-item.sg-menu-revoke:not([disabled]) { color: #b04cc4; }
     text-align: left;
     font-size: 0.75rem;
     font-weight: 600;
-    color: var(--neutral-foreground-hint);
+    color: var(--colorNeutralForeground3);
     padding: 0.3rem 0.5rem;
     border-bottom: 1px solid var(--sg-line);
     white-space: nowrap;
@@ -387,7 +621,7 @@ th[aria-sort="descending"] .sg-sort::after { content: " \2193"; }
 }
 .sg-row-open:hover { text-decoration: underline; }
 .sg-row-old .sg-row-open { color: inherit; opacity: 0.7; }
-.sg-row-note { font-size: 0.75rem; color: var(--neutral-foreground-hint); margin-left: 0.35rem; }
+.sg-row-note { font-size: 0.75rem; color: var(--colorNeutralForeground3); margin-left: 0.35rem; }
 .sg-row-date { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sg-path-step:focus-visible,
 .sg-crl:focus-visible,
@@ -428,11 +662,11 @@ th[aria-sort="descending"] .sg-sort::after { content: " \2193"; }
 .sg-hit[aria-current="true"] { border-left-color: var(--sg-accent-line); }
 .sg-hit:focus-visible { outline: 2px solid var(--sg-focus); outline-offset: -2px; }
 .sg-hit-name { font-size: 0.875rem; overflow-wrap: anywhere; }
-.sg-hit-under { flex-basis: 100%; font-size: 0.75rem; color: var(--neutral-foreground-hint); }
+.sg-hit-under { flex-basis: 100%; font-size: 0.75rem; color: var(--colorNeutralForeground3); }
 /* A list of names and values: the name is quiet, the value is what is read. */
 .sg-detail [style*="grid-template-columns"] > strong {
     font-weight: 500;
-    color: var(--neutral-foreground-hint);
+    color: var(--colorNeutralForeground3);
 }
 /* A folding section's heading. */
 .sg-detail fluent-accordion-item::part(button),
@@ -443,21 +677,21 @@ fluent-dialog fluent-accordion-item::part(button) {
 }
 
 /* The button that confirms something permanent: red for a deletion, the revoked colour for a revocation. */
-fluent-button.sg-danger::part(control) {
+fluent-button.sg-danger {
     background: var(--sg-bad);
     border-color: var(--sg-bad);
     color: #fff;
 }
-fluent-button.sg-danger:not([disabled]):hover::part(control) {
+fluent-button.sg-danger:not([disabled]):hover {
     background: #bf3a44;
     border-color: #bf3a44;
 }
-fluent-button.sg-revoke::part(control) {
+fluent-button.sg-revoke {
     background: #9c27b0;
     border-color: #9c27b0;
     color: #fff;
 }
-fluent-button.sg-revoke:not([disabled]):hover::part(control) {
+fluent-button.sg-revoke:not([disabled]):hover {
     background: #86219a;
     border-color: #86219a;
 }
@@ -465,36 +699,107 @@ fluent-button.sg-revoke:not([disabled]):hover::part(control) {
 /* -- Navigation: ink, like the header -- */
 
 :root .app-nav {
+    --nav-bg-color: transparent;
+    --nav-bg-color-hover: rgba(238, 242, 248, 0.08);
+    flex: none;
     background: var(--sg-ink);
     padding: 0.5rem 0.4rem;
     box-sizing: border-box;
+    row-gap: 0;
+    border-right: 0;
+    font-size: 14px;
+    line-height: 20px;
 }
-:root .app-nav .fluent-nav-item .positioning-region {
-    background: transparent !important;
+:root .app-nav :is(.fluent-navitem, .fluent-navsubitem, .fluent-navcategoryitem) {
+    box-sizing: border-box;
+    align-items: center;
+    gap: 10px;
+    min-height: 33px;
+    margin: 2px 0;
+    padding: 5px 8px 5px 10px;
     border-radius: 8px;
-}
-:root .app-nav .fluent-nav-item:not(.disabled) .positioning-region:hover {
-    background: rgba(238, 242, 248, 0.08) !important;
-}
-:root .app-nav .fluent-nav-link,
-:root .app-nav .fluent-nav-text {
+    background: transparent;
     color: #c9d4e6;
+    font-size: 14px;
+    line-height: 20px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+:root .app-nav .fluent-navsubitemgroup .fluent-navsubitem {
+    padding-inline-start: 34px;
+}
+:root .app-nav .fluent-navsubitemgroup.expanded,
+:root .app-nav .fluent-navsubitemgroup:not(.user-interacted):has(.active) {
+    display: flex;
+    flex-direction: column;
+}
+:root .app-nav :is(.fluent-navitem, .fluent-navsubitem, .fluent-navcategoryitem):hover {
+    background: rgba(238, 242, 248, 0.08);
 }
 :root .app-nav svg {
+    flex: none;
     fill: var(--sg-on-ink-dim) !important;
 }
-:root .app-nav a.active .positioning-region {
-    background: rgba(179, 174, 255, 0.16) !important;
-}
-:root .app-nav a.active .fluent-nav-text {
+:root .app-nav :is(.fluent-navitem, .fluent-navsubitem).active {
+    background: rgba(179, 174, 255, 0.16);
     color: #fff;
     font-weight: 600;
 }
-:root .app-nav a.active svg {
+:root .app-nav :is(.fluent-navitem, .fluent-navsubitem).active svg {
     fill: var(--sg-accent-on-ink) !important;
 }
-:root .app-nav .fluent-nav-item .active .positioning-region::before {
+:root .app-nav :is(.fluent-navitem, .fluent-navsubitem, .fluent-navcategoryitem).active::after {
+    left: 2px;
+    top: 50%;
+    width: 3px;
+    height: 16px;
+    margin: 0;
+    transform: translateY(-50%);
     background: var(--sg-accent-on-ink);
+}
+:root .app-nav :is(.fluent-navitem, .fluent-navsubitem, .fluent-navcategoryitem):focus-visible {
+    outline: 2px solid var(--sg-accent-on-ink);
+    outline-offset: -2px;
+}
+/* The button at the top of the menu that folds it down to its icons, and opens it again. */
+.app-nav-expander {
+    display: flex;
+    flex: none;
+    align-items: center;
+    width: 100%;
+    min-height: 33px;
+    margin: 2px 0;
+    padding: 5px 8px 5px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--sg-on-ink-dim);
+    cursor: pointer;
+}
+.app-nav-expander:hover { background: rgba(238, 242, 248, 0.08); }
+.app-nav-expander:focus-visible { outline: 2px solid var(--sg-accent-on-ink); outline-offset: -2px; }
+@media (min-width: 641px) {
+    /* Folded: a rail of icons. The words are bare text beside each icon, so they are shrunk away. */
+    :root .app-nav.collapsed {
+        width: 40px !important;
+        min-width: 40px;
+        padding-left: 3px;
+        padding-right: 3px;
+    }
+    :root .app-nav.collapsed :is(.fluent-navitem, .fluent-navsubitem, .fluent-navcategoryitem),
+    :root .app-nav.collapsed .app-nav-expander {
+        justify-content: center;
+        gap: 0;
+        padding-left: 0;
+        padding-right: 0;
+        font-size: 0;
+    }
+    :root .app-nav.collapsed .expand-icon,
+    :root .app-nav.collapsed .fluent-navsubitemgroup,
+    :root .app-nav.collapsed .app-nav-section {
+        display: none;
+    }
 }
 
 /* The header's menu button, for phone-width screens. */
@@ -518,7 +823,7 @@ fluent-button.sg-revoke:not([disabled]):hover::part(control) {
 
 @media (max-width: 640px) {
     /* A row of actions: the main one takes the full width, the others share the next line. */
-    .sg-toolbar > fluent-button[appearance="accent"] { flex: 1 1 100%; }
+    .sg-toolbar > fluent-button[appearance="primary"] { flex: 1 1 100%; }
     .app-menu-button { display: inline-flex; }
     /* Closed, the menu is gone; open, it lies over the page with the page dimmed behind it. */
     :root .app-nav.collapsed { display: none; }
@@ -531,14 +836,24 @@ fluent-button.sg-revoke:not([disabled]):hover::part(control) {
         background: rgba(8, 14, 25, 0.55);
     }
     /* A wide table scrolls inside its card instead of squeezing its columns shut. */
-    fluent-card { overflow-x: auto; }
+    .fluent-card { overflow-x: auto; }
     /* A long name in a table breaks onto a second line instead of being cut short. */
     .fluent-data-grid td,
     .fluent-data-grid td * {
         white-space: normal !important;
         overflow-wrap: anywhere;
     }
-    :root .fluent-typography[typo='page-title'] {
+    /* A column is never squeezed narrower than this; the table scrolls in its card. */
+    .fluent-data-grid th[cell-type="columnheader"] {
+        min-width: 100px;
+    }
+    /* A button or a tag in a table keeps its icon and its words on one line. */
+    .fluent-data-grid td :is(fluent-button, fluent-badge),
+    .fluent-data-grid td :is(fluent-button, fluent-badge) * {
+        white-space: nowrap !important;
+        overflow-wrap: normal;
+    }
+    :root fluent-text.sg-typo-page-title {
         font-size: 1.7rem;
         line-height: 1.2;
     }
@@ -732,7 +1047,7 @@ fluent-button.sg-revoke:not([disabled]):hover::part(control) {
     font-size: 1.2rem;
     font-weight: 600;
     margin: 0 0 0.6rem;
-    color: var(--neutral-foreground-rest);
+    color: var(--colorNeutralForeground1);
 }
 
 .sg-domains {
@@ -747,12 +1062,12 @@ fluent-button.sg-revoke:not([disabled]):hover::part(control) {
     gap: 0.25rem 1.25rem;
     align-items: center;
     padding: 0.8rem 1.1rem;
-    color: var(--neutral-foreground-rest);
+    color: var(--colorNeutralForeground1);
     text-decoration: none;
-    border-top: 1px solid var(--neutral-stroke-layer-rest, rgba(128, 128, 128, 0.3));
+    border-top: 1px solid var(--colorNeutralStroke2, rgba(128, 128, 128, 0.3));
 }
 .sg-domain:first-child { border-top: 0; }
-.sg-domain:hover { background: var(--neutral-layer-2); }
+.sg-domain:hover { background: var(--colorNeutralBackground2); }
 .sg-domain:focus-visible { outline: 2px solid var(--sg-accent); outline-offset: -2px; }
 .sg-domain-name { font-weight: 600; overflow-wrap: anywhere; }
 .sg-domain-facts { font-size: 0.88rem; opacity: 0.8; }
@@ -771,14 +1086,14 @@ fluent-button.sg-revoke:not([disabled]):hover::part(control) {
 .sg-tag.warn { background: var(--sg-warn); }
 .sg-tag.bad { background: var(--sg-bad); }
 
-.sg-section fluent-card { margin-top: 0.75rem; }
+.sg-section .fluent-card { margin-top: 0.75rem; }
 
 /* Trust Domains: a keyboard focus ring in the same indigo as the rest of the page. */
 .sg-key-hint {
     margin: 0 0 0.45rem;
     font-size: 0.75rem;
     line-height: 1.35;
-    color: var(--neutral-foreground-hint);
+    color: var(--colorNeutralForeground3);
 }
 .sg-tree-scroll:focus-visible,
 #cert-detail-panel:focus-visible {
