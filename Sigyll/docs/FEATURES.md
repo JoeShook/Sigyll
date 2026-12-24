@@ -24,6 +24,21 @@
   **Back up to Vault** (when full backup is on for it) and **Delete…** (Admin role; lists what goes with it, and
   asks the operator to confirm it's them first when it holds certificates). The details panel has Edit and Delete
   buttons too
+- **Each trust domain has its own list of Certificate Profiles.** A certificate is issued in a trust domain only
+  from a profile the trust domain offers: a root, an intermediate or an end-entity certificate, made by an operator
+  or asked for by the portal. Anything else is refused with *Certificate Profile 'X' is not offered in Trust Domain
+  'Y'. Add it in the trust domain's settings.* The list is narrowed, not built up: a new trust domain starts with
+  every profile and a new profile is offered in every trust domain, so a trust domain issues from everything until
+  an Admin unticks what it should not issue
+- The list is in the trust domain's **Edit…** dialog, under **Certificate profiles offered in this trust domain**:
+  a checklist grouped by certificate type (root CA, intermediate CA, end-entity client, end-entity server), each
+  group with **Select all** and **Clear**. Saving needs the Admin role and adds `trust-domain.profiles-changed` to
+  the audit trail, naming the profiles added and taken away. The Issue Certificate, New Root CA and Direct pair
+  dialogs list only the trust domain's profiles
+- `TrustDomainProfiles` (Sigyll.Common/Services) is the one place that answers whether a trust domain offers a
+  profile; `CertificateIssuanceService` asks it for every certificate it makes or signs from a CSR. The rows are in
+  `TrustDomainCertificateProfiles` (`V19__trust_domain_certificate_profiles.sql`, which gave every trust domain that
+  was already there every profile)
 
 ### Trust Domains Page
 - **Tree view** of the certificate authorities only: Trust Domain → Root CA → Intermediate CA. A tree with every certificate in it stops being readable at a few dozen
@@ -197,7 +212,9 @@
   catalog, grouped by who it is for (a server; a client or an app), each with its description, how long it is valid,
   the names it takes and how it is issued (on domain proof, or after a reviewer approves). Choosing one opens the
   request for it (`/requests/new?profile=<name>`), which states what was chosen and, when there is only one trust
-  domain, states that too instead of asking. `Offering` (Sigyll.Portal/Services) puts a profile into these words
+  domain, states that too instead of asking. `Offering` (Sigyll.Portal/Services) puts a profile into these words.
+  A profile is listed only when a trust domain offers it, and the request for it can be made only in the trust
+  domains that do; a request for any other pair is not taken
 - **The portal wears the same look**: the same fonts, ink frame, indigo accent and dark theme as the admin app (`Sigyll.Portal/wwwroot/css/look.css`); its account forms sit on a card; on a phone-width screen its menu opens from a header button, and the header keeps to icons. The offer to sign in with another service shows only when one is set up
 - Collapsible navigation menu (FluentNavMenu)
 - Draggable splitter between tree and detail panels
@@ -244,7 +261,7 @@
 - **"New Root CA"** button in the page header (self-signed, Root CA profiles only)
 - **"Issue Certificate"** button on CA detail panel (visible when CA has private key)
 - Issuance dialog with:
-  - Profile selector (filtered by cert type)
+  - Profile selector (filtered by cert type, and to the profiles the trust domain offers)
   - Subject DN field
   - Display name field
   - Validity date pickers (auto-calculated from profile, clamped to issuer)
@@ -329,7 +346,8 @@
   keys, and says why when the import is refused. A CA export goes into the trust domain that is open
 - The zip holds `manifest.json`, each certificate as PEM and each CA's current CRL. The manifest carries the
   hierarchy, revocations, CRL numbers, the certificate profiles the certificates were issued from, and the trust
-  domain's settings. Certificates are tied together by thumbprint, never by row id
+  domain's settings, with the names of the certificate profiles it offers. Certificates are tied together by
+  thumbprint, never by row id
 - Left behind: where the trust domain publishes, its Vault settings, replaced CRLs, DIDs and credentials
 - **Private keys** go in only when the operator ticks *Include private keys*: that needs the KeyCustodian role and a
   recent passkey or authenticator confirmation. Each key file is encrypted with AES-256-GCM under a key derived
@@ -340,6 +358,9 @@
 - A **trust domain** export is imported as a new trust domain (Admin role) and refused when one of that name exists.
   A **CA** export is added to a trust domain the operator picks; the CAs above it come as certificates only, and
   one that is already in that trust domain is used as it is
+- An imported trust domain offers the certificate profiles its file names. A name with no profile here is left out
+  and the import says so, without stopping. A file from before trust domains had their own lists names none, and
+  the trust domain then offers every profile, like a new one
 - Nothing is merged: a certificate already stored anywhere stops the import. The preview lists every reason before
   anything is written, and the whole file is stored in one save or not at all
 - Audit actions `tree.exported` and `tree.imported`; an export with keys also records `key.exported`
@@ -360,7 +381,8 @@
 ### Audit Trail
 - Every issuance (including re-sign and issuance from a CSR), import, revocation, archive, move and deletion of a
   certificate or CRL, every CRL generated or imported, every private-key export, every Vault export, backup, update
-  and secret removal, external CA request creation, fulfilment and deletion, trust domain deletion, and every
+  and secret removal, external CA request creation, fulfilment and deletion, trust domain deletion, a change to
+  the certificate profiles a trust domain offers, and every
   operator account change (created, deleted, roles changed, password set) adds a row to `AuditEvents`: who (operator
   or system job), what, which record (name, subject and thumbprint as they were), whether it worked, and details
   such as the revocation reason, export format or roles granted
@@ -784,11 +806,15 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
 ### What an app may ask for
 - An approved app can ask for nothing until staff grant it something. On **API Clients** (`/ra/api-clients`) RA staff
   and portal admins add and remove **grants**: one Trust Domain with one Certificate Profile, picked from what the CA
-  offers. Grants go to the audit trail (`api-client.grant-added`, `api-client.grant-removed`)
+  offers. The form lists, for a trust domain, only the profiles that trust domain offers, and a grant for any other
+  pair is refused. Grants go to the audit trail (`api-client.grant-added`, `api-client.grant-removed`)
 - The page shows each app as its own panel: name, status, client ID (with a Copy button), who registered and approved
   it, its keys, and then what it may issue from, listed by Trust Domain with that domain's Certificate Profiles under
   it. A profile is added under a trust domain the app already has, or together with a new trust domain
-- `GET /api/v1/profiles` lists the app's grants that the CA still offers:
+- When the CA stops offering a profile in a trust domain, a grant for that pair is kept and marked **No longer
+  offered** on the page; it counts again if the CA offers the pair again. Until then an order for it is answered
+  `issuance-refused` with the CA's reason
+- `GET /api/v1/profiles` lists the app's grants whose trust domain still offers the profile:
   `{"profiles":[{"trustDomain","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[]}]}`.
   `serverMadeKey` says whether the trust domain lets the CA make the key; `keyAlgorithms` is empty when it does not
 
@@ -885,6 +911,11 @@ Per app, set under `ApiAccess:Limits` in the portal's configuration; 0 turns one
   `POST /api/ra/revoke-for-client` (`Sigyll/Program.cs`, contracts in `Sigyll.Contracts/ClientIssuanceApi.cs`,
   `ClientIssuanceService`). The catalog now also carries each trust domain's two API settings and each profile's
   validity
+- The catalog (`GET /api/ra/catalog`) lists every end-entity profile and, on each trust domain, the names of the
+  ones it offers (`profileNames`). The portal asks `CatalogResponse.Find` whether a pair is offered, for the request
+  pages, grants, `GET /api/v1/profiles` and ACME alike. A catalog from a CA that sends no `profileNames` is read as
+  every profile in every trust domain. The CA checks again when it issues, so a pair it has stopped offering is
+  refused even if the portal's copy of the catalog (kept for two minutes) still has it
 - The issuing CA is the trust domain's intermediate CA when it has one that can sign, otherwise its root
 - The RA API revokes any end-entity certificate by serial number, never a CA certificate. That an app revokes only
   its own is checked by the portal, which holds the records
