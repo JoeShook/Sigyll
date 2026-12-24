@@ -589,6 +589,9 @@ for a provider that already has the portal registered at others.
 Under the AppHost, when an accounts server is on the developer's machine the portal signs in through it
 (`LocalAccounts` in `Sigyll.AppHost/appsettings.json`): the one already answering on its port, or else one the
 AppHost runs from source, with the administrators' emergency sign-in open until it is switched off there.
+An accounts server the AppHost starts has its limits per address (sign-in, sign-up, password reset, tokens)
+switched off, since on a developer's machine everything comes from one address; `LocalAccounts:RateLimits` set
+to `on` keeps them, for a run that proves them. The lock after wrong passwords is on either way.
 
 ### Who is let in
 - A person is known by the provider's **issuer and subject together**, kept as the account's external login. An email
