@@ -77,7 +77,7 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
         await _app.CreateUserAsync(email);
         var owner = Principal((await _app.FindUserAsync(email))!.Id, email);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await WithAsync<ApiClientService, ApiClient>(s => s.RegisterAsync(owner, "Test app", key.ExportSubjectPublicKeyInfoPem()));
+        var client = await WithAsync<ApiClientService, ApiClient>(s => s.RegisterAsync(owner, "Test app", TestKeys.Certificate(key)));
         await WithAsync<ApiClientService>(s => s.ApproveAsync(Staff, client.Id));
         foreach (var (trustDomain, profile) in grants)
             await WithAsync<ApiClientService>(s => s.GrantAsync(Staff, client.Id, trustDomain, profile));

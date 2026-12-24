@@ -12,10 +12,23 @@
 <PageTitle>API Access</PageTitle>
 <FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: .5rem;">API Access</FluentText>
 <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8; max-width: 760px;">
-    Register an app that calls the portal on its own. Make a key pair where the app runs and upload the public key
-    here; the private key stays with the app. Once staff approve the app, it signs a short request with its private
-    key to get an access token from <code>@TokenEndpoint</code>.
+    Register an app that calls the portal on its own. The app keeps a private key; the portal keeps the matching
+    public key, and every key has an expiry of at most one year. Once staff approve the app, it signs a short request
+    with its private key to get an access token.
 </FluentText>
+
+<section class="panel app-panel api-facts">
+    <dl class="app-facts" style="margin-top: 0;">
+        <div>
+            <dt>Token address</dt>
+            <dd><code>@TokenEndpoint</code> @Copy(TokenEndpoint, "token address")</dd>
+        </div>
+        <div>
+            <dt>How the app proves itself</dt>
+            <dd>A request signed with its own key (private_key_jwt), with DPoP</dd>
+        </div>
+    </dl>
+</section>
 
 @if (_message is not null)
 {
@@ -32,74 +45,112 @@
 }
 else
 {
-    @if (_clients.Count == 0)
-    {
-        <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem;">You have not registered an app yet.</FluentText>
-    }
-
+    var now = DateTime.UtcNow;
     @foreach (var client in _clients)
     {
-        <FluentCard data-testid="api-client" Style="margin-bottom: 1rem; max-width: 900px;">
-            <FluentStack VerticalAlignment="VerticalAlignment.Center" HorizontalGap="10">
-                <FluentText As="TextTag.H5" Block="true" Class="sg-typo-h5">@client.Name</FluentText>
-                <FluentBadge BackgroundColor="@StatusColor(client.Status)" Style="color: white;">@client.Status</FluentBadge>
-            </FluentStack>
-            <p style="margin: .5rem 0;">Client ID: <code data-testid="api-client-id">@client.ClientId</code></p>
-            <p style="margin: .5rem 0; opacity: .8;">@StatusNote(client)</p>
+        var urgent = ApiKeyExpiry.MostUrgent(client, now);
+        <section class="panel app-panel @(urgent is null ? null : "panel-attention")" data-testid="api-client" aria-label="@client.Name">
+            <header class="app-head">
+                <div class="app-name">
+                    <h2>@client.Name</h2>
+                    <span class="state state-@StatusTone(client.Status)">@client.Status</span>
+                </div>
+            </header>
+            <p class="app-note">@StatusNote(client)</p>
+            <dl class="app-facts">
+                <div>
+                    <dt>Client ID</dt>
+                    <dd><code data-testid="api-client-id">@client.ClientId</code> @Copy(client.ClientId, $"client ID of {client.Name}")</dd>
+                </div>
+            </dl>
 
-            <table style="width: 100%; margin: .5rem 0;">
-                <thead>
-                    <tr>
-                        <th style="text-align: left;">Key</th>
-                        <th style="text-align: left;">Key ID</th>
-                        <th style="text-align: left;">Added (UTC)</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody>
+            <div class="app-grants">
+                <h3>@(client.Keys.Count == 1 ? "Key" : "Keys")</h3>
+                @if (urgent is not null)
+                {
+                    <p class="key-warning" data-testid="api-key-warning">
+                        @(urgent.ExpiresAt <= now
+                            ? $"A key expired on {Day(urgent.ExpiresAt)} and no longer gets tokens."
+                            : $"A key expires on {Day(urgent.ExpiresAt)}.")
+                        Add a new key below, switch the app to it, then remove the old one. Both work until you do.
+                    </p>
+                }
+                <ul class="key-list">
                     @foreach (var key in client.Keys)
                     {
-                        <tr>
-                            <td>@key.Kind</td>
-                            <td><code style="word-break: break-all;">@key.KeyId</code></td>
-                            <td>@key.AddedAt.ToString("u")</td>
-                            <td style="text-align: right;">
-                                <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@(_busy || client.Keys.Count == 1)"
-                                              Title="@(client.Keys.Count == 1 ? "Add the new key first, then remove this one" : "Remove this key")"
-                                              OnClick="@(() => RemoveKey(client, key))">Remove</FluentButton>
-                            </td>
-                        </tr>
+                        var expiry = ApiKeyExpiry.Of(key, now);
+                        <li class="key-row" data-testid="api-key">
+                            <div class="key-what">
+                                <strong>@key.Kind</strong>
+                                <span class="state state-@expiry.Tone" data-testid="api-key-state">@expiry.Label</span>
+                                <div class="key-id"><code>@key.KeyId</code> @Copy(key.KeyId, "key ID")</div>
+                                <div class="key-dates">Added @Day(key.AddedAt). @(expiry.Tone == "bad" ? "Expired" : "Expires") @Day(key.ExpiresAt).</div>
+                            </div>
+                            <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@(_busy || client.Keys.Count == 1)"
+                                          Title="@(client.Keys.Count == 1 ? "Add the new key first, then remove this one" : "Remove this key")"
+                                          OnClick="@(() => RemoveKey(client, key))">Remove</FluentButton>
+                        </li>
                     }
-                </tbody>
-            </table>
+                </ul>
 
-            @* Value and ValueChanged, not @bind-Value: a binding cannot be indexed by a property of the loop variable. *@
-            <FluentTextArea Value="@_newKey.GetValueOrDefault(client.Id)" ValueChanged="@(text => _newKey[client.Id] = text)"
-                            Label="Add a public key" Height="5.5rem"
-                            Style="width: 100%; font-family: monospace; font-size: 12px;"
-                            Placeholder="JWK, JWK Set or -----BEGIN PUBLIC KEY-----" />
-            <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" Style="margin-top: .5rem;"
-                          OnClick="@(() => AddKey(client))">Add key</FluentButton>
-        </FluentCard>
+                @* Value and ValueChanged, not @bind-Value: a binding cannot be indexed by a property of the loop variable. *@
+                <FluentTextArea Value="@_newKey.GetValueOrDefault(client.Id)" ValueChanged="@(text => _newKey[client.Id] = text)"
+                                Label="Add a key, to replace one without a gap" Height="5.5rem"
+                                Style="width: 100%; font-family: monospace; font-size: 12px;"
+                                Placeholder="@KeyPlaceholder" />
+                <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" Style="margin-top: .5rem;"
+                              OnClick="@(() => AddKey(client))">Add key</FluentButton>
+            </div>
+        </section>
     }
 
-    <FluentCard Style="max-width: 900px;">
-        <FluentText As="TextTag.H5" Block="true" Class="sg-typo-h5" Style="margin-bottom: .5rem;">Register an app</FluentText>
-        <FluentStack Orientation="Orientation.Vertical" VerticalGap="12">
-            <FluentTextInput @bind-Value="_name" Label="App name" MaxLength="@ApiClientService.MaxNameLength"
-                             Style="width: 100%;" data-testid="api-client-name" />
-            <FluentTextArea @bind-Value="_key" Label="Public key" data-testid="api-client-key" Height="8rem"
-                            Style="width: 100%; font-family: monospace; font-size: 12px;"
-                            Placeholder="JWK, JWK Set or -----BEGIN PUBLIC KEY-----" />
-            <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="opacity: .75;">
-                Accepted: @ApiClientKeyParser.AcceptedKinds. Never paste a private key.
-            </FluentText>
-            <div>
-                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="Register"
-                              data-testid="api-client-register">Request access</FluentButton>
-            </div>
-        </FluentStack>
-    </FluentCard>
+    <section class="panel app-panel" id="register">
+        <h2>Register an app</h2>
+        @if (_clients.Count == 0)
+        {
+            <p class="panel-empty" style="margin-bottom: .75rem;">You have not registered an app yet.</p>
+        }
+        <ol class="key-steps">
+            <li>
+                <strong>Make a key and a certificate for it, where the app runs.</strong>
+                The certificate is signed by the key itself and its end date is the key's expiry: at most one year.
+                With OpenSSL 3:
+                <div class="command">
+                    <code data-testid="api-key-command">@MakeKeyCommand</code>
+                    @Copy(MakeKeyCommand, "command that makes a key and a certificate")
+                </div>
+                <span class="key-dates">
+                    <code>app-key.pem</code> is the private key: it stays with the app. An app that makes its own keys can
+                    upload a JWK with an <code>exp</code> member in place of the certificate.
+                </span>
+            </li>
+            <li>
+                <strong>Name the app and paste the certificate.</strong>
+                Paste what is in <code>app-cert.pem</code>, with or without its BEGIN and END lines.
+                <FluentStack Orientation="Orientation.Vertical" VerticalGap="12" Style="margin-top: .6rem;">
+                    <FluentTextInput @bind-Value="_name" Label="App name" MaxLength="@ApiClientService.MaxNameLength"
+                                     Style="width: 100%;" data-testid="api-client-name" />
+                    <FluentTextArea @bind-Value="_key" Label="Certificate or JWK" data-testid="api-client-key" Height="8rem"
+                                    Style="width: 100%; font-family: monospace; font-size: 12px;"
+                                    Placeholder="@KeyPlaceholder" />
+                    <span class="key-dates">Accepted: @ApiClientKeyParser.AcceptedKinds. Never paste a private key.</span>
+                    <div>
+                        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="Register"
+                                      data-testid="api-client-register">Request access</FluentButton>
+                    </div>
+                </FluentStack>
+            </li>
+            <li>
+                <strong>Wait for staff to approve it.</strong>
+                They also choose which trust domains and certificate profiles the app may ask for certificates from.
+            </li>
+            <li>
+                <strong>Before the key expires, replace it.</strong>
+                Make a new key and certificate, add it to the app here, switch the app over, then remove the old key.
+                This page warns you @ApiKeyExpiry.SoonWindow.Days days ahead.
+            </li>
+        </ol>
+    </section>
 }
 
 @code {
@@ -110,6 +161,20 @@ else
     private string? _message;
     private string? _error;
     private bool _busy;
+
+    private const string KeyPlaceholder = "-----BEGIN CERTIFICATE----- ... or a JWK with \"exp\"";
+
+    private const string MakeKeyCommand =
+        "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -keyout app-key.pem -out app-cert.pem -days 365 -subj \"/CN=my-app\"";
+
+    private static string Day(DateTime when) => when.ToString(ApiClientKeyParser.DateFormat);
+
+    /// <summary>A button that copies <paramref name="value"/>; <paramref name="what"/> names it for a screen reader.</summary>
+    private static RenderFragment Copy(string value, string what) => @<button type="button" class="copy-button" data-copy="@value"
+            aria-label="Copy: @what" title="Copy the @what">
+        <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Default" />
+        <span data-copy-label>Copy</span>
+    </button>;
 
     private string TokenEndpoint => Nav.ToAbsoluteUri(ApiAccess.TokenPath).ToString();
 
@@ -176,10 +241,10 @@ else
         _ => $"Suspended {client.DecidedAt:u}. It cannot get tokens; contact staff.",
     };
 
-    private static string StatusColor(ApiClientStatus status) => status switch
+    private static string StatusTone(ApiClientStatus status) => status switch
     {
-        ApiClientStatus.Approved => "var(--success, #2e7d32)",
-        ApiClientStatus.Suspended => "var(--error, #c62828)",
-        _ => "var(--colorNeutralForeground3, #616161)",
+        ApiClientStatus.Approved => "good",
+        ApiClientStatus.Suspended => "bad",
+        _ => "warn",
     };
 }

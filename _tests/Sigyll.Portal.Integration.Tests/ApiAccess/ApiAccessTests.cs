@@ -15,6 +15,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -40,7 +41,7 @@ public class ApiAccessTests(PortalApp app)
     public async Task AnApprovedApp_GetsAToken_AndCallsTheApi()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
         using var http = Api();
 
         var token = await TokenAsync(http, Assertion(client, key));
@@ -60,7 +61,7 @@ public class ApiAccessTests(PortalApp app)
     {
         using var key = RSA.Create(2048);
         var p = key.ExportParameters(false);
-        var jwk = $$"""{"kty":"RSA","kid":"rsa-1","n":"{{Base64UrlEncoder.Encode(p.Modulus)}}","e":"{{Base64UrlEncoder.Encode(p.Exponent)}}"}""";
+        var jwk = $$"""{"kty":"RSA","kid":"rsa-1","n":"{{Base64UrlEncoder.Encode(p.Modulus)}}","e":"{{Base64UrlEncoder.Encode(p.Exponent)}}","exp":{{TestKeys.Exp()}}}""";
         var client = await RegisterAsync(jwk, approve: true);
         using var http = Api();
 
@@ -76,7 +77,7 @@ public class ApiAccessTests(PortalApp app)
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP384);
         var p = key.ExportParameters(false);
         var (x, y) = (Base64UrlEncoder.Encode(p.Q.X), Base64UrlEncoder.Encode(p.Q.Y));
-        var client = await RegisterAsync($$"""{"kty":"EC","crv":"P-384","x":"{{x}}","y":"{{y}}"}""", approve: true);
+        var client = await RegisterAsync($$"""{"kty":"EC","crv":"P-384","x":"{{x}}","y":"{{y}}","exp":{{TestKeys.Exp()}}}""", approve: true);
         var thumbprint = Base64UrlEncoder.Encode(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(
             $$"""{"crv":"P-384","kty":"EC","x":"{{x}}","y":"{{y}}"}""")));
         client.Keys.ShouldHaveSingleItem().KeyId.ShouldBe(thumbprint);
@@ -95,8 +96,8 @@ public class ApiAccessTests(PortalApp app)
         using var second = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var stranger = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var owner = await NewOwnerAsync();
-        var client = await RegisterAsync(first.ExportSubjectPublicKeyInfoPem(), approve: true, owner);
-        await WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, second.ExportSubjectPublicKeyInfoPem()));
+        var client = await RegisterAsync(TestKeys.Certificate(first), approve: true, owner);
+        await WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, TestKeys.Certificate(second)));
         using var http = Api();
 
         // No key id, or one the app never registered: the signature still has to be one of the app's own keys'.
@@ -122,7 +123,7 @@ public class ApiAccessTests(PortalApp app)
     public async Task AnRsaKey_SignsWithAnyOfItsAlgorithms(string algorithm)
     {
         using var key = RSA.Create(2048);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
         using var http = Api();
 
         var token = await TokenAsync(http, Assertion(client, new RsaSecurityKey(key) { KeyId = client.Keys[0].KeyId }, algorithm));
@@ -134,7 +135,7 @@ public class ApiAccessTests(PortalApp app)
     public async Task AnAppWaitingForApproval_GetsNoToken()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: false);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: false);
         using var http = Api();
 
         (await TokenAsync(http, Assertion(client, key))).ShouldBeRefused();
@@ -144,7 +145,7 @@ public class ApiAccessTests(PortalApp app)
     public async Task ASuspendedApp_GetsNoToken_AndTheTokenItHoldsIsRefused()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
         using var http = Api();
         var held = await TokenAsync(http, Assertion(client, key));
         held.Status.ShouldBe(HttpStatusCode.OK, held.Body);
@@ -165,12 +166,12 @@ public class ApiAccessTests(PortalApp app)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
         using var http = Api();
 
         (await TokenAsync(http, Assertion(client, other))).ShouldBeRefused();
         // Signed by a key registered for a different app.
-        var stranger = await RegisterAsync(other.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var stranger = await RegisterAsync(TestKeys.Certificate(other), approve: true);
         (await TokenAsync(http, Assertion(client, other, keyId: stranger.Keys[0].KeyId))).ShouldBeRefused();
     }
 
@@ -180,7 +181,7 @@ public class ApiAccessTests(PortalApp app)
     public async Task AnAssertionForAnotherAudience_IsRefused(string audience)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
         using var http = Api();
 
         (await TokenAsync(http, Assertion(client, key, audience: audience))).ShouldBeRefused();
@@ -190,7 +191,7 @@ public class ApiAccessTests(PortalApp app)
     public async Task AnExpiredAssertion_OrOneValidForTooLong_IsRefused()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
         using var http = Api();
 
         (await TokenAsync(http, Assertion(client, key, expires: DateTime.UtcNow.AddMinutes(-10)))).ShouldBeRefused();
@@ -202,7 +203,7 @@ public class ApiAccessTests(PortalApp app)
     public async Task AnAssertionSentTwice_IsRefusedTheSecondTime()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
         using var http = Api();
         var assertion = Assertion(client, key);
 
@@ -218,7 +219,7 @@ public class ApiAccessTests(PortalApp app)
     public async Task AnAssertionWithoutAnIdentifier_OrOfTheWrongType_IsRefused()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
         using var http = Api();
 
         (await TokenAsync(http, Assertion(client, key, identifier: ""))).ShouldBeRefused();
@@ -230,7 +231,7 @@ public class ApiAccessTests(PortalApp app)
     public async Task ARequestWithoutAnAssertion_IsRefused()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
         using var http = Api();
 
         (await PostTokenAsync(http, new()
@@ -259,7 +260,7 @@ public class ApiAccessTests(PortalApp app)
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var dpop = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
         using var http = Api();
 
         var token = await TokenAsync(http, Assertion(client, key), dpop: Proof(dpop, "POST", TokenUrl));
@@ -313,7 +314,7 @@ public class ApiAccessTests(PortalApp app)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var dpop = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
         using var http = Api();
 
         async Task RefusedAsync(string proof)
@@ -344,7 +345,7 @@ public class ApiAccessTests(PortalApp app)
     public async Task WithoutAProof_NoTokenIsGiven_AndAnUnboundTokenIsNotTaken()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
         using var http = Api();
 
         var none = await TokenAsync(http, Assertion(client, key), dpop: NoProof);
@@ -407,7 +408,7 @@ public class ApiAccessTests(PortalApp app)
     public async Task ATokenWithoutTheScope_CannotCallTheApi()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
         using var http = Api();
 
         var token = await PostTokenAsync(http, new()
@@ -424,15 +425,66 @@ public class ApiAccessTests(PortalApp app)
     }
 
     [Fact]
+    public async Task AKeyPastItsExpiry_GetsNoToken_AndItsReplacementDoes()
+    {
+        using var old = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var replacement = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var owner = await NewOwnerAsync();
+        var expires = DateTimeOffset.UtcNow.AddDays(20);
+        var client = await RegisterAsync(TestKeys.Certificate(old, expires), approve: true, owner);
+        client.Keys.ShouldHaveSingleItem().ExpiresAt.ShouldBe(expires.UtcDateTime, TimeSpan.FromSeconds(1));
+        using var http = Api();
+        (await TokenAsync(http, Assertion(client, old))).Status.ShouldBe(HttpStatusCode.OK);
+
+        // Time passes: the key's expiry is behind us.
+        var lapsed = DateTime.UtcNow.AddDays(-2);
+        using (var scope = app.Factory.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PortalDbContext>().ApiClientKeys
+                .Where(k => k.ApiClientId == client.Id)
+                .ExecuteUpdateAsync(k => k.SetProperty(x => x.ExpiresAt, lapsed));
+        }
+
+        var refused = await TokenAsync(http, Assertion(client, old));
+        refused.ShouldBeRefused();
+        refused.Json.GetProperty("error").GetString().ShouldBe("invalid_client");
+        refused.Json.GetProperty("error_description").GetString()!.ShouldContain($"expired on {lapsed:yyyy-MM-dd}");
+        // The same without a key identifier in the assertion.
+        (await TokenAsync(http, Assertion(client, new ECDsaSecurityKey(old), SecurityAlgorithms.EcdsaSha256)))
+            .Json.GetProperty("error_description").GetString()!.ShouldContain("expired on");
+
+        // The owner adds a new key: it works, the old one still does not.
+        await WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, TestKeys.Certificate(replacement)));
+        var mine = (await WithServiceAsync(s => s.ListMineAsync(owner))).ShouldHaveSingleItem();
+        var again = await TokenAsync(http, Assertion(client, replacement, keyId: mine.Keys[1].KeyId));
+        again.Status.ShouldBe(HttpStatusCode.OK, again.Body);
+        (await TokenAsync(http, Assertion(client, old))).ShouldBeRefused();
+    }
+
+    [Fact]
+    public async Task AKeyWithNoExpiry_OrOneTooFarAway_IsNotRegistered()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var owner = await NewOwnerAsync();
+
+        (await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.RegisterAsync(owner, "My app", key.ExportSubjectPublicKeyInfoPem()))))
+            .Message.ShouldContain("does not say when it expires");
+        (await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s =>
+                s.RegisterAsync(owner, "My app", TestKeys.Certificate(key, DateTimeOffset.UtcNow.AddDays(400))))))
+            .Message.ShouldContain("more than one year away");
+        (await WithServiceAsync(s => s.ListMineAsync(owner))).ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task AKeyCanBeReplaced_WithoutAGap()
     {
         using var first = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var second = ECDsa.Create(ECCurve.NamedCurves.nistP384);
         var owner = await NewOwnerAsync();
-        var client = await RegisterAsync(first.ExportSubjectPublicKeyInfoPem(), approve: true, owner);
+        var client = await RegisterAsync(TestKeys.Certificate(first), approve: true, owner);
         using var http = Api();
 
-        await WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, second.ExportSubjectPublicKeyInfoPem()));
+        await WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, TestKeys.Certificate(second)));
         (await TokenAsync(http, Assertion(client, first))).Status.ShouldBe(HttpStatusCode.OK);
         var withSecond = await TokenAsync(http, Assertion(client, second, algorithm: SecurityAlgorithms.EcdsaSha384));
         withSecond.Status.ShouldBe(HttpStatusCode.OK, withSecond.Body);
@@ -456,10 +508,10 @@ public class ApiAccessTests(PortalApp app)
 
         (await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.RegisterAsync(owner, "My app", key.ExportPkcs8PrivateKeyPem()))))
             .Message.ShouldContain("private key");
-        await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.RegisterAsync(owner, " ", key.ExportSubjectPublicKeyInfoPem())));
+        await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.RegisterAsync(owner, " ", TestKeys.Certificate(key))));
         (await WithServiceAsync(s => s.ListMineAsync(owner))).ShouldBeEmpty();
 
-        var client = await WithServiceAsync(s => s.RegisterAsync(owner, "  My app ", key.ExportSubjectPublicKeyInfoPem()));
+        var client = await WithServiceAsync(s => s.RegisterAsync(owner, "  My app ", TestKeys.Certificate(key)));
 
         client.Name.ShouldBe("My app");
         client.Status.ShouldBe(ApiClientStatus.Pending);
@@ -467,7 +519,7 @@ public class ApiAccessTests(PortalApp app)
         client.DecidedBy.ShouldBeNull();
         // Nothing private was kept.
         client.Keys.ShouldHaveSingleItem().KeyJson.ShouldNotContain("\"d\"");
-        (await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, key.ExportSubjectPublicKeyInfoPem()))))
+        (await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, TestKeys.Certificate(key)))))
             .Message.ShouldContain("already has that key");
     }
 
@@ -478,9 +530,9 @@ public class ApiAccessTests(PortalApp app)
         using var intruderKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var owner = await NewOwnerAsync();
         var intruder = await NewOwnerAsync();
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true, owner);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true, owner);
 
-        await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.AddKeysAsync(intruder, client.Id, intruderKey.ExportSubjectPublicKeyInfoPem())));
+        await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.AddKeysAsync(intruder, client.Id, TestKeys.Certificate(intruderKey))));
         await Should.ThrowAsync<ApiClientException>(() => WithServiceAsync(s => s.RemoveKeyAsync(intruder, client.Id, client.Keys[0].Id)));
         await Should.ThrowAsync<UnauthorizedAccessException>(() => WithServiceAsync(s => s.ApproveAsync(owner, client.Id)));
         await Should.ThrowAsync<UnauthorizedAccessException>(() => WithServiceAsync(s => s.SuspendAsync(owner, client.Id)));
@@ -499,8 +551,8 @@ public class ApiAccessTests(PortalApp app)
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var second = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var owner = await NewOwnerAsync();
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: true, owner);
-        await WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, second.ExportSubjectPublicKeyInfoPem()));
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true, owner);
+        await WithServiceAsync(s => s.AddKeysAsync(owner, client.Id, TestKeys.Certificate(second)));
         await WithServiceAsync(s => s.RemoveKeyAsync(owner, client.Id, client.Keys[0].Id));
         await WithServiceAsync(s => s.SuspendAsync(Staff, client.Id));
 
@@ -542,7 +594,7 @@ public class ApiAccessTests(PortalApp app)
 
         // With an app registered, the page lists it with its client identifier and key.
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await RegisterAsync(key.ExportSubjectPublicKeyInfoPem(), approve: false,
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: false,
             Principal((await app.FindUserAsync(email))!.Id, email));
         var listed = await Browser.GetAsync(browser, "/api-access");
         listed.Html.ShouldContain(client.ClientId);

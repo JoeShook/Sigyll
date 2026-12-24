@@ -76,6 +76,12 @@ public class ApiClientKey
     public string KeyJson { get; set; } = string.Empty;
 
     public DateTime AddedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// When the key stops being accepted (UTC). It comes from the upload: a certificate's end date or a JWK's
+    /// <c>exp</c>. The portal never chooses it.
+    /// </summary>
+    public DateTime ExpiresAt { get; set; }
 }
 
 /// <summary>

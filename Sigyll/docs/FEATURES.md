@@ -694,12 +694,24 @@ staff granted it, lists the ones it was issued and revokes them.
 
 ### Registration
 - A signed-in portal account opens **API Access** (`/api-access`), names the app and uploads its public key. The
-  portal makes the `client_id` (`api-…`)
-- Accepted uploads: a JWK, a JWK Set, or a PEM public key (`BEGIN PUBLIC KEY` or `BEGIN RSA PUBLIC KEY`). RSA keys of
-  2048 to 8192 bits and EC keys on P-256 or P-384. A certificate is refused with what to upload instead
+  portal makes the `client_id` (`api-…`). The page lists the steps, with the OpenSSL command that makes a key and
+  its certificate
+- Accepted uploads: a self-signed certificate as PEM, with or without its `BEGIN CERTIFICATE` and `END CERTIFICATE`
+  lines; a JWK; or a JWK Set. RSA keys of 2048 to 8192 bits and EC keys on P-256 or P-384
+- **Every key has an expiry, and the upload sets it**: the certificate's end date (`notAfter`), or the JWK's `exp`
+  member (seconds since 1970-01-01 UTC, as in a JWT). A key with no expiry is refused: a bare PEM public key, or a
+  JWK without `exp`. An expiry more than one year after the upload is refused too, not shortened (5 minutes of
+  clock difference are allowed). So is a key that has already expired
+- A certificate must be signed by its own key (RSA PKCS #1 or ECDSA, with SHA-256, SHA-384 or SHA-512); one issued
+  by another key is refused. Only its key and end date are used
+- A key past its expiry gets no token: the token endpoint answers `invalid_client` and its `error_description` says
+  which key expired and when. The app's other keys keep working. `/api-access` shows each key's expiry and calls a
+  key out from 30 days before it; **API Clients** shows the same to staff
+- Keys stored before expiry was required were given 30 days from the upgrade (`V12__api_key_expiry.sql`)
 - Anything holding private key material is refused and never stored: a PEM private key, or a JWK with `d`, `p`, `q`,
   `dp`, `dq`, `qi`, `oth` or `k`. The page also clears the field
 - An app holds up to 5 keys, so a key is replaced without a gap: add the new one, switch the app, remove the old one.
+  An expired key stays listed until its owner removes it.
   The last key cannot be removed. An account registers up to 10 apps
 - A new app is **Pending** and cannot get a token. RA staff and portal admins approve or suspend it under
   **API Clients** (`/ra/api-clients`). Only an approved app is known to the token endpoint

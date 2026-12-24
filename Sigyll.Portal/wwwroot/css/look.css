@@ -1169,3 +1169,66 @@ body[data-theme="dark"] .state {
     color: inherit;
     font: inherit;
 }
+
+/* API Access: an app's keys, each with its expiry, and the steps to make one. */
+.app-note {
+    margin: 0.5rem 0 0;
+    color: var(--colorNeutralForeground3);
+}
+.key-list {
+    margin: 0 0 1rem;
+    padding: 0;
+    list-style: none;
+}
+.key-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.65rem 0;
+    border-top: 1px solid var(--sg-line);
+}
+.key-row:first-child { border-top: 0; padding-top: 0; }
+.key-what { flex: 1 1 18rem; min-width: 0; }
+.key-what .state { margin-left: 0.4rem; }
+.key-id {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.6rem;
+    margin: 0.25rem 0;
+    overflow-wrap: anywhere;
+}
+.key-id code,
+.command code { color: inherit; font-size: 0.85rem; }
+.key-dates {
+    font-size: 0.88rem;
+    color: var(--colorNeutralForeground3);
+}
+.key-warning {
+    margin: 0 0 0.9rem;
+    font-weight: 500;
+}
+.key-steps {
+    margin: 0;
+    padding-left: 1.3rem;
+    max-width: 52rem;
+}
+.key-steps > li { margin-bottom: 1.1rem; padding-left: 0.3rem; }
+.key-steps > li:last-child { margin-bottom: 0; }
+.key-steps > li > strong { display: block; margin-bottom: 0.15rem; }
+.command {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin: 0.5rem 0;
+    padding: 0.6rem 0.8rem;
+    border: 1px solid var(--sg-line);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--sg-canvas) 55%, var(--sg-card));
+}
+.command code { flex: 1 1 20rem; overflow-wrap: anywhere; }
+.app-facts dd.app-keys { flex-direction: column; align-items: flex-start; }
+.app-keys .state { margin-left: 0.4rem; }
