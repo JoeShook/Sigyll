@@ -102,6 +102,18 @@ public sealed class ProviderOptions
 
     public bool IsEnabled => !string.IsNullOrWhiteSpace(Issuer) && !string.IsNullOrWhiteSpace(ClientId);
 
+    /// <summary>
+    /// A provider whose sign-in or sign-out pages are not at its issuer's address: the other addresses the
+    /// portal's sign-in and sign-out buttons may lead to. None unless set.
+    /// </summary>
+    public List<string>? OtherAddresses { get; set; }
+
+    /// <summary>
+    /// Where the portal's sign-in and sign-out buttons may take a browser: the provider, and nowhere when there
+    /// is none. The portal's content security policy names these.
+    /// </summary>
+    public IEnumerable<string> FormTargets => IsEnabled ? [Issuer!, .. OtherAddresses ?? []] : [];
+
     public bool UsesClientKey => !string.IsNullOrWhiteSpace(ClientKey) || !string.IsNullOrWhiteSpace(ClientKeyPath);
 
     public sealed class SecondFactorRule

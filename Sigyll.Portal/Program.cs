@@ -263,7 +263,8 @@ else
 }
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseHttpsRedirection();
-app.UseSecurityHeaders();
+// The sign-in and sign-out buttons are forms that end up at the sign-in provider, when there is one.
+app.UseSecurityHeaders(app.Services.GetRequiredService<IOptions<ProviderOptions>>().Value.FormTargets);
 
 // An app's key-bound access token comes as "Authorization: DPoP <token>".
 app.UseApiAccessDpop();
