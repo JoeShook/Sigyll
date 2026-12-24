@@ -68,6 +68,7 @@ public sealed class ProviderSettings(
     private readonly ProviderOptions _deployment = configuration.GetSection(ProviderOptions.Section).Get<ProviderOptions>() ?? new();
     private readonly SemaphoreSlim _applying = new(1, 1);
     private readonly CancellationTokenSource _stopping = new();
+    private bool _disposed;
     private volatile ProviderOptions? _saved;
     private string? _stamp;
     private Task? _watching;
@@ -102,6 +103,10 @@ public sealed class ProviderSettings(
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // A host can be asked to stop again after its services are gone; there is nothing left to stop then.
+        if (_disposed)
+            return;
+
         await _stopping.CancelAsync();
         if (_watching is not null)
             await _watching.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -139,6 +144,10 @@ public sealed class ProviderSettings(
 
     public void Dispose()
     {
+        if (_disposed)
+            return;
+
+        _disposed = true;
         _stopping.Dispose();
         _applying.Dispose();
     }

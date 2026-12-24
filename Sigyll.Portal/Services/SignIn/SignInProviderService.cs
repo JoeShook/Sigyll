@@ -79,7 +79,7 @@ public class SignInProviderService(
     ILogger<SignInProviderService> logger)
 {
     private const string Algorithm = SecurityAlgorithms.EcdsaSha384;
-    private static readonly TimeSpan ProviderWait = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ProviderWait = TimeSpan.FromSeconds(10);
     private static readonly HttpClient OwnWire = new();
 
     public async Task<SignInProviderView> GetAsync(ClaimsPrincipal admin, CancellationToken ct = default)
@@ -293,12 +293,18 @@ public class SignInProviderService(
         var issuer = address;
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(ProviderWait);
+            // The wait is on the task: the fetch itself does not stop when asked to, and a provider that cannot
+            // be reached would otherwise hold the page for as long as the connection attempt lasts.
             return (await new ConfigurationManager<OpenIdConnectConfiguration>(
                 issuer.TrimEnd('/') + "/.well-known/openid-configuration",
                 new OpenIdConnectConfigurationRetriever(),
-                new HttpDocumentRetriever(Wire()) { RequireHttps = true }).GetConfigurationAsync(timeout.Token), null);
+                new HttpDocumentRetriever(Wire()) { RequireHttps = true }).GetConfigurationAsync(ct).WaitAsync(ProviderWait, ct), null);
+        }
+        catch (TimeoutException)
+        {
+            logger.LogWarning("The sign-in provider at {Issuer} did not answer within {Seconds} seconds", issuer, ProviderWait.TotalSeconds);
+            return (null, $"This portal could not reach {issuer} within {ProviderWait.TotalSeconds:0} seconds. " +
+                "If the address opens in your browser, the portal's own network has no way out to it: that is for whoever runs this deployment.");
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
