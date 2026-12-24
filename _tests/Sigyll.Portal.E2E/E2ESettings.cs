@@ -42,6 +42,24 @@ public static class E2ESettings
     /// <summary>Where a failed test's trace is kept (SIGYLL_E2E_TRACES; the temp folder when unset).</summary>
     public static string TraceFolder => Optional("SIGYLL_E2E_TRACES") ?? Path.Combine(Path.GetTempPath(), "Sigyll.Portal.E2E");
 
+    /// <summary>
+    /// Whether an address is on this machine: localhost, a name under <c>.localhost</c>, or a loopback address.
+    /// </summary>
+    public static bool IsOnThisMachine(string? address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri)
+        && (uri.IsLoopback || uri.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Stops a test that sets off a limit before it touches anything that is not on this machine. The rule: limits
+    /// (locks after wrong passwords, rate limits) are never tested against a deployed portal or accounts server,
+    /// where they would lock real accounts out and look like an attack.
+    /// </summary>
+    public static void RequireOnThisMachine(string address, string what)
+    {
+        if (!IsOnThisMachine(address))
+            throw new InvalidOperationException($"{what} is at {address}, which is not on this machine. Limits are never tested against a deployed system.");
+    }
+
     private static string? Optional(string name) =>
         Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? value : null;
 }
@@ -55,6 +73,21 @@ public sealed class MailboxFactAttribute : FactAttribute
     {
         if (E2ESettings.PortalUrl is null || E2ESettings.Mailbox is null)
             Skip = "Set SIGYLL_PORTAL_URL, and SIGYLL_MAILPIT_URL to the Mailpit inbox the accounts server sends to (http://localhost:8025).";
+    }
+}
+
+/// <summary>
+/// A test that sets off a limit on purpose, such as the lock after too many wrong passwords. It runs only against a
+/// portal on this machine, with a mailbox to read: never against a deployed one, whatever else is set.
+/// </summary>
+public sealed class RateLimitFactAttribute : FactAttribute
+{
+    public RateLimitFactAttribute()
+    {
+        if (E2ESettings.PortalUrl is null || E2ESettings.Mailbox is null)
+            Skip = "Set SIGYLL_PORTAL_URL to a portal on this machine, and SIGYLL_MAILPIT_URL to the Mailpit inbox the accounts server sends to.";
+        else if (!E2ESettings.IsOnThisMachine(E2ESettings.PortalUrl))
+            Skip = $"{E2ESettings.PortalUrl} is not on this machine. Limits are never tested against a deployed portal.";
     }
 }
 

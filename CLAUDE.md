@@ -59,6 +59,7 @@ SIGYLL_LOOK_SHOTS=<folder> dotnet test _tests/Sigyll.Portal.Integration.Tests --
 
 # A browser signs a new person in to a running portal through the accounts server: confirmed address, authenticator
 # app, lockout, forgotten password (needs the AppHost up; skipped without SIGYLL_PORTAL_URL; _tests/Sigyll.Portal.E2E/README.md)
+# Rule: tests that set off a limit (lockout, rate limits) are marked [RateLimitFact] and run only against a portal and accounts server on this machine, never a deployed one
 SIGYLL_PORTAL_URL=https://sigyll-portal.dev.localhost:7124 SIGYLL_MAILPIT_URL=http://localhost:8025 dotnet test _tests/Sigyll.Portal.E2E
 
 # SQL style check for Flyway migrations
