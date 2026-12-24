@@ -53,6 +53,12 @@ public class ApiClient
 
     /// <summary>What it may ask for certificates from. Staff decide.</summary>
     public List<ApiClientGrant> Grants { get; set; } = [];
+
+    /// <summary>
+    /// The URI prefixes its names must sit under, one per line; null when staff set no such limit. Read and
+    /// written through <see cref="Services.ApiAccess.ApiNameRule"/>.
+    /// </summary>
+    public string? UriPrefixes { get; set; }
 }
 
 /// <summary>One public key an API client may sign with. A client can hold several, so a key can be replaced without a gap.</summary>

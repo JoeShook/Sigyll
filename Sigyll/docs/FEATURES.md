@@ -819,8 +819,14 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
   offered** on the page; it counts again if the CA offers the pair again. Until then an order for it is answered
   `issuance-refused` with the CA's reason
 - `GET /api/v1/profiles` lists the app's grants whose trust domain still offers the profile:
-  `{"profiles":[{"trustDomain","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[]}]}`.
+  `{"profiles":[{"trustDomain","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[],"uriPrefixes":[]}]}`.
   `serverMadeKey` says whether the trust domain lets the CA make the key; `keyAlgorithms` is empty when it does not
+- **Names an app may ask for**: staff can give an app URI prefixes on the same page, one per line, each an http or
+  https address ending in a slash (such as `https://app.example.org/client/`; at most 10). Every subject alternative
+  name in the app's orders must then be a `uri` that starts with one of them, exactly as written; any other name, and
+  any name of another type, is answered `name-not-allowed` before the CA is asked. `uriPrefixes` in
+  `GET /api/v1/profiles` holds the app's prefixes, the same in every entry; it is empty when the app has no such
+  limit. The owner sees the prefixes on the app's page. Changing them is audited (`api-client.name-rule-changed`)
 
 ### Asking for a certificate
 `POST /api/v1/certificates`, JSON, one certificate per call:
@@ -883,6 +889,7 @@ Every refusal from `/api/v1` is an RFC 9457 problem (`application/problem+json`)
 | 400 | `revocation-refused` | the CA would not revoke it |
 | 403 | `client-not-approved` | the app is pending or suspended |
 | 403 | `not-granted` | the app holds no grant for that trust domain and profile |
+| 403 | `name-not-allowed` | a name is not a URI under one of the app's prefixes; `detail` names the prefixes and the name |
 | 403 | `server-made-key-not-allowed` | the trust domain takes CSRs only |
 | 404 | `not-found` | the app has no certificate with that serial number |
 | 409 | `request-in-progress`, `p12-not-retained` | see Sending a request again |

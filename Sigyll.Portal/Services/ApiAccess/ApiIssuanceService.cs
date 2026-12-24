@@ -142,6 +142,10 @@ public class ApiIssuanceService(
             .ToListAsync(ct);
         if (grants.Count == 0) return [];
 
+        // The same for every entry: the limit is the client's, not a grant's. Empty when it has none.
+        var uriPrefixes = ApiNameRule.Of(await db.ApiClients.AsNoTracking()
+            .Where(c => c.ClientId == clientId).Select(c => c.UriPrefixes).FirstOrDefaultAsync(ct)).UriPrefixes;
+
         var offered = await catalog.GetCatalogAsync(ct);
         var result = new List<object>();
         foreach (var grant in grants)
@@ -159,6 +163,7 @@ public class ApiIssuanceService(
                 serverMadeKey = trustDomain.ApiSoftwareP12,
                 p12IncludesRoot = trustDomain.ApiSoftwareP12 && trustDomain.ApiP12IncludesRoot,
                 keyAlgorithms = trustDomain.ApiSoftwareP12 ? ClientKeyAlgorithms.All : [],
+                uriPrefixes,
             });
         }
         return result;
@@ -189,6 +194,10 @@ public class ApiIssuanceService(
         if (!client.Grants.Any(g => g.TrustDomainName == order.TrustDomain && g.ProfileName == order.Profile))
             throw new ApiProblemException(403, "not-granted", "The client may not use this trust domain and profile.",
                 "GET /api/v1/profiles lists what the client may ask for.");
+
+        var nameRule = ApiNameRule.Of(client.UriPrefixes);
+        if (nameRule.FirstRefused(sans.Select(s => (s.Type, s.Value))) is { } refused)
+            throw new ApiProblemException(403, ApiNameRule.ProblemCode, "The client may not ask for that name.", nameRule.Refusal(refused));
 
         // A request that was cut off would otherwise hold its key and count toward the limits for a day.
         var abandoned = now - AbandonedAfter;

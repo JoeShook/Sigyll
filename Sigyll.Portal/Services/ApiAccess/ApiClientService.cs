@@ -255,6 +255,33 @@ public class ApiClientService(IServiceScopeFactory scopes)
             $"API client {client.ClientId} ('{client.Name}') may no longer ask for '{grant.ProfileName}' certificates in '{grant.TrustDomainName}'.");
     }
 
+    /// <summary>
+    /// Sets the URI prefixes a client's names must sit under, one per line; nothing typed takes the limit away.
+    /// Staff only.
+    /// </summary>
+    public async Task<ApiNameRule> SetNameRuleAsync(ClaimsPrincipal staff, int id, string? prefixes, CancellationToken ct = default)
+    {
+        var actor = DemandStaff(staff);
+        var rule = ApiNameRule.Parse(prefixes);
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var client = await db.ApiClients.FirstOrDefaultAsync(c => c.Id == id, ct)
+            ?? throw new ApiClientException("That app no longer exists.");
+        if (client.UriPrefixes == rule.Stored)
+            throw new ApiClientException("That is what the app already has.");
+
+        client.UriPrefixes = rule.Stored;
+        client.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+
+        await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientNameRuleChanged, await OwnerAsync(db, client, ct),
+            rule.Limits
+                ? $"API client {client.ClientId} ('{client.Name}') may now ask only for uri names that start with {string.Join(" or ", rule.UriPrefixes)}."
+                : $"API client {client.ClientId} ('{client.Name}') no longer has a limit on the names it may ask for.");
+        return rule;
+    }
+
     private static Task<string?> OwnerAsync(PortalDbContext db, ApiClient client, CancellationToken ct) =>
         db.Users.AsNoTracking().Where(u => u.Id == client.OwnerUserId).Select(u => u.UserName).FirstOrDefaultAsync(ct);
 
