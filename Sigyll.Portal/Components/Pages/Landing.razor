@@ -1,0 +1,292 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@page "/about"
+@inject Microsoft.Extensions.Options.IOptions<Sigyll.Portal.Services.SignIn.ProviderOptions> SignInProvider
+
+<PageTitle>Sigyll Portal</PageTitle>
+
+<HeadContent>
+    <meta name="description" content="Sigyll is a production-grade private CA built for the lab. Stand up a hierarchy, run real certificate scenarios, and carry what works into production." />
+</HeadContent>
+
+<div class="landing" data-galaxy>
+    <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-stage">
+            <canvas class="hero-canvas" data-galaxy-canvas width="1280" height="800" aria-hidden="true"></canvas>
+            <div class="hero-scrim"></div>
+        </div>
+        <div class="hero-copy">
+            <p class="eyebrow">Private PKI for builders</p>
+            <h1 id="hero-title">Pull every lever of your PKI.</h1>
+            <p class="lede">
+                Sigyll is a production-grade private CA built for the lab. You can stand up a CA hierarchy
+                in minutes, put your systems through real certificate scenarios, and carry what works
+                straight into production.
+            </p>
+
+            <div class="cta-row">
+                <AuthorizeView>
+                    <Authorized>
+                        <a class="btn btn-primary" href="requests/new">Request a certificate</a>
+                        <a class="btn btn-ghost" href="requests">My requests</a>
+                    </Authorized>
+                    <NotAuthorized>
+                        <a class="btn btn-primary" href="Account/Login">Sign in</a>
+                        @if (!SignInProvider.Value.IsEnabled)
+                        {
+                            <a class="btn btn-ghost" href="Account/Register">Create an account</a>
+                        }
+                    </NotAuthorized>
+                </AuthorizeView>
+                <AuthorizeView Roles="RA,PortalAdmin">
+                    <Authorized>
+                        <a class="btn btn-ghost" href="ra/queue">RA queue</a>
+                    </Authorized>
+                </AuthorizeView>
+            </div>
+
+            <p class="sr-only">
+                An illustration of a root CA at the center. Intermediate CAs orbit it, and each certificate
+                family is an arm of leaf certificates. The buttons name each family. Moving the pointer
+                stirs the nearest stars a little.
+            </p>
+
+            <ul class="chips">
+                @foreach (var family in Families)
+                {
+                    <li>
+                        <button type="button" class="chip" data-galaxy-family="@family.Id" aria-pressed="false"
+                                aria-controls="galaxy-live" data-summary="@family.Summary">
+                            <span class="swatch swatch-@family.Id" aria-hidden="true"></span>
+                            @family.Name
+                        </button>
+                    </li>
+                }
+            </ul>
+            <p id="galaxy-live" class="live" data-galaxy-live aria-live="polite"
+               data-idle="Every arm stays visible. Focus one to read what that certificate is for.">
+                Every arm stays visible. Focus one to read what that certificate is for.
+            </p>
+            <p class="legend">
+                A bright core is a root CA. Clusters around it are intermediate CAs. Links are issuance and
+                validation paths out to the leaf certificates.
+            </p>
+
+            <ul class="facts">
+                <li>The portal never holds a CA key</li>
+                <li>Passkey sign-in</li>
+                <li>ACME-style domain validation</li>
+                <li>An RA queue for the rest</li>
+            </ul>
+        </div>
+    </section>
+
+    <section class="band band-inset" aria-labelledby="levers-title">
+        <div class="band-inner">
+            <h2 id="levers-title" class="sr-only">What you can do</h2>
+            <div class="split">
+                <article>
+                    <h3>Experiment fast</h3>
+                    <p>
+                        Spin up roots, intermediates and profiles, then issue TLS, mTLS, Direct and UDAP
+                        certificates, and mint DID documents, without filing a ticket.
+                    </p>
+                </article>
+                <article>
+                    <h3>Test the edges</h3>
+                    <p>
+                        Revoke, re-key and reissue on demand, so your regression suite sees what production will.
+                    </p>
+                </article>
+                <article>
+                    <h3>Ship it for real</h3>
+                    <p>
+                        The same CA, policies and audit trail come with you from the lab into production.
+                    </p>
+                </article>
+            </div>
+        </div>
+    </section>
+
+    <section class="band" aria-labelledby="issues-title">
+        <div class="band-inner">
+            <p class="eyebrow">Certificate families</p>
+            <h2 id="issues-title">What Sigyll issues</h2>
+            <p class="section-lead">
+                TLS, mTLS, and ACME are an ordinary private PKI. Direct, UDAP, and TEFCA are the healthcare
+                profiles Sigyll was first built to issue. Post-quantum is a key any of them can carry.
+            </p>
+            <ul class="cards">
+                @foreach (var family in Families)
+                {
+                    <li class="card @(family.Accent ? "card-accent" : null)" data-galaxy-family="@family.Id" id="family-@family.Id">
+                        <div class="card-kicker">
+                            <span class="swatch swatch-@family.Id" aria-hidden="true"></span>
+                            @if (family.Accent)
+                            {
+                                <span class="accent-label">Accent</span>
+                            }
+                        </div>
+                        <h3>@family.Name</h3>
+                        <p id="family-@family.Id-copy">@family.Summary @family.Detail</p>
+                    </li>
+                }
+            </ul>
+        </div>
+    </section>
+
+    <section class="band band-inset" aria-labelledby="healthcare-title">
+        <div class="band-inner">
+            <p class="eyebrow">Registration authority</p>
+            <h2 id="healthcare-title">The portal vets. The CA signs.</h2>
+            <p class="section-lead">
+                Sigyll keeps the registration authority and the certificate authority apart. You prove who you are
+                with a passkey. The portal never holds a CA key. What happens next depends on the profile, not on
+                which industry the certificate is for.
+            </p>
+            <div class="split">
+                <article>
+                    <h3>TLS and ACME</h3>
+                    <p>
+                        A server certificate proves control of its DNS name with an http-01 challenge, the same
+                        proof an ACME client uses. When the profile allows automatic issuance, that proof is
+                        enough and the registration authority is not in the path.
+                    </p>
+                </article>
+                <article>
+                    <h3>When a person reviews</h3>
+                    <p>
+                        Client certificates, mTLS, and any profile marked for review wait in the RA queue. Direct
+                        secure messaging and UDAP client certificates for FHIR are in that group: the CA signs
+                        them after the RA approves the request.
+                    </p>
+                </article>
+                <article>
+                    <h3>Healthcare, where it started</h3>
+                    <p>
+                        TEFCA FHIR certificates use organizational unit RCE-FHIR in production and RCE-FHIR-TEST
+                        for validation, on their own chain. A conformance checker covers policies, names, key
+                        usage, and HTTP CRL and AIA addresses. A client SAN can carry an exchange purpose, and
+                        a request outside the organization's purposes is refused.
+                    </p>
+                </article>
+            </div>
+        </div>
+    </section>
+
+    <section class="band" aria-labelledby="pqc-title">
+        <div class="band-inner narrow">
+            <p class="eyebrow">Post-quantum</p>
+            <h2 id="pqc-title">A chain is only as strong as the CAs above it</h2>
+            <p>
+                Sigyll issues ML-DSA (44, 65, and 87), all twelve SLH-DSA parameter sets, composite ML-DSA with a
+                classical signature (both signatures have to verify), and ML-KEM subject keys. ML-KEM cannot sign,
+                so it is never a CA. The presets include an ML-DSA-87 root and intermediate, an SLH-DSA root, and a
+                composite ML-DSA-87 with ECDSA P-384. TLS server, UDAP client, and Direct certificates have
+                post-quantum presets, and the chain policy applies to every post-quantum certificate the CA issues.
+            </p>
+            <p>
+                Each trust domain chooses what happens when a post-quantum certificate sits under a classical CA
+                anywhere up to the root: allow, warn, or refuse. Warn records the classical CA in the audit trail.
+                Refuse blocks issuance. The same rule shows up in chain validation and in the TEFCA conformance
+                check. NIST deprecates RSA and elliptic-curve signatures after 2030.
+            </p>
+            <p>
+                Post-quantum keys are generated locally. Vault Transit, Google Cloud KMS, and PKCS #11 do not
+                implement these algorithms, so a trust domain that requires an HSM cannot host a post-quantum CA yet.
+            </p>
+        </div>
+    </section>
+
+    <section class="band band-inset" aria-labelledby="keys-title">
+        <div class="band-inner">
+            <p class="eyebrow">Key storage</p>
+            <h2 id="keys-title">CA keys stay in the store you choose</h2>
+            <p class="section-lead">
+                The portal asks the CA to sign. It never sees the private key. A trust domain can require its CA
+                keys to be held in an HSM.
+            </p>
+            <ul class="stores">
+                <li>
+                    <h3>Local</h3>
+                    <p>PKCS #12 in the CA database. Each key password is wrapped with a master key held in Vault.</p>
+                </li>
+                <li>
+                    <h3>PKCS #11</h3>
+                    <p>Generated on the token, marked so it cannot be extracted. The token makes every signature.</p>
+                </li>
+                <li>
+                    <h3>Vault Transit</h3>
+                    <p>HashiCorp Vault Transit holds the key. Sigyll asks Vault to sign, and the key never leaves.</p>
+                </li>
+                <li>
+                    <h3>Cloud KMS</h3>
+                    <p>Google Cloud KMS signs. Keys can be created in Cloud HSM, and that protection is recorded.</p>
+                </li>
+            </ul>
+        </div>
+    </section>
+
+    <section class="band closing" aria-labelledby="cta-title">
+        <div class="band-inner narrow">
+            <p class="eyebrow">Certificate request portal</p>
+            <h2 id="cta-title">Request a certificate</h2>
+            <p class="section-lead">
+                Use the account you already have, or create one. TLS that passes an http-01 challenge can issue
+                on its own. Profiles that require a reviewer wait in the RA queue.
+            </p>
+            <div class="cta-row">
+                <AuthorizeView>
+                    <Authorized>
+                        <a class="btn btn-primary" href="requests/new">Request a certificate</a>
+                        <a class="btn btn-ghost" href="requests">My requests</a>
+                    </Authorized>
+                    <NotAuthorized>
+                        <a class="btn btn-primary" href="Account/Login">Sign in</a>
+                        @if (!SignInProvider.Value.IsEnabled)
+                        {
+                            <a class="btn btn-ghost" href="Account/Register">Create an account</a>
+                        }
+                    </NotAuthorized>
+                </AuthorizeView>
+                <AuthorizeView Roles="RA,PortalAdmin">
+                    <Authorized>
+                        <a class="btn btn-ghost" href="ra/queue">RA queue</a>
+                    </Authorized>
+                </AuthorizeView>
+            </div>
+            <p class="colophon">Sigyll is offered by SecuredControls, a DBA of Deploymentcentric LLC.</p>
+        </div>
+    </section>
+</div>
+
+@code {
+    private static readonly Family[] Families =
+    [
+        new("tls", "TLS", false,
+            "Server certificates for HTTPS, for any host you name.",
+            "The subject alternative name is a DNS name."),
+        new("acme", "ACME", false,
+            "Issued the ACME way: prove control of the domain, and the CA signs.",
+            "The proof is an http-01 challenge, the same one an ACME client uses. When the profile allows automatic issuance, the registration authority is not in the path."),
+        new("mtls", "mTLS", false,
+            "Client certificates a server can require during the TLS handshake.",
+            "Extended key usage is client authentication, so the caller proves a key this CA certified."),
+        new("did", "DID", false,
+            "Decentralized identifiers and verifiable credentials minted by the CA.",
+            "Sigyll mints did:key documents from an Ed25519 key and signs credentials with the issuer's DID."),
+        new("direct", "Direct", false,
+            "Direct secure messaging: an ML-DSA certificate to sign and an ML-KEM certificate to encrypt, for one address or domain.",
+            "The two certificates stay linked, the way a HISP uses a signing key and an encryption key together."),
+        new("udap", "UDAP", false,
+            "UDAP client certificates for FHIR dynamic client registration, including business-to-business and consumer access.",
+            "The subject alternative name is a URI, and extended key usage is client authentication."),
+        new("tefca", "TEFCA", true,
+            "TEFCA FHIR certificates for production (RCE-FHIR) and validation (RCE-FHIR-TEST), with a conformance checker.",
+            "An intermediate plus client and server leaves. The checker covers organizational unit, policies, subject alternative names, key usage, and HTTP CRL and AIA URLs."),
+        new("pqc", "Post-quantum", true,
+            "ML-DSA, SLH-DSA, composite ML-DSA, and ML-KEM, with a policy for mixed chains.",
+            "All twelve SLH-DSA parameter sets are included. Composite signatures both have to verify. A trust domain can allow, warn, or refuse a post-quantum certificate under a classical CA."),
+    ];
+
+    private sealed record Family(string Id, string Name, bool Accent, string Summary, string Detail);
+}

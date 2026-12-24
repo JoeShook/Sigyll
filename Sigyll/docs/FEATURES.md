@@ -184,6 +184,15 @@
 ### UI
 - Dark/light theme toggle with FluentDesignTheme
 - **One frame in both themes**: the header and the side menu are ink navy; the page is light paper with white cards in the light theme, and deeper navy with raised cards in the dark theme
+- **A person's own pages in the portal**: signed in, the home address (`/`) is theirs: what needs them (a request
+  waiting on their domain proof, a certificate within 30 days of its end), their certificates in use, their requests
+  under way, and for RA staff how many requests wait for review. Someone with nothing yet gets the three steps to a
+  first certificate. **Certificates** (`/certificates`) lists every certificate issued to them, in use first, then
+  expired or revoked, each with its certificate and chain downloads. A visitor still gets the page that says what
+  Sigyll is, which stays at `/about` for anyone. The side menu is grouped: Home, Certificates and Requests for
+  everyone, then For apps, Review (RA staff) and Administration (portal admins). The name in the header opens the
+  account menu: account settings, the sign-in provider when one is in use, About, Sign out. Every page uses the same
+  words for where a request stands (`RequestWording`); `RequesterOverviewService` reads the lists
 - **The portal wears the same look**: the same fonts, ink frame, indigo accent and dark theme as the admin app (`Sigyll.Portal/wwwroot/css/look.css`); its account forms sit on a card; on a phone-width screen its menu opens from a header button, and the header keeps to icons. The offer to sign in with another service shows only when one is set up
 - Collapsible navigation menu (FluentNavMenu)
 - Draggable splitter between tree and detail panels

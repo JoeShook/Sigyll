@@ -2,6 +2,7 @@
 @inherits LayoutComponentBase
 @inject NavigationManager Navigation
 @inject Microsoft.Extensions.Options.IOptions<Sigyll.Portal.Services.SignIn.ProviderOptions> SignInProvider
+@using System.Security.Claims
 
 <FluentLayout>
     @* Phone-width screens: ticked by the header's menu button, it opens the menu over the page (look.css). *@
@@ -22,30 +23,48 @@
         <span class="portal-subtitle">Certificate Request Portal</span>
         <FluentSpacer />
         <div style="display: inline-flex; align-items: center; gap: 0.4rem;">
-            <AuthorizeView>
-                <Authorized>
-                    <FluentAnchor Href="Account/Manage" Appearance="Appearance.Stealth"
-                                  IconStart="@(new Icons.Regular.Size20.Person())">
-                        <span class="portal-account-name" data-testid="portal-account-name">@context.User.Identity?.Name</span>
-                    </FluentAnchor>
-                    <form action="Account/Logout" method="post" style="display: inline; margin: 0;">
-                        <AntiforgeryToken />
-                        <input type="hidden" name="ReturnUrl" value="" />
-                        <FluentButton Type="ButtonType.Submit" Appearance="Appearance.Stealth"
-                                      IconStart="@(new Icons.Regular.Size20.SignOut())" Title="Sign out" data-testid="portal-sign-out">
-                            <span class="portal-logout-word">Sign out</span>
-                        </FluentButton>
-                    </form>
-                </Authorized>
-                <NotAuthorized>
-                    <FluentAnchor Href="Account/Login" Appearance="Appearance.Stealth" data-testid="portal-sign-in">Sign in</FluentAnchor>
-                    @* With a sign-in provider, accounts are made there. *@
-                    @if (!SignInProvider.Value.IsEnabled)
-                    {
-                        <FluentAnchor Href="Account/Register" Appearance="Appearance.Accent">Register</FluentAnchor>
-                    }
-                </NotAuthorized>
-            </AuthorizeView>
+            @if (_user is { } user)
+            {
+                @* A plain <details>: the header is drawn without a circuit, so the menu opens with no script
+                   (portal.js only closes it again). *@
+                <details class="account-menu" data-account-menu>
+                    <summary title="Your account" data-testid="portal-account-menu">
+                        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+                            <circle cx="10" cy="6.5" r="3.25" fill="none" stroke="currentColor" stroke-width="1.5" />
+                            <path d="M3.75 17c.5-3.2 3-5 6.25-5s5.75 1.8 6.25 5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                        </svg>
+                        <span class="portal-account-name" data-testid="portal-account-name">@user.Identity?.Name</span>
+                        <svg class="account-menu-chevron" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                            <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    </summary>
+                    <div class="account-menu-panel">
+                        <p class="account-menu-who">Signed in as <strong>@user.Identity?.Name</strong></p>
+                        <a href="Account/Manage" data-testid="portal-account-settings">Account settings</a>
+                        @if (SignInProvider.Value.IsEnabled)
+                        {
+                            <a href="@SignInProvider.Value.Issuer" target="_blank" rel="noopener" data-testid="portal-account-provider">
+                                Password and sign-in at @SignInProvider.Value.DisplayName
+                            </a>
+                        }
+                        <a href="about">About Sigyll</a>
+                        <form action="Account/Logout" method="post">
+                            <AntiforgeryToken />
+                            <input type="hidden" name="ReturnUrl" value="" />
+                            <button type="submit" data-testid="portal-sign-out">Sign out</button>
+                        </form>
+                    </div>
+                </details>
+            }
+            else
+            {
+                <FluentAnchor Href="Account/Login" Appearance="Appearance.Stealth" data-testid="portal-sign-in">Sign in</FluentAnchor>
+                @* With a sign-in provider, accounts are made there. *@
+                @if (!SignInProvider.Value.IsEnabled)
+                {
+                    <FluentAnchor Href="Account/Register" Appearance="Appearance.Accent">Register</FluentAnchor>
+                }
+            }
             <ThemeToggle />
         </div>
     </FluentHeader>
@@ -57,13 +76,15 @@
                 <FluentNavLink Href="/" Match="NavLinkMatch.All" Icon="@(new Icons.Regular.Size20.Home())">Home</FluentNavLink>
                 <AuthorizeView>
                     <Authorized>
-                        <FluentNavLink Href="requests/new" Icon="@(new Icons.Regular.Size20.AddCircle())">New Request</FluentNavLink>
-                        <FluentNavLink Href="requests" Match="NavLinkMatch.All" Icon="@(new Icons.Regular.Size20.DocumentBulletList())">My Requests</FluentNavLink>
+                        <FluentNavLink Href="certificates" Icon="@(new Icons.Regular.Size20.Certificate())">Certificates</FluentNavLink>
+                        <FluentNavLink Href="requests" Icon="@(new Icons.Regular.Size20.DocumentBulletList())">Requests</FluentNavLink>
+                        <div class="app-nav-section">For apps</div>
                         <FluentNavLink Href="api-access" Icon="@(new Icons.Regular.Size20.PlugConnected())">API Access</FluentNavLink>
                     </Authorized>
                 </AuthorizeView>
                 <AuthorizeView Roles="RA,PortalAdmin">
                     <Authorized>
+                        <div class="app-nav-section">Review</div>
                         <FluentNavLink Href="ra/queue" Icon="@(new Icons.Regular.Size20.ShieldTask())">RA Queue</FluentNavLink>
                         <FluentNavLink Href="ra/exchange-purposes" Icon="@(new Icons.Regular.Size20.PeopleTeam())">Exchange Purposes</FluentNavLink>
                         <FluentNavLink Href="ra/api-clients" Icon="@(new Icons.Regular.Size20.PlugConnected())">API Clients</FluentNavLink>
@@ -72,6 +93,7 @@
                 </AuthorizeView>
                 <AuthorizeView Roles="PortalAdmin">
                     <Authorized>
+                        <div class="app-nav-section">Administration</div>
                         <FluentNavLink Href="ra/staff" Icon="@(new Icons.Regular.Size20.PersonKey())">Staff</FluentNavLink>
                         <FluentNavLink Href="ra/sign-in-provider" Icon="@(new Icons.Regular.Size20.PersonArrowRight())">Sign-in Provider</FluentNavLink>
                         <FluentNavLink Href="ra/system-status" Icon="@(new Icons.Regular.Size20.HeartPulse())">System Status</FluentNavLink>
@@ -92,13 +114,28 @@
 @code {
     private string MainClass => IsLanding ? "portal-main is-landing" : "portal-main";
 
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    /// <summary>Who is signed in, or null for a visitor.</summary>
+    private ClaimsPrincipal? _user;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var user = AuthState is null ? null : (await AuthState).User;
+        _user = user?.Identity?.IsAuthenticated == true ? user : null;
+    }
+
+    /// <summary>
+    /// The page that says what Sigyll is fills the window and has no side menu: the home address for a visitor,
+    /// and /about for anyone.
+    /// </summary>
     private bool IsLanding
     {
         get
         {
             var relative = Navigation.ToBaseRelativePath(Navigation.Uri);
             var path = relative.Split('?', 2)[0].Trim('/');
-            return path.Length == 0;
+            return path.Length == 0 ? _user is null : path.Equals("about", StringComparison.OrdinalIgnoreCase);
         }
     }
 }

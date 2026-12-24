@@ -1,0 +1,40 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@using Sigyll.Portal.Services
+
+@* A person's certificates as rows: what it is for, when it ends, and (on the Certificates page) its downloads. *@
+<ul class="sg-list">
+    @foreach (var certificate in Items)
+    {
+        var state = certificate.StateAt(Now);
+        <li class="sg-item" data-testid="certificate-row">
+            <a class="sg-item-title" href="@($"requests/{certificate.RequestId}")">@certificate.Subject</a>
+            <span class="sg-item-detail">
+                @certificate.ProfileName, @certificate.TrustDomainName.
+                @RequestWording.Ends(certificate, Now)
+                @if (Downloads && certificate.SerialNumber is { Length: > 0 } serial)
+                {
+                    <span class="sg-item-serial">Serial <code>@serial</code></span>
+                }
+            </span>
+            <span class="sg-item-side">
+                <span class="state state-@RequestWording.Tone(state)">@RequestWording.Label(state)</span>
+                @if (Downloads)
+                {
+                    <span class="sg-item-actions">
+                        <a href="@($"requests/{certificate.RequestId}/download/cert")" download data-enhance-nav="false">Certificate</a>
+                        <a href="@($"requests/{certificate.RequestId}/download/chain")" download data-enhance-nav="false">Chain</a>
+                    </span>
+                }
+            </span>
+        </li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<MyCertificate> Items { get; set; } = [];
+
+    /// <summary>The moment the states are worked out against, so one page agrees with itself.</summary>
+    [Parameter, EditorRequired] public DateTime Now { get; set; }
+
+    [Parameter] public bool Downloads { get; set; }
+}

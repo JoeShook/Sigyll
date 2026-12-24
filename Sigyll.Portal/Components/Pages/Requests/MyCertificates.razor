@@ -1,0 +1,69 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@page "/certificates"
+@attribute [Authorize]
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using Sigyll.Portal.Services
+@inject RequesterOverviewService Overview
+
+<PageTitle>Certificates</PageTitle>
+
+<header class="home-top">
+    <div>
+        <h1>Certificates</h1>
+        <p class="home-who">Every certificate this portal has issued to you.</p>
+    </div>
+    <FluentAnchor Href="requests/new" Appearance="Appearance.Accent"
+                  IconStart="@(new Icons.Regular.Size20.AddCircle())">Request a certificate</FluentAnchor>
+</header>
+
+@if (_current is null || _past is null)
+{
+    <FluentProgressRing />
+}
+else if (_current.Count == 0 && _past.Count == 0)
+{
+    <section class="panel" data-testid="certificates-none">
+        <h2>You have no certificates yet</h2>
+        <p class="panel-empty">One appears here when a request is issued. <a href="requests">Your requests</a> show how far each one is.</p>
+    </section>
+}
+else
+{
+    <section class="panel" aria-labelledby="certificates-current-title" data-testid="certificates-current">
+        <h2 id="certificates-current-title">In use</h2>
+        @if (_current.Count == 0)
+        {
+            <p class="panel-empty">None.</p>
+        }
+        else
+        {
+            <CertificateRows Items="@_current" Now="@_now" Downloads="true" />
+        }
+    </section>
+
+    @if (_past.Count > 0)
+    {
+        <section class="panel panel-next" aria-labelledby="certificates-past-title" data-testid="certificates-past">
+            <h2 id="certificates-past-title">Expired or revoked</h2>
+            <CertificateRows Items="@_past" Now="@_now" Downloads="true" />
+        </section>
+    }
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private readonly DateTime _now = DateTime.UtcNow;
+    private List<MyCertificate>? _current;
+    private List<MyCertificate>? _past;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthState is null) return;
+        var userId = (await AuthState).User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
+        var all = await Overview.CertificatesAsync(userId);
+        _current = all.Where(c => c.StateAt(_now) is CertificateState.InUse or CertificateState.ExpiresSoon).ToList();
+        _past = all.Except(_current).ToList();
+    }
+}

@@ -243,6 +243,7 @@ public class PortalSignInTests(BrowserFixture browser, ITestOutputHelper output)
     private async Task SignOutAsync(IPage page)
     {
         await page.GotoAsync("/");
+        await page.GetByTestId("portal-account-menu").ClickAsync();
         await page.GetByTestId("portal-sign-out").ClickAsync();
 
         var confirm = page.GetByTestId("sign-out-confirm");

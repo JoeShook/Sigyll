@@ -7,16 +7,17 @@
 @using Microsoft.EntityFrameworkCore
 @using Sigyll.Portal.Data
 @using Sigyll.Portal.Data.Entities
+@using Sigyll.Portal.Services
 @inject PortalDbContext Db
 @inject AuthenticationStateProvider AuthState
 
-<PageTitle>My Requests</PageTitle>
+<PageTitle>Requests</PageTitle>
 
 <FluentStack VerticalAlignment="VerticalAlignment.Center" Style="margin-bottom: 1rem;">
-    <FluentLabel Typo="Typography.PageTitle">My Requests</FluentLabel>
+    <FluentLabel Typo="Typography.PageTitle">Requests</FluentLabel>
     <FluentSpacer />
     <FluentAnchor Href="requests/new" Appearance="Appearance.Accent"
-                  IconStart="@(new Icons.Regular.Size20.AddCircle())">New Request</FluentAnchor>
+                  IconStart="@(new Icons.Regular.Size20.AddCircle())">Request a certificate</FluentAnchor>
 </FluentStack>
 
 @if (_requests is null)
@@ -25,17 +26,20 @@
 }
 else if (_requests.Count == 0)
 {
-    <FluentLabel Typo="Typography.Body">You have no requests yet.</FluentLabel>
+    <section class="panel" data-testid="requests-none">
+        <h2>You have not asked for a certificate yet</h2>
+        <p class="panel-empty">Each request you send is listed here with how far it is, from sent to issued.</p>
+    </section>
 }
 else
 {
-    <FluentDataGrid Items="@_requests.AsQueryable()" GridTemplateColumns="0.5fr 2fr 1.2fr 1.2fr 1fr 1.2fr 0.6fr">
+    <FluentDataGrid Items="@_requests.AsQueryable()" GridTemplateColumns="0.5fr 2fr 1.2fr 1.2fr 10.5rem 1.2fr 0.6fr">
         <PropertyColumn Property="@(r => r.Id)" Title="#" Sortable="true" />
         <PropertyColumn Property="@(r => r.SubjectDn)" Title="Subject" />
         <PropertyColumn Property="@(r => r.ProfileName)" Title="Certificate Profile" />
         <PropertyColumn Property="@(r => r.TrustDomainName)" Title="Trust domain" />
         <TemplateColumn Title="Status">
-            <FluentBadge BackgroundColor="@StatusColor(context.Status)" Color="white">@context.Status</FluentBadge>
+            <span class="state state-@RequestWording.Tone(context.Status)">@RequestWording.Label(context.Status)</span>
         </TemplateColumn>
         <TemplateColumn Title="Created">
             @context.CreatedAt.ToLocalTime().ToString("g")
@@ -58,12 +62,4 @@ else
             .OrderByDescending(r => r.Id)
             .ToListAsync();
     }
-
-    private static string StatusColor(RequestStatus s) => s switch
-    {
-        RequestStatus.Issued => "#4caf50",
-        RequestStatus.Failed or RequestStatus.Rejected => "#e94560",
-        RequestStatus.PendingRaApproval or RequestStatus.PendingValidation => "#ff9800",
-        _ => "#888",
-    };
 }

@@ -414,7 +414,8 @@ body[data-theme="dark"] fluent-card {
 }
 
 /* An icon on an accent button takes the button's text colour. */
-.portal-main fluent-button[appearance="accent"] svg {
+.portal-main fluent-button[appearance="accent"] svg,
+.portal-main fluent-anchor[appearance="accent"] svg {
     fill: currentColor !important;
 }
 
@@ -472,4 +473,268 @@ body[data-theme="dark"] fluent-card {
 }
 @media (prefers-reduced-motion: reduce) {
     .nav-progress::before { animation: none; left: 0; width: 100%; }
+}
+
+/* -- A person's own pages: home, certificates, requests -- */
+
+.home-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+    margin-bottom: 1.5rem;
+}
+.portal-main .home-top h1 { margin: 0; }
+.home-who {
+    margin: 0.25rem 0 0;
+    color: var(--neutral-foreground-hint);
+}
+.home-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 1.25rem;
+    align-items: start;
+}
+
+/* A panel is a card drawn in plain HTML, for pages that have no circuit. */
+.panel {
+    background: var(--sg-card);
+    border: 1px solid var(--sg-line);
+    border-radius: 12px;
+    padding: 1.1rem 1.25rem;
+    box-shadow: 0 1px 2px rgba(16, 27, 45, 0.05);
+}
+body[data-theme="dark"] .panel { box-shadow: none; }
+.portal-main .panel > h2,
+.portal-main .panel h2:first-child { margin: 0 0 0.5rem; }
+.panel-next,
+.home-staff { margin-top: 1.25rem; }
+/* Something here waits on the reader: a line of the warning colour down the edge. */
+.panel-attention {
+    margin-bottom: 1.25rem;
+    box-shadow: inset 4px 0 0 var(--sg-warn);
+}
+body[data-theme="dark"] .panel-attention { box-shadow: inset 4px 0 0 var(--sg-warn); }
+.panel-empty {
+    margin: 0;
+    color: var(--neutral-foreground-hint);
+}
+.panel-foot {
+    margin: 0.75rem 0 0;
+    font-size: 0.9rem;
+}
+.home-staff {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+}
+.home-staff p { margin: 0; }
+.home-first { max-width: 44rem; }
+.home-steps {
+    margin: 0.75rem 0 1.25rem;
+    padding-left: 1.3rem;
+}
+.home-steps li { margin-bottom: 0.6rem; }
+.home-steps li::marker {
+    font-family: var(--sg-display);
+    font-weight: 600;
+}
+
+/* Rows: what the thing is on the left, where it stands on the right. */
+.sg-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.sg-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.15rem 1rem;
+    align-items: start;
+    padding: 0.7rem 0;
+    border-top: 1px solid var(--sg-line);
+}
+.sg-item:first-child { border-top: 0; padding-top: 0.3rem; }
+.sg-item:last-child { padding-bottom: 0.2rem; }
+.sg-item-title {
+    grid-column: 1;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    text-decoration: none;
+}
+.sg-item-title:hover { text-decoration: underline; }
+.sg-item-detail {
+    grid-column: 1;
+    font-size: 0.88rem;
+    color: var(--neutral-foreground-hint);
+    overflow-wrap: anywhere;
+}
+.sg-item-serial { display: block; }
+.sg-item-serial code {
+    font-size: 0.82rem;
+    color: inherit;
+}
+.sg-item-side {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.4rem;
+}
+.sg-item-actions {
+    display: inline-flex;
+    gap: 0.9rem;
+    font-size: 0.88rem;
+    white-space: nowrap;
+}
+
+/* Where a request or a certificate stands (RequestWording): a wash of its tone, its words a shade deeper. */
+.state {
+    display: inline-block;
+    padding: 0.1rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.5;
+    white-space: nowrap;
+    --state: var(--sg-tag);
+    background: color-mix(in srgb, var(--state) 16%, transparent);
+    color: color-mix(in srgb, var(--state) 62%, var(--neutral-foreground-rest, #1a1a1a));
+}
+body[data-theme="dark"] .state {
+    background: color-mix(in srgb, var(--state) 26%, transparent);
+    color: color-mix(in srgb, var(--state) 45%, #fff);
+}
+.state-good { --state: var(--sg-good); }
+.state-warn { --state: var(--sg-warn); }
+.state-bad { --state: var(--sg-bad); }
+.state-quiet { --state: #6b7890; }
+
+/* The way back up from a page that belongs to a list. */
+.page-back {
+    margin: 0 0 0.4rem;
+    font-size: 0.9rem;
+}
+.page-back a::before { content: "\2039\00a0"; }
+
+/* A heading over a group of links in the side menu. Folded to icons, the menu keeps it as a line. */
+.app-nav .app-nav-section {
+    margin: 1rem 0.75rem 0.3rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--sg-on-ink-dim);
+    white-space: nowrap;
+    overflow: hidden;
+}
+.app-nav.collapsed .app-nav-section {
+    height: 1px;
+    margin: 0.6rem 0.5rem;
+    font-size: 0;
+    background: rgba(238, 242, 248, 0.16);
+}
+
+/* The account menu in the header (MainLayout.razor): a <details>, so it opens without script. */
+.account-menu { position: relative; }
+.account-menu > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    max-width: 24rem;
+    padding: 0.4rem 0.65rem;
+    border-radius: 8px;
+    list-style: none;
+    font-size: 0.9rem;
+    color: var(--sg-on-ink);
+    cursor: pointer;
+    user-select: none;
+}
+.account-menu > summary::-webkit-details-marker { display: none; }
+.account-menu > summary:hover,
+.account-menu[open] > summary { background: rgba(238, 242, 248, 0.14); }
+.account-menu > summary:focus-visible {
+    outline: 2px solid var(--sg-accent-on-ink);
+    outline-offset: 1px;
+}
+.account-menu > summary svg { flex: none; }
+.account-menu .portal-account-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.account-menu-chevron { transition: transform 0.12s ease; }
+.account-menu[open] .account-menu-chevron { transform: rotate(180deg); }
+.account-menu-panel {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 60;
+    min-width: 16rem;
+    max-width: min(22rem, calc(100vw - 1rem));
+    padding: 0.4rem;
+    border: 1px solid var(--sg-line);
+    border-radius: 12px;
+    background: var(--sg-card);
+    color: var(--neutral-foreground-rest, #1a1a1a);
+    box-shadow: 0 14px 34px rgba(16, 27, 45, 0.24);
+    font-size: 0.92rem;
+    font-weight: 400;
+}
+.account-menu-who {
+    margin: 0 0 0.3rem;
+    padding: 0.5rem 0.7rem 0.65rem;
+    border-bottom: 1px solid var(--sg-line);
+    font-size: 0.85rem;
+    color: var(--neutral-foreground-hint, #6b7890);
+    overflow-wrap: anywhere;
+}
+.account-menu-who strong {
+    display: block;
+    font-weight: 600;
+    color: var(--neutral-foreground-rest, #1a1a1a);
+}
+.account-menu-panel form { margin: 0.3rem 0 0; padding-top: 0.3rem; border-top: 1px solid var(--sg-line); }
+.account-menu-panel a,
+.account-menu-panel button {
+    display: block;
+    width: 100%;
+    padding: 0.5rem 0.7rem;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+}
+.account-menu-panel a:hover,
+.account-menu-panel button:hover { background: var(--sg-band); color: inherit; }
+.account-menu-panel a:focus-visible,
+.account-menu-panel button:focus-visible {
+    outline: 2px solid var(--sg-accent-line);
+    outline-offset: -2px;
+}
+@media (prefers-reduced-motion: reduce) {
+    .account-menu-chevron { transition: none; }
+}
+
+@media (max-width: 900px) {
+    .home-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+    .account-menu > summary { padding: 0.45rem; }
+    .account-menu-chevron { display: none; }
+    .sg-item { grid-template-columns: minmax(0, 1fr); }
+    .sg-item-side {
+        grid-column: 1;
+        grid-row: auto;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: 0.3rem;
+    }
 }
