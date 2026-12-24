@@ -222,10 +222,16 @@ public class PortalLookScreenshots(PortalApp app)
                     // typed before then: wait until it has.
                     await rule.GetByTestId("name-rule-text").EvaluateAsync(
                         "box => new Promise(done => { const wait = () => box.__fuib && box.__fuib['attr-value'] ? done() : setTimeout(wait, 50); wait(); })");
+                    const string boxState = "box => JSON.stringify({ host: box.value, attr: box.getAttribute('value'), current: box.getAttribute('current-value'), inner: box.shadowRoot.querySelector('textarea').value, fuib: Object.keys(box.__fuib || {}), id: box.id, n: document.querySelectorAll('[data-testid=name-rule-text]').length })";
+                    var diag = "start " + await rule.GetByTestId("name-rule-text").EvaluateAsync<string>(boxState);
+                    await member.EvaluateAsync("() => { window.__chg = []; document.addEventListener('change', e => window.__chg.push((e.target.tagName || '') + ':' + (e.target.value || '').slice(-12)), true); }");
                     await prefixes.FillAsync("https://app.example.test/client");
+                    diag += " | filled " + await rule.GetByTestId("name-rule-text").EvaluateAsync<string>(boxState);
                     await prefixes.BlurAsync();
+                    diag += " | blurred " + await rule.GetByTestId("name-rule-text").EvaluateAsync<string>(boxState) + " changes=" + await member.EvaluateAsync<string>("() => JSON.stringify(window.__chg)");
                     await rule.GetByTestId("name-rule-save").ClickAsync();
-                    await Assertions.Expect(rule.GetByTestId("name-rule-error")).ToContainTextAsync("must end with a slash");
+                    try { await Assertions.Expect(rule.GetByTestId("name-rule-error")).ToContainTextAsync("must end with a slash"); }
+                    catch (Exception) { throw new Exception("DIAG " + diag + " | after " + await rule.GetByTestId("name-rule-text").EvaluateAsync<string>(boxState)); }
                     await rule.ScrollIntoViewIfNeededAsync();
                     await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-client-name-rule.png") });
                     var prefix = $"https://app.example.test/{shape}-{theme}/";
