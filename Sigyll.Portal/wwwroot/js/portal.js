@@ -139,3 +139,23 @@ document.addEventListener('click', function (e) {
         }, 1500);
     });
 });
+
+// The account menu in the header is a <details> (MainLayout.razor): it opens by itself. A press anywhere else,
+// Escape, or following one of its links closes it.
+(function () {
+    function open() {
+        return document.querySelector('[data-account-menu][open]');
+    }
+    document.addEventListener('click', function (e) {
+        var menu = open();
+        if (!menu) return;
+        var inside = e.target && e.target.closest && e.target.closest('[data-account-menu]') === menu;
+        if (!inside || e.target.closest('.account-menu-panel a')) menu.removeAttribute('open');
+    });
+    document.addEventListener('keydown', function (e) {
+        var menu = open();
+        if (e.key !== 'Escape' || !menu) return;
+        menu.removeAttribute('open');
+        menu.querySelector('summary').focus();
+    });
+})();

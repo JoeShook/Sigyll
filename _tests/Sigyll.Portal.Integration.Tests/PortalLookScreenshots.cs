@@ -46,6 +46,8 @@ public class PortalLookScreenshots(PortalApp app)
     private static readonly (string Name, string Path)[] SignedIn =
     [
         ("home", "/"),
+        ("certificates", "/certificates"),
+        ("about", "/about"),
         ("new-request", "/requests/new"),
         ("my-requests", "/requests"),
         ("ra-queue", "/ra/queue"),
@@ -72,6 +74,10 @@ public class PortalLookScreenshots(PortalApp app)
         var totpKey = (await app.CreateUserAsync(email, authenticator: true, passkeys: 0, "RA", "PortalAdmin"))!;
 
         await RegisterAppsAsync(email);
+        await SeedOwnAsync(email);
+        // Someone who has asked for nothing yet: their home says how to start.
+        var newcomer = $"new-{Guid.NewGuid():N}@example.test";
+        await app.CreateUserAsync(newcomer);
         await MakeSignInKeyAsync(email);
 
         var port = FreePort();
@@ -133,9 +139,33 @@ public class PortalLookScreenshots(PortalApp app)
                     await signIn.Context.CloseAsync();
                 }
 
+                if (Wanted($"{shape}-{theme}-home-first"))
+                {
+                    var first = await OpenAsync(null);
+                    await first.GotoAsync("/Account/Login");
+                    await first.Locator("[id='Input.Email']").FillAsync(newcomer);
+                    await first.Locator("[id='Input.Password']").FillAsync(PortalApp.Password);
+                    await first.Locator("[id='Input.Password']").PressAsync("Enter");
+                    await first.WaitForURLAsync(url => !url.Contains("/Account/", StringComparison.OrdinalIgnoreCase));
+                    await ShootAsync(first, "home-first", "/");
+                    await first.Context.CloseAsync();
+                }
+
                 var member = await OpenAsync(session);
                 foreach (var (name, path) in SignedIn)
                     await ShootAsync(member, name, path);
+                if (Wanted($"{shape}-{theme}-account-menu"))
+                {
+                    // The account menu, opened from the header.
+                    await member.GotoAsync("/");
+                    await member.WaitForTimeoutAsync(2000);
+                    await member.GetByTestId("portal-account-menu").ClickAsync();
+                    await Assertions.Expect(member.GetByTestId("portal-sign-out")).ToBeVisibleAsync();
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-account-menu.png") });
+                    // A press outside closes it again.
+                    await member.Locator("main").ClickAsync(new() { Position = new Position { X = 5, Y = 5 } });
+                    await Assertions.Expect(member.GetByTestId("portal-sign-out")).ToBeHiddenAsync();
+                }
                 if (shape == "desktop" && theme == "light" && Wanted($"{shape}-{theme}-sign-in-provider"))
                 {
                     // While a browser is on the page: its Copy buttons put their value on the clipboard and say so.
@@ -226,6 +256,45 @@ public class PortalLookScreenshots(PortalApp app)
 
         if (only.Length == 0)
             Directory.GetFiles(folder, "portal-*-provider-*.png").Length.ShouldBe(8);
+    }
+
+    /// <summary>Certificates and requests of the account's own, for its home and Certificates pages to show.</summary>
+    private async Task SeedOwnAsync(string email)
+    {
+        var user = (await app.FindUserAsync(email))!;
+        using var scope = app.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Data.PortalDbContext>();
+
+        Sigyll.Portal.Data.Entities.CertificateRequest Asked(string subject, string profile, Sigyll.Portal.Data.Entities.RequestStatus status) => new()
+        {
+            RequesterId = user.Id, TrustDomainName = "Test Trust", ProfileName = profile, SubjectDn = subject,
+            CsrPem = "-----BEGIN CERTIFICATE REQUEST-----", Status = status, CreatedAt = DateTime.UtcNow.AddDays(-2),
+        };
+        Sigyll.Portal.Data.Entities.CertificateRequest Issued(string subject, string profile, int daysLeft, bool revoked = false)
+        {
+            using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+            var csr = new System.Security.Cryptography.X509Certificates.CertificateRequest(
+                subject, key, System.Security.Cryptography.HashAlgorithmName.SHA256);
+            var end = DateTime.UtcNow.AddDays(daysLeft);
+            using var certificate = csr.CreateSelfSigned(end.AddDays(-365), end);
+            var request = Asked(subject, profile,
+                revoked ? Sigyll.Portal.Data.Entities.RequestStatus.Revoked : Sigyll.Portal.Data.Entities.RequestStatus.Issued);
+            request.IssuedAt = end.AddDays(-365);
+            request.SerialNumber = certificate.SerialNumber;
+            request.Thumbprint = certificate.Thumbprint;
+            request.CertificatePem = request.ChainPem = certificate.ExportCertificatePem();
+            return request;
+        }
+
+        db.CertificateRequests.AddRange(
+            Issued("CN=fhir.example.test", "TLS Server", 12),
+            Issued("CN=https://fhir.example.test/r4, O=Example Clinic", "UDAP Client", 240),
+            Issued("CN=api.example.test", "TLS Server", 331),
+            Issued("CN=old.example.test", "TLS Server", -20),
+            Issued("CN=retired.example.test", "mTLS Client", 150, revoked: true),
+            Asked("CN=portal.example.test", "TLS Server", Sigyll.Portal.Data.Entities.RequestStatus.PendingValidation),
+            Asked("CN=https://app.example.test/udap, O=Example Clinic", "UDAP Client", Sigyll.Portal.Data.Entities.RequestStatus.PendingRaApproval));
+        await db.SaveChangesAsync();
     }
 
     /// <summary>Two apps for the API access pages to show: one approved, one waiting.</summary>

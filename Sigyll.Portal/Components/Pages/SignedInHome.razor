@@ -1,0 +1,172 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@using System.Security.Claims
+@using Sigyll.Portal.Services
+@inject RequesterOverviewService Overview
+
+<PageTitle>Home</PageTitle>
+
+<div class="home" data-testid="signed-in-home">
+    <header class="home-top">
+        <div>
+            <h1>Home</h1>
+            <p class="home-who">Your certificates and requests in this portal.</p>
+        </div>
+        @* Someone with nothing yet is offered the one button inside the steps below. *@
+        @if (!Empty)
+        {
+            <FluentAnchor Href="requests/new" Appearance="Appearance.Accent" data-testid="home-request"
+                          IconStart="@(new Icons.Regular.Size20.AddCircle())">Request a certificate</FluentAnchor>
+        }
+    </header>
+
+    @if (_certificates is null || _open is null)
+    {
+        <FluentProgressRing />
+    }
+    else if (Empty)
+    {
+        <section class="panel home-first" aria-labelledby="home-first-title" data-testid="home-first">
+            <h2 id="home-first-title">You have no certificates yet</h2>
+            <p>A certificate from this portal takes three steps.</p>
+            <ol class="home-steps">
+                <li>
+                    <strong>Ask for it.</strong>
+                    Choose the kind of certificate and paste a certificate signing request (CSR). Your private key
+                    stays with you.
+                </li>
+                <li>
+                    <strong>Show it is yours to ask for.</strong>
+                    Some certificates are issued once you prove control of the domain. Others wait for a reviewer.
+                </li>
+                <li>
+                    <strong>Download it.</strong>
+                    The certificate and its chain are kept here under Certificates.
+                </li>
+            </ol>
+            <FluentAnchor Href="requests/new" Appearance="Appearance.Accent">Request a certificate</FluentAnchor>
+        </section>
+    }
+    else
+    {
+        @if (_yours.Count > 0 || _soon.Count > 0)
+        {
+            <section class="panel panel-attention" aria-labelledby="home-attention-title" data-testid="home-attention">
+                <h2 id="home-attention-title">Needs you</h2>
+                <ul class="sg-list">
+                    @foreach (var request in _yours)
+                    {
+                        <li class="sg-item">
+                            <a class="sg-item-title" href="@($"requests/{request.Id}")">@request.Subject</a>
+                            <span class="sg-item-detail">Request @request.Id. @RequestWording.Next(request.Status)</span>
+                            <span class="sg-item-side">
+                                <span class="state state-@RequestWording.Tone(request.Status)">@RequestWording.Label(request.Status)</span>
+                            </span>
+                        </li>
+                    }
+                    @foreach (var certificate in _soon)
+                    {
+                        <li class="sg-item">
+                            <a class="sg-item-title" href="@($"requests/{certificate.RequestId}")">@certificate.Subject</a>
+                            <span class="sg-item-detail">@RequestWording.Ends(certificate, _now). Request a new one to replace it.</span>
+                            <span class="sg-item-side">
+                                <span class="state state-warn">Expires soon</span>
+                            </span>
+                        </li>
+                    }
+                </ul>
+            </section>
+        }
+
+        <div class="home-grid">
+            <section class="panel" aria-labelledby="home-certificates-title" data-testid="home-certificates">
+                <h2 id="home-certificates-title">Certificates</h2>
+                @if (_current.Count == 0)
+                {
+                    <p class="panel-empty">None in use yet. One appears here when a request is issued.</p>
+                }
+                else
+                {
+                    <CertificateRows Items="@_current.Take(Shown).ToList()" Now="@_now" />
+                }
+                <p class="panel-foot">
+                    <a href="certificates">@(_certificates!.Count > Shown ? $"All {_certificates.Count} certificates" : "All certificates")</a>
+                </p>
+            </section>
+
+            <section class="panel" aria-labelledby="home-requests-title" data-testid="home-requests">
+                <h2 id="home-requests-title">Requests under way</h2>
+                @if (_open!.Count == 0)
+                {
+                    <p class="panel-empty">Nothing is waiting.</p>
+                }
+                else
+                {
+                    <ul class="sg-list">
+                        @foreach (var request in _open!.Take(Shown))
+                        {
+                            <li class="sg-item">
+                                <a class="sg-item-title" href="@($"requests/{request.Id}")">@request.Subject</a>
+                                <span class="sg-item-detail">@request.ProfileName, sent @request.CreatedAt.ToString("d MMM yyyy")</span>
+                                <span class="sg-item-side">
+                                    <span class="state state-@RequestWording.Tone(request.Status)">@RequestWording.Label(request.Status)</span>
+                                </span>
+                            </li>
+                        }
+                    </ul>
+                }
+                <p class="panel-foot"><a href="requests">All requests</a></p>
+            </section>
+        </div>
+    }
+
+    @if (_waitingForReview is { } waiting)
+    {
+        <section class="panel home-staff" aria-labelledby="home-staff-title" data-testid="home-review">
+            <div>
+                <h2 id="home-staff-title">Review</h2>
+                <p>
+                    @(waiting switch
+                    {
+                        0 => "No request is waiting for a reviewer.",
+                        1 => "1 request is waiting for a reviewer.",
+                        _ => $"{waiting} requests are waiting for a reviewer.",
+                    })
+                </p>
+            </div>
+            <FluentAnchor Href="ra/queue" Appearance="Appearance.Outline">Open the queue</FluentAnchor>
+        </section>
+    }
+</div>
+
+@code {
+    /// <summary>How many rows a panel lists before it points at the full page.</summary>
+    private const int Shown = 5;
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private readonly DateTime _now = DateTime.UtcNow;
+    private IReadOnlyList<MyCertificate>? _certificates;
+    private IReadOnlyList<OpenRequest>? _open;
+    private List<MyCertificate> _current = [];
+    private List<MyCertificate> _soon = [];
+    private List<OpenRequest> _yours = [];
+    private int? _waitingForReview;
+
+    private bool Empty => _certificates is { Count: 0 } && _open is { Count: 0 };
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthState is null) return;
+        var user = (await AuthState).User;
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
+
+        _certificates = await Overview.CertificatesAsync(userId);
+        _open = await Overview.OpenRequestsAsync(userId);
+        _current = _certificates.Where(c => c.StateAt(_now) is CertificateState.InUse or CertificateState.ExpiresSoon).ToList();
+        _soon = _current.Where(c => c.StateAt(_now) == CertificateState.ExpiresSoon).ToList();
+        _yours = _open.Where(r => RequestWording.WaitsOnRequester(r.Status)).ToList();
+
+        if (user.IsInRole("RA") || user.IsInRole("PortalAdmin"))
+            _waitingForReview = await Overview.WaitingForReviewAsync();
+    }
+}

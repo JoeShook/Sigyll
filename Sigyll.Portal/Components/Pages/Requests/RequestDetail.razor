@@ -20,9 +20,10 @@
 }
 else
 {
+    <p class="page-back"><a href="requests">Requests</a></p>
     <FluentStack VerticalAlignment="VerticalAlignment.Center" Style="margin-bottom: 1rem;">
-        <FluentLabel Typo="Typography.PageTitle">Request #@_request.Id</FluentLabel>
-        <FluentBadge BackgroundColor="@StatusColor(_request.Status)" Color="white">@_request.Status</FluentBadge>
+        <FluentLabel Typo="Typography.PageTitle">Request @_request.Id</FluentLabel>
+        <span class="state state-@RequestWording.Tone(_request.Status)">@RequestWording.Label(_request.Status)</span>
     </FluentStack>
 
     <FluentCard Style="max-width: 820px; margin-bottom: 1rem;">
@@ -126,12 +127,4 @@ else
         }
         finally { _busy = false; }
     }
-
-    private static string StatusColor(RequestStatus s) => s switch
-    {
-        RequestStatus.Issued => "#4caf50",
-        RequestStatus.Failed or RequestStatus.Rejected => "#e94560",
-        RequestStatus.PendingRaApproval or RequestStatus.PendingValidation => "#ff9800",
-        _ => "#888",
-    };
 }

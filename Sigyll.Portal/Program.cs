@@ -156,6 +156,7 @@ builder.Services.AddSingleton<IssuancePolicyService>();
 builder.Services.AddScoped<DomainValidationService>();
 builder.Services.AddScoped<ExchangePurposeService>();
 builder.Services.AddScoped<RequestWorkflowService>();
+builder.Services.AddScoped<RequesterOverviewService>();
 
 // The ACME server (RFC 8555). Registered always; its endpoints answer only while Acme:Enabled is true.
 builder.Services.AddAcmeServer(builder.Configuration);
