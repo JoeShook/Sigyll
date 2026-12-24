@@ -89,18 +89,15 @@
         }
 
         function readDark() {
-            // Fluent sets data-theme on body when the toggle runs. Enhanced navigation strips it.
-            // The design-theme element keeps its mode, and that is the theme the rest of the page uses.
+            // Fluent sets data-theme="dark" on body in the dark theme and takes it off in the light one.
+            // Enhanced navigation strips it; theme-preload.js puts it back, with color-scheme on the root.
             // color-scheme: normal is not the operating system preference: light-dark() resolves to light.
             var theme = document.body && document.body.dataset.theme;
-            if (theme === "light" || theme === "system-light") return false;
-            if (theme === "dark" || theme === "system-dark") return true;
-            var nodes = document.querySelectorAll("fluent-design-theme");
-            for (var i = nodes.length - 1; i >= 0; i--) {
-                var mode = nodes[i].getAttribute("mode");
-                if (mode === "light" || mode === "system-light") return false;
-                if (mode === "dark" || mode === "system-dark") return true;
-            }
+            if (theme === "light") return false;
+            if (theme === "dark") return true;
+            var rootScheme = (document.documentElement.style.colorScheme || "").toLowerCase();
+            if (rootScheme === "dark") return true;
+            if (rootScheme === "light") return false;
             var scheme = (getComputedStyle(document.body).colorScheme || "").toLowerCase();
             if (scheme.indexOf("dark") === 0) return true;
             if (scheme.indexOf("light") === 0) return false;

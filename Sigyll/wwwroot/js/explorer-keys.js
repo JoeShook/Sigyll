@@ -6,26 +6,23 @@
 // Keyboard support for the Trust Domains page: the tree, the jump between the tree and the
 // details, the More menu and the tree's context menu, and the dialogs opened from the page.
 // Dialog ids are owned by TrustDomainDialogs (dialog-entry- asks before discarding edits,
-// dialog-confirm- closes on Escape). FluentMenu still closes a menu on Escape and Tab and
-// puts focus back on the menu's anchor; this script moves focus on the arrows and activates
-// an item, and sends focus from the context menu's anchor back to the tree row.
+// dialog-confirm- closes on Escape). FluentMenu still closes a menu on Escape and Tab; this
+// script moves focus on the arrows and activates an item, and sends focus back to the tree
+// row when the tree's context menu closes.
 (function (root) {
     'use strict';
 
     var dismissLabels = ['Cancel', 'Keep editing', 'Later', 'Close'];
     var fieldSelector = [
-        'fluent-text-field', 'fluent-text-area', 'fluent-number-field', 'fluent-select',
-        'fluent-combobox', 'fluent-checkbox', 'fluent-switch', 'fluent-radio',
-        'fluent-date-picker', 'fluent-search',
+        'fluent-text-input', 'fluent-textarea', 'fluent-dropdown',
+        'fluent-checkbox', 'fluent-switch', 'fluent-radio',
         'input', 'textarea', 'select'
     ].join(', ');
     var tabSelector = [
-        'fluent-button:not([disabled])', 'fluent-text-field:not([disabled])',
-        'fluent-text-area:not([disabled])', 'fluent-number-field:not([disabled])',
-        'fluent-select:not([disabled])', 'fluent-combobox:not([disabled])',
+        'fluent-button:not([disabled])', 'fluent-text-input:not([disabled])',
+        'fluent-textarea:not([disabled])', 'fluent-dropdown:not([disabled])',
         'fluent-checkbox:not([disabled])', 'fluent-switch:not([disabled])',
-        'fluent-radio:not([disabled])', 'fluent-date-picker:not([disabled])',
-        'fluent-search:not([disabled])', 'fluent-anchor[href]', 'a[href]',
+        'fluent-radio:not([disabled])', 'fluent-anchor-button[href]', 'fluent-link[href]', 'a[href]',
         'button:not([disabled])', 'input:not([disabled]):not([type="hidden"])',
         'textarea:not([disabled])', 'select:not([disabled])'
     ].join(', ');
@@ -38,6 +35,7 @@
     var pendingReturnAt = 0;
     var baselines = new WeakMap();
     var edited = new WeakMap();
+    var openDialogs = new WeakSet();
 
     function callNet(method, args) {
         var ref = root.sigilExplorerKeysRef;
@@ -195,9 +193,15 @@
         return null;
     }
 
+    // A fluent-dialog is open when the <dialog> element inside it is.
+    function dialogOpen(dialog) {
+        var panel = dialog && dialog.shadowRoot && dialog.shadowRoot.querySelector('dialog');
+        return !!panel && panel.open;
+    }
+
     function topDialog() {
         var open = Array.from(document.querySelectorAll('fluent-dialog')).filter(function (dialog) {
-            return dialogKind(dialog) && !dialog.hasAttribute('hidden');
+            return dialogKind(dialog) && dialogOpen(dialog);
         });
         return open.length ? open[open.length - 1] : null;
     }
@@ -278,8 +282,8 @@
         var current = node;
         while (current) {
             var name = current.localName;
-            if ((name === 'fluent-select' || name === 'fluent-combobox' || name === 'fluent-date-picker')
-                && (current.getAttribute('aria-expanded') === 'true' || current.open === true))
+            if (name === 'fluent-dropdown'
+                && (current.active === true || current.hasAttribute('active') || current.getAttribute('aria-expanded') === 'true'))
                 return true;
             var owner = current.getRootNode && current.getRootNode();
             current = owner && owner.host ? owner.host : current.parentElement;
@@ -288,7 +292,7 @@
     }
 
     function focusFirst(dialog, attempt) {
-        if (!dialog || dialog.hasAttribute('hidden')) return;
+        if (!dialog || !dialogOpen(dialog)) return;
         var target = null;
         if (dialogKind(dialog) === 'confirm')
             target = dismissButton(dialog);
@@ -306,8 +310,7 @@
         return Array.from(dialog.querySelectorAll(tabSelector)).filter(function (el) {
             if (el.closest('[hidden]')) return false;
             if (isDisabled(el)) return false;
-            // A FluentUI control's own tabIndex is -1 (the focus goes to an element inside it), so only an
-            // explicit tabindex="-1" takes a control out of the Tab order.
+            // Only an explicit tabindex="-1" takes a control out of the Tab order.
             if (el.getAttribute('tabindex') === '-1') return false;
             var style = window.getComputedStyle(el);
             return style.display !== 'none' && style.visibility !== 'hidden';
@@ -356,14 +359,12 @@
         if (el && el.focus) setTimeout(function () { el.focus(); }, 30);
     }
 
+    // A menu's items are in a fluent-menu-list, which is shown as a popover.
     function menuIsOpen(menu) {
-        if (!menu || menu.hasAttribute('hidden')) return false;
-        if (menu.open === false) return false;
-        if (menu.open === true || menu.hasAttribute('open')) {
-            var style = window.getComputedStyle(menu);
-            return style.display !== 'none' && style.visibility !== 'hidden';
-        }
-        return false;
+        var list = menu && menu.querySelector('fluent-menu-list');
+        if (!list) return false;
+        try { return list.matches(':popover-open'); }
+        catch (e) { return false; }
     }
 
     function enabledMenuItems(menu) {
@@ -404,27 +405,45 @@
         callNet('OnTreeContextMenuAsync', [item.id, Math.round(rect.left + 28), Math.round(rect.bottom - 4), true]);
     }
 
-    function onDialogMutation(records) {
-        records.forEach(function (record) {
-            var dialog = record.target;
-            if (!dialog || dialog.localName !== 'fluent-dialog' || !dialogKind(dialog)) return;
-            var nowHidden = dialog.hasAttribute('hidden');
-            var wasHidden = record.oldValue !== null;
-            if (wasHidden && !nowHidden) {
-                rememberFocus();
-                edited.delete(dialog);
-                baselines.delete(dialog);
-                setTimeout(function () {
-                    if (!dialog.hasAttribute('hidden') && !edited.get(dialog))
-                        baselines.set(dialog, snapshot(dialog));
-                }, 50);
-                setTimeout(function () { focusFirst(dialog, 0); }, 30);
-            } else if (!wasHidden && nowHidden) {
-                edited.delete(dialog);
-                baselines.delete(dialog);
-                restoreFocus();
-            }
-        });
+    // A fluent-dialog says when it has opened or closed; so does a menu's list of items.
+    function onToggle(e) {
+        var target = e.target;
+        if (target && target.localName === 'fluent-menu-list') {
+            onMenuToggle(target);
+            return;
+        }
+        var dialog = target;
+        if (!dialog || dialog.localName !== 'fluent-dialog' || !dialogKind(dialog)) return;
+        var nowOpen = dialogOpen(dialog);
+        var wasOpen = openDialogs.has(dialog);
+        if (!wasOpen && nowOpen) {
+            openDialogs.add(dialog);
+            rememberFocus();
+            edited.delete(dialog);
+            baselines.delete(dialog);
+            setTimeout(function () {
+                if (dialogOpen(dialog) && !edited.get(dialog))
+                    baselines.set(dialog, snapshot(dialog));
+            }, 50);
+            setTimeout(function () { focusFirst(dialog, 0); }, 30);
+        } else if (wasOpen && !nowOpen) {
+            openDialogs.delete(dialog);
+            edited.delete(dialog);
+            baselines.delete(dialog);
+            restoreFocus();
+        }
+    }
+
+    // The tree's context menu has no button of its own to give focus back to: when it closes with focus
+    // left nowhere, the tree row it was opened from takes it.
+    function onMenuToggle(list) {
+        var menu = list.parentElement;
+        if (!menu || menu.id !== 'tree-context-menu' || menuIsOpen(menu)) return;
+        setTimeout(function () {
+            if (topDialog()) return;
+            var active = deepActive();
+            if (!active || active === document.body || menu.contains(active)) focusTree();
+        }, 0);
     }
 
     function onKeyDown(e) {
@@ -503,7 +522,7 @@
             e.preventDefault();
             e.stopPropagation();
             var edge = e.key === 'ArrowUp' ? 'last' : 'first';
-            var wasOpen = more.getAttribute('aria-expanded') === 'true';
+            var wasOpen = menuIsOpen(document.getElementById(more.getAttribute('aria-controls')));
             if (wasOpen && (e.key === 'Enter' || e.key === ' ')) {
                 more.click();
                 return;
@@ -522,7 +541,7 @@
             return;
         }
         if (inDetails && e.key === 'Escape') {
-            var typing = closestAcross(e.target, 'input, textarea, fluent-text-field, fluent-text-area, fluent-search, fluent-number-field, [contenteditable="true"]');
+            var typing = closestAcross(e.target, 'input, textarea, fluent-text-input, fluent-textarea, [contenteditable="true"]');
             if (typing) return;
             e.preventDefault();
             e.stopPropagation();
@@ -636,12 +655,7 @@
             ensureTabStop();
         });
         document.addEventListener('keydown', onKeyDown, true);
-        new MutationObserver(onDialogMutation).observe(document.documentElement, {
-            attributes: true,
-            attributeFilter: ['hidden'],
-            attributeOldValue: true,
-            subtree: true
-        });
+        document.addEventListener('toggle', onToggle, true);
     }
 
     root.sigilExplorerKeys = {
