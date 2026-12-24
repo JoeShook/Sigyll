@@ -68,6 +68,16 @@ else
                     </ul>
                 </div>
             }
+            @if (ApiNameRule.Of(client.UriPrefixes) is { Limits: true } nameRule)
+            {
+                <p class="key-dates" data-testid="api-client-name-rule" style="margin: .75rem 0 0;">
+                    Every name the app asks for must be a URI that starts with
+                    @for (var i = 0; i < nameRule.UriPrefixes.Count; i++)
+                    {
+                        @(i > 0 ? " or " : " ")<code>@nameRule.UriPrefixes[i]</code>
+                    }. Portal staff set this.
+                </p>
+            }
         </div>
 
         <div class="app-grants">

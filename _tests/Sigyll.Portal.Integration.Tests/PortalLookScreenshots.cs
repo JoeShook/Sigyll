@@ -212,6 +212,26 @@ public class PortalLookScreenshots(PortalApp app)
                     var copied = await member.EvaluateAsync<string>("navigator.clipboard.readText()");
                     copied.ShouldStartWith("api-");
                     copied.ShouldBe(await copy.GetAttributeAsync("data-copy"));
+
+                    // Staff limit the names the app may ask for: a prefix without its slash is refused beside the
+                    // button, and a good one is saved and listed.
+                    var rule = member.Locator("section[aria-label='Test tool']").First.GetByTestId("api-client-name-rule");
+                    await rule.GetByTestId("name-rule-edit").ClickAsync();
+                    var prefixes = rule.GetByTestId("name-rule-text").Locator("textarea");
+                    await prefixes.FillAsync("https://app.example.test/client");
+                    await prefixes.BlurAsync();
+                    await rule.GetByTestId("name-rule-save").ClickAsync();
+                    await Assertions.Expect(rule.GetByTestId("name-rule-error")).ToContainTextAsync("must end with a slash");
+                    await rule.ScrollIntoViewIfNeededAsync();
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-client-name-rule.png") });
+                    var prefix = $"https://app.example.test/{shape}-{theme}/";
+                    await prefixes.FillAsync(prefix);
+                    await prefixes.BlurAsync();
+                    await rule.GetByTestId("name-rule-save").ClickAsync();
+                    rule = member.Locator("section[aria-label='Test tool']").First.GetByTestId("api-client-name-rule");
+                    await Assertions.Expect(rule.Locator("code")).ToHaveTextAsync(prefix);
+                    await rule.ScrollIntoViewIfNeededAsync();
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-client-name-rule-set.png") });
                 }
                 if (Wanted($"{shape}-{theme}-api-key-steps"))
                 {
