@@ -230,6 +230,28 @@ var portal = builder.AddDotnetProject("Sigyll-Portal", "../Sigyll.Portal/Sigyll.
     .WaitFor(sigil);
 WithDevHostName(portal, DevLocalhostDns.PortalHost);
 
+// Mail on this machine: Mailpit takes what the portal sends and shows it in a web inbox; nothing leaves the
+// machine. A persistent container on fixed ports, so it keeps running after this AppHost stops, and another
+// AppHost that describes it the same way (resource "mailpit", the same name, image and ports) reuses it.
+// Mail:Mode "none" in user secrets leaves the portal's own Portal:Email settings alone.
+var mail = builder.Configuration.GetSection("Mail");
+if (!string.Equals(mail["Mode"], "none", StringComparison.OrdinalIgnoreCase))
+{
+    var smtpPort = int.TryParse(mail["SmtpPort"], out var smtp) ? smtp : 1025;
+    var mailpit = builder.AddContainer("mailpit", "axllent/mailpit", mail["ImageTag"] ?? "v1.35.1")
+        .WithContainerName(mail["ContainerName"] ?? "dev-mailpit")
+        .WithLifetime(ContainerLifetime.Persistent)
+        .WithEndpoint(port: smtpPort, targetPort: 1025, name: "smtp", scheme: "tcp", isProxied: false)
+        .WithHttpEndpoint(port: int.TryParse(mail["InboxPort"], out var inbox) ? inbox : 8025, targetPort: 8025, name: "inbox", isProxied: false);
+
+    portal
+        .WithEnvironment("Portal__Email__Host", "localhost")
+        .WithEnvironment("Portal__Email__Port", smtpPort.ToString(System.Globalization.CultureInfo.InvariantCulture))
+        .WithEnvironment("Portal__Email__Security", "None")
+        .WithEnvironment("Portal__Email__FromAddress", mail["FromAddress"] ?? "portal@sigyll.dev.localhost")
+        .WaitFor(mailpit);
+}
+
 builder.Build().Run();
 
 // Dashboard links use the app's dev hostname instead of localhost. The development certificate covers
