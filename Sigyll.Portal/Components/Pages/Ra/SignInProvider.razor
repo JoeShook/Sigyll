@@ -50,7 +50,7 @@ else
         <ul class="provider-steps">
             <li>@Badge(key is not null || _form.PublicClient, "Done", "To do") <a href="@Here("key")">A key in use</a>@(_form.PublicClient ? " (not needed: public client)" : "")</li>
             <li>@Badge(null, "", "You do this there") <a href="@Here("register")">This portal registered at the provider</a></li>
-            <li>@Badge(_check?.Ok, "Verified", _check is null ? "Not checked" : "Not answering") <a href="@Here("provider")">The provider answers under the issuer entered</a></li>
+            <li>@Badge(_check?.Ok, "Verified", _check is null ? "Not checked" : "Not answering") <a href="@Here("provider")">The provider answers at the address entered</a></li>
             <li>@Badge(_view.Form.Enabled && _view.InForce is not null, "On", "Off") <a href="@Here("provider")">People sign in through it</a></li>
             <li>@Badge(_view.LinkedToMe, "Connected", "Not yet") <a href="@Here("finish")">Your own account connected to it</a></li>
             <li>@Badge(_view.InForce is not null && !_view.Form.EmergencyAdminSignIn, "Closed", "Open") <a href="@Here("finish")">Emergency sign-in closed</a></li>
@@ -141,10 +141,11 @@ else
         <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">3. Tell this portal about the provider</FluentLabel>
         <div style="display: grid; gap: .9rem; max-width: 44rem;">
             <div>
-                <FluentTextField @bind-Value="_form.Issuer" Immediate="true" Label="Issuer" Id="provider-issuer" Disabled="@locked"
-                                 Placeholder="https://accounts.example.org/" AutoComplete="off" Style="width: 100%;" />
+                <FluentTextField @bind-Value="_form.Issuer" Immediate="true" Label="The provider's address (its issuer)" Id="provider-issuer" Disabled="@locked"
+                                 Placeholder="accounts.example.org" AutoComplete="off" Style="width: 100%;" />
                 <div class="provider-hint">
-                    The <code>issuer</code> value in the provider's discovery document, exactly, the last slash included.
+                    Type the address people sign in at, such as <code>accounts.example.org</code>, and press Verify. The portal
+                    asks the provider and fills in its issuer exactly as the provider spells it.
                 </div>
                 <div style="display: flex; gap: .6rem; align-items: center; flex-wrap: wrap;">
                     <FluentButton Id="provider-check" Appearance="Appearance.Outline" Disabled="@(_busy || string.IsNullOrWhiteSpace(_form.Issuer))" OnClick="Check">Verify</FluentButton>
@@ -298,6 +299,9 @@ else
     private Task Check() => Do(keepForm: true, async me =>
     {
         _check = await Provider.CheckAsync(me, _form.Issuer);
+        // The issuer as the provider spells it replaces what was typed.
+        if (_check.Issuer is { } issuer)
+            _form.Issuer = issuer;
         return null;
     });
 
@@ -305,7 +309,7 @@ else
     {
         await Provider.SaveAsync(me, _form);
         if (_form.Enabled)
-            _check = new SignInProviderCheck(true, "It answers under this issuer.");
+            _check = new SignInProviderCheck(true, $"It answers, and its issuer is {_form.Issuer?.Trim()}.");
         return _form.Enabled
             ? "Saved. People now sign in through the provider."
             : "Saved, switched off. The portal signs people in itself.";

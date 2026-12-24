@@ -42,8 +42,9 @@ public sealed class SignInProviderForm
 public sealed record SignInProviderKeyView(
     int Id, string KeyId, string Algorithm, string PublicJwkSet, string PublicPem, bool InUse, string CreatedBy, DateTime CreatedAt);
 
-/// <summary>Whether a provider answers and is the one named, in words for the page.</summary>
-public sealed record SignInProviderCheck(bool Ok, string Text);
+/// <summary>Whether a provider answers at an address, in words for the page.</summary>
+/// <param name="Issuer">The issuer the provider names itself by, when it answered: what to save, exactly.</param>
+public sealed record SignInProviderCheck(bool Ok, string Text, string? Issuer = null);
 
 /// <summary>Everything the Sign-in provider page shows.</summary>
 /// <param name="SetByDeployment">The deployment's settings name the provider; nothing here can be changed.</param>
@@ -127,25 +128,34 @@ public class SignInProviderService(
             saved?.UpdatedBy, saved?.UpdatedAt);
     }
 
-    /// <summary>Asks the provider at <paramref name="issuer"/> for its discovery document and says what came back.</summary>
-    public async Task<SignInProviderCheck> CheckAsync(ClaimsPrincipal admin, string? issuer, CancellationToken ct = default)
+    /// <summary>
+    /// Asks the provider at <paramref name="address"/> for its discovery document and says what came back. The
+    /// address need only find the provider: <c>accounts.example.org</c> will do. The issuer the provider names
+    /// itself by comes back in the answer, so nobody has to know its exact spelling.
+    /// </summary>
+    public async Task<SignInProviderCheck> CheckAsync(ClaimsPrincipal admin, string? address, CancellationToken ct = default)
     {
         DemandAdmin(admin);
-        issuer = CleanIssuer(issuer);
-        var (found, problem) = await DiscoverAsync(issuer, ct);
+        var (found, problem) = await FetchAsync(CleanIssuer(WithScheme(address)), ct);
         if (found is null)
             return new SignInProviderCheck(false, problem!);
+        if (string.IsNullOrWhiteSpace(found.Issuer) || found.Issuer.Length > 128)
+            return new SignInProviderCheck(false, "A provider answers there, but names no issuer this portal can use.");
         return new SignInProviderCheck(true, string.IsNullOrEmpty(found.EndSessionEndpoint)
-            ? "It answers under this issuer. It offers no sign-out address, so signing out of the portal leaves its own session open."
-            : "It answers under this issuer.");
+            ? $"It answers, and its issuer is {found.Issuer}. It offers no sign-out address, so signing out of the portal leaves its own session open."
+            : $"It answers, and its issuer is {found.Issuer}.", found.Issuer);
     }
+
+    /// <summary>An address typed without <c>https://</c> is taken to have it.</summary>
+    private static string? WithScheme(string? address) =>
+        address?.Trim() is { Length: > 0 } typed && !typed.Contains("://", StringComparison.Ordinal) ? "https://" + typed : address;
 
     public async Task SaveAsync(ClaimsPrincipal admin, SignInProviderForm form, CancellationToken ct = default)
     {
         var actor = DemandAdmin(admin);
         DemandChangeable();
 
-        var issuer = CleanIssuer(form.Issuer);
+        var issuer = CleanIssuer(WithScheme(form.Issuer));
         var clientId = form.ClientId?.Trim() ?? "";
         if (clientId.Length is 0 or > 200)
             throw new SignInProviderException("Enter the client id the provider gave this portal (up to 200 characters).");
@@ -162,9 +172,15 @@ public class SignInProviderService(
 
         if (form.Enabled)
         {
-            var (found, problem) = await DiscoverAsync(issuer, ct);
+            var (found, problem) = await FetchAsync(issuer, ct);
             if (found is null)
-                throw new SignInProviderException(problem + " It is not switched on until it does; save it switched off to keep what you entered.");
+                throw new SignInProviderException(problem + " It is not switched on until one does; save it switched off to keep what you entered.");
+            // What is saved is the issuer as the provider spells it, to the last slash: a sign-in is taken from
+            // that and no other spelling. Only for the same host, so one site cannot name another as the provider.
+            if (!Uri.TryCreate(found.Issuer, UriKind.Absolute, out var named) || named.Scheme != Uri.UriSchemeHttps
+                || !string.Equals(named.Authority, new Uri(issuer).Authority, StringComparison.OrdinalIgnoreCase))
+                throw new SignInProviderException($"The provider at {issuer} names itself \"{found.Issuer}\", which is somewhere else. Enter that address if it is the provider you mean.");
+            issuer = CleanIssuer(found.Issuer);
             if (!form.PublicClient && !await db.SignInProviderKeys.AnyAsync(k => k.InUse, ct))
                 throw new SignInProviderException("Make a key and put it in use first, or choose the public client. The provider needs the key's public half.");
             if (!form.EmergencyAdminSignIn && !await IsLinkedAsync(db, admin, issuer, ct))
@@ -271,21 +287,18 @@ public class SignInProviderService(
         await settings.ReloadAsync(ct);
     }
 
-    /// <summary>The provider's discovery document, when it answers and names itself exactly as entered.</summary>
-    private async Task<(OpenIdConnectConfiguration? Found, string? Problem)> DiscoverAsync(string issuer, CancellationToken ct)
+    /// <summary>The discovery document of whatever provider is at <paramref name="address"/>.</summary>
+    private async Task<(OpenIdConnectConfiguration? Found, string? Problem)> FetchAsync(string address, CancellationToken ct)
     {
+        var issuer = address;
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(ProviderWait);
-            var found = await new ConfigurationManager<OpenIdConnectConfiguration>(
+            return (await new ConfigurationManager<OpenIdConnectConfiguration>(
                 issuer.TrimEnd('/') + "/.well-known/openid-configuration",
                 new OpenIdConnectConfigurationRetriever(),
-                new HttpDocumentRetriever(Wire()) { RequireHttps = true }).GetConfigurationAsync(timeout.Token);
-            // A sign-in is taken only from the issuer exactly as saved, to the last slash.
-            return string.Equals(found.Issuer, issuer, StringComparison.Ordinal)
-                ? (found, null)
-                : (null, $"The provider answers, but names itself \"{found.Issuer}\". Enter the issuer exactly like that.");
+                new HttpDocumentRetriever(Wire()) { RequireHttps = true }).GetConfigurationAsync(timeout.Token), null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
