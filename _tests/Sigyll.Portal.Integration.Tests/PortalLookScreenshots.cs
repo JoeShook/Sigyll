@@ -220,6 +220,7 @@ public class PortalLookScreenshots(PortalApp app)
                     var prefixes = rule.GetByTestId("name-rule-text").Locator("textarea");
                     await prefixes.FillAsync("https://app.example.test/client");
                     await prefixes.BlurAsync();
+                    await prefixes.DispatchEventAsync("change");   // leaving the box did not always send the change on the build machine
                     await rule.GetByTestId("name-rule-save").ClickAsync();
                     await Assertions.Expect(rule.GetByTestId("name-rule-error")).ToContainTextAsync("must end with a slash");
                     await rule.ScrollIntoViewIfNeededAsync();
@@ -227,6 +228,7 @@ public class PortalLookScreenshots(PortalApp app)
                     var prefix = $"https://app.example.test/{shape}-{theme}/";
                     await prefixes.FillAsync(prefix);
                     await prefixes.BlurAsync();
+                    await prefixes.DispatchEventAsync("change");   // leaving the box did not always send the change on the build machine
                     await rule.GetByTestId("name-rule-save").ClickAsync();
                     rule = member.Locator("section[aria-label='Test tool']").First.GetByTestId("api-client-name-rule");
                     await Assertions.Expect(rule.Locator("code")).ToHaveTextAsync(prefix);
