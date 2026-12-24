@@ -128,13 +128,20 @@ public class SignInProviderSetupTests(PortalApp app) : IAsyncLifetime
         var (admin, adminEmail) = await NewAdminWithEmailAsync();
         var setup = Setup(rig);
 
-        // Not the issuer the provider names itself by, to the last slash.
-        (await setup.CheckAsync(admin, FakeProvider.Issuer)).Ok.ShouldBeTrue();
-        var check = await setup.CheckAsync(admin, FakeProvider.Issuer + "/");
-        check.Ok.ShouldBeFalse();
-        check.Text.ShouldContain($"\"{FakeProvider.Issuer}\"");
-        (await Should.ThrowAsync<SignInProviderException>(() =>
-            setup.SaveAsync(admin, Form(publicClient: true, issuer: FakeProvider.Issuer + "/")))).Message.ShouldContain("names itself");
+        // An address that finds the provider is enough to learn its issuer, exactly as it spells it.
+        foreach (var typed in new[] { FakeProvider.Issuer, FakeProvider.Issuer + "/", "idp.test", " idp.test/ " })
+        {
+            var check = await setup.CheckAsync(admin, typed);
+            check.Ok.ShouldBeTrue(typed);
+            check.Issuer.ShouldBe(FakeProvider.Issuer);
+            check.Text.ShouldContain(FakeProvider.Issuer);
+        }
+        await Should.ThrowAsync<SignInProviderException>(() => setup.CheckAsync(admin, "http://idp.test"));
+        // Saving is still exact: a sign-in is taken only from the issuer as saved.
+        // Saved, it is the provider's own spelling whatever was typed: a sign-in is taken only from that.
+        await setup.SaveAsync(admin, Form(publicClient: true, issuer: "idp.test/"));
+        (await setup.GetAsync(admin)).InForce.ShouldBe(FakeProvider.Issuer);
+        await setup.SaveAsync(admin, Form(publicClient: true, enabled: false));
         (await Should.ThrowAsync<SignInProviderException>(() =>
             setup.SaveAsync(admin, Form(publicClient: true, issuer: "http://idp.test")))).Message.ShouldContain("https");
         (await setup.GetAsync(admin)).InForce.ShouldBeNull();
