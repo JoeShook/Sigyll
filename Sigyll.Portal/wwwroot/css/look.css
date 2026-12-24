@@ -927,3 +927,9 @@ body[data-theme="dark"] .state {
 .command code { flex: 1 1 20rem; overflow-wrap: anywhere; }
 .app-facts dd.app-keys { flex-direction: column; align-items: flex-start; }
 .app-keys .state { margin-left: 0.4rem; }
+
+/* Every multi-line box can be dragged taller by its corner, so a long paste can be seen whole. */
+fluent-text-area::part(control) {
+    resize: vertical;
+    min-height: 3.5rem;
+}

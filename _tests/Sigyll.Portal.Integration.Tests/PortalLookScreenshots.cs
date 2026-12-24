@@ -223,6 +223,16 @@ public class PortalLookScreenshots(PortalApp app)
                     (await warning.InnerTextAsync()).ShouldContain("A key expires on");
                     await member.WaitForTimeoutAsync(1500);
                     await member.Context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
+                    // The box a key is pasted into can be dragged taller, and it grows when it is.
+                    var box = member.GetByTestId("api-client-key").Locator("textarea");
+                    (await box.EvaluateAsync<string>("e => getComputedStyle(e).resize")).ShouldBe("vertical");
+                    await box.ScrollIntoViewIfNeededAsync();
+                    var before = (await box.BoundingBoxAsync())!;
+                    await member.Mouse.MoveAsync(before.X + before.Width - 4, before.Y + before.Height - 4);
+                    await member.Mouse.DownAsync();
+                    await member.Mouse.MoveAsync(before.X + before.Width - 4, before.Y + before.Height + 116, new() { Steps = 6 });
+                    await member.Mouse.UpAsync();
+                    (await box.BoundingBoxAsync())!.Height.ShouldBeGreaterThan(before.Height + 80);
                     var command = member.Locator("#register .command [data-copy]");
                     await command.ScrollIntoViewIfNeededAsync();
                     await command.ClickAsync();
