@@ -10,6 +10,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -18,11 +19,30 @@ using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
 using Sigyll.Portal.Services.ApiAccess;
 using Sigyll.Portal.Services.Email;
+using Sigyll.Portal.Services.SignIn;
 
 namespace Sigyll.Portal.Services.Status;
 
 /// <summary>One thing the portal depends on: working, or what is wrong with it.</summary>
 public sealed record PortalStatusCheck(bool Ok, string Text);
+
+/// <summary>
+/// How people sign in to this portal, and what a sign-in provider has to be told about it. The two paths are the
+/// ones this portal answers on, so they are right to register whether or not a provider is set up yet.
+/// </summary>
+/// <param name="Provider">The provider's settings, or null when the portal signs people in itself.</param>
+public sealed record PortalSignInStatus(string CallbackPath, string SignedOutCallbackPath, PortalProviderStatus? Provider);
+
+/// <summary>The sign-in provider as this portal is set up for it. Names and choices only: no secret, no key.</summary>
+public sealed record PortalProviderStatus(
+    string Issuer,
+    string ClientId,
+    string DisplayName,
+    string Proof,
+    string Scopes,
+    string SecondFactor,
+    bool EmergencyAdminSignIn,
+    bool AllowNewAccounts);
 
 /// <summary>What the System status page shows. Counts, names and settings only: no secrets.</summary>
 public sealed record PortalStatus(
@@ -39,6 +59,7 @@ public sealed record PortalStatus(
     bool StaffSecondFactorRequired,
     string ApiIssuer,
     ApiIssuanceLimits ApiLimits,
+    PortalSignInStatus SignIn,
     int? Accounts,
     int? Staff,
     int? StaffWithoutSecondFactor,
@@ -58,6 +79,8 @@ public class PortalStatusService(
     IOptions<PortalOptions> portal,
     IOptions<PortalEmailOptions> email,
     IOptions<ApiIssuanceLimits> limits,
+    IOptions<ProviderOptions> provider,
+    IOptionsMonitor<OpenIdConnectOptions> providerSignIn,
     IConfiguration configuration,
     IHostEnvironment environment,
     ILogger<PortalStatusService> logger)
@@ -118,6 +141,7 @@ public class PortalStatusService(
             StaffMfa.IsRequired(configuration, environment),
             configuration["ApiAccess:Issuer"] is { Length: > 0 } issuer ? issuer : "The address each request arrives on",
             limits.Value,
+            ReadSignIn(provider.Value),
             accounts, staff, staffWithout, requests, pendingClients, approvedClients, issued,
             DateTimeOffset.UtcNow);
     }
@@ -141,6 +165,65 @@ public class PortalStatusService(
             logger.LogWarning(ex, "System status: the CA did not answer");
             return new PortalStatusCheck(false, "Not answering. The details are in the log.");
         }
+    }
+
+    /// <summary>
+    /// Whether the sign-in provider answers and is the one the settings name, by reading its discovery document.
+    /// Null when there is no provider. Gives up after 5 seconds.
+    /// </summary>
+    public async Task<PortalStatusCheck?> CheckProviderAsync(ClaimsPrincipal admin, CancellationToken ct = default)
+    {
+        DemandAdmin(admin);
+        var settings = provider.Value;
+        if (!settings.IsEnabled)
+            return null;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            var discovery = await providerSignIn.Get(ProviderSignIn.Scheme).ConfigurationManager!.GetConfigurationAsync(timeout.Token);
+            // A sign-in is taken only from the issuer exactly as set, to the last slash.
+            if (!string.Equals(discovery.Issuer, settings.Issuer, StringComparison.Ordinal))
+                return new PortalStatusCheck(false,
+                    $"Answering, but it names itself \"{discovery.Issuer}\". Set Issuer to exactly that, or no sign-in is taken.");
+            return new PortalStatusCheck(true, string.IsNullOrEmpty(discovery.EndSessionEndpoint)
+                ? "Answering. It offers no sign-out address, so signing out here leaves its own session open."
+                : "Answering");
+        }
+        catch (InvalidOperationException ex) when (ex.Message.StartsWith(ProviderOptions.Section, StringComparison.Ordinal))
+        {
+            // One of this portal's own settings does not add up; the message names it and holds no secret.
+            return new PortalStatusCheck(false, ex.Message);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "System status: the sign-in provider did not answer");
+            return new PortalStatusCheck(false, "Not answering at its issuer address. The details are in the log.");
+        }
+    }
+
+    private static PortalSignInStatus ReadSignIn(ProviderOptions settings)
+    {
+        static string Or(string? set, string standard) => string.IsNullOrWhiteSpace(set) ? standard : set;
+        static string List(IEnumerable<string>? values) => string.Join(", ", values ?? []);
+
+        var rule = settings.SecondFactor;
+        var secondFactor = rule.Amr is null && rule.Acr is null
+            ? "amr contains mfa"
+            : string.Join("; or ", new[] { ("amr", List(rule.Amr)), ("acr", List(rule.Acr)) }
+                .Where(part => part.Item2.Length > 0).Select(part => $"{part.Item1} is one of: {part.Item2}"));
+        return new PortalSignInStatus(
+            Or(settings.CallbackPath, ProviderSignIn.CallbackPath),
+            Or(settings.SignedOutCallbackPath, ProviderSignIn.SignedOutCallbackPath),
+            !settings.IsEnabled ? null : new PortalProviderStatus(
+                settings.Issuer!, settings.ClientId!, settings.DisplayName,
+                settings.PublicClient ? "Nothing: a public client, protected by PKCE alone"
+                    : settings.UsesClientKey ? "Its own signing key (private_key_jwt)" + (string.IsNullOrWhiteSpace(settings.ClientKeyId) ? "" : $", key id {settings.ClientKeyId}")
+                    : !string.IsNullOrEmpty(settings.ClientSecret) ? "A client secret"
+                    : "Not set: one of ClientKey, ClientKeyPath, ClientSecret or PublicClient is needed",
+                List(settings.Scopes is { Count: > 0 } scopes ? scopes : ["openid", "email"]),
+                secondFactor.Length > 0 ? secondFactor : "nothing counts: both lists are empty",
+                settings.EmergencyAdminSignIn, settings.AllowNewAccounts));
     }
 
     private static void DemandAdmin(ClaimsPrincipal admin)

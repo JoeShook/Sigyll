@@ -8,7 +8,12 @@
 #endregion
 
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Sigyll.Portal.Integration.Tests.SignIn;
+using Sigyll.Portal.Services.SignIn;
 using Sigyll.Portal.Services.Status;
 using Sigyll.Tests;
 
@@ -43,6 +48,56 @@ public class PortalStatusTests(PortalApp app)
         status.ApiClientsWaitingForStaff.ShouldNotBeNull();
         status.ApiLimits.CertificatesPerHour.ShouldBeGreaterThanOrEqualTo(0);
         (DateTimeOffset.UtcNow - status.CheckedAt).ShouldBeLessThan(TimeSpan.FromMinutes(1));
+    }
+
+    [Fact]
+    public async Task WithoutAProvider_ItSaysWhatAProviderWouldBeTold()
+    {
+        var status = await GetAsync(Principal("PortalAdmin"), checkAuthority: false);
+
+        status.SignIn.Provider.ShouldBeNull();
+        status.SignIn.CallbackPath.ShouldBe("/signin-provider");
+        status.SignIn.SignedOutCallbackPath.ShouldBe("/signout-callback-provider");
+        await using var scope = app.Factory.Services.CreateAsyncScope();
+        (await scope.ServiceProvider.GetRequiredService<PortalStatusService>().CheckProviderAsync(Principal("PortalAdmin"))).ShouldBeNull();
+        await Should.ThrowAsync<UnauthorizedAccessException>(() =>
+            scope.ServiceProvider.GetRequiredService<PortalStatusService>().CheckProviderAsync(Principal("RA")));
+    }
+
+    [Theory]
+    [InlineData(FakeProvider.Issuer, true, "Answering")]
+    [InlineData(FakeProvider.Issuer + "/", false, "names itself")]
+    public async Task WithAProvider_ItShowsTheSetup_AndWhetherTheIssuerIsTheOneThatAnswers(string issuer, bool ok, string says)
+    {
+        await using var idp = new FakeProvider();
+        await using var portal = app.Factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("Auth:Provider:Issuer", issuer);
+            host.UseSetting("Auth:Provider:ClientId", FakeProvider.ClientId);
+            host.UseSetting("Auth:Provider:ClientSecret", FakeProvider.ClientSecret);
+            host.UseSetting("Auth:Provider:DisplayName", "Example accounts");
+            host.UseSetting("Auth:Provider:CallbackPath", "/signin-oidc");
+            host.UseSetting("Auth:Provider:SecondFactor:Acr:0", "urn:example:mfa");
+            host.UseSetting("Auth:Provider:EmergencyAdminSignIn", "true");
+            host.ConfigureTestServices(services => services.Configure<OpenIdConnectOptions>(ProviderSignIn.Scheme,
+                options => options.BackchannelHttpHandler = idp.Handler()));
+        });
+        await using var scope = portal.Services.CreateAsyncScope();
+        var reports = scope.ServiceProvider.GetRequiredService<PortalStatusService>();
+
+        var signIn = (await reports.GetAsync(Principal("PortalAdmin"), checkAuthority: false)).SignIn;
+        var check = await reports.CheckProviderAsync(Principal("PortalAdmin"));
+
+        signIn.CallbackPath.ShouldBe("/signin-oidc");
+        signIn.SignedOutCallbackPath.ShouldBe("/signout-callback-provider");
+        var provider = signIn.Provider.ShouldNotBeNull();
+        (provider.Issuer, provider.ClientId, provider.DisplayName).ShouldBe((issuer, FakeProvider.ClientId, "Example accounts"));
+        provider.Proof.ShouldBe("A client secret");
+        provider.Proof.ShouldNotContain(FakeProvider.ClientSecret);
+        provider.SecondFactor.ShouldBe("acr is one of: urn:example:mfa");
+        provider.EmergencyAdminSignIn.ShouldBeTrue();
+        check.ShouldNotBeNull().Ok.ShouldBe(ok);
+        check.Text.ShouldContain(says);
     }
 
     [Fact]

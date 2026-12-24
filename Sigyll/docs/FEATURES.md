@@ -565,6 +565,10 @@ person is and their roles, and the provider keeps the passwords, passkeys and se
 - `max_age` when a recent sign-in is asked for, and RP-initiated logout when the provider publishes an
   `end_session_endpoint`
 
+A portal admin sees the setup on **System Status**, in the Sign-in card: the redirect and signed-out addresses to
+register at the provider (from the address the portal is reached on), the steps and setting names, and, once a
+provider is set, its settings without any secret and whether it answers under the issuer that was set.
+
 ### Settings (`Auth:Provider`)
 | Setting | |
 |---|---|
