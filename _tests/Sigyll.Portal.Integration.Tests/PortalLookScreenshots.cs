@@ -273,6 +273,27 @@ public class PortalLookScreenshots(PortalApp app)
                 }
                 if (theme == "light" && Wanted($"{shape}-{theme}-selects"))
                     await EverySelectOpensInFullAsync(member);
+                if (shape == "desktop" && Wanted($"{shape}-{theme}-menu"))
+                {
+                    // On a wide screen the header's button folds the menu down to its icons and back; the menu
+                    // has no button of its own.
+                    await member.GotoAsync("/requests");
+                    await member.WaitForTimeoutAsync(2000);
+                    var nav = member.Locator(".fluent-nav-menu");
+                    (await member.Locator(".app-nav .expander").IsVisibleAsync()).ShouldBeFalse();
+                    (await nav.BoundingBoxAsync())!.Width.ShouldBeGreaterThan(200);
+                    await member.GetByTestId("portal-menu-button").ClickAsync();
+                    await member.WaitForTimeoutAsync(600);
+                    (await nav.BoundingBoxAsync())!.Width.ShouldBeLessThan(80);
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-menu-folded.png") });
+                    await member.GetByTestId("portal-menu-button").ClickAsync();
+                    await member.WaitForTimeoutAsync(600);
+                    (await nav.BoundingBoxAsync())!.Width.ShouldBeGreaterThan(200);
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-menu.png") });
+                    // The page that says what Sigyll is can be reached from the menu.
+                    await member.Locator(".app-nav").GetByRole(AriaRole.Link, new() { Name = "About Sigyll" }).ClickAsync();
+                    await member.WaitForURLAsync("**/about");
+                }
                 if (shape == "phone" && Wanted($"{shape}-{theme}-menu"))
                 {
                     // The menu, opened over a page by the header's button.

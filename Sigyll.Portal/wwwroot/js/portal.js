@@ -46,6 +46,15 @@
         window.Blazor.addEventListener('enhancedload', untilFit);
 })();
 
+// The header's menu button. On a phone-width screen its checkbox opens the menu over the page (look.css). On a
+// wider one the same press folds the menu down to its icons and back, through the menu's own hidden control.
+document.addEventListener('change', function (e) {
+    if (!e.target || e.target.id !== 'app-nav-toggle') return;
+    if (window.matchMedia('(max-width: 640px)').matches) return;
+    var own = document.querySelector('.fluent-nav-menu .expander');
+    if (own) own.click();
+});
+
 // Development-only demo logins on the Login page: a button carries the account to fill in; you still press Log in.
 document.addEventListener('click', function (e) {
     var btn = e.target && e.target.closest && e.target.closest('[data-demo-email]');
