@@ -127,9 +127,15 @@ document.addEventListener('click', function (e) {
 document.addEventListener('click', function (e) {
     var button = e.target && e.target.closest && e.target.closest('[data-copy]');
     if (!button || !navigator.clipboard) return;
+    // The words are in their own element when the button also holds an icon.
+    var words = button.querySelector('[data-copy-label]') || button;
     navigator.clipboard.writeText(button.getAttribute('data-copy')).then(function () {
-        var label = button.dataset.copyLabel || (button.dataset.copyLabel = button.textContent);
-        button.textContent = 'Copied';
-        window.setTimeout(function () { button.textContent = label; }, 1500);
+        if (button.dataset.copied) return;
+        button.dataset.copied = words.textContent;
+        words.textContent = 'Copied';
+        window.setTimeout(function () {
+            words.textContent = button.dataset.copied;
+            delete button.dataset.copied;
+        }, 1500);
     });
 });

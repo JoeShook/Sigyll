@@ -135,6 +135,21 @@ public class PortalLookScreenshots(PortalApp app)
                 var member = await OpenAsync(session);
                 foreach (var (name, path) in SignedIn)
                     await ShootAsync(member, name, path);
+                if (shape == "desktop" && theme == "light" && Wanted($"{shape}-{theme}-sign-in-provider"))
+                {
+                    // While a browser is on the page: its Copy buttons put their value on the clipboard and say so.
+                    await member.Context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
+                    await member.GotoAsync("/ra/sign-in-provider");
+                    var buttons = member.Locator("[data-copy]");
+                    await buttons.First.WaitForAsync();
+                    (await buttons.CountAsync()).ShouldBeGreaterThanOrEqualTo(8);
+                    foreach (var button in new[] { buttons.First, buttons.Last })
+                    {
+                        await button.ClickAsync();
+                        await Assertions.Expect(button).ToContainTextAsync("Copied");
+                        (await member.EvaluateAsync<string>("navigator.clipboard.readText()")).ShouldBe(await button.GetAttributeAsync("data-copy"));
+                    }
+                }
                 if (shape == "phone" && Wanted($"{shape}-{theme}-menu"))
                 {
                     // The menu, opened over a page by the header's button.

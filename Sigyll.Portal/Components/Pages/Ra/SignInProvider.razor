@@ -77,7 +77,12 @@ else
                 <div>
                     @Badge(each.InUse, "In use", "Waiting")
                     <span style="opacity: .7;"> @each.Algorithm, made @each.CreatedAt.ToString("u") by @each.CreatedBy</span>
-                    <div style="opacity: .7; overflow-wrap: anywhere;">Key id @each.KeyId</div>
+                    <div style="overflow-wrap: anywhere; margin: .3rem 0;"><span style="opacity: .7;">Key id @each.KeyId</span></div>
+                    <div style="display: flex; gap: .4rem; flex-wrap: wrap;">
+                        @Copy(each.PublicJwkSet, "Public key, as a JSON Web Key Set", "Public key (JWKS)")
+                        @Copy(each.PublicPem, "Public key, as PEM", "Public key (PEM)")
+                        @Copy(each.KeyId, "Key id", "Key id")
+                    </div>
                 </div>
                 <div style="white-space: nowrap;">
                     @if (!each.InUse)
@@ -215,7 +220,7 @@ else
     .provider-records td:first-child { width: 16rem; }
     .provider-records td:last-child { width: 1%; padding-right: 0; white-space: nowrap; }
     .provider-records code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .84rem; display: block; max-height: 9rem; overflow-y: auto; }
-    .provider-copy { font: inherit; font-size: .82rem; padding: .2rem .7rem; border-radius: 4px; cursor: pointer; min-width: 4.6rem;
+    .provider-copy { display: inline-flex; gap: .35rem; align-items: center; font: inherit; font-size: .82rem; padding: .2rem .7rem; border-radius: 4px; cursor: pointer;
         color: inherit; background: transparent; border: 1px solid var(--neutral-stroke-rest); }
     .provider-copy:hover { background: var(--neutral-fill-stealth-hover); }
     .provider-copy:focus-visible { outline: 2px solid var(--accent-fill-rest); outline-offset: 2px; }
@@ -270,6 +275,13 @@ else
     private static RenderFragment Badge(bool? done, string whenDone, string otherwise) =>
         @<span class="provider-badge @(done switch { true => "ok", false => "todo", null => "manual" })">@(done == true ? whenDone : otherwise)</span>;
 
+    /// <summary>A button that puts <paramref name="value"/> on the clipboard and says so (portal.js, data-copy).</summary>
+    private static RenderFragment Copy(string value, string what, string label = "Copy") =>
+        @<button type="button" class="provider-copy" data-copy="@value" aria-label="Copy: @what" title="Copy: @what">
+            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Neutral" />
+            <span data-copy-label>@label</span>
+        </button>;
+
     /// <summary>One value the provider asks for, with a button that copies it (portal.js, data-copy).</summary>
     private static RenderFragment Record(string asks, string value, string? testId, bool copy = true) =>
         @<tr>
@@ -278,7 +290,7 @@ else
             <td>
                 @if (copy)
                 {
-                    <button type="button" class="provider-copy" data-copy="@value" aria-label="Copy: @asks">Copy</button>
+                    @Copy(value, asks)
                 }
             </td>
         </tr>;
