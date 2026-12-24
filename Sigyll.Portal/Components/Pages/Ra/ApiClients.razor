@@ -153,6 +153,8 @@ else
                                   IconStart="@(new Icons.Regular.Size16.Add())">@(client.Grants.Count == 0 ? "Add a trust domain" : "Add another trust domain")</FluentButton>
                 }
             </div>
+
+            <ApiClientNameRule @key="client.Id" Client="client" Saved="NameRuleSaved" />
         </section>
     }
 }
@@ -254,6 +256,13 @@ else
                           OnClick="@(() => AddGrant(client))">Grant</FluentButton>
             <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => _grantFor = null)">Close</FluentButton>
         </div>;
+
+    private async Task NameRuleSaved(string message)
+    {
+        _error = null;
+        _message = message;
+        await Load();
+    }
 
     private Task AddGrant(ApiClient client) => Do(async me =>
     {

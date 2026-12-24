@@ -345,6 +345,56 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnAppWithUriPrefixes_GetsOnlyNamesUnderThem()
+    {
+        const string prefix = "https://app.example.test/client/";
+        var client = await _host.ClientAsync((Software, Client));
+        var owner = ApiIssuanceHost.Principal((await app.FindUserAsync(client.OwnerEmail))!.Id, client.OwnerEmail);
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        object Order(params object[] names) => new
+        {
+            trustDomain = Software, profile = Client, subjectAltNames = names,
+            csr = new CertificateRequest("CN=An app", key, HashAlgorithmName.SHA256).CreateSigningRequestPem(),
+        };
+
+        // Staff set it; a prefix must be an address that ends in a slash.
+        await Should.ThrowAsync<UnauthorizedAccessException>(() =>
+            _host.WithAsync<ApiClientService>(s => s.SetNameRuleAsync(owner, client.Client.Id, prefix)));
+        foreach (var bad in new[] { "https://app.example.test", "https://app.example.test/client", "app.example.test/", "urn:app:", "https://app.example.test/?a=/" })
+        {
+            await Should.ThrowAsync<ApiClientException>(() =>
+                _host.WithAsync<ApiClientService>(s => s.SetNameRuleAsync(ApiIssuanceHost.Staff, client.Client.Id, bad)), bad);
+        }
+        await _host.WithAsync<ApiClientService>(s => s.SetNameRuleAsync(ApiIssuanceHost.Staff, client.Client.Id, $"  {prefix}\r\n\r\n"));
+
+        var profiles = (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray().ToList();
+        profiles[0].GetProperty("uriPrefixes").EnumerateArray().Select(p => p.GetString()).ShouldBe([prefix]);
+
+        var before = _host.Ca.Requests.Count;
+        foreach (var names in new object[][]
+        {
+            Sans("https://fhir.example.test/r4"),
+            Sans(prefix),                                             // the prefix alone names nothing
+            Sans("https://app.example.test/client"),
+            Sans("https://APP.example.test/client/one"),
+            Sans($"{prefix}one", "https://app.example.test.other.test/client/two"),
+            [new { type = "dns", value = "app.example.test" }],
+        })
+        {
+            var refused = (await client.OrderAsync(Order(names))).ShouldBeProblem(HttpStatusCode.Forbidden, "name-not-allowed");
+            refused.Text("detail")!.ShouldContain(prefix);
+        }
+        _host.Ca.Requests.Count.ShouldBe(before);
+
+        (await client.OrderAsync(Order(Sans($"{prefix}one", $"{prefix}two")))).Status.ShouldBe(HttpStatusCode.Created);
+
+        // Taking the prefixes away takes the limit away, and both changes are in the audit trail.
+        await _host.WithAsync<ApiClientService>(s => s.SetNameRuleAsync(ApiIssuanceHost.Staff, client.Client.Id, ""));
+        (await client.OrderAsync(Order(Sans("https://fhir.example.test/r4")))).Status.ShouldBe(HttpStatusCode.Created);
+        (await app.AuditEventsAsync(client.OwnerEmail)).Count(e => e.Action == PortalAuditActions.ApiClientNameRuleChanged).ShouldBe(2);
+    }
+
+    [Fact]
     public async Task AnOrder_NeedsAGrant_ForThatTrustDomainAndProfile()
     {
         var client = await _host.ClientAsync((Software, Client));

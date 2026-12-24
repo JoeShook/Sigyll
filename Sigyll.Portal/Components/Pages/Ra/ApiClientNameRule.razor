@@ -1,0 +1,90 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@* The names an app may ask for: staff type URI prefixes, one per line. *@
+@using Sigyll.Portal.Data.Entities
+@using Sigyll.Portal.Services.ApiAccess
+@inject ApiClientService Clients
+@inject AuthenticationStateProvider AuthState
+
+<div class="app-grants" data-testid="api-client-name-rule">
+    <h3>Names it may ask for</h3>
+    @if (!_editing)
+    {
+        @if (Rule.Limits)
+        {
+            <p class="key-dates" style="margin: 0 0 .5rem;">Only URI names that start with:</p>
+            <ul class="grant-profiles">
+                @foreach (var prefix in Rule.UriPrefixes)
+                {
+                    <li><code>@prefix</code></li>
+                }
+            </ul>
+        }
+        else
+        {
+            <p class="panel-empty">Any name its certificate profiles allow.</p>
+        }
+        <FluentButton Appearance="Appearance.Stealth" OnClick="@Open" data-testid="name-rule-edit"
+                      IconStart="@(new Icons.Regular.Size16.Edit())">@(Rule.Limits ? "Change" : "Limit to a prefix")</FluentButton>
+    }
+    else
+    {
+        <p class="key-dates" style="margin: 0 0 .5rem;">
+            One address per line, each ending in a slash, such as <code>https://app.example.org/client/</code>.
+            Every name the app asks for must then be a URI that starts with one of them. Leave it empty for no limit.
+        </p>
+        <FluentTextArea @bind-Value="_text" Rows="3" Style="width: 100%;" AriaLabel="@($"URI prefixes for {Client.Name}")"
+                        data-testid="name-rule-text" Placeholder="https://app.example.org/client/" />
+        <div class="grant-form">
+            <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="@Save" data-testid="name-rule-save">Save</FluentButton>
+            <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => _editing = false)">Close</FluentButton>
+            @if (_error is not null)
+            {
+                <span role="alert" class="state state-bad" data-testid="name-rule-error">@_error</span>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ApiClient Client { get; set; } = null!;
+
+    /// <summary>Called after the rule is saved, with what to tell the person.</summary>
+    [Parameter] public EventCallback<string> Saved { get; set; }
+
+    private ApiNameRule Rule => ApiNameRule.Of(Client.UriPrefixes);
+
+    private bool _editing;
+    private bool _busy;
+    private string? _text;
+    private string? _error;
+
+    private void Open()
+    {
+        _text = string.Join('\n', Rule.UriPrefixes);
+        _error = null;
+        _editing = true;
+    }
+
+    private async Task Save()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var me = (await AuthState.GetAuthenticationStateAsync()).User;
+            var rule = await Clients.SetNameRuleAsync(me, Client.Id, _text);
+            _editing = false;
+            await Saved.InvokeAsync(rule.Limits
+                ? $"'{Client.Name}' may now ask only for names under {string.Join(" or ", rule.UriPrefixes)}."
+                : $"'{Client.Name}' no longer has a limit on the names it may ask for.");
+        }
+        catch (ApiClientException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
