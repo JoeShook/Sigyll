@@ -275,9 +275,10 @@ body[data-theme="dark"] fluent-card {
     background: var(--sg-accent-on-ink);
 }
 
-/* The header's menu button, for phone-width screens. */
+/* The header's menu button: the one control for the menu at every width. The menu's own is not shown. */
+:root .app-nav .expander { display: none; }
 .app-menu-button {
-    display: none;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 36px;
@@ -295,7 +296,6 @@ body[data-theme="dark"] fluent-card {
 .app-nav-backdrop { display: none; }
 
 @media (max-width: 640px) {
-    .app-menu-button { display: inline-flex; }
     /* Closed, the menu is gone; open, it lies over the page with the page dimmed behind it. */
     :root .app-nav.collapsed { display: none; }
     :root .app-nav { width: min(280px, 84vw) !important; }
