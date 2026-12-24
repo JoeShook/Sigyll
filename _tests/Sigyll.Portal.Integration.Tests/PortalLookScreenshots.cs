@@ -12,6 +12,7 @@ using System.Net;
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using Sigyll.Portal.Services.SignIn;
@@ -49,6 +50,7 @@ public class PortalLookScreenshots(PortalApp app)
         ("certificates", "/certificates"),
         ("about", "/about"),
         ("new-request", "/requests/new"),
+        ("new-request-chosen", "/requests/new?profile=TLS%20Server"),
         ("my-requests", "/requests"),
         ("ra-queue", "/ra/queue"),
         ("exchange-purposes", "/ra/exchange-purposes"),
@@ -81,7 +83,12 @@ public class PortalLookScreenshots(PortalApp app)
         await MakeSignInKeyAsync(email);
 
         var port = FreePort();
-        await using var factory = app.Factory.WithWebHostBuilder(builder => builder.UseStaticWebAssets());
+        await using var factory = app.Factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseStaticWebAssets();
+            // A CA with a catalog, so the request page has kinds of certificate to offer.
+            builder.ConfigureTestServices(Requests.CatalogueCa.Use);
+        });
         factory.UseKestrel(options => options.ListenLocalhost(port, listen => listen.UseHttps()));
         factory.StartServer();
 

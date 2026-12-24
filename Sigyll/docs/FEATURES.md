@@ -193,6 +193,11 @@
   everyone, then For apps, Review (RA staff) and Administration (portal admins). The name in the header opens the
   account menu: account settings, the sign-in provider when one is in use, About, Sign out. Every page uses the same
   words for where a request stands (`RequestWording`); `RequesterOverviewService` reads the lists
+- **Asking for a certificate starts from what is on offer** (`/requests/new`): every Certificate Profile in the CA's
+  catalog, grouped by who it is for (a server; a client or an app), each with its description, how long it is valid,
+  the names it takes and how it is issued (on domain proof, or after a reviewer approves). Choosing one opens the
+  request for it (`/requests/new?profile=<name>`), which states what was chosen and, when there is only one trust
+  domain, states that too instead of asking. `Offering` (Sigyll.Portal/Services) puts a profile into these words
 - **The portal wears the same look**: the same fonts, ink frame, indigo accent and dark theme as the admin app (`Sigyll.Portal/wwwroot/css/look.css`); its account forms sit on a card; on a phone-width screen its menu opens from a header button, and the header keeps to icons. The offer to sign in with another service shows only when one is set up
 - Collapsible navigation menu (FluentNavMenu)
 - Draggable splitter between tree and detail panels
