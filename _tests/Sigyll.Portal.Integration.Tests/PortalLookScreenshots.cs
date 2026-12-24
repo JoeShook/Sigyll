@@ -71,6 +71,7 @@ public class PortalLookScreenshots(PortalApp app)
         var totpKey = (await app.CreateUserAsync(email, authenticator: true, passkeys: 0, "RA", "PortalAdmin"))!;
 
         await RegisterAppsAsync(email);
+        await MakeSignInKeyAsync(email);
 
         var port = FreePort();
         await using var factory = app.Factory.WithWebHostBuilder(builder => builder.UseStaticWebAssets());
@@ -212,6 +213,21 @@ public class PortalLookScreenshots(PortalApp app)
     }
 
     /// <summary>Two apps for the API access pages to show: one approved, one waiting.</summary>
+    /// <summary>A sign-in key, waiting, so the Sign-in Provider page is drawn with its public half to copy.</summary>
+    private async Task MakeSignInKeyAsync(string email)
+    {
+        var user = (await app.FindUserAsync(email))!;
+        var me = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [
+                new(System.Security.Claims.ClaimTypes.NameIdentifier, user.Id),
+                new(System.Security.Claims.ClaimTypes.Name, email),
+                new(System.Security.Claims.ClaimTypes.Role, "PortalAdmin"),
+            ],
+            "look", System.Security.Claims.ClaimTypes.Name, System.Security.Claims.ClaimTypes.Role));
+        using var scope = app.Factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Services.SignIn.SignInProviderService>().MakeKeyAsync(me);
+    }
+
     private async Task RegisterAppsAsync(string email)
     {
         var user = (await app.FindUserAsync(email))!;

@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Sigyll.Contracts;
 using Sigyll.Portal.Components.Account;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
@@ -52,6 +53,7 @@ public sealed record PortalStatus(
     string Started,
     string? HostRevision,
     string Environment,
+    HostRuntime Host,
     PortalStatusCheck Database,
     PortalStatusCheck? CertificateAuthority,
     string CertificateAuthorityAddress,
@@ -135,6 +137,7 @@ public class PortalStatusService(
             version, revision, built, Stamp(StartedUtc),
             System.Environment.GetEnvironmentVariable("K_REVISION"),
             environment.EnvironmentName,
+            HostRuntime.Current,
             database, authority,
             string.IsNullOrWhiteSpace(portal.Value.CaBaseUrl) ? "(not set)" : portal.Value.CaBaseUrl,
             mail.IsConfigured ? $"{mail.Host}:{mail.Port}, from {mail.FromAddress}" : "Not set up: no account mail is sent",

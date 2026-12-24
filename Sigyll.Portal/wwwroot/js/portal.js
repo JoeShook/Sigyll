@@ -121,3 +121,15 @@ document.addEventListener('click', function (e) {
     // Coming back to this one from the browser's cache must not find the bar still running.
     window.addEventListener('pageshow', stop);
 })();
+
+// A button with data-copy puts that text on the clipboard and says so for a moment. On the document, so it
+// works on pages drawn later.
+document.addEventListener('click', function (e) {
+    var button = e.target && e.target.closest && e.target.closest('[data-copy]');
+    if (!button || !navigator.clipboard) return;
+    navigator.clipboard.writeText(button.getAttribute('data-copy')).then(function () {
+        var label = button.dataset.copyLabel || (button.dataset.copyLabel = button.textContent);
+        button.textContent = 'Copied';
+        window.setTimeout(function () { button.textContent = label; }, 1500);
+    });
+});
