@@ -235,6 +235,7 @@ WithDevHostName(portal, DevLocalhostDns.PortalHost);
 // AppHost that describes it the same way (resource "mailpit", the same name, image and ports) reuses it.
 // Mail:Mode "none" in user secrets leaves the portal's own Portal:Email settings alone.
 var mail = builder.Configuration.GetSection("Mail");
+IResourceBuilder<ContainerResource>? mailServer = null;
 if (!string.Equals(mail["Mode"], "none", StringComparison.OrdinalIgnoreCase))
 {
     var smtpPort = int.TryParse(mail["SmtpPort"], out var smtp) ? smtp : 1025;
@@ -250,7 +251,11 @@ if (!string.Equals(mail["Mode"], "none", StringComparison.OrdinalIgnoreCase))
         .WithEnvironment("Portal__Email__Security", "None")
         .WithEnvironment("Portal__Email__FromAddress", mail["FromAddress"] ?? "portal@sigyll.dev.localhost")
         .WaitFor(mailpit);
+    mailServer = mailpit;
 }
+
+// Sign-in on this machine: an accounts server the portal signs people in through (LocalAccounts.cs).
+LocalAccounts.Add(builder, postgres, portal, mailServer);
 
 builder.Build().Run();
 
