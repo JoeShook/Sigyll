@@ -17,6 +17,14 @@ using Sigyll.ServiceDefaults;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Check how the services fit together when the portal starts, in every environment. ASP.NET Core does this
+// only in Development, so a mistake would otherwise show there and nowhere else, tests included.
+builder.Host.UseDefaultServiceProvider(options =>
+{
+    options.ValidateScopes = true;
+    options.ValidateOnBuild = true;
+});
+
 // Aspire service defaults (OTel, health checks, service discovery) when running under the AppHost.
 var useServiceDefaults = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] is not null;
 if (useServiceDefaults)

@@ -159,13 +159,14 @@ public sealed record DpopResult(string Thumbprint, string Identifier, DateTimeOf
 }
 
 /// <summary>Remembers each proof until it is too old to be accepted, so the same one is refused if sent again.</summary>
-public sealed class DpopProofLog(DbContextOptions<PortalDbContext> options)
+public sealed class DpopProofLog(IServiceScopeFactory scopes)
 {
     /// <summary>Records the proof; false when it was used before.</summary>
     public async Task<bool> TryUseAsync(DpopResult proof, DateTimeOffset now)
     {
         // A context of its own: the record must be saved whatever happens to the request.
-        await using var db = new PortalDbContext(options);
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         await db.ApiDpopProofs.Where(p => p.ExpiresAt < now.UtcDateTime).ExecuteDeleteAsync();
         db.ApiDpopProofs.Add(new ApiDpopProof
         {
