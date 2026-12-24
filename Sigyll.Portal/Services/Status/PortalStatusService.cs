@@ -172,7 +172,7 @@ public class PortalStatusService(
 
     /// <summary>
     /// Whether the sign-in provider answers and is the one the settings name, by reading its discovery document.
-    /// Null when there is no provider. Gives up after 5 seconds.
+    /// Null when there is no provider. Gives up after 10 seconds.
     /// </summary>
     public async Task<PortalStatusCheck?> CheckProviderAsync(ClaimsPrincipal admin, CancellationToken ct = default)
     {
@@ -182,9 +182,9 @@ public class PortalStatusService(
             return null;
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            var discovery = await providerSignIn.Get(ProviderSignIn.Scheme).ConfigurationManager!.GetConfigurationAsync(timeout.Token);
+            // The wait is on the task: the fetch itself does not stop when asked to.
+            var discovery = await providerSignIn.Get(ProviderSignIn.Scheme).ConfigurationManager!.GetConfigurationAsync(ct)
+                .WaitAsync(TimeSpan.FromSeconds(10), ct);
             // A sign-in is taken only from the issuer exactly as set, to the last slash.
             if (!string.Equals(discovery.Issuer, settings.Issuer, StringComparison.Ordinal))
                 return new PortalStatusCheck(false,
@@ -201,7 +201,9 @@ public class PortalStatusService(
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogWarning(ex, "System status: the sign-in provider did not answer");
-            return new PortalStatusCheck(false, "Not answering at its issuer address. The details are in the log.");
+            return new PortalStatusCheck(false, ex is TimeoutException
+                ? "This portal could not reach it within 10 seconds. If its address opens in a browser, the portal's own network has no way out to it."
+                : "Not answering at its issuer address. The details are in the log.");
         }
     }
 

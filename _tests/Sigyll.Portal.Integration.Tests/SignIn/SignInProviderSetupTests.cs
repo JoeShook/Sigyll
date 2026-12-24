@@ -158,6 +158,32 @@ public class SignInProviderSetupTests(PortalApp app) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AProviderThePortalCannotReach_IsGivenUpOn_AndThePageSaysSo()
+    {
+        // The portal's wire to the provider leads nowhere, as from a network with no way out.
+        await using var portal = app.Factory.WithWebHostBuilder(host => host.ConfigureTestServices(services =>
+            services.Configure<OpenIdConnectOptions>(ProviderSignIn.Scheme, options => options.BackchannelHttpHandler = new NoWayOut())));
+        var setup = portal.Services.CreateScope().ServiceProvider.GetRequiredService<SignInProviderService>();
+        var admin = await NewAdminAsync();
+        var started = DateTime.UtcNow;
+
+        var check = await setup.CheckAsync(admin, "accounts.example.test");
+
+        check.Ok.ShouldBeFalse();
+        check.Text.ShouldContain("could not reach https://accounts.example.test");
+        (DateTime.UtcNow - started).ShouldBeLessThan(TimeSpan.FromSeconds(20));
+        (await Should.ThrowAsync<SignInProviderException>(() =>
+            setup.SaveAsync(admin, Form(publicClient: true, issuer: "accounts.example.test")))).Message.ShouldContain("could not reach");
+    }
+
+    /// <summary>A connection that never opens and does not stop trying when asked to.</summary>
+    private sealed class NoWayOut : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            new TaskCompletionSource<HttpResponseMessage>().Task;
+    }
+
+    [Fact]
     public async Task AProviderNamedByTheDeployment_IsShown_AndNotChangedFromThePortal()
     {
         await using var rig = Start(
