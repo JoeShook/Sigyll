@@ -197,7 +197,7 @@ public class PortalLookScreenshots(PortalApp app)
                     await domains.First.WaitForAsync();
                     (await domains.CountAsync()).ShouldBe(2);
                     await member.WaitForTimeoutAsync(1500);
-                    await domains.Last.GetByRole(AriaRole.Button, new() { Name = "Add a certificate profile" }).ClickAsync();
+                    await domains.Last.Locator("fluent-button", new() { HasText = "Add a certificate profile" }).ClickAsync();
                     await member.GetByTestId("grant-profile").WaitForAsync();
                     // The trust domain is the one the button sat under, so only the profile is asked for.
                     (await member.GetByTestId("grant-trust-domain").CountAsync()).ShouldBe(0);
@@ -321,7 +321,7 @@ public class PortalLookScreenshots(PortalApp app)
             await page.WaitForTimeoutAsync(2500);
             // A row of the request form's names, each with a drop-down, is there once one is added.
             if (first is not null)
-                await page.GetByRole(AriaRole.Button, new() { Name = first }).ClickAsync();
+                await page.Locator("fluent-button", new() { HasText = first }).ClickAsync();
             var selects = page.Locator("fluent-dropdown");
             await selects.First.WaitForAsync();
             for (var i = 0; i < await selects.CountAsync(); i++)

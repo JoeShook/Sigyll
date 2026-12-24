@@ -94,7 +94,7 @@ fluent-text[class*="sg-typo-"] {
     font-weight: 400;
     color: var(--colorNeutralForeground1);
 }
-fluent-text[class*="sg-typo-"] > * {
+:root fluent-text[class*="sg-typo-"][class] > * {
     font: inherit;
     letter-spacing: inherit;
     color: inherit;

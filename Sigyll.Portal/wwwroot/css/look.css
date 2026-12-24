@@ -93,7 +93,7 @@ fluent-text[class*="sg-typo-"] {
     font-weight: 400;
     color: var(--colorNeutralForeground1);
 }
-fluent-text[class*="sg-typo-"] > * {
+:root fluent-text[class*="sg-typo-"][class] > * {
     font: inherit;
     letter-spacing: inherit;
     color: inherit;
@@ -564,8 +564,7 @@ body[data-theme="dark"] fluent-message-bar[intent="info"] {
         font-size: 0;
     }
     :root .app-nav.collapsed .expand-icon,
-    :root .app-nav.collapsed .fluent-navsubitemgroup,
-    :root .app-nav.collapsed .app-nav-section {
+    :root .app-nav.collapsed .fluent-navsubitemgroup {
         display: none;
     }
 }
@@ -935,11 +934,13 @@ body[data-theme="dark"] .state {
     white-space: nowrap;
     overflow: hidden;
 }
-.app-nav.collapsed .app-nav-section {
-    height: 1px;
-    margin: 0.6rem 0.5rem;
-    font-size: 0;
-    background: rgba(238, 242, 248, 0.16);
+@media (min-width: 641px) {
+    .app-nav.collapsed .app-nav-section {
+        height: 1px;
+        margin: 0.6rem 0.5rem;
+        font-size: 0;
+        background: rgba(238, 242, 248, 0.16);
+    }
 }
 
 /* The account menu in the header (MainLayout.razor): a <details>, so it opens without script. */
