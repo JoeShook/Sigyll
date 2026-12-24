@@ -738,3 +738,16 @@ body[data-theme="dark"] .state {
         margin-top: 0.3rem;
     }
 }
+
+/* Choosing what to request (NewRequest.razor): the lines under a kind's name, and the kind once chosen. */
+.sg-item-line { display: block; }
+.request-chosen {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem 1.5rem;
+    max-width: 760px;
+}
+.request-chosen p { margin: 0 0 0.3rem; }
+.request-chosen > div { flex: 1 1 20rem; min-width: 0; }
