@@ -26,19 +26,19 @@
                 <Authorized>
                     <FluentAnchor Href="Account/Manage" Appearance="Appearance.Stealth"
                                   IconStart="@(new Icons.Regular.Size20.Person())">
-                        <span class="portal-account-name">@context.User.Identity?.Name</span>
+                        <span class="portal-account-name" data-testid="portal-account-name">@context.User.Identity?.Name</span>
                     </FluentAnchor>
                     <form action="Account/Logout" method="post" style="display: inline; margin: 0;">
                         <AntiforgeryToken />
                         <input type="hidden" name="ReturnUrl" value="" />
                         <FluentButton Type="ButtonType.Submit" Appearance="Appearance.Stealth"
-                                      IconStart="@(new Icons.Regular.Size20.SignOut())" Title="Sign out">
+                                      IconStart="@(new Icons.Regular.Size20.SignOut())" Title="Sign out" data-testid="portal-sign-out">
                             <span class="portal-logout-word">Sign out</span>
                         </FluentButton>
                     </form>
                 </Authorized>
                 <NotAuthorized>
-                    <FluentAnchor Href="Account/Login" Appearance="Appearance.Stealth">Sign in</FluentAnchor>
+                    <FluentAnchor Href="Account/Login" Appearance="Appearance.Stealth" data-testid="portal-sign-in">Sign in</FluentAnchor>
                     @* With a sign-in provider, accounts are made there. *@
                     @if (!SignInProvider.Value.IsEnabled)
                     {

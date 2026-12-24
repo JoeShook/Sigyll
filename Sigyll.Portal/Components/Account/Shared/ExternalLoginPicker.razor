@@ -17,7 +17,7 @@
             <p>
                 @foreach (var provider in externalLogins)
                 {
-                    <button type="submit" class="btn btn-primary" name="provider" value="@provider.Name" title="Log in using your @provider.DisplayName account">@string.Format(ButtonText, provider.DisplayName)</button>
+                    <button type="submit" class="btn btn-primary" name="provider" value="@provider.Name" data-testid="provider-sign-in" title="Log in using your @provider.DisplayName account">@string.Format(ButtonText, provider.DisplayName)</button>
                 }
             </p>
         </div>
