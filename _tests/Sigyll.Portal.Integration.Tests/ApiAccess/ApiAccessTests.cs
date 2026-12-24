@@ -618,7 +618,10 @@ public class ApiAccessTests(PortalApp app)
         var mine = await Browser.GetAsync(browser, "/api-access");
         mine.Url.AbsolutePath.ShouldBe("/api-access");
         mine.Html.ShouldContain("API Access");
-        mine.Html.ShouldContain("Register an app");
+        // With no app yet, the page says how it works and leads to the page that registers one.
+        mine.Html.ShouldContain("Register your first app");
+        mine.Html.ShouldContain("href=\"api-access/new\"");
+        (await Browser.GetAsync(browser, "/api-access/new")).Html.ShouldContain("openssl req -x509");
         (await Browser.GetAsync(browser, "/ra/api-clients")).Url.AbsolutePath.ShouldBe("/Account/AccessDenied");
 
         // With an app registered, the page lists it with its client identifier and key.
@@ -627,8 +630,21 @@ public class ApiAccessTests(PortalApp app)
             Principal((await app.FindUserAsync(email))!.Id, email));
         var listed = await Browser.GetAsync(browser, "/api-access");
         listed.Html.ShouldContain(client.ClientId);
-        listed.Html.ShouldContain("EC P-256");
-        listed.Html.ShouldContain("Waiting for staff to approve it");
+        listed.Html.ShouldContain($"href=\"api-access/{client.Id}\"");
+        listed.Html.ShouldNotContain("Register your first app");
+
+        // The app's own page has its key, and what was uploaded for it.
+        var own = await Browser.GetAsync(browser, $"/api-access/{client.Id}");
+        own.Html.ShouldContain(client.ClientId);
+        own.Html.ShouldContain("EC P-256");
+        own.Html.ShouldContain("Waiting for staff to approve it");
+        own.Html.ShouldContain("-----BEGIN CERTIFICATE-----");
+
+        // Another account's app is not shown.
+        var stranger = await RegisterAsync(TestKeys.Certificate(key), approve: false);
+        var others = await Browser.GetAsync(browser, $"/api-access/{stranger.Id}");
+        others.Html.ShouldContain("not one of yours");
+        others.Html.ShouldNotContain(stranger.ClientId);
     }
 
     // ---- helpers ----

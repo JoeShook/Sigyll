@@ -215,9 +215,13 @@ public class PortalLookScreenshots(PortalApp app)
                 }
                 if (Wanted($"{shape}-{theme}-api-key-steps"))
                 {
-                    // The owner's own page: a key close to its expiry is called out, and the command that makes a
-                    // key and its certificate has a Copy button that works.
+                    // The owner's list names each app and says when a key is close to its expiry; the app's name
+                    // leads to its own page, where the key is called out.
                     await member.GotoAsync("/api-access");
+                    var row = member.GetByTestId("api-client").Filter(new() { HasText = "Test tool" });
+                    await Assertions.Expect(row.GetByTestId("api-key-state")).ToContainTextAsync("expires in");
+                    await row.GetByRole(AriaRole.Link, new() { Name = "Test tool" }).ClickAsync();
+                    await member.WaitForURLAsync(new System.Text.RegularExpressions.Regex(@"/api-access/\d+$"));
                     var warning = member.Locator("section[aria-label='Test tool']").First.GetByTestId("api-key-warning");
                     await warning.WaitForAsync();
                     (await warning.InnerTextAsync()).ShouldContain("A key expires on");
@@ -247,6 +251,19 @@ public class PortalLookScreenshots(PortalApp app)
                     await member.Mouse.MoveAsync(before.X + before.Width - 4, before.Y + before.Height + 116, new() { Steps = 6 });
                     await member.Mouse.UpAsync();
                     (await box.BoundingBoxAsync())!.Height.ShouldBeGreaterThan(before.Height + 80);
+                    if (Wanted($"{shape}-{theme}-api-app"))
+                    {
+                        await member.GotoAsync(member.Url);
+                        await warning.WaitForAsync();
+                        await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-app.png"), FullPage = true });
+                    }
+                    // Registering has a page of its own; the command that makes a key has a Copy button that works.
+                    await member.GotoAsync("/api-access");
+                    await member.WaitForTimeoutAsync(1500);
+                    await member.GetByTestId("api-client-new").ClickAsync();
+                    await member.WaitForURLAsync("**/api-access/new");
+                    // The page is drawn again when its circuit starts; wait for that before touching it.
+                    await member.WaitForTimeoutAsync(1500);
                     var command = member.Locator("#register .command [data-copy]");
                     await command.ScrollIntoViewIfNeededAsync();
                     await command.ClickAsync();
