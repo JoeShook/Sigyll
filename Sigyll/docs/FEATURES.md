@@ -700,19 +700,23 @@ to `on` keeps them, for a run that proves them. The lock after wrong passwords i
 - With `AllowNewAccounts` off, an unknown pair is turned away
 
 ### The portal's own sign-in is closed
-- The login page shows the provider's button and takes no password or passkey
+- Signing in goes straight to the provider: Sign in, and any page that needs an account, send the browser there
+  with no page of the portal's in between, and bring it back to the page that was asked for
+- A sign-in the provider did not finish ends on a page that says so and offers the provider again
+  (`/Account/LoginStopped`). The same page, at the login address, is what someone already signed in gets. It
+  takes no password or passkey
 - Registering, password reset, the authenticator, emailed-code and recovery-code steps, and the passkey endpoints
-  lead back to the login page; nothing posted to them is taken
+  lead to the provider too; nothing posted to them is taken
 - Under Account, the password, passkey, two-factor and external login pages are gone. Profile, email and personal
   data stay
 - The rule also holds where a session is made (`PortalSignInManager.SignInWithClaimsAsync`), whatever page asked
 
 ### Emergency sign-in for administrators
-- With a provider, the login page offers the provider and nothing else. `EmergencyAdminSignIn` opens the
-  portal's own login form at its own address, `/Account/EmergencyLogin`, which the login page neither links to
-  nor mentions; the Sign-in Provider page shows it, with a copy button. Only an account in the PortalAdmin role
+- With a provider, signing in offers the provider and nothing else. `EmergencyAdminSignIn` opens the
+  portal's own login form at its own address, `/Account/EmergencyLogin`, which no page links to or mentions
+  but the Sign-in Provider page, which shows it with a copy button. Only an account in the PortalAdmin role
   gets in with it; anyone else is refused, and the refusal is in the audit trail. The address is not a secret
-  and nothing rests on it being one. While the emergency sign-in is closed, the address leads to the login page
+  and nothing rests on it being one. While the emergency sign-in is closed, the address leads to the provider
 - Registering stays closed
 - It is for two things: getting in when the provider can't be reached, and connecting an administrator's account
   from before the provider. That administrator (the bootstrap admin, say) logs in the portal's own way, adds the

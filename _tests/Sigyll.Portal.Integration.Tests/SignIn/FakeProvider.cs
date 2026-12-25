@@ -51,6 +51,12 @@ public sealed class FakeProvider : IAsyncDisposable
 
     public bool OffersEndSession { get; set; } = true;
 
+    /// <summary>
+    /// Nobody is signed in at the provider: it shows its sign-in page and sends nobody back. Otherwise it takes
+    /// <see cref="User"/> as signed in already and sends the browser straight back.
+    /// </summary>
+    public bool AsksWhoIsThere { get; set; }
+
     /// <summary>The query of the last authorization request, and how the client last proved itself.</summary>
     public IQueryCollection? LastAuthorization { get; private set; }
     public string? LastClientAuthentication { get; private set; }
@@ -95,6 +101,8 @@ public sealed class FakeProvider : IAsyncDisposable
         _app.MapGet("/authorize", (HttpRequest request) =>
         {
             LastAuthorization = request.Query;
+            if (AsksWhoIsThere)
+                return Results.Content("<!DOCTYPE html><title>Sign in</title><h1>Sign in to Example accounts</h1>", "text/html");
             var code = Guid.NewGuid().ToString("N");
             _grants[code] = new Grant(request.Query["nonce"]!, request.Query["code_challenge"]!, request.Query["redirect_uri"]!, User);
             return Results.Redirect($"{request.Query["redirect_uri"]}?code={code}&state={Uri.EscapeDataString(request.Query["state"]!)}");

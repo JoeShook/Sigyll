@@ -24,22 +24,9 @@ internal static class IdentityComponentsEndpointRouteBuilderExtensions
 
         accountGroup.MapPost("/PerformExternalLogin", (
             HttpContext context,
-            [FromServices] SignInManager<PortalUser> signInManager,
             [FromForm] string provider,
             [FromForm] string returnUrl) =>
-        {
-            IEnumerable<KeyValuePair<string, StringValues>> query = [
-                new("ReturnUrl", returnUrl),
-                new("Action", ExternalLogin.LoginCallbackAction)];
-
-            var redirectUrl = UriHelper.BuildRelative(
-                context.Request.PathBase,
-                "/Account/ExternalLogin",
-                QueryString.Create(query));
-
-            var properties = signInManager.ConfigureExternalAuthenticationProperties(provider, redirectUrl);
-            return TypedResults.Challenge(properties, [provider]);
-        });
+            TypedResults.Challenge(Sigyll.Portal.Services.SignIn.ProviderSignIn.Begin(context, provider, returnUrl), [provider]));
 
         accountGroup.MapPost("/Logout", async Task<IResult> (
             HttpContext context,

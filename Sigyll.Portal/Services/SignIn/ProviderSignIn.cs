@@ -12,12 +12,15 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
+using Sigyll.Portal.Components.Account.Pages;
+using Sigyll.Portal.Data;
 
 namespace Sigyll.Portal.Services.SignIn;
 
@@ -105,6 +108,16 @@ public sealed class ProviderOptions
     /// does not link to it or mention it: with a provider, the login page offers the provider and nothing else.
     /// </summary>
     public const string EmergencyLoginPath = "/Account/EmergencyLogin";
+
+    /// <summary>The address people sign in at. With a provider it leads straight there and shows nothing itself.</summary>
+    public const string LoginPath = "/Account/Login";
+
+    /// <summary>
+    /// Where a sign-in through the provider that did not finish ends: a page that says why and offers another try.
+    /// It has its own address because <see cref="LoginPath"/> would send the browser to the provider again, and a
+    /// provider that keeps refusing would then send it round without end.
+    /// </summary>
+    public const string LoginStoppedPath = "/Account/LoginStopped";
 
     /// <summary>The <c>typ</c> of the token the portal signs to prove itself to the provider (RFC 7523 as revised).</summary>
     public const string ClientAssertionType = "client-authentication+jwt";
@@ -273,7 +286,7 @@ public static class ProviderSignIn
                 context.Response.Cookies.Append(Sigyll.Portal.Components.Account.IdentityRedirectManager.StatusCookieName,
                     $"Error: {provider.DisplayName} did not finish the sign-in. The portal's log has the reason.",
                     new CookieOptions { SameSite = SameSiteMode.Strict, HttpOnly = true, IsEssential = true, Secure = true, MaxAge = TimeSpan.FromSeconds(5) });
-                context.Response.Redirect(context.HttpContext.User.Identity?.IsAuthenticated == true ? "/Account/Manage/ExternalLogins" : "/Account/Login");
+                context.Response.Redirect(context.HttpContext.User.Identity?.IsAuthenticated == true ? "/Account/Manage/ExternalLogins" : ProviderOptions.LoginStoppedPath);
                 context.HandleResponse();
                 return Task.CompletedTask;
             };
@@ -306,9 +319,10 @@ public static class ProviderSignIn
     /// When the provider is the only way in (<see cref="ProviderOptions.IsOnlyWay"/>), closes the portal's own
     /// sign-in: its pages lead back to the login page or the profile, and nothing posted to them is taken. With
     /// the emergency sign-in on they are open again, except registering; who may then use them to sign in is
-    /// decided at sign-in (<c>PortalSignInManager</c>). With a provider the login page itself never takes a
-    /// password or passkey: the emergency sign-in has its own address (<see cref="ProviderOptions.EmergencyLoginPath"/>),
-    /// which is there only while the emergency sign-in is open.
+    /// decided at sign-in (<c>PortalSignInManager</c>). With a provider the login address shows no page of its own:
+    /// it sends whoever is not signed in straight to the provider (<see cref="ProviderOptions.LoginPath"/>). The
+    /// emergency sign-in has its own address (<see cref="ProviderOptions.EmergencyLoginPath"/>), which is there
+    /// only while the emergency sign-in is open.
     /// </summary>
     public static WebApplication UseProviderOnlySignIn(this WebApplication app)
     {
@@ -328,14 +342,18 @@ public static class ProviderSignIn
             {
                 // No emergency sign-in to offer: without a provider the login page is the portal's own sign-in already.
                 if (reading)
-                    context.Response.Redirect("/Account/Login");
+                    context.Response.Redirect(ProviderOptions.LoginPath);
                 else
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
             }
             if (!provider.IsEnabled)
             {
-                await next();
+                // No provider, so no sign-in of its to have stopped: the login page is the portal's own.
+                if (path.Equals(ProviderOptions.LoginStoppedPath, StringComparison.OrdinalIgnoreCase))
+                    context.Response.Redirect(ProviderOptions.LoginPath);
+                else
+                    await next();
                 return;
             }
 
@@ -344,20 +362,59 @@ public static class ProviderSignIn
             if (provider.IsOnlyWay ? OwnSignInPaths.Any(own => path.StartsWithSegments(own)) : path.StartsWithSegments("/Account/Register"))
             {
                 if (reading)
-                    context.Response.Redirect(context.User.Identity?.IsAuthenticated == true ? "/Account/Manage" : "/Account/Login");
+                    context.Response.Redirect(context.User.Identity?.IsAuthenticated == true ? "/Account/Manage" : ProviderOptions.LoginPath);
                 else
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
             }
-            // The login page itself stays, to show the provider's button, but takes no password or passkey.
-            if (!reading && path.Equals("/Account/Login", StringComparison.OrdinalIgnoreCase))
+            if (path.Equals(ProviderOptions.LoginPath, StringComparison.OrdinalIgnoreCase)
+                || path.Equals(ProviderOptions.LoginStoppedPath, StringComparison.OrdinalIgnoreCase))
             {
-                context.Response.StatusCode = StatusCodes.Status404NotFound;
-                return;
+                // Neither address takes a password or passkey.
+                if (!reading)
+                {
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                    return;
+                }
+                // The provider is the one way in, so signing in starts there with no page in between. Someone
+                // signed in already is here because a page refused them: they get the page, which lets them sign
+                // in as someone else, where the provider would only send the same person back.
+                if (HttpMethods.IsGet(context.Request.Method)
+                    && path.Equals(ProviderOptions.LoginPath, StringComparison.OrdinalIgnoreCase)
+                    && context.User.Identity?.IsAuthenticated != true)
+                {
+                    // A page's script following a link here can't go on to the provider: the browser holds a
+                    // script's requests to this site. It is told to load the address whole instead, the way
+                    // Blazor has a page's script leave for another address.
+                    if (context.Request.Headers.Accept.Any(a => a?.Contains("blazor-enhanced-nav=on", StringComparison.OrdinalIgnoreCase) == true))
+                    {
+                        context.Response.Headers["blazor-enhanced-nav-redirect-location"] =
+                            UriHelper.BuildRelative(context.Request.PathBase, context.Request.Path, context.Request.QueryString);
+                        return;
+                    }
+                    // Nothing left over from an earlier try.
+                    await context.SignOutAsync(IdentityConstants.ExternalScheme);
+                    await context.ChallengeAsync(Scheme, Begin(context, Scheme, context.Request.Query["ReturnUrl"]));
+                    return;
+                }
             }
             await next();
         });
         return app;
+    }
+
+    /// <summary>
+    /// What a sign-in through <paramref name="scheme"/> starts with: the browser comes back to the page that
+    /// finishes the sign-in, and goes on from there to <paramref name="returnUrl"/>.
+    /// </summary>
+    internal static AuthenticationProperties Begin(HttpContext context, string scheme, string? returnUrl)
+    {
+        var back = UriHelper.BuildRelative(
+            context.Request.PathBase,
+            "/Account/ExternalLogin",
+            QueryString.Create(new KeyValuePair<string, string?>[] { new("ReturnUrl", returnUrl), new("Action", ExternalLogin.LoginCallbackAction) }));
+        return context.RequestServices.GetRequiredService<SignInManager<PortalUser>>()
+            .ConfigureExternalAuthenticationProperties(scheme, back);
     }
 
     /// <summary>
