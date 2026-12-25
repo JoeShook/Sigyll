@@ -63,6 +63,25 @@ public class PortalLookScreenshots(PortalApp app)
         ("account", "/Account/Manage"),
     ];
 
+    /// <summary>
+    /// Types into a FluentUI text area and makes sure the component took the text. On a slow machine the box
+    /// inside can hold the text while the component still reports its old value, and a Save clicked then sends
+    /// the old one; typing again once the component has settled gets through.
+    /// </summary>
+    private static async Task TypeIntoAsync(ILocator textArea, string text)
+    {
+        var inner = textArea.Locator("textarea");
+        for (var attempt = 0; ; attempt++)
+        {
+            await inner.FillAsync(text);
+            await inner.BlurAsync();
+            if (await textArea.EvaluateAsync<string>("box => box.value ?? ''") == text) return;
+            if (attempt == 9) throw new InvalidOperationException($"The text area never took '{text}'.");
+            await inner.FillAsync("");
+            await textArea.Page.WaitForTimeoutAsync(300);
+        }
+    }
+
     [PortalLookFact]
     public async Task EveryPage_AtDesktopAndPhoneWidths_InBothThemes()
     {
@@ -222,8 +241,7 @@ public class PortalLookScreenshots(PortalApp app)
                     // typed before then: wait until it has.
                     await rule.GetByTestId("name-rule-text").EvaluateAsync(
                         "box => new Promise(done => { const wait = () => box.__fuib && box.__fuib['attr-value'] ? done() : setTimeout(wait, 50); wait(); })");
-                    await prefixes.FillAsync("https://app.example.test/client");
-                    await prefixes.BlurAsync();
+                    await TypeIntoAsync(rule.GetByTestId("name-rule-text"), "https://app.example.test/client");
                     await rule.GetByTestId("name-rule-save").ClickAsync();
                     try
                     {
@@ -239,8 +257,7 @@ public class PortalLookScreenshots(PortalApp app)
                     await rule.ScrollIntoViewIfNeededAsync();
                     await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-client-name-rule.png") });
                     var prefix = $"https://app.example.test/{shape}-{theme}/";
-                    await prefixes.FillAsync(prefix);
-                    await prefixes.BlurAsync();
+                    await TypeIntoAsync(rule.GetByTestId("name-rule-text"), prefix);
                     await rule.GetByTestId("name-rule-save").ClickAsync();
                     rule = member.Locator("section[aria-label='Test tool']").First.GetByTestId("api-client-name-rule");
                     await Assertions.Expect(rule.Locator("code")).ToHaveTextAsync(prefix);
