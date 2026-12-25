@@ -60,7 +60,7 @@
             }
             else
             {
-                <FluentAnchorButton Href="Account/Login" Appearance="ButtonAppearance.Subtle" data-testid="portal-sign-in">Sign in</FluentAnchorButton>
+                <FluentAnchorButton Href="Account/Login" data-enhance-nav="false" Appearance="ButtonAppearance.Subtle" data-testid="portal-sign-in">Sign in</FluentAnchorButton>
                 @* With a sign-in provider, accounts are made there. *@
                 @if (!SignInProvider.Value.IsEnabled)
                 {

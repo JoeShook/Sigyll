@@ -166,20 +166,19 @@ public class PortalSignInTests(BrowserFixture browser, ITestOutputHelper output)
         await ExpectSignedInAsNonStaffAsync(page, person.Email);
     }
 
-    /// <summary>Where the portal sends people to sign in: the origin its sign-in button leads to.</summary>
+    /// <summary>Where the portal sends people to sign in: the origin its login address leads to.</summary>
     private static async Task<string> AccountsOriginAsync(IPage page)
     {
         await StartSignInAsync(page);
         return new Uri(page.Url).GetLeftPart(UriPartial.Authority);
     }
 
-    /// <summary>From the portal's login page, through its sign-in button, to the accounts server's sign-in page.</summary>
+    /// <summary>From the portal's login address straight to the accounts server's sign-in page.</summary>
     private static async Task StartSignInAsync(IPage page)
     {
         await page.GotoAsync("/Account/Login");
-        var button = page.GetByTestId("provider-sign-in");
-        (await button.CountAsync()).ShouldBe(1, $"{Portal} offers no sign-in through an accounts server (Auth:Provider is not set).");
-        await button.ClickAsync();
+        new Uri(page.Url).GetLeftPart(UriPartial.Authority).ShouldNotBe(new Uri(Portal).GetLeftPart(UriPartial.Authority),
+            $"{Portal} offers no sign-in through an accounts server (Auth:Provider is not set).");
         await page.GetByTestId("login-email").WaitForAsync();
     }
 

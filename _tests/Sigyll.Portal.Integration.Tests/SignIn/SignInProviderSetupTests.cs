@@ -54,8 +54,8 @@ public class SignInProviderSetupTests(PortalApp app) : IAsyncLifetime
         var view = await Setup(rig).GetAsync(admin);
         view.InForce.ShouldBe(FakeProvider.Issuer);
         (view.CallbackPath, view.SignedOutCallbackPath).ShouldBe((ProviderSignIn.CallbackPath, ProviderSignIn.SignedOutCallbackPath));
-        (await Browser.GetAsync(browser, Login)).Html.ShouldContain("Example accounts");
-        string.Join(' ', (await browser.GetAsync(Login)).Headers.GetValues("Content-Security-Policy"))
+        (await Browser.GetAsync(browser, ProviderOptions.LoginStoppedPath)).Html.ShouldContain("Example accounts");
+        string.Join(' ', (await browser.GetAsync(ProviderOptions.LoginStoppedPath)).Headers.GetValues("Content-Security-Policy"))
             .ShouldContain($"form-action 'self' {FakeProvider.Issuer}");
         var email = NewEmail();
         rig.Idp.User = new FakeUser(Guid.NewGuid().ToString("N"), email, EmailVerified: true);
@@ -259,8 +259,7 @@ public class SignInProviderSetupTests(PortalApp app) : IAsyncLifetime
     }
 
     private static Task<Page> SignInAsync(HttpClient browser) =>
-        Browser.PostWithTokenAsync(browser, $"{Login}?ReturnUrl=%2F", "/Account/PerformExternalLogin",
-            new Dictionary<string, string> { ["provider"] = ProviderSignIn.Scheme, ["returnUrl"] = "/" });
+        Browser.GetAsync(browser, $"{Login}?ReturnUrl=%2F");
 
     private static string NewEmail() => $"setup-{Guid.NewGuid():N}@example.test";
 

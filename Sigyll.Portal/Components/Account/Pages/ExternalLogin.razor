@@ -80,14 +80,14 @@
 
         if (RemoteError is not null)
         {
-            RedirectManager.RedirectToWithStatus("Account/Login", $"Error from external provider: {RemoteError}", HttpContext);
+            RedirectManager.RedirectToWithStatus("Account/LoginStopped", $"Error from external provider: {RemoteError}", HttpContext);
             return;
         }
 
         var info = await SignInManager.GetExternalLoginInfoAsync();
         if (info is null)
         {
-            RedirectManager.RedirectToWithStatus("Account/Login", "Error loading external login information.", HttpContext);
+            RedirectManager.RedirectToWithStatus("Account/LoginStopped", "Error loading external login information.", HttpContext);
             return;
         }
 
@@ -99,7 +99,7 @@
             if (identity is null)
             {
                 Logger.LogWarning("Sign-in through the provider was not taken: {Reason}", refusal);
-                RedirectManager.RedirectToWithStatus("Account/Login", $"Error: {refusal}", HttpContext);
+                RedirectManager.RedirectToWithStatus("Account/LoginStopped", $"Error: {refusal}", HttpContext);
                 return;
             }
         }
@@ -122,7 +122,7 @@
     {
         if (externalLoginInfo is null)
         {
-            RedirectManager.RedirectToWithStatus("Account/Login", "Error loading external login information.", HttpContext);
+            RedirectManager.RedirectToWithStatus("Account/LoginStopped", "Error loading external login information.", HttpContext);
             return;
         }
 
@@ -174,7 +174,7 @@
         {
             if (!Provider.Value.AllowNewAccounts)
             {
-                RedirectManager.RedirectToWithStatus("Account/Login",
+                RedirectManager.RedirectToWithStatus("Account/LoginStopped",
                     "Error: There is no portal account for this sign-in. Ask the portal's staff for one.", HttpContext);
                 return;
             }
@@ -186,7 +186,7 @@
             }
             if (await UserManager.FindByEmailAsync(who.Email) is not null || await UserManager.FindByNameAsync(who.Email) is not null)
             {
-                RedirectManager.RedirectToWithStatus("Account/Login",
+                RedirectManager.RedirectToWithStatus("Account/LoginStopped",
                     $"Error: A portal account already uses {who.Email} and is not connected to {Provider.Value.DisplayName}. Ask the portal's staff to connect it.",
                     HttpContext);
                 return;
@@ -216,7 +216,7 @@
                 RedirectManager.RedirectTo("Account/Lockout");
                 return;
             default:
-                RedirectManager.RedirectToWithStatus("Account/Login", "Error: This account can't sign in yet.", HttpContext);
+                RedirectManager.RedirectToWithStatus("Account/LoginStopped", "Error: This account can't sign in yet.", HttpContext);
                 return;
         }
     }
@@ -225,12 +225,12 @@
     {
         if (externalLoginInfo is null)
         {
-            RedirectManager.RedirectToWithStatus("Account/Login", "Error loading external login information during confirmation.", HttpContext);
+            RedirectManager.RedirectToWithStatus("Account/LoginStopped", "Error loading external login information during confirmation.", HttpContext);
             return;
         }
         if (identity is not null && !Provider.Value.AllowNewAccounts)
         {
-            RedirectManager.RedirectToWithStatus("Account/Login",
+            RedirectManager.RedirectToWithStatus("Account/LoginStopped",
                 "Error: There is no portal account for this sign-in. Ask the portal's staff for one.", HttpContext);
             return;
         }

@@ -38,7 +38,9 @@ public class PortalNavigationTests(BrowserFixture browser, ITestOutputHelper out
             await Assertions.Expect(page.Locator(Bar)).ToBeVisibleAsync();
 
             arrive.SetResult();
-            await page.WaitForURLAsync("**/Account/Login*");
+            // The login address, or with a sign-in provider the provider's own page, which the address leads straight to.
+            await page.WaitForURLAsync(url => !new Uri(url).AbsolutePath.Equals("/", StringComparison.Ordinal));
+            await page.WaitForLoadStateAsync();
             await Assertions.Expect(page.Locator(Bar)).ToBeHiddenAsync();
         }
         catch

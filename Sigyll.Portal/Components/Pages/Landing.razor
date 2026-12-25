@@ -30,7 +30,7 @@
                         <a class="btn btn-ghost" href="requests">My requests</a>
                     </Authorized>
                     <NotAuthorized>
-                        <a class="btn btn-primary" href="Account/Login">Sign in</a>
+                        <a class="btn btn-primary" href="Account/Login" data-enhance-nav="false">Sign in</a>
                         @if (!SignInProvider.Value.IsEnabled)
                         {
                             <a class="btn btn-ghost" href="Account/Register">Create an account</a>
@@ -226,7 +226,7 @@
                         <a class="btn btn-ghost" href="requests">My requests</a>
                     </Authorized>
                     <NotAuthorized>
-                        <a class="btn btn-primary" href="Account/Login">Sign in</a>
+                        <a class="btn btn-primary" href="Account/Login" data-enhance-nav="false">Sign in</a>
                         @if (!SignInProvider.Value.IsEnabled)
                         {
                             <a class="btn btn-ghost" href="Account/Register">Create an account</a>

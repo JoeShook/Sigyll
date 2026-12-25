@@ -188,9 +188,9 @@ else
                 <div class="provider-hint">The id the provider gave this portal when you registered it in step 2. Some providers have you choose it.</div>
             </div>
             <div>
-                <FluentTextInput @bind-Value="_form.DisplayName" Label="Name on the sign-in button" Id="provider-name" Disabled="@locked"
+                <FluentTextInput @bind-Value="_form.DisplayName" Label="Name people know it by" Id="provider-name" Disabled="@locked"
                                  Placeholder="Single sign-on" AutoComplete="off" Style="width: 100%;" />
-                <div class="provider-hint">What people see on the login page: "Log in with" and this name.</div>
+                <div class="provider-hint">The portal uses this name wherever it speaks of the provider, as in "Password and sign-in at" this name.</div>
             </div>
             <details class="provider-advanced" open="@Unusual" data-testid="provider-advanced">
                 <summary>Advanced: most providers need nothing here</summary>
@@ -231,7 +231,7 @@ else
         <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">4. Bring the administrators over, then close the emergency sign-in</FluentText>
         <div class="provider-hint">
             While it is open, portal administrators can still sign in with the portal's own password and second factor, at
-            the address below. The login page offers only the provider and does not mention this address, so keep it
+            the address below. Sign in leads straight to the provider and no page mentions this address, so keep it
             somewhere you will find it. Each administrator from before the provider signs in there once and adds the
             provider under <a href="Account/Manage/ExternalLogins">Account, External logins</a>. When all have, close it.
         </div>
