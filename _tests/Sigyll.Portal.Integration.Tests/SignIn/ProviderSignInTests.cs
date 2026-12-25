@@ -409,6 +409,23 @@ public class ProviderSignInTests(PortalApp app)
     }
 
     [Fact]
+    public async Task APagesScript_FollowingALinkToTheLoginAddress_IsToldToLoadItWhole()
+    {
+        await using var rig = Start();
+        using var browser = rig.Browser();
+        using var request = new HttpRequestMessage(HttpMethod.Get, Login + "?ReturnUrl=%2Frequests");
+        // How Blazor's script asks for a page it means to swap in. It could not follow a redirect to the provider.
+        request.Headers.TryAddWithoutValidation("Accept", "text/html; blazor-enhanced-nav=on");
+
+        using var response = await browser.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.RequestMessage!.RequestUri!.Host.ShouldBe("localhost");
+        response.Headers.GetValues("blazor-enhanced-nav-redirect-location").Single().ShouldBe(Login + "?ReturnUrl=%2Frequests");
+        rig.Idp.LastAuthorization.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task SomeoneSignedIn_GetsTheLoginPage_NotAnotherTripToTheProvider()
     {
         await using var rig = Start();

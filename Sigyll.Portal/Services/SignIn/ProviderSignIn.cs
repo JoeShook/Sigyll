@@ -383,6 +383,15 @@ public static class ProviderSignIn
                     && path.Equals(ProviderOptions.LoginPath, StringComparison.OrdinalIgnoreCase)
                     && context.User.Identity?.IsAuthenticated != true)
                 {
+                    // A page's script following a link here can't go on to the provider: the browser holds a
+                    // script's requests to this site. It is told to load the address whole instead, the way
+                    // Blazor has a page's script leave for another address.
+                    if (context.Request.Headers.Accept.Any(a => a?.Contains("blazor-enhanced-nav=on", StringComparison.OrdinalIgnoreCase) == true))
+                    {
+                        context.Response.Headers["blazor-enhanced-nav-redirect-location"] =
+                            UriHelper.BuildRelative(context.Request.PathBase, context.Request.Path, context.Request.QueryString);
+                        return;
+                    }
                     // Nothing left over from an earlier try.
                     await context.SignOutAsync(IdentityConstants.ExternalScheme);
                     await context.ChallengeAsync(Scheme, Begin(context, Scheme, context.Request.Query["ReturnUrl"]));
