@@ -14,11 +14,16 @@
 @inject AuthenticationStateProvider AuthState
 
 <PageTitle>RA Queue</PageTitle>
-<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: 1rem;">Registration Authority — Pending Requests</FluentText>
+<div class="home-top">
+    <div>
+        <h1>RA Queue</h1>
+        <p class="home-who">Certificate requests waiting for a reviewer. Approving one asks the CA to issue it.</p>
+    </div>
+</div>
 
 @if (_message is not null)
 {
-    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);">@_message</FluentCard>
+    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);" data-testid="ra-message">@_message</FluentCard>
 }
 
 @if (_pending is null)
@@ -27,36 +32,77 @@
 }
 else if (_pending.Count == 0)
 {
-    <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body">No requests are awaiting approval.</FluentText>
+    <section class="panel"><p class="panel-empty">No requests are waiting.</p></section>
 }
 else
 {
-    <FluentDataGrid Items="@_pending.AsQueryable()" MultiLine="true" GridTemplateColumns="0.4fr 1.6fr 1fr 1fr 1.4fr 2fr">
-        <PropertyColumn Property="@(r => r.Id)" Title="#" />
-        <PropertyColumn Property="@(r => r.SubjectDn)" Title="Subject" />
-        <PropertyColumn Property="@(r => r.ProfileName)" Title="Certificate Profile" />
-        <PropertyColumn Property="@(r => r.TrustDomainName)" Title="Trust domain" />
-        <TemplateColumn Title="Policy">
-            <span style="font-size: .85rem; opacity: .8;">@context.PolicyReason</span>
-        </TemplateColumn>
-        <TemplateColumn Title="Decision">
-            <FluentStack Orientation="Orientation.Vertical" VerticalGap="6">
+    @foreach (var request in _pending)
+    {
+        var id = request.Id;
+        <section class="panel app-panel" data-testid="ra-request" aria-label="@($"Request {id}")">
+            <header class="app-head">
+                <div class="app-name">
+                    <h2>@request.SubjectDn</h2>
+                    <span class="state state-@RequestWording.Warn">Waiting</span>
+                </div>
+            </header>
+
+            <dl class="app-facts">
+                <div>
+                    <dt>Request</dt>
+                    <dd>#@id, @((request.SubmittedAt ?? request.CreatedAt).ToString("d MMM yyyy HH:mm")) UTC</dd>
+                </div>
+                <div>
+                    <dt>Asked by</dt>
+                    <dd>@(_requesters.GetValueOrDefault(request.RequesterId) ?? "An account that no longer exists")</dd>
+                </div>
+                <div>
+                    <dt>Trust domain</dt>
+                    <dd>@request.TrustDomainName</dd>
+                </div>
+                <div>
+                    <dt>Certificate profile</dt>
+                    <dd>@request.ProfileName</dd>
+                </div>
+                @if (Names(request) is { Count: > 0 } names)
+                {
+                    <div>
+                        <dt>@(names.Count == 1 ? "Name asked for" : "Names asked for")</dt>
+                        <dd class="app-keys">
+                            @foreach (var name in names)
+                            {
+                                <span><code>@name.Value</code> (@name.Type)</span>
+                            }
+                        </dd>
+                    </div>
+                }
+                @if (!string.IsNullOrWhiteSpace(request.PolicyReason))
+                {
+                    <div>
+                        <dt>Why it waits</dt>
+                        <dd>@request.PolicyReason</dd>
+                    </div>
+                }
+            </dl>
+
+            <div class="app-grants">
                 @* Value and ValueChanged, not @bind-Value: the first draw can't name a field held in a dictionary. *@
-                <FluentTextInput Id="@($"ra-reason-{context.Id}")" Value="@_reasons.GetValueOrDefault(context.Id)"
-                                 ValueChanged="@((string? reason) => _reasons[context.Id] = reason)"
-                                 Placeholder="Reason" AriaLabel="@($"Reason for request {context.Id}")" Style="width: 100%;" />
-                <FluentStack HorizontalGap="6">
-                    <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="@(() => Approve(context.Id))">Approve</FluentButton>
-                    <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => Reject(context.Id))">Reject</FluentButton>
-                </FluentStack>
-            </FluentStack>
-        </TemplateColumn>
-    </FluentDataGrid>
+                <FluentTextInput Id="@($"ra-reason-{id}")" Value="@_reasons.GetValueOrDefault(id)"
+                                 ValueChanged="@((string? reason) => _reasons[id] = reason ?? "")"
+                                 Label="Reason (kept with the request)" Style="width: 100%; max-width: 36rem;" />
+                <div class="grant-form">
+                    <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="@(() => Approve(id))" data-testid="ra-approve">Approve</FluentButton>
+                    <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => Reject(id))" data-testid="ra-reject">Reject</FluentButton>
+                </div>
+            </div>
+        </section>
+    }
 }
 
 @code {
     private List<CertificateRequest>? _pending;
     private readonly Dictionary<int, string> _reasons = new();
+    private Dictionary<string, string> _requesters = [];
     private bool _busy;
     private string? _message;
 
@@ -70,6 +116,24 @@ else
             .ToListAsync();
         foreach (var r in _pending)
             _reasons.TryAdd(r.Id, "");
+
+        var ids = _pending.Select(r => r.RequesterId).Distinct().ToList();
+        _requesters = await Db.Users.AsNoTracking().Where(u => ids.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.UserName ?? u.Email ?? u.Id);
+    }
+
+    /// <summary>The names a request asks for; none when what was stored can't be read.</summary>
+    private static List<Sigyll.Contracts.ApiSanEntry> Names(CertificateRequest request)
+    {
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<List<Sigyll.Contracts.ApiSanEntry>>(
+                request.RequestedSansJson ?? "[]", System.Text.Json.JsonSerializerOptions.Web) ?? [];
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [];
+        }
     }
 
     private async Task<string> RaUserId()
