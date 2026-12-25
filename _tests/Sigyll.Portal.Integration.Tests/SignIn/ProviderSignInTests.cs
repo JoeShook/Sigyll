@@ -30,6 +30,7 @@ namespace Sigyll.Portal.Integration.Tests.SignIn;
 public class ProviderSignInTests(PortalApp app)
 {
     private const string Login = "/Account/Login";
+    private const string LoginStopped = ProviderOptions.LoginStoppedPath;
     private const string EmergencyLogin = ProviderOptions.EmergencyLoginPath;
     private static readonly string[] WithSecondFactor = ["pwd", "otp", "mfa"];
     // The emergency setting: the portal's own sign-in is open beside the provider, to administrators.
@@ -55,7 +56,7 @@ public class ProviderSignInTests(PortalApp app)
 
         await using var rig = Start(("Auth:Provider:OtherAddresses:0", "https://signout.example.test/logout"));
         using var browser = rig.Browser();
-        Policy(await browser.GetAsync(Login)).ShouldContain($"form-action 'self' {new Uri(FakeProvider.Issuer).GetLeftPart(UriPartial.Authority)} https://signout.example.test;");
+        Policy(await browser.GetAsync(LoginStopped)).ShouldContain($"form-action 'self' {new Uri(FakeProvider.Issuer).GetLeftPart(UriPartial.Authority)} https://signout.example.test;");
 
         static string Policy(HttpResponseMessage response) => response.Headers.GetValues("Content-Security-Policy").Single();
     }
@@ -67,19 +68,24 @@ public class ProviderSignInTests(PortalApp app)
         var local = NewEmail();
         await app.CreateUserAsync(local);
         using var browser = rig.Browser();
+        rig.Idp.AsksWhoIsThere = true;
 
-        // The login page offers the provider and takes no password or passkey.
-        var page = await Browser.GetAsync(browser, Login);
+        // The login address shows no page of the portal's: it leads straight to the provider.
+        AtTheProvider(await Browser.GetAsync(browser, Login));
+        rig.Idp.LastAuthorization.ShouldNotBeNull();
+        // The page a sign-in that did not finish ends on offers the provider and takes no password or passkey.
+        var page = await Browser.GetAsync(browser, LoginStopped);
+        page.PathAndQuery.ShouldBe(LoginStopped);
         page.Html.ShouldContain("PerformExternalLogin");
         page.Html.ShouldContain("Example accounts");
         page.Html.ShouldNotContain("Input.Password");
         page.Html.ShouldNotContain("Input.Passkey");
         page.Html.ShouldNotContain("Account/Register");
 
-        // The portal's own sign-in pages lead back to it, and nothing posted to them is taken.
+        // The portal's own sign-in pages lead to the provider too, and nothing posted to them is taken.
         foreach (var own in new[] { EmergencyLogin, "/Account/Register", "/Account/ForgotPassword", "/Account/LoginWith2fa", "/Account/LoginWithRecoveryCode" })
-            (await Browser.GetAsync(browser, own)).PathAndQuery.ShouldBe(Login, own);
-        foreach (var own in new[] { Login, "/Account/Register", "/Account/PasskeyRequestOptions", "/Account/PasskeyCreationOptions" })
+            AtTheProvider(await Browser.GetAsync(browser, own), own);
+        foreach (var own in new[] { Login, LoginStopped, "/Account/Register", "/Account/PasskeyRequestOptions", "/Account/PasskeyCreationOptions" })
         {
             var posted = await browser.PostAsync(own, new FormUrlEncodedContent(new Dictionary<string, string>
             {
@@ -89,9 +95,10 @@ public class ProviderSignInTests(PortalApp app)
             // Refused before it reaches the page: not found, which the error page may hand back as a bad request.
             posted.StatusCode.ShouldBeOneOf([HttpStatusCode.NotFound, HttpStatusCode.BadRequest], own);
         }
-        (await Browser.GetAsync(browser, "/Account/Manage")).PathAndQuery.ShouldStartWith(Login);
+        AtTheProvider(await Browser.GetAsync(browser, "/Account/Manage"));
 
         // Signed in through the provider, there is no password, passkey or second factor to keep here.
+        rig.Idp.AsksWhoIsThere = false;
         rig.Idp.User = new FakeUser(NewSubject(), NewEmail(), EmailVerified: true);
         (await SignInAsync(browser)).PathAndQuery.ShouldBe("/");
         var account = await Browser.GetAsync(browser, "/Account/Manage");
@@ -304,8 +311,11 @@ public class ProviderSignInTests(PortalApp app)
         (await app.WithUserAsync(admin, (users, u) => users.AddToRoleAsync(u, "PortalAdmin"))).Succeeded.ShouldBeTrue();
 
         using var first = rig.Browser();
-        // The login page offers the provider alone: no form of the portal's own, and no word of the emergency sign-in.
-        var front = await Browser.GetAsync(first, Login);
+        rig.Idp.AsksWhoIsThere = true;
+        // The login address leads to the provider, and the page a sign-in that did not finish ends on offers the
+        // provider alone: no form of the portal's own, and no word of the emergency sign-in.
+        AtTheProvider(await Browser.GetAsync(first, Login));
+        var front = await Browser.GetAsync(first, LoginStopped);
         front.Html.ShouldContain("PerformExternalLogin");
         front.Html.ShouldNotContain("Input.Password");
         front.Html.ShouldNotContain("mergency");
@@ -316,13 +326,13 @@ public class ProviderSignInTests(PortalApp app)
             ["Input.Password"] = PortalApp.Password,
         }));
         posted.StatusCode.ShouldBeOneOf(HttpStatusCode.NotFound, HttpStatusCode.BadRequest);
-        (await Browser.GetAsync(first, "/Account/Manage")).PathAndQuery.ShouldStartWith(Login);
+        AtTheProvider(await Browser.GetAsync(first, "/Account/Manage"));
 
         var login = await Browser.GetAsync(first, EmergencyLogin);
         login.Html.ShouldContain("Emergency sign-in for portal administrators");
         login.Html.ShouldContain("noindex");
         login.Html.ShouldNotContain("Account/Register");
-        (await Browser.GetAsync(first, "/Account/Register")).PathAndQuery.ShouldBe(Login);
+        AtTheProvider(await Browser.GetAsync(first, "/Account/Register"));
 
         var refused = await Browser.SubmitAsync(first, EmergencyLogin, "login", new Dictionary<string, string>
         {
@@ -330,7 +340,7 @@ public class ProviderSignInTests(PortalApp app)
             ["Input.Password"] = PortalApp.Password,
         });
         refused.Html.ShouldContain("Invalid login attempt");
-        (await Browser.GetAsync(first, "/Account/Manage")).PathAndQuery.ShouldStartWith(Login);
+        AtTheProvider(await Browser.GetAsync(first, "/Account/Manage"));
         (await app.AuditEventsAsync(requester)).ShouldContain(e => e.Action == "user.sign-in-failed" && e.Detail!.Contains("closed to this account"));
 
         using var second = rig.Browser();
@@ -376,9 +386,52 @@ public class ProviderSignInTests(PortalApp app)
 
         var page = await SignInAsync(browser);
 
-        page.PathAndQuery.ShouldStartWith(Login);
+        // On a page of its own: the login address would send the browser to the provider again, and round and round.
+        page.PathAndQuery.ShouldBe(LoginStopped);
         page.Html.ShouldContain("Example accounts did not finish the sign-in");
+        page.Html.ShouldContain("PerformExternalLogin");
         (await app.FindUserAsync(email)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task SigningIn_GoesStraightToTheProvider_AndBackToThePageAskedFor()
+    {
+        await using var rig = Start();
+        var email = NewEmail();
+        rig.Idp.User = new FakeUser(NewSubject(), email, EmailVerified: true);
+        using var browser = rig.Browser();
+
+        // A page that needs an account: through the provider and back to it, with no page of the portal's in between.
+        var page = await Browser.GetAsync(browser, "/Account/Manage");
+
+        page.PathAndQuery.ShouldBe("/Account/Manage");
+        page.Html.ShouldContain(email);
+    }
+
+    [Fact]
+    public async Task SomeoneSignedIn_GetsTheLoginPage_NotAnotherTripToTheProvider()
+    {
+        await using var rig = Start();
+        rig.Idp.User = new FakeUser(NewSubject(), NewEmail(), EmailVerified: true);
+        using var browser = rig.Browser();
+        await SignInAsync(browser);
+        var before = rig.Idp.LastAuthorization;
+
+        // A page that refuses someone signed in sends them here. The provider would only say the same person
+        // again, and they would go round without end, so the portal does not ask it.
+        var page = await Browser.GetAsync(browser, Login + "?ReturnUrl=%2Fra%2Fqueue");
+
+        page.PathAndQuery.ShouldStartWith(Login + "?");
+        page.Html.ShouldContain("PerformExternalLogin");
+        rig.Idp.LastAuthorization.ShouldBeSameAs(before);
+    }
+
+    [Fact]
+    public async Task WithNoProvider_TheStoppedSignInAddress_IsTheLoginPage()
+    {
+        using var browser = app.Browser();
+
+        (await Browser.GetAsync(browser, LoginStopped)).PathAndQuery.ShouldBe(Login);
     }
 
     [Fact]
@@ -426,7 +479,7 @@ public class ProviderSignInTests(PortalApp app)
         var page = await SignInAsync(browser);
 
         rig.Idp.LastAuthorization!["max_age"].ToString().ShouldBe("300");
-        page.PathAndQuery.ShouldStartWith(Login);
+        page.PathAndQuery.ShouldBe(LoginStopped);
         (await app.FindUserAsync(email)).ShouldBeNull();
 
         rig.Idp.User = rig.Idp.User with { AuthTime = DateTimeOffset.UtcNow.AddMinutes(-1) };
@@ -450,7 +503,8 @@ public class ProviderSignInTests(PortalApp app)
         ended["id_token_hint"].ToString().ShouldNotBeEmpty();
         ended["post_logout_redirect_uri"].ToString().ShouldBe("https://localhost" + ProviderSignIn.SignedOutCallbackPath);
         page.Url.Host.ShouldBe("localhost");
-        (await Browser.GetAsync(browser, "/Account/Manage")).PathAndQuery.ShouldStartWith(Login);
+        rig.Idp.AsksWhoIsThere = true;
+        AtTheProvider(await Browser.GetAsync(browser, "/Account/Manage"));
 
         // A session the portal made itself is no business of the provider's.
         var local = NewEmail();
@@ -476,16 +530,20 @@ public class ProviderSignInTests(PortalApp app)
 
         page.Url.Host.ShouldBe("localhost");
         rig.Idp.LastEndSession.ShouldBeNull();
-        (await Browser.GetAsync(browser, "/Account/Manage")).PathAndQuery.ShouldStartWith(Login);
+        rig.Idp.AsksWhoIsThere = true;
+        AtTheProvider(await Browser.GetAsync(browser, "/Account/Manage"));
     }
 
     private static string NewEmail() => $"sso-{Guid.NewGuid():N}@example.test";
     private static string NewSubject() => Guid.NewGuid().ToString("N");
 
-    /// <summary>Presses the provider's button on the login page and follows the browser through the provider and back.</summary>
+    /// <summary>Opens the login address and follows the browser through the provider and back.</summary>
     private static Task<Page> SignInAsync(HttpClient browser, string returnUrl = "/") =>
-        Browser.PostWithTokenAsync(browser, $"{Login}?ReturnUrl={Uri.EscapeDataString(returnUrl)}", "/Account/PerformExternalLogin",
-            new Dictionary<string, string> { ["provider"] = ProviderSignIn.Scheme, ["returnUrl"] = returnUrl });
+        Browser.GetAsync(browser, $"{Login}?ReturnUrl={Uri.EscapeDataString(returnUrl)}");
+
+    /// <summary>The browser was sent to the provider to sign in, so the portal holds no session for it.</summary>
+    private static void AtTheProvider(Page page, string? asked = null) =>
+        page.Url.Host.ShouldBe(new Uri(FakeProvider.Issuer).Host, asked);
 
     /// <summary>The portal set up for the stand-in provider, by settings alone.</summary>
     private ProviderRig Start(params (string Key, string Value)[] settings)

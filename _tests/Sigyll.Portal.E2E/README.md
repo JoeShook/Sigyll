@@ -73,6 +73,6 @@ what was typed, passwords and codes included, so treat it like a secret.
   stops at a "too many requests" page, that is why.
 
 - Each mailbox run leaves one account named `regression-<time>@sigyll.dev.localhost` at the accounts server.
-- The pages are found by `data-testid` hooks: the accounts server's own, and in the portal `provider-sign-in`,
+- The pages are found by `data-testid` hooks: the accounts server's own, and in the portal
   `portal-account-name`, `portal-sign-out` and `portal-sign-in`.
 - An authenticator code is good once, so the tests wait for the next 30 seconds before using a second one.

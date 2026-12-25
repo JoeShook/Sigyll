@@ -106,6 +106,13 @@ document.addEventListener('click', function (e) {
         window.Blazor.addEventListener('enhancednavigationend', stop);
         window.Blazor.addEventListener('enhancedload', stop);
     }
+    // A link the browser follows itself, as Sign in is so that it can go on to the sign-in provider, starts no
+    // enhanced navigation; the bar starts on the press. A download leaves the page where it is, so it gets no bar.
+    document.addEventListener('click', function (e) {
+        var link = e.target && e.target.closest && e.target.closest('[data-enhance-nav="false"]');
+        if (link && !link.hasAttribute('download') && !e.defaultPrevented && e.button === 0
+            && !e.ctrlKey && !e.metaKey && !e.shiftKey) start();
+    });
     // A page the browser loads whole (the sign-in redirects, a download) replaces this document, bar and all.
     // Coming back to this one from the browser's cache must not find the bar still running.
     window.addEventListener('pageshow', stop);

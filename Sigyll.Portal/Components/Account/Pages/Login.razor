@@ -1,5 +1,6 @@
 ﻿@page "/Account/Login"
 @page "/Account/EmergencyLogin"
+@page "/Account/LoginStopped"
 
 @using System.ComponentModel.DataAnnotations
 @using Microsoft.AspNetCore.Authentication
@@ -27,7 +28,9 @@
 <h1>Log in</h1>
 @if (!OwnSignIn)
 {
-    @* With a provider this page offers the provider and nothing else, whether or not the emergency sign-in is open. *@
+    @* With a provider, signing in starts at the provider and this page is not shown on the way. It shows when a
+       sign-in there did not finish, and to someone signed in whom a page refused. It offers the provider and
+       nothing else, whether or not the emergency sign-in is open. *@
     <div class="row">
         <div class="col-lg-6">
             <section>
