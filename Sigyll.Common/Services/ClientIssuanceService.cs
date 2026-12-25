@@ -35,7 +35,16 @@ public sealed class ClientIssuanceService(
 {
     public const int MaxSans = 50;
 
-    public async Task<ClientIssuanceApiResult> IssueAsync(ClientIssuanceApiRequest request, CancellationToken ct = default)
+    public Task<ClientIssuanceApiResult> IssueAsync(ClientIssuanceApiRequest request, CancellationToken ct = default) =>
+        IssueAsync(request, window: null, ct);
+
+    /// <summary>
+    /// As <see cref="IssueAsync(ClientIssuanceApiRequest, CancellationToken)"/>, with the validity set outright
+    /// when <paramref name="window"/> is given. Only a recipe sets one (<see cref="Recipes.RecipeRunService"/>);
+    /// nothing a caller of the RA API sends reaches it, so a request can't ask for dates of its own.
+    /// </summary>
+    internal async Task<ClientIssuanceApiResult> IssueAsync(
+        ClientIssuanceApiRequest request, ValidityWindow? window, CancellationToken ct = default)
     {
         await operatorContext.DemandAsync(Permission.Operate, Permission.IssueFromRa);
 
@@ -107,8 +116,8 @@ public sealed class ClientIssuanceService(
             ProfileId = profile.Id,
             TrustDomainId = trustDomain.Id,
             SubjectAltNames = sans,
-            NotBefore = now,
-            NotAfter = request.ValidityDays is { } validity ? now.AddDays(validity) : null,
+            NotBefore = window?.NotBefore ?? now,
+            NotAfter = window?.NotAfter ?? (request.ValidityDays is { } validity ? now.AddDays(validity) : null),
             AuditNote = wantsKey ? $"{note}, with a key made by Sigyll and returned as a P12" : note,
         };
 
@@ -250,7 +259,7 @@ public sealed class ClientIssuanceService(
 
     private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
 
-    private static SanType? ParseSanType(string? type) => type?.Trim().ToLowerInvariant() switch
+    internal static SanType? ParseSanType(string? type) => type?.Trim().ToLowerInvariant() switch
     {
         "uri" => SanType.Uri,
         "dns" => SanType.Dns,
@@ -260,7 +269,7 @@ public sealed class ClientIssuanceService(
         _ => null,
     };
 
-    private static (string Algorithm, int KeySize)? ParseKeyAlgorithm(string value) => value.Trim().ToUpperInvariant() switch
+    internal static (string Algorithm, int KeySize)? ParseKeyAlgorithm(string value) => value.Trim().ToUpperInvariant() switch
     {
         "RSA-2048" => ("RSA", 2048),
         "RSA-3072" => ("RSA", 3072),
@@ -273,3 +282,6 @@ public sealed class ClientIssuanceService(
         _ => null,
     };
 }
+
+/// <summary>The dates a certificate is valid between, when they are not "from now, for the profile's days".</summary>
+internal readonly record struct ValidityWindow(DateTimeOffset NotBefore, DateTimeOffset NotAfter);

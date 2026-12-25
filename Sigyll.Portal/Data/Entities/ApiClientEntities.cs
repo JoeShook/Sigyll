@@ -54,6 +54,9 @@ public class ApiClient
     /// <summary>What it may ask for certificates from. Staff decide.</summary>
     public List<ApiClientGrant> Grants { get; set; } = [];
 
+    /// <summary>The recipes it may run, each in one trust domain. Staff decide.</summary>
+    public List<ApiClientRecipeGrant> RecipeGrants { get; set; } = [];
+
     /// <summary>
     /// The URI prefixes its names must sit under, one per line; null when staff set no such limit. Read and
     /// written through <see cref="Services.ApiAccess.ApiNameRule"/>.

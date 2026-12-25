@@ -46,6 +46,9 @@ public static class PortalAuditActions
     public const string ApiClientNameRuleChanged = "api-client.name-rule-changed";
     public const string ApiCertificateIssued = "api-client.certificate-issued";
     public const string ApiCertificateRevoked = "api-client.certificate-revoked";
+    public const string ApiClientRecipeGranted = "api-client.recipe-granted";
+    public const string ApiClientRecipeRemoved = "api-client.recipe-removed";
+    public const string ApiRecipeRun = "api-client.recipe-run";
 }
 
 /// <summary>

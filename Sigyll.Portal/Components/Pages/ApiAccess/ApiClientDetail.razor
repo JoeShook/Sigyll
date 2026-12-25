@@ -80,6 +80,32 @@ else
             }
         </div>
 
+        @if (client.RecipeGrants.Count > 0)
+        {
+            <div class="app-grants" data-testid="api-client-recipes">
+                <h2>Recipes it may run</h2>
+                <p class="key-dates" style="margin: 0 0 .75rem;">
+                    A recipe makes a set of test certificates in one go and hands them over as P12s with their keys.
+                    <code>GET /api/v1/recipes</code> describes each one. Portal staff choose them.
+                </p>
+                @foreach (var domain in client.RecipeGrants.GroupBy(g => g.TrustDomainName).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+                {
+                    <div class="grant-domain" data-testid="recipe-grant-domain">
+                        <div class="grant-domain-head">
+                            <span class="grant-domain-kind">Trust domain</span>
+                            <strong>@domain.Key</strong>
+                        </div>
+                        <ul class="grant-profiles">
+                            @foreach (var grant in domain)
+                            {
+                                <li>@grant.RecipeName</li>
+                            }
+                        </ul>
+                    </div>
+                }
+            </div>
+        }
+
         <div class="app-grants">
             <h2>@(client.Keys.Count == 1 ? "Key" : "Keys")</h2>
             <p class="key-dates" style="margin: 0 0 .75rem;">

@@ -1,0 +1,159 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@* The recipes an app may run: staff add and remove them, one recipe in one trust domain at a time. *@
+@using Sigyll.Contracts
+@using Sigyll.Portal.Data.Entities
+@using Sigyll.Portal.Services
+@using Sigyll.Portal.Services.ApiAccess
+@inject ApiClientService Clients
+@inject CatalogService Catalog
+@inject AuthenticationStateProvider AuthState
+
+<div class="app-grants" data-testid="api-client-recipes">
+    <h3>Recipes it may run</h3>
+    <p class="key-dates" style="margin: 0 0 .5rem;">
+        A recipe makes a set of test certificates in one go, some of them wrong on purpose, and hands them over as
+        P12s with their keys. However many it makes, a run counts once towards the app's limits.
+    </p>
+    @if (Client.RecipeGrants.Count == 0)
+    {
+        <p class="panel-empty" data-testid="no-recipe-grants">None. This app cannot run a recipe until it is given one.</p>
+    }
+    @foreach (var domain in Client.RecipeGrants.GroupBy(g => g.TrustDomainName).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+    {
+        <div class="grant-domain" data-testid="recipe-grant-domain">
+            <div class="grant-domain-head">
+                <span class="grant-domain-kind">Trust domain</span>
+                <strong>@domain.Key</strong>
+            </div>
+            <ul class="grant-profiles">
+                @foreach (var grant in domain.OrderBy(g => g.RecipeName, StringComparer.OrdinalIgnoreCase))
+                {
+                    var held = grant;
+                    var offered = CatalogNow.FindRecipe(held.TrustDomainName, held.RecipeName);
+                    <li>
+                        <span>
+                            @held.RecipeName
+                            @if (offered is var (trustDomain, recipe))
+                            {
+                                <span class="key-dates" style="display: block;">@Count(recipe.Entries.Count)</span>
+                                @if (!trustDomain.ApiSoftwareP12)
+                                {
+                                    <span class="state state-@RequestWording.Warn" data-testid="recipe-grant-no-keys"
+                                          title="This trust domain does not make keys for API clients, so no recipe can be run in it.">Cannot run here</span>
+                                }
+                            }
+                            else if (!CatalogNow.IsEmpty)
+                            {
+                                <span class="state state-@RequestWording.Warn" data-testid="recipe-grant-not-offered"
+                                      title="The CA no longer offers this recipe in this trust domain, so the app cannot run it.">No longer offered</span>
+                            }
+                        </span>
+                        <FluentButton Appearance="ButtonAppearance.Subtle" Disabled="@_busy" Style="flex-shrink: 0;"
+                                      Title="@($"Remove {held.RecipeName} in {held.TrustDomainName}")"
+                                      OnClick="@(() => Remove(held))">Remove</FluentButton>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+    @if (!_adding)
+    {
+        <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@Open" data-testid="recipe-grant-open"
+                      IconStart="@(new Icons.Regular.Size16.Add())">@(Client.RecipeGrants.Count == 0 ? "Add a recipe" : "Add another recipe")</FluentButton>
+    }
+    else if (_choices.Count > 0)
+    {
+        <div class="grant-form">
+            <label>
+                <span>Recipe</span>
+                <select @bind="_choice" data-testid="recipe-grant-choice">
+                    <option value="">Choose</option>
+                    @for (var i = 0; i < _choices.Count; i++)
+                    {
+                        <option value="@i">@_choices[i].Recipe in @_choices[i].TrustDomain (@Count(_choices[i].Certificates))</option>
+                    }
+                </select>
+            </label>
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(_busy || string.IsNullOrEmpty(_choice))" OnClick="@Add"
+                          data-testid="recipe-grant-add">Grant</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => _adding = false)">Close</FluentButton>
+        </div>
+    }
+    @if (_error is not null)
+    {
+        <p role="alert" class="state state-bad" data-testid="recipe-grant-error" style="margin-top: .5rem;">@_error</p>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ApiClient Client { get; set; } = null!;
+
+    /// <summary>The CA's catalog as the page last read it, for saying what is no longer offered.</summary>
+    [Parameter, EditorRequired] public CatalogResponse CatalogNow { get; set; } = null!;
+
+    /// <summary>Called after a recipe is added or removed, with what to tell the person.</summary>
+    [Parameter] public EventCallback<string> Changed { get; set; }
+
+    private sealed record Choice(string TrustDomain, string Recipe, int Certificates);
+
+    private bool _adding;
+    private bool _busy;
+    private string _choice = "";
+    private string? _error;
+    private List<Choice> _choices = [];
+
+    private static string Count(int certificates) => certificates == 1 ? "1 certificate" : $"{certificates} certificates";
+
+    /// <summary>Opens the form with what can still be given: every recipe a trust domain that makes keys offers and the app does not have.</summary>
+    private async Task Open()
+    {
+        _error = null;
+        _choice = "";
+        var catalog = await Catalog.GetCatalogAsync();
+        var offered = catalog.TrustDomains.Where(t => t.Enabled && t.ApiSoftwareP12)
+            .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+            .SelectMany(t => catalog.RecipesOfferedIn(t).Select(r => new Choice(t.Name, r.Name, r.Entries.Count)))
+            .ToList();
+        _choices = [.. offered.Where(c => !Client.RecipeGrants.Any(g => g.TrustDomainName == c.TrustDomain && g.RecipeName == c.Recipe))];
+        _adding = true;
+        if (offered.Count == 0)
+            _error = "The CA offers no recipes right now. An Admin of the CA offers a recipe in a trust domain, and that trust domain must make keys for API clients.";
+        else if (_choices.Count == 0)
+            _error = "This app already has every recipe the CA offers.";
+        if (_choices.Count == 1)
+            _choice = "0";
+    }
+
+    private Task Add() => Do(async me =>
+    {
+        var chosen = _choices[int.Parse(_choice, System.Globalization.CultureInfo.InvariantCulture)];
+        await Clients.GrantRecipeAsync(me, Client.Id, chosen.TrustDomain, chosen.Recipe);
+        _adding = false;
+        return $"'{Client.Name}' may now run recipe '{chosen.Recipe}' in '{chosen.TrustDomain}'.";
+    });
+
+    private Task Remove(ApiClientRecipeGrant grant) => Do(async me =>
+    {
+        await Clients.RemoveRecipeGrantAsync(me, Client.Id, grant.Id);
+        return $"'{Client.Name}' may no longer run recipe '{grant.RecipeName}' in '{grant.TrustDomainName}'.";
+    });
+
+    private async Task Do(Func<System.Security.Claims.ClaimsPrincipal, Task<string>> work)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var message = await work((await AuthState.GetAuthenticationStateAsync()).User);
+            await Changed.InvokeAsync(message);
+        }
+        catch (ApiClientException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

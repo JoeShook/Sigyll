@@ -76,6 +76,22 @@ public class CaApiClient(HttpClient http, IOptions<PortalOptions> options)
         return await ReadAsync<ClientIssuanceApiResult>(resp, ct);
     }
 
+    /// <summary>
+    /// Asks the CA to run a recipe for an API client: every certificate it lists, each with a key the CA makes,
+    /// returned as P12s. Throws <see cref="HttpRequestException"/> when the CA can't be reached or answers with
+    /// nothing usable.
+    /// </summary>
+    public async Task<RecipeRunApiResult> RunRecipeForClientAsync(RecipeRunApiRequest request, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/api/ra/run-recipe-for-client")
+        {
+            Content = JsonContent.Create(request),
+        };
+        AddAuth(req);
+        using var resp = await http.SendAsync(req, ct);
+        return await ReadAsync<RecipeRunApiResult>(resp, ct);
+    }
+
     /// <summary>Asks the CA to revoke one end-entity certificate an API client was issued.</summary>
     public async Task<ClientRevocationApiResult> RevokeForClientAsync(ClientRevocationApiRequest request, CancellationToken ct = default)
     {

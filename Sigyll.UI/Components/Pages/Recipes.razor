@@ -1,0 +1,330 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+   See LICENSE in the project root for license information. *@
+
+@* Recipes: named sets of test certificates the portal's API clients can have made in one go. Each recipe is a
+   card that lists what it makes; the dialog edits the recipe and its certificates together. Which trust domains
+   offer a recipe is set in each trust domain's settings (TrustDomainRecipesSection). *@
+
+@page "/recipes"
+@using Sigyll.Common.Data.Entities
+@using Sigyll.Common.Services.Recipes
+@using Sigyll.Contracts
+@inject CertificateRecipeService RecipeService
+@inject IDialogService DialogService
+@inject IToastService ToastService
+@inject OperatorAccess Access
+
+<PageTitle>Sigyll - Recipes</PageTitle>
+
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">Recipes</FluentText>
+
+<FluentCard Style="margin-top: 1rem;">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;">
+        <div style="flex: 1 1 320px; min-width: 0;">
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Sets of test certificates</FluentText>
+            <div style="font-size: 0.85rem; opacity: 0.75; margin-top: 0.25rem;">
+                A recipe lists certificates Sigyll makes in one go for an API client of the portal, keys included,
+                and hands back as P12s. Some can be wrong on purpose, to show software that should refuse them.
+                A recipe runs only in a trust domain that offers it: tick it under
+                <a href="/trust-domains">Trust Domains</a>, in the trust domain's settings.
+            </div>
+        </div>
+        <FluentButton Id="new-recipe" Appearance="ButtonAppearance.Primary" OnClick="ShowAddDialog" Disabled="@(!Access.CanAdminister)"
+                      IconStart="@(new Icons.Regular.Size16.Add())">
+            New recipe
+        </FluentButton>
+    </div>
+</FluentCard>
+
+@if (recipes is null)
+{
+    <div style="margin-top: 1rem; opacity: 0.7;">Reading the recipes…</div>
+}
+else if (recipes.Count == 0)
+{
+    <FluentCard Id="no-recipes" Style="margin-top: 1rem;">
+        There are no recipes yet. @(Access.CanAdminister ? "Start with New recipe." : "An Admin can add one.")
+    </FluentCard>
+}
+else
+{
+    @foreach (var listing in recipes)
+    {
+        var recipe = listing.Recipe;
+        <FluentCard Class="recipe-card" data-recipe="@recipe.Name" Style="margin-top: 1rem;">
+            <div style="display: flex; flex-wrap: wrap; align-items: start; gap: 0.5rem;">
+                <div style="flex: 1 1 260px; min-width: 0;">
+                    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">@recipe.Name</FluentText>
+                    @if (!string.IsNullOrEmpty(recipe.Description))
+                    {
+                        <div style="font-size: 0.9rem; margin-top: 0.15rem;">@recipe.Description</div>
+                    }
+                    <div class="recipe-offered" style="font-size: 0.8rem; opacity: 0.75; margin-top: 0.25rem;">
+                        @(listing.OfferedIn.Count == 0
+                            ? "No trust domain offers it yet, so it can't be run."
+                            : $"Offered in {string.Join(", ", listing.OfferedIn)}.")
+                    </div>
+                </div>
+                <div style="display: flex; gap: 0.25rem; flex-shrink: 0;">
+                    <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline" Class="recipe-edit"
+                                  IconStart="@(new Icons.Regular.Size16.Edit())" OnClick="@(() => ShowEditDialog(recipe))">
+                        @(Access.CanAdminister ? "Edit" : "View")
+                    </FluentButton>
+                    <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline" Class="recipe-delete"
+                                  IconStart="@(new Icons.Regular.Size16.Delete())" Disabled="@(!Access.CanAdminister)"
+                                  OnClick="@(() => DeleteAsync(listing))">
+                        Delete
+                    </FluentButton>
+                </div>
+            </div>
+            <ol class="recipe-entries" style="list-style: none; padding: 0; margin: 0.6rem 0 0 0;">
+                @foreach (var entry in recipe.Entries)
+                {
+                    <li style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.15rem 0.75rem; padding: 0.35rem 0; border-top: 1px solid var(--colorNeutralStroke2);">
+                        <code style="font-weight: 600;">@(entry.Label).p12</code>
+                        <span>@entry.CertificateProfile.Name</span>
+                        <span style="opacity: 0.75;">@entry.KeyAlgorithm</span>
+                        <span style="opacity: 0.75;">@(entry.ValidityDays ?? entry.CertificateProfile.ValidityDays) days</span>
+                        @if (RecipeFault.Find(entry.Fault) is { } fault)
+                        {
+                            <FluentBadge BackgroundColor="#8a4b00" Style="color: white;" title="@fault.Description">@fault.Title</FluentBadge>
+                        }
+                        @if (!string.IsNullOrEmpty(entry.Description))
+                        {
+                            <span style="flex-basis: 100%; font-size: 0.85rem; opacity: 0.75;">@entry.Description</span>
+                        }
+                    </li>
+                }
+            </ol>
+        </FluentCard>
+    }
+}
+
+<SgDialog @bind-Hidden="@dialogHidden" Style="min-width: min(860px, 96vw); max-height: 86vh; overflow: auto;" Resizable="true">
+    <Header>@(editingId is null ? "New recipe" : Access.CanAdminister ? "Edit recipe" : "Recipe")</Header>
+    <Body>
+        <FluentTextInput Id="recipe-name" @bind-Value="editName" Label="Name" Style="width: 100%;" Disabled="@(!Access.CanAdminister)"
+                         Placeholder="UDAP client test set" />
+        <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.15rem;">The portal and its API clients know the recipe by this name.</div>
+        <FluentTextInput Id="recipe-description" @bind-Value="editDescription" Label="Description" Style="width: 100%; margin-top: 0.5rem;"
+                         Disabled="@(!Access.CanAdminister)" Placeholder="Client certificates that work, and ones a server should refuse" />
+
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.9rem;">Certificates it makes</FluentText>
+        <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.15rem;">
+            In this order, each with a new key of the kind chosen here. A good certificate gets the names the client
+            sends that its profile asks for. One that is wrong on purpose gets those names with its label added, so
+            its name says which it is.
+        </div>
+        @if (profiles.Count == 0)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.5rem;">
+                There is no end-entity certificate profile to make a certificate from. Add one under Certificate Profiles first.
+            </FluentMessageBar>
+        }
+        @foreach (var entry in editEntries)
+        {
+            var row = entry;
+            var position = editEntries.IndexOf(row);
+            var profile = profiles.FirstOrDefault(p => p.Id == row.ProfileId);
+            <div class="recipe-entry-editor" style="margin-top: 0.5rem; padding: 0.6rem; border: 1px solid var(--colorNeutralStroke1); border-radius: 4px;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.5rem; align-items: end;">
+                    <FluentTextInput Class="entry-label" Value="@row.Label" ValueChanged="@(v => row.Label = v ?? "")" Label="Label"
+                                     Disabled="@(!Access.CanAdminister)" Placeholder="rsa-valid" />
+                    <FluentSelect Class="entry-profile" TOption="int" TValue="int" Items="@profiles.Select(p => p.Id)" Label="Certificate profile"
+                                  OptionText="@(id => profiles.FirstOrDefault(p => p.Id == id)?.Name ?? "")"
+                                  Value="@row.ProfileId" ValueChanged="@(v => row.ProfileId = v)" Disabled="@(!Access.CanAdminister)" />
+                    <FluentSelect Class="entry-key" TOption="string" TValue="string" Items="@ClientKeyAlgorithms.All" Label="Key"
+                                  Value="@row.KeyAlgorithm" ValueChanged="@(v => row.KeyAlgorithm = v ?? row.KeyAlgorithm)"
+                                  Disabled="@(!Access.CanAdminister)" />
+                    <SgNumberInput TValue="int?" Value="@row.ValidityDays" ValueChanged="@(v => row.ValidityDays = v)" Label="Valid for (days)"
+                                   Min="1" Max="@(profile?.ValidityDays)" Disabled="@(!Access.CanAdminister)"
+                                   Placeholder="@(profile is null ? "" : $"{profile.ValidityDays}, the profile's")" />
+                    <FluentSelect Class="entry-fault" TOption="string" TValue="string" Items="@FaultNames" Label="What is wrong with it"
+                                  OptionText="@FaultTitle" Value="@(row.Fault ?? "")"
+                                  ValueChanged="@(v => row.Fault = string.IsNullOrEmpty(v) ? null : v)" Disabled="@(!Access.CanAdminister)" />
+                </div>
+                @if (RecipeFault.Find(row.Fault) is { } fault)
+                {
+                    <div class="entry-fault-says" style="font-size: 0.8rem; opacity: 0.8; margin-top: 0.25rem;">@fault.Description</div>
+                }
+                <div style="display: flex; gap: 0.5rem; align-items: end; margin-top: 0.5rem;">
+                    <FluentTextInput Class="entry-description" Value="@row.Description" ValueChanged="@(v => row.Description = v ?? "")"
+                                     Label="What it is for" Style="flex: 1; min-width: 0;" Disabled="@(!Access.CanAdminister)"
+                                     Placeholder="A client certificate that should be accepted" />
+                    @if (Access.CanAdminister)
+                    {
+                        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" Title="Move up" aria-label="Move up"
+                                      Disabled="@(position == 0)" IconStart="@(new Icons.Regular.Size16.ArrowUp())"
+                                      OnClick="@(() => Move(row, -1))" />
+                        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" Title="Move down" aria-label="Move down"
+                                      Disabled="@(position == editEntries.Count - 1)" IconStart="@(new Icons.Regular.Size16.ArrowDown())"
+                                      OnClick="@(() => Move(row, 1))" />
+                        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" Title="Take this certificate out" aria-label="Take this certificate out"
+                                      IconStart="@(new Icons.Regular.Size16.Delete())" OnClick="@(() => editEntries.Remove(row))" />
+                    }
+                </div>
+            </div>
+        }
+        @if (Access.CanAdminister)
+        {
+            <FluentButton Id="add-recipe-entry" Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
+                          IconStart="@(new Icons.Regular.Size16.Add())" OnClick="AddEntry"
+                          Disabled="@(profiles.Count == 0 || editEntries.Count >= CertificateRecipeService.MaxEntries)"
+                          Style="margin-top: 0.5rem;">
+                Add a certificate
+            </FluentButton>
+        }
+        @if (error is not null)
+        {
+            <FluentMessageBar Id="recipe-error" Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
+        }
+    </Body>
+    <Footer>
+        @if (Access.CanAdminister)
+        {
+            <FluentButton Id="save-recipe" Appearance="ButtonAppearance.Primary" OnClick="SaveAsync" Disabled="@saving">
+                @(editingId is null ? "Create" : "Save")
+            </FluentButton>
+        }
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => dialogHidden = true)">
+            @(Access.CanAdminister ? "Cancel" : "Close")
+        </FluentButton>
+    </Footer>
+</SgDialog>
+
+@code {
+    private sealed class EntryRow
+    {
+        public string Label { get; set; } = "";
+        public string Description { get; set; } = "";
+        public int ProfileId { get; set; }
+        public string KeyAlgorithm { get; set; } = ClientKeyAlgorithms.All[0];
+        public int? ValidityDays { get; set; }
+        public string? Fault { get; set; }
+    }
+
+    // "" is no fault: a select needs a value for every choice.
+    private static readonly string[] FaultNames = ["", .. RecipeFault.All.Select(f => f.Name)];
+
+    private static string FaultTitle(string? name) => RecipeFault.Find(name)?.Title ?? "Nothing";
+
+    private List<RecipeListing>? recipes;
+    private List<CertificateProfile> profiles = [];
+    private bool dialogHidden = true;
+    private int? editingId;
+    private string editName = "";
+    private string editDescription = "";
+    private List<EntryRow> editEntries = [];
+    private string? error;
+    private bool saving;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Access.LoadAsync();
+        profiles = await RecipeService.GetProfilesAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync() => recipes = await RecipeService.GetAllAsync();
+
+    private void ShowAddDialog()
+    {
+        editingId = null;
+        editName = "";
+        editDescription = "";
+        editEntries = [];
+        AddEntry();
+        error = null;
+        dialogHidden = false;
+    }
+
+    private void ShowEditDialog(CertificateRecipe recipe)
+    {
+        editingId = recipe.Id;
+        editName = recipe.Name;
+        editDescription = recipe.Description ?? "";
+        editEntries = [.. recipe.Entries.Select(e => new EntryRow
+        {
+            Label = e.Label,
+            Description = e.Description ?? "",
+            ProfileId = e.CertificateProfileId,
+            KeyAlgorithm = e.KeyAlgorithm,
+            ValidityDays = e.ValidityDays,
+            Fault = e.Fault,
+        })];
+        error = null;
+        dialogHidden = false;
+    }
+
+    private void AddEntry()
+    {
+        if (profiles.Count == 0) return;
+        // A new certificate starts like the one before it: a set is mostly the same profile with one thing changed.
+        var last = editEntries.LastOrDefault();
+        editEntries.Add(new EntryRow
+        {
+            ProfileId = last?.ProfileId ?? profiles[0].Id,
+            KeyAlgorithm = last?.KeyAlgorithm ?? ClientKeyAlgorithms.All[0],
+        });
+    }
+
+    private void Move(EntryRow row, int by)
+    {
+        var from = editEntries.IndexOf(row);
+        var to = from + by;
+        if (from < 0 || to < 0 || to >= editEntries.Count) return;
+        editEntries.RemoveAt(from);
+        editEntries.Insert(to, row);
+    }
+
+    private async Task SaveAsync()
+    {
+        saving = true;
+        error = null;
+        try
+        {
+            var saved = await RecipeService.SaveAsync(new CertificateRecipe
+            {
+                Id = editingId ?? 0,
+                Name = editName,
+                Description = editDescription,
+                Entries = [.. editEntries.Select(e => new CertificateRecipeEntry
+                {
+                    Label = e.Label,
+                    Description = e.Description,
+                    CertificateProfileId = e.ProfileId,
+                    KeyAlgorithm = e.KeyAlgorithm,
+                    ValidityDays = e.ValidityDays,
+                    Fault = e.Fault,
+                })],
+            });
+            ToastService.ShowSuccess($"Recipe '{saved.Name}' saved.");
+            dialogHidden = true;
+            await LoadAsync();
+        }
+        catch (RecipeException ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task DeleteAsync(RecipeListing listing)
+    {
+        var name = listing.Recipe.Name;
+        var result = await DialogService.ShowConfirmationAsync(
+            listing.OfferedIn.Count == 0
+                ? $"Delete recipe '{name}'?"
+                : $"Delete recipe '{name}'? It is offered in {string.Join(", ", listing.OfferedIn)}; API clients there will no longer be able to run it.",
+            "Confirm Delete", "Delete", "Cancel");
+        if (result.Cancelled) return;
+
+        await RecipeService.DeleteAsync(listing.Recipe.Id);
+        ToastService.ShowSuccess($"Recipe '{name}' deleted.");
+        await LoadAsync();
+    }
+}

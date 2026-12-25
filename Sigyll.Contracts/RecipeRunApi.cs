@@ -1,0 +1,120 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+namespace Sigyll.Contracts;
+
+/// <summary>
+/// Sent by the portal to the CA core (<c>POST /api/ra/run-recipe-for-client</c>) when an approved API client runs
+/// a recipe. The CA makes every certificate the recipe lists, each with a new key, and returns each as a P12 under
+/// the client's password. The portal has already checked that the client may run this recipe in this trust
+/// domain; the CA checks that the trust domain offers the recipe and makes keys for API clients.
+/// </summary>
+public class RecipeRunApiRequest
+{
+    public string TrustDomainName { get; set; } = string.Empty;
+    public string RecipeName { get; set; } = string.Empty;
+
+    /// <summary>The API client's identifier, for the CA's audit trail.</summary>
+    public string ClientRef { get; set; } = string.Empty;
+
+    /// <summary>Who the client says asked (free text from the client), for the audit trail.</summary>
+    public string? RequesterRef { get; set; }
+
+    /// <summary>The password for every returned P12. Always the client's own; the CA never makes one up or keeps it.</summary>
+    public string? P12Password { get; set; }
+
+    /// <summary>The subject to give each certificate. Null: CN = the certificate's first SAN.</summary>
+    public ClientSubject? Subject { get; set; }
+
+    /// <summary>
+    /// The Subject Alternative Names. Each certificate gets those of the types its profile names, in this order;
+    /// a profile that names no type gets them all.
+    /// </summary>
+    public List<ApiSanEntry> RequestedSans { get; set; } = [];
+}
+
+/// <summary>Result of <see cref="RecipeRunApiRequest"/>.</summary>
+public class RecipeRunApiResult
+{
+    /// <summary>
+    /// True when the recipe was run. Each of <see cref="Entries"/> then says what came of its certificate: a run
+    /// can succeed with an entry that failed. False when nothing was attempted; <see cref="Error"/> says why.
+    /// </summary>
+    public bool Success { get; set; }
+
+    public string? Error { get; set; }
+
+    /// <summary>True when the failure is a refusal by policy (the trust domain does not offer the recipe, or makes no keys for API clients).</summary>
+    public bool Refused { get; set; }
+
+    /// <summary>One for every entry of the recipe, in the recipe's order.</summary>
+    public List<RecipeRunEntryResult> Entries { get; set; } = [];
+
+    public static RecipeRunApiResult Failure(string error, bool refused = false) =>
+        new() { Success = false, Error = error, Refused = refused };
+}
+
+/// <summary>What came of one entry of a recipe.</summary>
+public class RecipeRunEntryResult
+{
+    public string Label { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public string ProfileName { get; set; } = string.Empty;
+
+    /// <summary>The fault the entry asked for, by name; null for none.</summary>
+    public string? Fault { get; set; }
+
+    /// <summary>The Subject Alternative Names asked of the CA for this certificate, after the profile's types and the fault were applied.</summary>
+    public List<ApiSanEntry> SubjectAltNames { get; set; } = [];
+
+    /// <summary>The certificate and its P12, or why it was not issued.</summary>
+    public ClientIssuanceApiResult Certificate { get; set; } = new();
+
+    /// <summary>Set when the entry's fault had the certificate revoked straight after it was issued.</summary>
+    public DateTime? RevokedAt { get; set; }
+
+    /// <summary>The RFC 5280 reason code it was revoked with.</summary>
+    public int? RevocationReason { get; set; }
+
+    /// <summary>
+    /// A problem with the entry that did not stop its certificate being issued: the revocation its fault asks for
+    /// did not happen, or the new CRL was not published.
+    /// </summary>
+    public string? Warning { get; set; }
+}
+
+/// <summary>
+/// The names a recipe's certificates get. A certificate that is expected to work carries the names the client
+/// sent. One that is wrong on purpose carries those names with its entry's label added, so the name itself says
+/// which certificate it is and nobody mistakes it for a good one. A URI gains a last path segment and a DNS name
+/// a first label, so the name stays inside whatever the client is allowed to ask for. The CA makes the names and
+/// the portal describes them from this one place.
+/// </summary>
+public static class RecipeEntryNames
+{
+    /// <summary>The name a faulted entry labelled <paramref name="label"/> gets in place of <paramref name="value"/>.</summary>
+    public static string Faulted(string type, string value, string label) => type.Trim().ToLowerInvariant() switch
+    {
+        "uri" => value.TrimEnd('/') + "/" + label,
+        "dns" => label + "." + value.TrimStart('*', '.'),
+        "email" when value.IndexOf('@') is > 0 and var at => value[..at] + "+" + label + value[at..],
+        _ => value,
+    };
+
+    /// <summary>
+    /// How a faulted entry's name is made from the one sent, by type, for showing before a run:
+    /// <c>{name}</c> stands for the name sent. Types not listed are used as sent.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> FaultedPatterns(string label) => new Dictionary<string, string>
+    {
+        ["uri"] = "{name}/" + label,
+        ["dns"] = label + ".{name}",
+        ["email"] = "{local}+" + label + "@{domain}",
+    };
+}

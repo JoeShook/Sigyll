@@ -385,7 +385,15 @@ public partial class CertificateProfiles
 
     private async Task ConfirmDeleteProfileAsync(CertificateProfile profile)
     {
-        await CertificateProfileService.DeleteAsync(profile.Id);
+        try
+        {
+            await CertificateProfileService.DeleteAsync(profile.Id);
+        }
+        catch (InvalidOperationException ex)
+        {
+            ToastService.ShowCopyableError(ex.Message);
+            return;
+        }
         ToastService.ShowCopyableSuccess($"Certificate profile '{profile.Name}' deleted.");
         await LoadProfilesAsync();
     }

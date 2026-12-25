@@ -1,0 +1,90 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+   See LICENSE in the project root for license information. *@
+
+@* The recipes a trust domain offers, as a checklist. It sits in the Edit dialog of TrustDomainEditor, which calls
+   SaveAsync when the operator saves. It reads the list each time the dialog opens, so ticks that were not saved
+   are gone the next time. Unlike certificate profiles, nothing is ticked until an Admin ticks it. *@
+
+@using Sigyll.Common.Services.Recipes
+@inject CertificateRecipeService Recipes
+@inject OperatorAccess Access
+
+<div id="trust-domain-recipes" style="margin-top: 0.75rem;">
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Recipes offered in this trust domain</FluentText>
+    <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
+        A recipe makes a set of test certificates, keys included, for an API client of the portal; some are wrong on
+        purpose. Tick one only in a trust domain meant for testing. None is offered until it is ticked here.
+    </div>
+    @if (rows is null)
+    {
+        <div style="font-size: 0.85rem; opacity: 0.7; margin-top: 0.5rem;">Reading the recipes…</div>
+    }
+    else if (rows.Count == 0)
+    {
+        <div id="no-recipes-to-offer" style="font-size: 0.85rem; opacity: 0.7; margin-top: 0.5rem;">
+            There are no recipes yet. Add one under <a href="/recipes">Recipes</a>.
+        </div>
+    }
+    else
+    {
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 0.15rem 0.75rem; margin-top: 0.4rem;">
+            @foreach (var row in rows)
+            {
+                var offered = row;
+                <FluentCheckbox Value="@offered.Offered" ValueChanged="@((bool value) => offered.Offered = value)"
+                                Disabled="@(!Access.CanAdminister)"
+                                Label="@($"{offered.Recipe.Name} ({offered.Recipe.Certificates} {(offered.Recipe.Certificates == 1 ? "certificate" : "certificates")})")"
+                                title="@offered.Recipe.Description" />
+            }
+        </div>
+        @if (rows.Any(r => r.Offered) && !MakesKeys)
+        {
+            <FluentMessageBar Id="recipes-need-made-keys" Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.5rem;">
+                A recipe's keys are made by Sigyll. Let this trust domain make keys for the portal's API clients, or no recipe will run here.
+            </FluentMessageBar>
+        }
+    }
+</div>
+
+@code {
+    /// <summary>The trust domain whose list is shown.</summary>
+    [Parameter] public int TrustDomainId { get; set; }
+
+    /// <summary>Whether the dialog this sits in is open. The list is read again each time it opens.</summary>
+    [Parameter] public bool Open { get; set; }
+
+    /// <summary>Whether the trust domain, as the dialog now has it, makes keys for API clients.</summary>
+    [Parameter] public bool MakesKeys { get; set; }
+
+    private sealed class Row(OfferedRecipeViewModel recipe)
+    {
+        public OfferedRecipeViewModel Recipe { get; } = recipe;
+        public bool Offered { get; set; } = recipe.Offered;
+    }
+
+    private List<Row>? rows;
+    private int? shownFor;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Open)
+        {
+            shownFor = null;
+            return;
+        }
+        if (shownFor == TrustDomainId) return;
+
+        shownFor = TrustDomainId;
+        rows = null;
+        var read = await Recipes.GetOfferedAsync(TrustDomainId);
+        // The dialog may have moved to another trust domain while this was read.
+        if (shownFor == TrustDomainId)
+            rows = read.Select(r => new Row(r)).ToList();
+    }
+
+    /// <summary>Saves the ticks. Does nothing when the list was never read.</summary>
+    public Task SaveAsync() => rows is null
+        ? Task.CompletedTask
+        : Recipes.SetOfferedAsync(TrustDomainId, rows.Where(r => r.Offered).Select(r => r.Recipe.Id));
+}

@@ -71,6 +71,12 @@ else
                         <td style="padding: .6rem;">
                             <div style="word-break: break-word;">@(record.Subject ?? "(none issued)")</div>
                             <div style="font-size: .85rem; opacity: .8;">@record.ProfileName in @record.TrustDomainName</div>
+                            @if (record.RecipeRunId is { } run)
+                            {
+                                <div style="font-size: .85rem; opacity: .8;" data-testid="api-certificate-recipe">
+                                    Test certificate '@record.RecipeLabel' from a recipe (run @run)@(record.RecipeFault is null ? "" : $", made {FaultWords(record.RecipeFault)} on purpose")
+                                </div>
+                            }
                             @if (record.SerialNumber is not null)
                             {
                                 <code style="word-break: break-all; font-size: .85rem;">@record.SerialNumber</code>
@@ -129,6 +135,9 @@ else
 }
 
 @code {
+    /// <summary>A recipe's fault as it reads after "made": the CA's code, in words where it is not one already.</summary>
+    private static string FaultWords(string fault) => fault == "wrongName" ? "with another name" : fault;
+
     private List<ApiCertificateListing>? _records;
     private string? _search;
     private string? _message;

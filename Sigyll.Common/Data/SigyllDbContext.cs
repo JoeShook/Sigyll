@@ -29,6 +29,9 @@ public class SigyllDbContext : DbContext
     public DbSet<CertificateRevocation> CertificateRevocations => Set<CertificateRevocation>();
     public DbSet<CertificateProfile> CertificateProfiles => Set<CertificateProfile>();
     public DbSet<TrustDomainCertificateProfile> TrustDomainCertificateProfiles => Set<TrustDomainCertificateProfile>();
+    public DbSet<CertificateRecipe> CertificateRecipes => Set<CertificateRecipe>();
+    public DbSet<CertificateRecipeEntry> CertificateRecipeEntries => Set<CertificateRecipeEntry>();
+    public DbSet<TrustDomainCertificateRecipe> TrustDomainCertificateRecipes => Set<TrustDomainCertificateRecipe>();
     public DbSet<SanList> SanLists => Set<SanList>();
     public DbSet<DidTemplate> DidTemplates => Set<DidTemplate>();
     public DbSet<DidDocument> DidDocuments => Set<DidDocument>();
@@ -113,6 +116,52 @@ public class SigyllDbContext : DbContext
             entity.HasIndex(e => e.Name).IsUnique();
             entity.Property(e => e.VaultNamespace).HasMaxLength(200);
             entity.Property(e => e.VaultLastBackupBy).HasMaxLength(256);
+        });
+
+        // CertificateRecipe: a set of test certificates made in one go, and the trust domains that offer it
+        modelBuilder.Entity<CertificateRecipe>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Name).HasMaxLength(200).IsRequired();
+            entity.HasIndex(e => e.Name).IsUnique();
+        });
+
+        modelBuilder.Entity<CertificateRecipeEntry>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Label).HasMaxLength(64).IsRequired();
+            entity.Property(e => e.Description).HasMaxLength(500);
+            entity.Property(e => e.KeyAlgorithm).HasMaxLength(32).IsRequired();
+            entity.Property(e => e.Fault).HasMaxLength(32);
+            entity.HasIndex(e => new { e.CertificateRecipeId, e.Label }).IsUnique();
+            entity.HasIndex(e => e.CertificateProfileId);
+
+            entity.HasOne(e => e.CertificateRecipe)
+                .WithMany(r => r.Entries)
+                .HasForeignKey(e => e.CertificateRecipeId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // A profile a recipe uses can't be deleted from under it.
+            entity.HasOne(e => e.CertificateProfile)
+                .WithMany()
+                .HasForeignKey(e => e.CertificateProfileId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<TrustDomainCertificateRecipe>(entity =>
+        {
+            entity.HasKey(e => new { e.TrustDomainId, e.CertificateRecipeId });
+            entity.HasIndex(e => e.CertificateRecipeId);
+
+            entity.HasOne(e => e.TrustDomain)
+                .WithMany()
+                .HasForeignKey(e => e.TrustDomainId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.CertificateRecipe)
+                .WithMany(r => r.OfferedIn)
+                .HasForeignKey(e => e.CertificateRecipeId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         // TrustDomainCertificateProfile: the profiles a trust domain offers

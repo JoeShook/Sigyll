@@ -53,6 +53,10 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
     public DbSet<ApiClientGrant> ApiClientGrants => Set<ApiClientGrant>();
     public DbSet<ApiCertificate> ApiCertificates => Set<ApiCertificate>();
 
+    // Recipes for API clients: which a client may run, and each run (V16__api_recipes.sql).
+    public DbSet<ApiClientRecipeGrant> ApiClientRecipeGrants => Set<ApiClientRecipeGrant>();
+    public DbSet<ApiRecipeRun> ApiRecipeRuns => Set<ApiRecipeRun>();
+
     // The sign-in provider set up by a portal admin (V11__sign_in_provider.sql).
     public DbSet<SignInProviderSettings> SignInProviderSettings => Set<SignInProviderSettings>();
     public DbSet<SignInProviderKey> SignInProviderKeys => Set<SignInProviderKey>();
@@ -239,8 +243,35 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
+        builder.Entity<ApiClientRecipeGrant>(e =>
+        {
+            e.HasIndex(g => new { g.ApiClientId, g.TrustDomainName, g.RecipeName }).IsUnique();
+            e.Property(g => g.TrustDomainName).HasMaxLength(200).IsRequired();
+            e.Property(g => g.RecipeName).HasMaxLength(200).IsRequired();
+            e.Property(g => g.GrantedBy).HasMaxLength(256).IsRequired();
+            e.HasOne(g => g.ApiClient).WithMany(c => c.RecipeGrants).HasForeignKey(g => g.ApiClientId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<ApiRecipeRun>(e =>
+        {
+            e.HasIndex(r => new { r.ApiClientId, r.CreatedAt });
+            e.HasIndex(r => new { r.ApiClientId, r.IdempotencyKey }).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
+            e.Property(r => r.TrustDomainName).HasMaxLength(200).IsRequired();
+            e.Property(r => r.RecipeName).HasMaxLength(200).IsRequired();
+            e.Property(r => r.Requester).HasMaxLength(256);
+            e.Property(r => r.IdempotencyKey).HasMaxLength(128);
+            e.Property(r => r.RequestHash).HasMaxLength(64);
+            e.HasOne(r => r.ApiClient).WithMany().HasForeignKey(r => r.ApiClientId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         builder.Entity<ApiCertificate>(e =>
         {
+            e.HasIndex(c => c.RecipeRunId).HasFilter("\"RecipeRunId\" IS NOT NULL");
+            e.Property(c => c.RecipeLabel).HasMaxLength(64);
+            e.Property(c => c.RecipeFault).HasMaxLength(32);
+            e.HasOne(c => c.RecipeRun).WithMany(r => r.Certificates).HasForeignKey(c => c.RecipeRunId)
+                .OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(c => new { c.ApiClientId, c.CreatedAt });
             e.HasIndex(c => c.SerialNumber).IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
             e.HasIndex(c => new { c.ApiClientId, c.IdempotencyKey }).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");

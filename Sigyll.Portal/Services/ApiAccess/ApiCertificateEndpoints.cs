@@ -59,6 +59,8 @@ public static class ApiCertificateEndpoints
             }
         });
 
+        api.MapApiRecipes();
+
         api.MapGet("/profiles", async (HttpContext http, ApiIssuanceService issuance, CancellationToken ct) =>
             Results.Ok(new { profiles = await issuance.ProfilesAsync(ClientId(http), ct) }));
 
@@ -127,10 +129,10 @@ public static class ApiCertificateEndpoints
         });
     }
 
-    private static string ClientId(HttpContext http) =>
+    internal static string ClientId(HttpContext http) =>
         http.User.GetClaim(Claims.Subject) ?? throw new ApiProblemException(403, "client-not-approved", "The client is not approved.");
 
-    private static async Task<T?> ReadAsync<T>(HttpContext http, bool required, CancellationToken ct) where T : class
+    internal static async Task<T?> ReadAsync<T>(HttpContext http, bool required, CancellationToken ct) where T : class
     {
         if (!required && http.Request.ContentLength is null or 0 && !http.Request.HasJsonContentType())
             return null;
@@ -157,6 +159,8 @@ public static class ApiCertificateEndpoints
         var extensions = new Dictionary<string, object?> { ["code"] = problem.Code };
         if (problem.SerialNumber is not null)
             extensions["serialNumber"] = problem.SerialNumber;
+        if (problem.SerialNumbers is not null)
+            extensions["serialNumbers"] = problem.SerialNumbers;
         if (problem.RetryAfter is { } wait)
         {
             var seconds = Math.Max(1, (long)Math.Ceiling(wait.TotalSeconds));
@@ -202,7 +206,13 @@ public static class ApiCertificateEndpoints
         createdAt = Utc(c.CreatedAt),
         revokedAt = Utc(c.RevokedAt),
         revocationReason = c.Status == ApiCertificateStatus.Revoked ? ApiIssuanceService.ReasonName(c.RevocationReason) : null,
+        recipe = Recipe(c),
     };
+
+    /// <summary>Which run of a recipe made the certificate, and as what; null for one asked for on its own.</summary>
+    private static object? Recipe(ApiCertificate c) => c.RecipeRunId is { } run
+        ? new { runId = run.ToString(CultureInfo.InvariantCulture), label = c.RecipeLabel, fault = c.RecipeFault }
+        : null;
 
     private static object Full(ApiCertificate c, string? pkcs12, bool? pkcs12IncludesRoot) => new
     {
@@ -222,6 +232,7 @@ public static class ApiCertificateEndpoints
         createdAt = Utc(c.CreatedAt),
         revokedAt = Utc(c.RevokedAt),
         revocationReason = c.Status == ApiCertificateStatus.Revoked ? ApiIssuanceService.ReasonName(c.RevocationReason) : null,
+        recipe = Recipe(c),
         certificate = c.CertificatePem,
         chain = c.ChainPem,
         pkcs12,

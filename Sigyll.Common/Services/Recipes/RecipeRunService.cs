@@ -1,0 +1,204 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using Microsoft.EntityFrameworkCore;
+using Sigyll.Common.Data;
+using Sigyll.Common.Data.Entities;
+using Sigyll.Common.Security;
+using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Validators;
+using Sigyll.Common.ViewModels;
+using Sigyll.Contracts;
+
+namespace Sigyll.Common.Services.Recipes;
+
+/// <summary>
+/// Runs a recipe for an API client of the portal (<see cref="RecipeRunApiRequest"/>): every certificate the recipe
+/// lists is issued with a key made here and handed back as a P12 under the client's password, as one request for
+/// a certificate with a made key is (<see cref="ClientIssuanceService"/>), so the profile, the trust domain's
+/// policies and the audit trail apply to each unchanged.
+/// <para>
+/// A recipe is the only way a certificate with a deliberate fault is made, and it is run only where both hold:
+/// the trust domain offers the recipe, and the trust domain makes keys for API clients.
+/// </para>
+/// <para>
+/// Everything that can be checked is checked before the first certificate is issued. If one still fails after
+/// that, the rest are made all the same and the result says which failed: a certificate that was issued is never
+/// left out of the answer.
+/// </para>
+/// </summary>
+public sealed class RecipeRunService(
+    IDbContextFactory<SigyllDbContext> dbFactory,
+    IOperatorContext operatorContext,
+    ClientIssuanceService clientIssuance,
+    CertificateManagementService management,
+    AuditTrail? audit = null,
+    TimeProvider? time = null)
+{
+    private readonly AuditTrail _audit = audit ?? new AuditTrail(dbFactory, operatorContext);
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
+    /// <summary>What an operator or the portal is told when a trust domain does not offer a recipe.</summary>
+    public static string NotOffered(string recipeName, string trustDomainName) =>
+        $"Recipe '{recipeName}' is not offered in Trust Domain '{trustDomainName}'. Offer it in the trust domain's settings.";
+
+    public async Task<RecipeRunApiResult> RunAsync(RecipeRunApiRequest request, CancellationToken ct = default)
+    {
+        var identity = await operatorContext.DemandAsync(Permission.Operate, Permission.IssueFromRa);
+
+        if (string.IsNullOrEmpty(request.P12Password))
+            return RecipeRunApiResult.Failure("A P12 password is required: Sigyll makes the keys.");
+        if (request.RequestedSans.Count == 0)
+            return RecipeRunApiResult.Failure("At least one Subject Alternative Name is required.");
+        if (request.RequestedSans.Count > ClientIssuanceService.MaxSans)
+            return RecipeRunApiResult.Failure($"At most {ClientIssuanceService.MaxSans} Subject Alternative Names can be requested.");
+
+        var sans = new List<SanEntry>();
+        foreach (var san in request.RequestedSans)
+        {
+            if (ClientIssuanceService.ParseSanType(san.Type) is not { } type || string.IsNullOrWhiteSpace(san.Value))
+                return RecipeRunApiResult.Failure(
+                    $"Subject Alternative Name '{san.Type}:{san.Value}' is not understood. Types are uri, dns, email, ip and npi.");
+            sans.Add(new SanEntry(type, san.Value));
+        }
+
+        List<PlannedEntry> planned;
+        TrustDomain trustDomain;
+        CertificateRecipe recipe;
+        await using (var db = await dbFactory.CreateDbContextAsync(ct))
+        {
+            var foundTrustDomain = await db.TrustDomains.AsNoTracking()
+                .FirstOrDefaultAsync(t => t.Name == request.TrustDomainName && t.Enabled, ct);
+            if (foundTrustDomain is null)
+                return RecipeRunApiResult.Failure($"Unknown or disabled trust domain '{request.TrustDomainName}'.");
+            trustDomain = foundTrustDomain;
+
+            var foundRecipe = await db.CertificateRecipes.AsNoTracking()
+                .Include(r => r.Entries.OrderBy(e => e.Position)).ThenInclude(e => e.CertificateProfile)
+                .FirstOrDefaultAsync(r => r.Name == request.RecipeName, ct);
+            if (foundRecipe is null
+                || !await db.TrustDomainCertificateRecipes.AnyAsync(
+                    o => o.TrustDomainId == trustDomain.Id && o.CertificateRecipeId == foundRecipe.Id, ct))
+                return RecipeRunApiResult.Failure(NotOffered(request.RecipeName, request.TrustDomainName), refused: true);
+            recipe = foundRecipe;
+
+            if (!trustDomain.ApiSoftwareP12)
+                return RecipeRunApiResult.Failure(
+                    $"Trust domain '{trustDomain.Name}' does not make keys for API clients, so no recipe can be run in it.", refused: true);
+            if (recipe.Entries.Count == 0)
+                return RecipeRunApiResult.Failure($"Recipe '{recipe.Name}' lists no certificates.");
+
+            var offeredProfileIds = (await db.TrustDomainCertificateProfiles
+                .Where(o => o.TrustDomainId == trustDomain.Id).Select(o => o.CertificateProfileId).ToListAsync(ct)).ToHashSet();
+
+            planned = [];
+            var now = _time.GetUtcNow();
+            foreach (var entry in recipe.Entries)
+            {
+                var profile = entry.CertificateProfile;
+                if (!offeredProfileIds.Contains(profile.Id))
+                    return RecipeRunApiResult.Failure(
+                        $"Recipe '{recipe.Name}' can't be run: {TrustDomainProfiles.NotOffered(profile.Name, trustDomain.Name)}");
+
+                // Each certificate gets the names of the kinds its profile asks for.
+                var wanted = IssuanceValidator.ParseSanTypes(profile.SubjectAltNameTypes);
+                var own = wanted.Count == 0 ? sans : sans.Where(s => wanted.Contains(s.Type)).ToList();
+                var missing = wanted.Where(t => own.All(s => s.Type != t)).ToList();
+                if (own.Count == 0 || missing.Count > 0)
+                    return RecipeRunApiResult.Failure(
+                        $"Recipe '{recipe.Name}' needs a Subject Alternative Name of type " +
+                        $"{string.Join(", ", (missing.Count > 0 ? missing : wanted).Select(IssuanceValidator.SanTypeDisplayName))} " +
+                        $"for '{entry.Label}' (profile '{profile.Name}').");
+
+                var fault = RecipeFault.Find(entry.Fault);
+                if (entry.Fault is not null && fault is null)
+                    return RecipeRunApiResult.Failure($"Recipe '{recipe.Name}' has an unknown fault '{entry.Fault}' on '{entry.Label}'.");
+
+                // A certificate that is wrong on purpose is named for its entry, so its name says which it is.
+                var names = fault is null
+                    ? own
+                    : [.. own.Select(s => s with { Value = RecipeEntryNames.Faulted(WireType(s.Type), s.Value, entry.Label) })];
+                var plan = new RecipeCertificatePlan(names, entry.ValidityDays ?? profile.ValidityDays, now);
+                fault?.Apply(plan);
+                planned.Add(new PlannedEntry(entry, plan));
+            }
+        }
+
+        var results = new List<RecipeRunEntryResult>(planned.Count);
+        foreach (var (entry, plan) in planned)
+        {
+            var wire = plan.SubjectAltNames.Select(ToWire).ToList();
+            var result = new RecipeRunEntryResult
+            {
+                Label = entry.Label,
+                Description = entry.Description,
+                ProfileName = entry.CertificateProfile.Name,
+                Fault = entry.Fault,
+                SubjectAltNames = wire,
+            };
+            results.Add(result);
+
+            // The client may have hung up; what is issued from here on must still be answered for, so no cancellation.
+            result.Certificate = await clientIssuance.IssueAsync(new ClientIssuanceApiRequest
+            {
+                TrustDomainName = trustDomain.Name,
+                ProfileName = entry.CertificateProfile.Name,
+                ClientRef = $"{request.ClientRef}, recipe '{recipe.Name}', '{entry.Label}'",
+                RequesterRef = request.RequesterRef,
+                KeyAlgorithm = entry.KeyAlgorithm,
+                P12Password = request.P12Password,
+                Subject = request.Subject,
+                RequestedSans = wire,
+                ValidityDays = plan.Window is null ? plan.ValidityDays : null,
+            }, plan.Window, CancellationToken.None);
+
+            if (!result.Certificate.Success || plan.RevokeWith is not { } reason)
+                continue;
+
+            var revoked = await management.RevokeForClientAsync(
+                result.Certificate.SerialNumber!, (int)reason, request.ClientRef, $"recipe '{recipe.Name}'", CancellationToken.None);
+            if (revoked.Success)
+            {
+                result.RevokedAt = revoked.RevokedAt;
+                result.RevocationReason = (int)reason;
+                result.Warning = revoked.CrlError;
+            }
+            else
+            {
+                result.Warning = $"The certificate was issued but not revoked: {revoked.Error}";
+            }
+        }
+
+        var made = results.Where(r => r.Certificate.Success).Select(r => r.Label).ToList();
+        var failed = results.Where(r => !r.Certificate.Success).Select(r => $"{r.Label} ({r.Certificate.Error})").ToList();
+        await _audit.RecordAsync(identity, AuditActions.RecipeRun,
+            CertificateRecipeService.Target(recipe) with { TrustDomainId = trustDomain.Id },
+            $"Run in '{trustDomain.Name}' for API client {request.ClientRef}" +
+            (string.IsNullOrWhiteSpace(request.RequesterRef) ? "" : $" (requester: {request.RequesterRef.Trim()})") +
+            $". Made {made.Count} of {results.Count}" + (made.Count > 0 ? $": {string.Join(", ", made)}." : ".") +
+            (failed.Count > 0 ? $" Failed: {string.Join("; ", failed)}." : ""),
+            succeeded: failed.Count == 0, ct: CancellationToken.None);
+
+        return new RecipeRunApiResult { Success = true, Entries = results };
+    }
+
+    private sealed record PlannedEntry(CertificateRecipeEntry Entry, RecipeCertificatePlan Plan);
+
+    private static ApiSanEntry ToWire(SanEntry san) => new() { Type = WireType(san.Type), Value = san.Value };
+
+    private static string WireType(SanType type) => type switch
+    {
+        SanType.Uri => "uri",
+        SanType.Dns => "dns",
+        SanType.Email => "email",
+        SanType.IpAddress => "ip",
+        SanType.Npi => "npi",
+        _ => type.ToString().ToLowerInvariant(),
+    };
+}

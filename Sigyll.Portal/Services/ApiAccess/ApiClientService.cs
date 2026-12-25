@@ -52,6 +52,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
         return await db.ApiClients.AsNoTracking()
             .Include(c => c.Keys.OrderBy(k => k.Id))
             .Include(c => c.Grants.OrderBy(g => g.TrustDomainName).ThenBy(g => g.ProfileName))
+            .Include(c => c.RecipeGrants.OrderBy(g => g.TrustDomainName).ThenBy(g => g.RecipeName))
             .Where(c => c.OwnerUserId == userId)
             .OrderByDescending(c => c.Id)
             .ToListAsync(ct);
@@ -66,6 +67,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
         var clients = await db.ApiClients.AsNoTracking()
             .Include(c => c.Keys.OrderBy(k => k.Id))
             .Include(c => c.Grants.OrderBy(g => g.TrustDomainName).ThenBy(g => g.ProfileName))
+            .Include(c => c.RecipeGrants.OrderBy(g => g.TrustDomainName).ThenBy(g => g.RecipeName))
             .OrderBy(c => c.Status == ApiClientStatus.Pending ? 0 : 1).ThenByDescending(c => c.Id)
             .ToListAsync(ct);
         var ownerIds = clients.Select(c => c.OwnerUserId).Distinct().ToList();
@@ -253,6 +255,59 @@ public class ApiClientService(IServiceScopeFactory scopes)
 
         await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientGrantRemoved, await OwnerAsync(db, client, ct),
             $"API client {client.ClientId} ('{client.Name}') may no longer ask for '{grant.ProfileName}' certificates in '{grant.TrustDomainName}'.");
+    }
+
+    /// <summary>
+    /// Lets a client run one recipe in one trust domain. Staff only, and only a recipe the CA offers there.
+    /// </summary>
+    public async Task GrantRecipeAsync(ClaimsPrincipal staff, int id, string? trustDomain, string? recipe, CancellationToken ct = default)
+    {
+        var actor = DemandStaff(staff);
+        trustDomain = trustDomain?.Trim();
+        recipe = recipe?.Trim();
+        if (string.IsNullOrEmpty(trustDomain) || string.IsNullOrEmpty(recipe))
+            throw new ApiClientException("Choose a trust domain and a recipe.");
+
+        await using var scope = scopes.CreateAsyncScope();
+        var catalog = await scope.ServiceProvider.GetRequiredService<CatalogService>().GetCatalogAsync(ct);
+        if (catalog.FindRecipe(trustDomain, recipe) is null)
+            throw new ApiClientException("The CA does not offer that recipe in that trust domain.");
+
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var client = await db.ApiClients.Include(c => c.RecipeGrants).FirstOrDefaultAsync(c => c.Id == id, ct)
+            ?? throw new ApiClientException("That app no longer exists.");
+        if (client.RecipeGrants.Any(g => g.TrustDomainName == trustDomain && g.RecipeName == recipe))
+            throw new ApiClientException("The app already has that.");
+
+        client.RecipeGrants.Add(new ApiClientRecipeGrant
+        {
+            TrustDomainName = trustDomain, RecipeName = recipe, GrantedBy = actor, GrantedAt = DateTime.UtcNow,
+        });
+        client.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+
+        await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientRecipeGranted, await OwnerAsync(db, client, ct),
+            $"API client {client.ClientId} ('{client.Name}') may now run recipe '{recipe}' in '{trustDomain}'.");
+    }
+
+    /// <summary>Takes one recipe in one trust domain away from a client. Staff only.</summary>
+    public async Task RemoveRecipeGrantAsync(ClaimsPrincipal staff, int id, int grantId, CancellationToken ct = default)
+    {
+        var actor = DemandStaff(staff);
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var client = await db.ApiClients.Include(c => c.RecipeGrants).FirstOrDefaultAsync(c => c.Id == id, ct)
+            ?? throw new ApiClientException("That app no longer exists.");
+        var grant = client.RecipeGrants.FirstOrDefault(g => g.Id == grantId)
+            ?? throw new ApiClientException("The app no longer has that.");
+
+        client.RecipeGrants.Remove(grant);
+        client.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+
+        await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientRecipeRemoved, await OwnerAsync(db, client, ct),
+            $"API client {client.ClientId} ('{client.Name}') may no longer run recipe '{grant.RecipeName}' in '{grant.TrustDomainName}'.");
     }
 
     /// <summary>
