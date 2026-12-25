@@ -67,12 +67,15 @@ else
             }
 
             <FluentStack HorizontalGap="6" VerticalAlignment="VerticalAlignment.Bottom" Style="margin-top: .5rem;">
-                <FluentTextInput @bind-Value="_newCode[org.Id]" Label="Authorize exchange purpose" Placeholder="T-TRTMNT" />
+                @* Value and ValueChanged, not @bind-Value: the first draw can't name a field held in a dictionary. *@
+                <FluentTextInput Value="@_newCode.GetValueOrDefault(org.Id)" ValueChanged="@((string? code) => _newCode[org.Id] = code ?? "")"
+                                 Label="Authorize exchange purpose" Placeholder="T-TRTMNT" />
                 <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="@(() => Authorize(org.Id))">Authorize</FluentButton>
             </FluentStack>
 
             <FluentStack HorizontalGap="6" VerticalAlignment="VerticalAlignment.Bottom" Style="margin-top: .75rem;">
-                <FluentTextInput @bind-Value="_revokeCode[org.Id]" Label="Revoke certificates carrying" Placeholder="T-TRTMNT" />
+                <FluentTextInput Value="@_revokeCode.GetValueOrDefault(org.Id)" ValueChanged="@((string? code) => _revokeCode[org.Id] = code ?? "")"
+                                 Label="Revoke certificates carrying" Placeholder="T-TRTMNT" />
                 <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => Find(org.Id))">Find certificates</FluentButton>
             </FluentStack>
 

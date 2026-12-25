@@ -146,12 +146,35 @@ public class StaffTests(PortalApp app)
             waiting.Status.ShouldBe(HttpStatusCode.OK);
             waiting.Html.ShouldContain("CN=queue.example.test");
             waiting.Html.ShouldContain($"ra-reason-{requestId}");
+            waiting.Html.ShouldContain(email);   // who asked
         }
         finally
         {
             using var scope = app.Factory.Services.CreateScope();
             await scope.ServiceProvider.GetRequiredService<PortalDbContext>()
                 .CertificateRequests.Where(r => r.Id == requestId).ExecuteDeleteAsync();
+        }
+
+        // Exchange Purposes opens too when there is an organization to list, with a box for it.
+        var organization = new Organization { Name = $"Clinic {Guid.NewGuid():N}" };
+        using (var scope = app.Factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+            db.Organizations.Add(organization);
+            await db.SaveChangesAsync();
+        }
+        try
+        {
+            var purposes = await Browser.GetAsync(browser, "/ra/exchange-purposes");
+            purposes.Status.ShouldBe(HttpStatusCode.OK);
+            purposes.Html.ShouldContain(organization.Name);
+            purposes.Html.ShouldContain("Authorize exchange purpose");
+        }
+        finally
+        {
+            using var scope = app.Factory.Services.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<PortalDbContext>()
+                .Organizations.Where(o => o.Id == organization.Id).ExecuteDeleteAsync();
         }
 
         var staff = await Browser.GetAsync(browser, "/ra/staff");
