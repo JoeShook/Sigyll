@@ -55,6 +55,7 @@ public class LookScreenshots
         ("trust-domains", "/trust-domains"),
         ("trust-domain", "/trust-domains/{id}"),
         ("certificate-profiles", "/certificate-profiles"),
+        ("recipes", "/recipes"),
         ("san-lists", "/san-lists"),
         ("dids", "/dids"),
         ("jobs", "/jobs"),
@@ -74,6 +75,8 @@ public class LookScreenshots
         ("dialog-add-trust-domain", "/trust-domains/{id}", "Add Trust Domain"),
         ("dialog-edit-trust-domain", "/trust-domains/{id}", "Edit"),
         ("dialog-add-profile", "/certificate-profiles", "Add Profile"),
+        ("dialog-new-recipe", "/recipes", "New recipe"),
+        ("dialog-edit-recipe", "/recipes", "Edit"),
         ("dialog-new-operator", "/admin/operators", "New Operator"),
     ];
 
@@ -209,6 +212,11 @@ public class LookScreenshots
                         await page.EvaluateAsync("() => document.getElementById('trust-domain-profiles').scrollIntoView({ block: 'start' })");
                         await page.WaitForTimeoutAsync(500);
                         await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-profiles.png") });
+                        // And below those: the recipes it offers. The seeded one is ticked.
+                        await page.Locator("#trust-domain-recipes").WaitForAsync();
+                        await page.EvaluateAsync("() => document.getElementById('trust-domain-recipes').scrollIntoView({ block: 'start' })");
+                        await page.WaitForTimeoutAsync(500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-recipes.png") });
                     }
                 }
 
@@ -343,6 +351,25 @@ public class LookScreenshots
         db.CaCertificates.Add(partnerRoot);
         db.Crls.Add(Crl(partnerRoot, 12, TimeSpan.FromDays(3)));
 
+        await db.SaveChangesAsync();
+
+        // A recipe over one of the profiles Sigyll starts with, offered in the first trust domain.
+        var clientProfile = await db.CertificateProfiles.OrderBy(p => p.Id)
+            .FirstAsync(p => p.CertificateType == CertificateType.EndEntityClient);
+        db.CertificateRecipes.Add(new CertificateRecipe
+        {
+            Name = "Client test set",
+            Description = "Client certificates for trying an app against a server: two that should work, and some a server should refuse.",
+            Entries =
+            [
+                new CertificateRecipeEntry { Position = 0, Label = "good-ec", Description = "Should be accepted.", CertificateProfileId = clientProfile.Id, KeyAlgorithm = "ECDSA-P256" },
+                new CertificateRecipeEntry { Position = 1, Label = "good-rsa", Description = "Should be accepted.", CertificateProfileId = clientProfile.Id, KeyAlgorithm = "RSA-2048", ValidityDays = 30 },
+                new CertificateRecipeEntry { Position = 2, Label = "expired", CertificateProfileId = clientProfile.Id, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30, Fault = "expired" },
+                new CertificateRecipeEntry { Position = 3, Label = "revoked", CertificateProfileId = clientProfile.Id, KeyAlgorithm = "ECDSA-P384", Fault = "revoked" },
+                new CertificateRecipeEntry { Position = 4, Label = "other-name", Description = "Named for something the app is not.", CertificateProfileId = clientProfile.Id, KeyAlgorithm = "ECDSA-P256", Fault = "wrongName" },
+            ],
+            OfferedIn = [new TrustDomainCertificateRecipe { TrustDomainId = lakeside.Id }],
+        });
         await db.SaveChangesAsync();
         return lakeside.Id;
     }

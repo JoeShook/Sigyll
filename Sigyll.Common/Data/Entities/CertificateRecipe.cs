@@ -1,0 +1,73 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+namespace Sigyll.Common.Data.Entities;
+
+/// <summary>
+/// A named set of test certificates made in one go: each <see cref="CertificateRecipeEntry"/> is one certificate,
+/// with its profile, the key Sigyll makes for it, and at most one deliberate fault. A recipe is run for an API
+/// client of the portal, in a trust domain that offers it (<see cref="TrustDomainCertificateRecipe"/>); no trust
+/// domain offers a recipe until an Admin says so. See <see cref="Services.Recipes.RecipeRunService"/>.
+/// </summary>
+public class CertificateRecipe
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>The certificates the recipe makes, in <see cref="CertificateRecipeEntry.Position"/> order.</summary>
+    public List<CertificateRecipeEntry> Entries { get; set; } = [];
+
+    public ICollection<TrustDomainCertificateRecipe> OfferedIn { get; set; } = new List<TrustDomainCertificateRecipe>();
+}
+
+/// <summary>One certificate a recipe makes.</summary>
+public class CertificateRecipeEntry
+{
+    public int Id { get; set; }
+
+    public int CertificateRecipeId { get; set; }
+    public CertificateRecipe CertificateRecipe { get; set; } = null!;
+
+    /// <summary>Where the entry comes in the recipe, from 0.</summary>
+    public int Position { get; set; }
+
+    /// <summary>
+    /// What the certificate is called within the recipe, and its P12's file name without the extension: lowercase
+    /// letters, digits and hyphens, unique in the recipe.
+    /// </summary>
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary>One line saying what the certificate is for.</summary>
+    public string? Description { get; set; }
+
+    public int CertificateProfileId { get; set; }
+    public CertificateProfile CertificateProfile { get; set; } = null!;
+
+    /// <summary>The key Sigyll makes: one of <see cref="Contracts.ClientKeyAlgorithms.All"/>.</summary>
+    public string KeyAlgorithm { get; set; } = string.Empty;
+
+    /// <summary>How long the certificate is valid. Null: the profile's own. Never longer than the profile's.</summary>
+    public int? ValidityDays { get; set; }
+
+    /// <summary>What is deliberately wrong with the certificate: a <see cref="Services.Recipes.RecipeFault.Name"/>, or null for none.</summary>
+    public string? Fault { get; set; }
+}
+
+/// <summary>One recipe a trust domain offers: a recipe is run in a trust domain only when it has a row here.</summary>
+public class TrustDomainCertificateRecipe
+{
+    public int TrustDomainId { get; set; }
+    public TrustDomain TrustDomain { get; set; } = null!;
+
+    public int CertificateRecipeId { get; set; }
+    public CertificateRecipe CertificateRecipe { get; set; } = null!;
+}

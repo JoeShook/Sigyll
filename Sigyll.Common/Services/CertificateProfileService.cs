@@ -119,10 +119,20 @@ public class CertificateProfileService
         var entity = await db.CertificateProfiles.FindAsync([id], ct);
         if (entity != null && !entity.IsPreset)
         {
+            // A recipe names the profile each of its certificates is issued from; it is not left without one.
+            var recipes = await RecipesUsingAsync(db, id, ct);
+            if (recipes.Count > 0)
+                throw new InvalidOperationException(
+                    $"Certificate profile '{entity.Name}' is used by {(recipes.Count == 1 ? "recipe" : "recipes")} " +
+                    $"{string.Join(", ", recipes)}. Take it out of {(recipes.Count == 1 ? "that recipe" : "those recipes")} first.");
             db.CertificateProfiles.Remove(entity);
             await db.SaveChangesAsync(ct);
         }
     }
+
+    private static Task<List<string>> RecipesUsingAsync(SigyllDbContext db, int profileId, CancellationToken ct) =>
+        db.CertificateRecipeEntries.Where(e => e.CertificateProfileId == profileId)
+            .Select(e => e.CertificateRecipe.Name).Distinct().OrderBy(n => n).ToListAsync(ct);
 
     public async Task<List<ImpactItem>> GetDeletionImpactAsync(int profileId, CancellationToken ct = default)
     {
@@ -134,6 +144,12 @@ public class CertificateProfileService
         var issuedCount = await db.IssuedCertificates.CountAsync(i => i.ProfileId == profileId, ct);
         if (issuedCount > 0)
             impacts.Add(new ImpactItem(issuedCount, "issued certificate(s) reference this profile", ImpactSeverity.Info));
+
+        var recipes = await RecipesUsingAsync(db, profileId, ct);
+        if (recipes.Count > 0)
+            impacts.Add(new ImpactItem(recipes.Count,
+                $"recipe(s) make a certificate from this profile ({string.Join(", ", recipes)}); it can't be deleted until they no longer do",
+                ImpactSeverity.Critical));
 
         return impacts;
     }

@@ -106,7 +106,7 @@ public class PortalLookScreenshots(PortalApp app)
         {
             builder.UseStaticWebAssets();
             // A CA with a catalog, so the request page has kinds of certificate to offer.
-            builder.ConfigureTestServices(Requests.CatalogueCa.Use);
+            builder.ConfigureTestServices(Requests.CatalogueCa.Using(CatalogWithARecipe()));
         });
         factory.UseKestrel(options => options.ListenLocalhost(port, listen => listen.UseHttps()));
         factory.StartServer();
@@ -263,6 +263,39 @@ public class PortalLookScreenshots(PortalApp app)
                     await Assertions.Expect(rule.Locator("code")).ToHaveTextAsync(prefix);
                     await rule.ScrollIntoViewIfNeededAsync();
                     await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-client-name-rule-set.png") });
+
+                    // Staff let the app run a recipe: the one the CA offers is there to choose, and is listed once given.
+                    var recipes = member.Locator("section[aria-label='Test tool']").First.GetByTestId("api-client-recipes");
+                    // An earlier pass of this loop gave it; take it away first, which is the other half of the page.
+                    if (await recipes.GetByTestId("recipe-grant-domain").CountAsync() > 0)
+                    {
+                        await recipes.Locator("fluent-button", new() { HasText = "Remove" }).ClickAsync();
+                        await Assertions.Expect(recipes.GetByTestId("no-recipe-grants")).ToBeVisibleAsync();
+                    }
+                    await recipes.GetByTestId("recipe-grant-open").ClickAsync();
+                    var choice = recipes.GetByTestId("recipe-grant-choice");
+                    await Assertions.Expect(choice.Locator("option")).ToHaveCountAsync(2);
+                    // The only one there is already chosen.
+                    (await choice.InputValueAsync()).ShouldBe("0");
+                    await recipes.ScrollIntoViewIfNeededAsync();
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-client-recipe-add.png") });
+                    await recipes.GetByTestId("recipe-grant-add").ClickAsync();
+                    recipes = member.Locator("section[aria-label='Test tool']").First.GetByTestId("api-client-recipes");
+                    await Assertions.Expect(recipes.GetByTestId("recipe-grant-domain")).ToContainTextAsync("Client test set");
+                    await Assertions.Expect(recipes.GetByTestId("recipe-grant-domain")).ToContainTextAsync("3 certificates");
+                    await recipes.ScrollIntoViewIfNeededAsync();
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-client-recipes.png") });
+
+                    // The app's owner sees what staff gave it.
+                    await member.GotoAsync("/api-access");
+                    await member.GetByTestId("api-client").Filter(new() { HasText = "Test tool" })
+                        .GetByRole(AriaRole.Link, new() { Name = "Test tool" }).ClickAsync();
+                    var mine = member.GetByTestId("api-client-recipes");
+                    await Assertions.Expect(mine.GetByTestId("recipe-grant-domain")).ToContainTextAsync("Client test set");
+                    // The page is drawn once by the server and again when it comes alive; wait for the second.
+                    await member.WaitForTimeoutAsync(1500);
+                    await member.GetByTestId("api-client-recipes").ScrollIntoViewIfNeededAsync();
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-access-recipes.png") });
                 }
                 if (Wanted($"{shape}-{theme}-api-key-steps"))
                 {
@@ -555,6 +588,28 @@ public class PortalLookScreenshots(PortalApp app)
         db.ApiCertificates.AddRange(
             revoked, Asked(Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)), serverMadeKey: true));
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>The usual catalog, with a recipe offered in its trust domain, which makes keys for API clients.</summary>
+    private static Sigyll.Contracts.CatalogResponse CatalogWithARecipe()
+    {
+        var catalog = Requests.CatalogueCa.Catalog;
+        catalog.TrustDomains[0].ApiSoftwareP12 = true;
+        catalog.TrustDomains[0].RecipeNames = ["Client test set"];
+        catalog.Recipes =
+        [
+            new Sigyll.Contracts.CatalogRecipe
+            {
+                Name = "Client test set",
+                Entries =
+                [
+                    new() { Label = "good-ec", ProfileName = Requests.CatalogueCa.UdapClient, KeyAlgorithm = "ECDSA-P256", ValidityDays = 365 },
+                    new() { Label = "expired", ProfileName = Requests.CatalogueCa.UdapClient, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30, Fault = "expired" },
+                    new() { Label = "revoked", ProfileName = Requests.CatalogueCa.UdapClient, KeyAlgorithm = "RSA-2048", ValidityDays = 365, Fault = "revoked" },
+                ],
+            },
+        ];
+        return catalog;
     }
 
     private static int FreePort()

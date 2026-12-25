@@ -20,6 +20,9 @@ public class CatalogResponse
     public List<CatalogTrustDomain> TrustDomains { get; set; } = [];
     public List<CatalogProfile> Profiles { get; set; } = [];
 
+    /// <summary>The recipes at least one enabled trust domain offers. Empty from a CA that predates recipes.</summary>
+    public List<CatalogRecipe> Recipes { get; set; } = [];
+
     /// <summary>True when the catalog names nothing: the CA offers nothing, or could not be read.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsEmpty => TrustDomains.Count == 0 && Profiles.Count == 0;
@@ -36,6 +39,24 @@ public class CatalogResponse
         var profile = Profiles.FirstOrDefault(p => string.Equals(p.Name, profileName, comparison));
         return trustDomain is not null && profile is not null && trustDomain.Offers(profile) ? (trustDomain, profile) : null;
     }
+
+    /// <summary>
+    /// The enabled trust domain and the recipe of those names, when the trust domain offers the recipe; null
+    /// otherwise. Everything that asks "may this recipe be run in this trust domain" asks here.
+    /// </summary>
+    public (CatalogTrustDomain TrustDomain, CatalogRecipe Recipe)? FindRecipe(string? trustDomainName, string? recipeName)
+    {
+        var trustDomain = TrustDomains.FirstOrDefault(t => t.Enabled && string.Equals(t.Name, trustDomainName, StringComparison.Ordinal));
+        var recipe = Recipes.FirstOrDefault(r => string.Equals(r.Name, recipeName, StringComparison.Ordinal));
+        return trustDomain is not null && recipe is not null && trustDomain.RecipeNames.Contains(recipe.Name, StringComparer.Ordinal)
+            ? (trustDomain, recipe)
+            : null;
+    }
+
+    /// <summary>The recipes <paramref name="trustDomain"/> offers, by name.</summary>
+    public List<CatalogRecipe> RecipesOfferedIn(CatalogTrustDomain trustDomain) =>
+        Recipes.Where(r => trustDomain.RecipeNames.Contains(r.Name, StringComparer.Ordinal))
+            .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
     /// <summary>Whether <see cref="Find"/> finds the pair.</summary>
     public bool Offers(string? trustDomainName, string? profileName) => Find(trustDomainName, profileName) is not null;
@@ -69,6 +90,12 @@ public class CatalogTrustDomain
     /// </summary>
     public List<string>? ProfileNames { get; set; }
 
+    /// <summary>
+    /// The names of the recipes this trust domain offers, each one also in <see cref="CatalogResponse.Recipes"/>.
+    /// None unless an Admin of the CA offered one; none from a CA that predates recipes.
+    /// </summary>
+    public List<string> RecipeNames { get; set; } = [];
+
     /// <summary>Whether a certificate from <paramref name="profile"/> can be requested in this trust domain.</summary>
     public bool Offers(CatalogProfile profile) => ProfileNames is null || ProfileNames.Contains(profile.Name, StringComparer.Ordinal);
 }
@@ -97,4 +124,41 @@ public class CatalogProfile
 
     /// <summary>How long a certificate from this profile is valid, in days.</summary>
     public int ValidityDays { get; set; }
+}
+
+/// <summary>
+/// A recipe: a named set of test certificates the CA makes in one go for an API client, keys included. Where a
+/// trust domain offers it, the portal can describe it to a client before the client runs it.
+/// </summary>
+public class CatalogRecipe
+{
+    public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
+
+    /// <summary>The certificates the recipe makes, in order.</summary>
+    public List<CatalogRecipeEntry> Entries { get; set; } = [];
+}
+
+/// <summary>One certificate a recipe makes.</summary>
+public class CatalogRecipeEntry
+{
+    /// <summary>The certificate's name within the recipe, and its P12's file name without the extension.</summary>
+    public string Label { get; set; } = string.Empty;
+
+    public string? Description { get; set; }
+
+    /// <summary>The end-entity profile it is issued from: one of <see cref="CatalogResponse.Profiles"/>.</summary>
+    public string ProfileName { get; set; } = string.Empty;
+
+    /// <summary>The key the CA makes: one of <see cref="ClientKeyAlgorithms.All"/>.</summary>
+    public string KeyAlgorithm { get; set; } = string.Empty;
+
+    /// <summary>How long the certificate is valid, in days: the entry's own, or its profile's.</summary>
+    public int ValidityDays { get; set; }
+
+    /// <summary>What is deliberately wrong with the certificate, by name (<c>expired</c>, <c>revoked</c>, ...); null for none.</summary>
+    public string? Fault { get; set; }
+
+    /// <summary>What the fault does, in a sentence; null without one.</summary>
+    public string? FaultDescription { get; set; }
 }

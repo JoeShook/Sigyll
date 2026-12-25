@@ -1,0 +1,482 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
+using Sigyll.Common.Data.Entities;
+using Sigyll.Common.Security;
+using Sigyll.Common.Services;
+using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Jobs;
+using Sigyll.Common.Services.Recipes;
+using Sigyll.Common.Services.Signing;
+using Sigyll.Contracts;
+using Xunit;
+
+namespace Sigyll.Signing.Tests;
+
+/// <summary>
+/// Recipes: a named set of test certificates, keys included, made in one go for an API client of the portal, some
+/// with a deliberate fault. Run only where the trust domain offers the recipe and makes keys for API clients.
+/// </summary>
+public class RecipeTests
+{
+    private const string Password = "client-chosen-p12-password";
+    private const string TrustDomainName = "Test TD";
+    private readonly TestDbContextFactory _dbFactory = new();
+
+    private CertificateRecipeService Recipes(IOperatorContext? operatorContext = null) =>
+        new(_dbFactory, operatorContext ?? TestOperators.Full);
+
+    private RecipeRunService Runner(IOperatorContext? operatorContext = null)
+    {
+        operatorContext ??= TestOperators.With(Permission.IssueFromRa, Permission.RevokeFromRa);
+        return new RecipeRunService(_dbFactory, operatorContext,
+            new ClientIssuanceService(_dbFactory, operatorContext,
+                new CertificateIssuanceService(_dbFactory, operatorContext, NullLogger<CertificateIssuanceService>.Instance)),
+            new CertificateManagementService(_dbFactory, operatorContext,
+                NullLogger<CertificateManagementService>.Instance,
+                new ChainValidationService(_dbFactory, operatorContext, new NoHttpClientFactory(), NullLogger<ChainValidationService>.Instance),
+                new CrlGenerationService(_dbFactory, operatorContext, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider())));
+    }
+
+    private static RecipeRunApiRequest Run(string recipe = "Client set") => new()
+    {
+        TrustDomainName = TrustDomainName,
+        RecipeName = recipe,
+        ClientRef = "client-1",
+        RequesterRef = "someone@example.test",
+        P12Password = Password,
+        RequestedSans = [new ApiSanEntry { Type = "uri", Value = "https://fhir.example.test/client/1" }],
+    };
+
+    [Fact]
+    public async Task ARecipe_MakesEveryCertificateItLists_EachWithItsOwnKey_AsAP12()
+    {
+        await SeedAsync(softwareP12: true);
+        await OfferAsync(await SaveAsync(Entry("rsa", "RSA-2048"), Entry("ec", "ECDSA-P384")));
+
+        var result = await Runner().RunAsync(Run());
+
+        result.Success.ShouldBeTrue(result.Error);
+        result.Entries.Select(e => e.Label).ShouldBe(["rsa", "ec"]);
+        result.Entries.ShouldAllBe(e => e.Certificate.Success && e.Fault == null && e.RevokedAt == null && e.Warning == null);
+        result.Entries.Select(e => e.Certificate.KeyAlgorithm).ShouldBe(["RSA-2048", "ECDSA-P384"]);
+        foreach (var entry in result.Entries)
+        {
+            using var loaded = X509CertificateLoader.LoadPkcs12(Convert.FromBase64String(entry.Certificate.Pkcs12Base64!), Password);
+            loaded.HasPrivateKey.ShouldBeTrue();
+            loaded.SerialNumber.ShouldBe(entry.Certificate.SerialNumber);
+            loaded.NotAfter.ToUniversalTime().ShouldBeGreaterThan(DateTime.UtcNow.AddDays(300));
+        }
+
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.Count().ShouldBe(2);
+        // The CA keeps no key and no P12 of what it made.
+        db.IssuedCertificates.ShouldAllBe(c => c.EncryptedPfxBytes == null && c.PfxPassword == null);
+        var run = db.AuditEvents.Single(e => e.Action == AuditActions.RecipeRun);
+        run.Succeeded.ShouldBeTrue();
+        run.Detail!.ShouldContain("client-1");
+        run.Detail.ShouldContain("Made 2 of 2: rsa, ec.");
+    }
+
+    [Fact]
+    public async Task AnExpiredEntry_IsExpired_ARevokedOneIsOnTheCrl_AndAWrongNameIsNotTheNameAskedFor()
+    {
+        await SeedAsync(softwareP12: true);
+        await OfferAsync(await SaveAsync(
+            Entry("good", "ECDSA-P256"),
+            Entry("expired", "ECDSA-P256", fault: "expired", validityDays: 30),
+            Entry("revoked", "ECDSA-P256", fault: "revoked"),
+            Entry("wrong-name", "ECDSA-P256", fault: "wrongName")));
+
+        var result = await Runner().RunAsync(Run());
+
+        result.Success.ShouldBeTrue(result.Error);
+        result.Entries.ShouldAllBe(e => e.Certificate.Success);
+        var byLabel = result.Entries.ToDictionary(e => e.Label);
+
+        var expired = byLabel["expired"].Certificate;
+        expired.NotAfter!.Value.ShouldBeLessThan(DateTime.UtcNow.AddHours(-23));
+        (expired.NotAfter.Value - expired.NotBefore!.Value).TotalDays.ShouldBe(30, 0.01);
+        using (var loaded = X509CertificateLoader.LoadPkcs12(Convert.FromBase64String(expired.Pkcs12Base64!), Password))
+            loaded.NotAfter.ToUniversalTime().ShouldBeLessThan(DateTime.UtcNow.AddHours(-23));
+
+        byLabel["revoked"].RevokedAt.ShouldNotBeNull();
+        byLabel["revoked"].RevocationReason.ShouldBe((int)X509RevocationReason.CessationOfOperation);
+        byLabel["revoked"].Warning.ShouldBeNull();
+
+        // A certificate that is wrong on purpose is named for its entry; a good one as the client asked.
+        byLabel["wrong-name"].SubjectAltNames.Single().Value.ShouldBe("https://fhir.example.test/client/1/wrong-name");
+        using (var misnamed = X509Certificate2.CreateFromPem(byLabel["wrong-name"].Certificate.CertificatePem!))
+        {
+            misnamed.Subject.ShouldContain("wrong-name");
+            misnamed.NotAfter.ToUniversalTime().ShouldBeGreaterThan(DateTime.UtcNow.AddDays(300));
+        }
+        byLabel["expired"].SubjectAltNames.Single().Value.ShouldBe("https://fhir.example.test/client/1/expired");
+        byLabel["revoked"].SubjectAltNames.Single().Value.ShouldBe("https://fhir.example.test/client/1/revoked");
+        byLabel["good"].SubjectAltNames.Single().Value.ShouldBe("https://fhir.example.test/client/1");
+        RecipeEntryNames.Faulted("dns", "*.example.test", "expired").ShouldBe("expired.example.test");
+        RecipeEntryNames.Faulted("email", "a@example.test", "expired").ShouldBe("a+expired@example.test");
+        RecipeEntryNames.Faulted("npi", "1234567893", "expired").ShouldBe("1234567893");
+
+        await using var db = _dbFactory.CreateDbContext();
+        var revokedSerial = byLabel["revoked"].Certificate.SerialNumber!;
+        db.IssuedCertificates.Single(c => c.SerialNumber == revokedSerial).IsRevoked.ShouldBeTrue();
+        db.IssuedCertificates.Count(c => c.IsRevoked).ShouldBe(1);
+        // The CRL made by the revocation lists it.
+        var crl = db.Crls.OrderByDescending(c => c.CrlNumber).First();
+        var listed = new List<string>();
+        var builder = CertificateRevocationListBuilder.Load(crl.RawBytes, out _);
+        foreach (var serial in new[] { revokedSerial, byLabel["good"].Certificate.SerialNumber! })
+            if (!builder.RemoveEntry(Convert.FromHexString(serial))) continue; else listed.Add(serial);
+        listed.ShouldBe([revokedSerial]);
+    }
+
+    [Fact]
+    public async Task NoTrustDomainOffersARecipe_UntilAnAdminSaysSo()
+    {
+        await SeedAsync(softwareP12: true);
+        var recipe = await SaveAsync(Entry("rsa", "RSA-2048"));
+
+        (await Recipes().GetOfferedAsync(await TrustDomainIdAsync())).ShouldAllBe(r => !r.Offered);
+        var refused = await Runner().RunAsync(Run());
+        refused.Success.ShouldBeFalse();
+        refused.Refused.ShouldBeTrue();
+        refused.Error.ShouldBe(RecipeRunService.NotOffered("Client set", TrustDomainName));
+        (await Runner().RunAsync(Run("No such recipe"))).Refused.ShouldBeTrue();
+
+        await Should.ThrowAsync<OperatorAccessDeniedException>(
+            () => Recipes(TestOperators.With(Permission.View, Permission.Operate)).SetOfferedAsync(1, [recipe.Id]));
+        await OfferAsync(recipe);
+        (await Runner().RunAsync(Run())).Success.ShouldBeTrue();
+
+        await Recipes().SetOfferedAsync(await TrustDomainIdAsync(), []);
+        (await Runner().RunAsync(Run())).Refused.ShouldBeTrue();
+
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.Count().ShouldBe(1);
+        var changes = db.AuditEvents.Where(e => e.Action == AuditActions.TrustDomainRecipesChanged).OrderBy(e => e.Id).ToList();
+        changes.Count.ShouldBe(2);
+        changes[0].Detail!.ShouldContain("Now offered: Client set.");
+        changes[1].Detail!.ShouldContain("No longer offered: Client set.");
+    }
+
+    [Fact]
+    public async Task ATrustDomainThatMakesNoKeysForApiClients_RunsNoRecipe()
+    {
+        await SeedAsync(softwareP12: false);
+        await OfferAsync(await SaveAsync(Entry("expired", "RSA-2048", fault: "expired")));
+
+        var refused = await Runner().RunAsync(Run());
+
+        refused.Success.ShouldBeFalse();
+        refused.Refused.ShouldBeTrue();
+        refused.Error!.ShouldContain("does not make keys for API clients");
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void ARequestForOneCertificate_HasNoWayToAskForDatesOrAFault()
+    {
+        // A certificate that is wrong on purpose comes from a recipe and from nowhere else.
+        typeof(ClientIssuanceApiRequest).GetProperties().Select(p => p.Name)
+            .ShouldNotContain(n => n.Contains("NotBefore") || n.Contains("NotAfter") || n.Contains("Fault") || n.Contains("Window"));
+    }
+
+    [Fact]
+    public async Task WhatCanBeChecked_IsCheckedBeforeAnythingIsIssued()
+    {
+        await SeedAsync(softwareP12: true);
+        var recipe = await SaveAsync(Entry("first", "RSA-2048"), Entry("second", "ECDSA-P256"));
+        await OfferAsync(recipe);
+
+        var noPassword = Run();
+        noPassword.P12Password = "";
+        (await Runner().RunAsync(noPassword)).Error!.ShouldContain("P12 password is required");
+
+        var noNames = Run();
+        noNames.RequestedSans = [];
+        (await Runner().RunAsync(noNames)).Error!.ShouldContain("At least one");
+
+        // The profile wants a URI; a DNS name alone gives its certificates nothing.
+        var wrongKind = Run();
+        wrongKind.RequestedSans = [new ApiSanEntry { Type = "dns", Value = "fhir.example.test" }];
+        (await Runner().RunAsync(wrongKind)).Error!.ShouldContain("needs a Subject Alternative Name of type URI");
+
+        // The trust domain stops offering the profile the recipe's certificates come from.
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var trustDomain = await db.TrustDomains.SingleAsync();
+            var kept = await db.CertificateProfiles.Where(p => p.Name != "Client").Select(p => p.Id).ToListAsync();
+            await TrustDomainProfiles.SetAsync(db, trustDomain.Id, kept);
+            await db.SaveChangesAsync();
+        }
+        var notOffered = await Runner().RunAsync(Run());
+        notOffered.Success.ShouldBeFalse();
+        notOffered.Error!.ShouldContain(TrustDomainProfiles.NotOffered("Client", TrustDomainName));
+
+        await Should.ThrowAsync<OperatorAccessDeniedException>(() => Runner(TestOperators.With(Permission.View)).RunAsync(Run()));
+
+        await using var after = _dbFactory.CreateDbContext();
+        after.IssuedCertificates.ShouldBeEmpty();
+        after.AuditEvents.Where(e => e.Action == AuditActions.RecipeRun).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task EachCertificate_GetsTheNamesOfTheKindsItsProfileAsksFor()
+    {
+        await SeedAsync(softwareP12: true);
+        int serverProfileId;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var server = new CertificateProfile
+            {
+                Name = "Server", CertificateType = CertificateType.EndEntityServer, KeyAlgorithm = "RSA", KeySize = 2048,
+                ValidityDays = 90, KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature, ExtendedKeyUsageOids = "1.3.6.1.5.5.7.3.1",
+                HashAlgorithm = "SHA256", SubjectAltNameTypes = "DNS",
+            };
+            db.CertificateProfiles.Add(server);
+            await db.SaveChangesAsync();
+            serverProfileId = server.Id;
+        }
+        var serverEntry = Entry("server", "ECDSA-P256");
+        serverEntry.CertificateProfileId = serverProfileId;
+        await OfferAsync(await SaveAsync(Entry("client", "ECDSA-P256"), serverEntry));
+
+        var request = Run();
+        request.RequestedSans.Add(new ApiSanEntry { Type = "dns", Value = "fhir.example.test" });
+        var result = await Runner().RunAsync(request);
+
+        result.Success.ShouldBeTrue(result.Error);
+        result.Entries.ShouldAllBe(e => e.Certificate.Success);
+        result.Entries[0].SubjectAltNames.Select(s => s.Type).ShouldBe(["uri"]);
+        result.Entries[1].SubjectAltNames.Select(s => $"{s.Type}:{s.Value}").ShouldBe(["dns:fhir.example.test"]);
+        // Valid for the profile's own 90 days where the entry names none.
+        (result.Entries[1].Certificate.NotAfter!.Value - result.Entries[1].Certificate.NotBefore!.Value).TotalDays.ShouldBe(90, 0.01);
+    }
+
+    [Fact]
+    public async Task ACertificateThatFails_DoesNotHideTheOnesThatWereMade()
+    {
+        await SeedAsync(softwareP12: true);
+        await OfferAsync(await SaveAsync(Entry("first", "ECDSA-P256"), Entry("second", "ECDSA-P256", validityDays: 200), Entry("third", "ECDSA-P256")));
+        // After the recipe was saved the profile's validity was cut, so the second entry now asks for too long.
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.CertificateProfiles.SingleAsync(p => p.Name == "Client")).ValidityDays = 100;
+            await db.SaveChangesAsync();
+        }
+
+        var result = await Runner().RunAsync(Run());
+
+        result.Success.ShouldBeTrue(result.Error);
+        result.Entries.Select(e => e.Certificate.Success).ShouldBe([true, false, true]);
+        result.Entries[1].Certificate.Error!.ShouldContain("between 1 and 100");
+        result.Entries[1].Certificate.Pkcs12Base64.ShouldBeNull();
+
+        await using var after = _dbFactory.CreateDbContext();
+        after.IssuedCertificates.Count().ShouldBe(2);
+        var run = after.AuditEvents.Single(e => e.Action == AuditActions.RecipeRun);
+        run.Succeeded.ShouldBeFalse();
+        run.Detail!.ShouldContain("Made 2 of 3: first, third.");
+        run.Detail.ShouldContain("Failed: second");
+    }
+
+    [Fact]
+    public async Task ARecipe_IsSavedOnlyWhenEveryCertificateCanBeMade()
+    {
+        await SeedAsync(softwareP12: true);
+        int caProfileId;
+        await using (var db = _dbFactory.CreateDbContext())
+            caProfileId = (await db.CertificateProfiles.SingleAsync(p => p.Name == "Intermediate")).Id;
+
+        (await Should.ThrowAsync<RecipeException>(() => SaveAsync())).Message.ShouldContain("at least one certificate");
+        (await Should.ThrowAsync<RecipeException>(() => SaveAsync(Entry("Has Spaces", "RSA-2048")))).Message.ShouldContain("lowercase letters");
+        (await Should.ThrowAsync<RecipeException>(() => SaveAsync(Entry("same", "RSA-2048"), Entry("same", "RSA-2048")))).Message.ShouldContain("used once");
+        (await Should.ThrowAsync<RecipeException>(() => SaveAsync(Entry("key", "RSA-1024")))).Message.ShouldContain("needs a key");
+        (await Should.ThrowAsync<RecipeException>(() => SaveAsync(Entry("long", "RSA-2048", validityDays: 366)))).Message.ShouldContain("1 to 365 days");
+        (await Should.ThrowAsync<RecipeException>(() => SaveAsync(Entry("fault", "RSA-2048", fault: "untrusted")))).Message.ShouldContain("unknown fault");
+        var ca = Entry("ca", "RSA-2048");
+        ca.CertificateProfileId = caProfileId;
+        (await Should.ThrowAsync<RecipeException>(() => SaveAsync(ca))).Message.ShouldContain("end-entity");
+        await Should.ThrowAsync<OperatorAccessDeniedException>(() => Recipes(TestOperators.With(Permission.View, Permission.Operate))
+            .SaveAsync(new CertificateRecipe { Name = "Client set", Entries = [Entry("rsa", "RSA-2048")] }));
+
+        await using var none = _dbFactory.CreateDbContext();
+        none.CertificateRecipes.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ChangingARecipe_ReplacesItsCertificates_AndEveryChangeIsInTheAuditTrail()
+    {
+        await SeedAsync(softwareP12: true);
+        var recipe = await SaveAsync(Entry("rsa", "RSA-2048"), Entry("ec", "ECDSA-P256"));
+        (await Should.ThrowAsync<RecipeException>(() => Recipes().SaveAsync(
+            new CertificateRecipe { Name = "Client set", Entries = [Entry("rsa", "RSA-2048")] }))).Message.ShouldContain("already a recipe");
+
+        await Recipes().SaveAsync(new CertificateRecipe
+        {
+            Id = recipe.Id, Name = "Client set", Description = "For client tests",
+            Entries = [Entry("ec", "ECDSA-P384", fault: "expired"), Entry("pq", "ML-DSA-65")],
+        });
+
+        var listed = (await Recipes().GetAllAsync()).Single();
+        listed.Recipe.Description.ShouldBe("For client tests");
+        listed.Recipe.Entries.Select(e => $"{e.Position}:{e.Label}:{e.KeyAlgorithm}:{e.Fault}").ShouldBe(["0:ec:ECDSA-P384:expired", "1:pq:ML-DSA-65:"]);
+        listed.OfferedIn.ShouldBeEmpty();
+
+        await OfferAsync(recipe);
+        (await Recipes().GetAllAsync()).Single().OfferedIn.ShouldBe([TrustDomainName]);
+        await Recipes().DeleteAsync(recipe.Id);
+
+        await using var db = _dbFactory.CreateDbContext();
+        db.CertificateRecipes.ShouldBeEmpty();
+        db.AuditEvents.Where(e => e.EntityType == "CertificateRecipe").OrderBy(e => e.Id).Select(e => e.Action)
+            .ShouldBe([AuditActions.RecipeCreated, AuditActions.RecipeChanged, AuditActions.RecipeDeleted]);
+        db.AuditEvents.Single(e => e.Action == AuditActions.RecipeChanged).Detail!.ShouldContain("ec (Client, ECDSA-P384, expired)");
+        db.AuditEvents.Single(e => e.Action == AuditActions.RecipeDeleted).Detail!.ShouldContain(TrustDomainName);
+    }
+
+    [Fact]
+    public async Task AProfileARecipeUses_IsNotDeletedFromUnderIt()
+    {
+        await SeedAsync(softwareP12: true);
+        await SaveAsync(Entry("rsa", "RSA-2048"));
+        var profiles = new CertificateProfileService(_dbFactory, TestOperators.Full, NullLogger<CertificateProfileService>.Instance);
+        int profileId;
+        await using (var db = _dbFactory.CreateDbContext())
+            profileId = (await db.CertificateProfiles.SingleAsync(p => p.Name == "Client")).Id;
+
+        (await profiles.GetDeletionImpactAsync(profileId)).ShouldContain(i => i.Label.Contains("Client set"));
+        (await Should.ThrowAsync<InvalidOperationException>(() => profiles.DeleteAsync(profileId))).Message.ShouldContain("Client set");
+
+        await using var after = _dbFactory.CreateDbContext();
+        after.CertificateProfiles.Count(p => p.Name == "Client").ShouldBe(1);
+    }
+
+    [Fact]
+    public void EveryFault_HasANameAndWordsThatSayWhatItDoes()
+    {
+        RecipeFault.All.Select(f => f.Name).ShouldBeUnique();
+        RecipeFault.All.ShouldAllBe(f => f.Title.Length > 0 && f.Description.EndsWith('.'));
+        RecipeFault.Find("expired").ShouldBe(RecipeFault.Expired);
+        RecipeFault.Find("Expired").ShouldBeNull();
+        RecipeFault.Find(null).ShouldBeNull();
+    }
+
+    private int _clientProfileId;
+
+    private CertificateRecipeEntry Entry(string label, string keyAlgorithm, string? fault = null, int? validityDays = null) => new()
+    {
+        Label = label, Description = $"The {label} certificate", CertificateProfileId = _clientProfileId,
+        KeyAlgorithm = keyAlgorithm, Fault = fault, ValidityDays = validityDays,
+    };
+
+    private Task<CertificateRecipe> SaveAsync(params CertificateRecipeEntry[] entries) =>
+        Recipes().SaveAsync(new CertificateRecipe { Name = "Client set", Entries = [.. entries] });
+
+    private async Task OfferAsync(CertificateRecipe recipe) =>
+        await Recipes().SetOfferedAsync(await TrustDomainIdAsync(), [recipe.Id]);
+
+    private async Task<int> TrustDomainIdAsync()
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        return (await db.TrustDomains.SingleAsync()).Id;
+    }
+
+    private sealed class NoHttpClientFactory : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new();
+    }
+
+    private async Task SeedAsync(bool softwareP12, bool includesRoot = false)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+
+        var trustDomain = new TrustDomain
+        {
+            Name = "Test TD", Enabled = true, ApiSoftwareP12 = softwareP12, ApiP12IncludesRoot = includesRoot,
+        };
+        db.TrustDomains.Add(trustDomain);
+        db.CertificateProfiles.Add(new CertificateProfile
+        {
+            Name = "Client",
+            CertificateType = CertificateType.EndEntityClient,
+            KeyAlgorithm = "RSA",
+            KeySize = 2048,
+            ValidityDays = 365,
+            KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature,
+            IsKeyUsageCritical = true,
+            ExtendedKeyUsageOids = "1.3.6.1.5.5.7.3.2",
+            HashAlgorithm = "SHA256",
+            SubjectAltNameTypes = "URI",
+        });
+        db.CertificateProfiles.Add(new CertificateProfile
+        {
+            Name = "Intermediate", CertificateType = CertificateType.IntermediateCa, KeyAlgorithm = "RSA", KeySize = 2048,
+        });
+        await db.SaveChangesAsync();
+        _clientProfileId = (await db.CertificateProfiles.SingleAsync(p => p.Name == "Client")).Id;
+
+        using var rootKey = RSA.Create(2048);
+        var rootRequest = new CertificateRequest("CN=Test Root CA", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        rootRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(rootRequest.PublicKey, false));
+        using var rootCert = rootRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-2), DateTimeOffset.UtcNow.AddYears(10));
+
+        using var intermediateKey = RSA.Create(2048);
+        var intermediateRequest = new CertificateRequest("CN=Test Intermediate CA", intermediateKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        intermediateRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        intermediateRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        intermediateRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(intermediateRequest.PublicKey, false));
+        using var intermediatePublic = intermediateRequest.Create(rootCert, DateTimeOffset.UtcNow.AddDays(-1),
+            DateTimeOffset.UtcNow.AddYears(5), RandomNumberGenerator.GetBytes(12));
+        using var intermediateCert = intermediatePublic.CopyWithPrivateKey(intermediateKey);
+
+        var root = new CaCertificate
+        {
+            TrustDomainId = trustDomain.Id,
+            Name = "Test Root CA",
+            Subject = rootCert.Subject,
+            X509CertificatePem = rootCert.ExportCertificatePem(),
+            Thumbprint = rootCert.Thumbprint,
+            SerialNumber = rootCert.SerialNumber,
+            KeyAlgorithm = "RSA",
+            KeySize = 2048,
+            NotBefore = rootCert.NotBefore,
+            NotAfter = rootCert.NotAfter,
+        };
+        db.CaCertificates.Add(root);
+        await db.SaveChangesAsync();
+
+        db.CaCertificates.Add(new CaCertificate
+        {
+            TrustDomainId = trustDomain.Id,
+            ParentId = root.Id,
+            Name = "Test Intermediate CA",
+            Subject = intermediateCert.Subject,
+            X509CertificatePem = intermediateCert.ExportCertificatePem(),
+            EncryptedPfxBytes = intermediateCert.Export(X509ContentType.Pkcs12, "test"),
+            PfxPassword = "test",
+            Thumbprint = intermediateCert.Thumbprint,
+            SerialNumber = intermediateCert.SerialNumber,
+            KeyAlgorithm = "RSA",
+            KeySize = 2048,
+            NotBefore = intermediateCert.NotBefore,
+            NotAfter = intermediateCert.NotAfter,
+        });
+        await db.SaveChangesAsync();
+    }
+}

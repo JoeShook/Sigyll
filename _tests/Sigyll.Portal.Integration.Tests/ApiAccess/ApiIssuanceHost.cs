@@ -70,6 +70,13 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
         await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
     }
 
+    /// <summary>The CA changes which recipes <paramref name="trustDomain"/> offers, and the portal reads the catalog again now.</summary>
+    public async Task CaOffersRecipesAsync(string trustDomain, params string[] recipes)
+    {
+        Ca.RecipeNames[trustDomain] = [.. recipes];
+        await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+    }
+
     public static ClaimsPrincipal Staff { get; } = Principal("staff-id", "ra@example.test", "RA");
 
     public static ClaimsPrincipal Principal(string id, string name, params string[] roles) => new(new ClaimsIdentity(
@@ -234,6 +241,44 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     public static string NotOffered(string profile, string trustDomain) =>
         $"Certificate Profile '{profile}' is not offered in Trust Domain '{trustDomain}'. Add it in the trust domain's settings.";
 
+    public const string TestSet = "Client test set";
+
+    /// <summary>The recipes the CA has. None is offered anywhere until a test puts it in <see cref="RecipeNames"/>.</summary>
+    public List<CatalogRecipe> Recipes { get; } =
+    [
+        new CatalogRecipe
+        {
+            Name = TestSet, Description = "Client certificates that work and some that should be refused.",
+            Entries =
+            [
+                new CatalogRecipeEntry { Label = "good-ec", Description = "A good one.", ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30 },
+                new CatalogRecipeEntry { Label = "good-rsa", ProfileName = ClientProfile, KeyAlgorithm = "RSA-2048", ValidityDays = MaxValidityDays },
+                new CatalogRecipeEntry
+                {
+                    Label = "revoked", Description = "Revoked as soon as it is made.", ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256",
+                    ValidityDays = 30, Fault = "revoked", FaultDescription = "The certificate is revoked straight after it is issued.",
+                },
+                new CatalogRecipeEntry
+                {
+                    Label = "expired", ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P384",
+                    ValidityDays = 30, Fault = "expired", FaultDescription = "The certificate's validity ended a day ago.",
+                },
+            ],
+        },
+    ];
+
+    /// <summary>The recipes each trust domain offers, by name.</summary>
+    public ConcurrentDictionary<string, List<string>> RecipeNames { get; } = new();
+
+    /// <summary>Every run of a recipe received, oldest first.</summary>
+    public ConcurrentQueue<RecipeRunApiRequest> RecipeRuns { get; } = new();
+
+    /// <summary>The labels whose certificate the CA fails to issue in a run.</summary>
+    public HashSet<string> FailLabels { get; } = [];
+
+    /// <summary>When set, a run is refused with this reason before anything is issued.</summary>
+    public string? RefuseRecipeWith { get; set; }
+
     /// <summary>When set, issuance is refused with this reason.</summary>
     public string? RefuseWith { get; set; }
 
@@ -253,10 +298,11 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 {
                     TrustDomains =
                     [
-                        new CatalogTrustDomain { Name = SoftwareTrust, Enabled = true, ApiSoftwareP12 = true, ProfileNames = ProfileNames.GetValueOrDefault(SoftwareTrust) },
-                        new CatalogTrustDomain { Name = RootTrust, Enabled = true, ApiSoftwareP12 = true, ApiP12IncludesRoot = true, ProfileNames = ProfileNames.GetValueOrDefault(RootTrust) },
-                        new CatalogTrustDomain { Name = CsrTrust, Enabled = true, ProfileNames = ProfileNames.GetValueOrDefault(CsrTrust) },
+                        new CatalogTrustDomain { Name = SoftwareTrust, Enabled = true, ApiSoftwareP12 = true, ProfileNames = ProfileNames.GetValueOrDefault(SoftwareTrust), RecipeNames = RecipeNames.GetValueOrDefault(SoftwareTrust) ?? [] },
+                        new CatalogTrustDomain { Name = RootTrust, Enabled = true, ApiSoftwareP12 = true, ApiP12IncludesRoot = true, ProfileNames = ProfileNames.GetValueOrDefault(RootTrust), RecipeNames = RecipeNames.GetValueOrDefault(RootTrust) ?? [] },
+                        new CatalogTrustDomain { Name = CsrTrust, Enabled = true, ProfileNames = ProfileNames.GetValueOrDefault(CsrTrust), RecipeNames = RecipeNames.GetValueOrDefault(CsrTrust) ?? [] },
                     ],
+                    Recipes = [.. Recipes.Where(r => RecipeNames.Values.Any(names => names.Contains(r.Name)))],
                     Profiles =
                     [
                         new CatalogProfile
@@ -280,6 +326,17 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                         "This trust domain does not make keys for API clients. Send a CSR.", refused: true));
                 return Json(HttpStatusCode.OK, Issue(issue));
 
+            case "/api/ra/run-recipe-for-client":
+                var run = (await request.Content!.ReadFromJsonAsync<RecipeRunApiRequest>(ct))!;
+                RecipeRuns.Enqueue(run);
+                if (RefuseRecipeWith is not null)
+                    return Json(HttpStatusCode.BadRequest, RecipeRunApiResult.Failure(RefuseRecipeWith));
+                var recipe = Recipes.FirstOrDefault(r => r.Name == run.RecipeName);
+                if (recipe is null || RecipeNames.GetValueOrDefault(run.TrustDomainName)?.Contains(run.RecipeName) != true)
+                    return Json(HttpStatusCode.Forbidden, RecipeRunApiResult.Failure(
+                        $"Recipe '{run.RecipeName}' is not offered in Trust Domain '{run.TrustDomainName}'. Offer it in the trust domain's settings.", refused: true));
+                return Json(HttpStatusCode.OK, Run(run, recipe));
+
             case "/api/ra/revoke-for-client":
                 var revoke = (await request.Content!.ReadFromJsonAsync<ClientRevocationApiRequest>(ct))!;
                 Revocations.Enqueue(revoke);
@@ -290,6 +347,39 @@ public sealed class FakeIssuingCa : HttpMessageHandler
             default:
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
+    }
+
+    /// <summary>Runs a recipe as the CA does: the names of a faulted entry carry its label, and a revoked one is revoked at once.</summary>
+    private RecipeRunApiResult Run(RecipeRunApiRequest run, CatalogRecipe recipe)
+    {
+        var result = new RecipeRunApiResult { Success = true };
+        foreach (var entry in recipe.Entries)
+        {
+            var names = entry.Fault is null
+                ? run.RequestedSans
+                : [.. run.RequestedSans.Select(s => new ApiSanEntry { Type = s.Type, Value = RecipeEntryNames.Faulted(s.Type, s.Value, entry.Label) })];
+            var made = new RecipeRunEntryResult
+            {
+                Label = entry.Label, Description = entry.Description, ProfileName = entry.ProfileName, Fault = entry.Fault, SubjectAltNames = names,
+            };
+            result.Entries.Add(made);
+            if (FailLabels.Contains(entry.Label))
+            {
+                made.Certificate = ClientIssuanceApiResult.Failure($"The CA could not sign '{entry.Label}'.");
+                continue;
+            }
+            made.Certificate = Issue(new ClientIssuanceApiRequest
+            {
+                TrustDomainName = run.TrustDomainName, ProfileName = entry.ProfileName, KeyAlgorithm = entry.KeyAlgorithm,
+                P12Password = run.P12Password, Subject = run.Subject, RequestedSans = names, ValidityDays = entry.ValidityDays,
+            });
+            if (entry.Fault == "revoked")
+            {
+                made.RevokedAt = _revoked.GetOrAdd(made.Certificate.SerialNumber!, DateTime.UtcNow);
+                made.RevocationReason = 5;
+            }
+        }
+        return result;
     }
 
     private ClientIssuanceApiResult Issue(ClientIssuanceApiRequest issue)

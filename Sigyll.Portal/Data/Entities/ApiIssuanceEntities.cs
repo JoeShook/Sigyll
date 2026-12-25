@@ -102,4 +102,14 @@ public class ApiCertificate
 
     /// <summary>RFC 5280 reason code.</summary>
     public int? RevocationReason { get; set; }
+
+    /// <summary>The run of a recipe that made this certificate; null for a certificate asked for on its own.</summary>
+    public long? RecipeRunId { get; set; }
+    public ApiRecipeRun? RecipeRun { get; set; }
+
+    /// <summary>The certificate's label in its recipe; null outside a recipe.</summary>
+    public string? RecipeLabel { get; set; }
+
+    /// <summary>What the recipe made deliberately wrong with it (<c>expired</c>, <c>revoked</c>, ...); null for nothing.</summary>
+    public string? RecipeFault { get; set; }
 }

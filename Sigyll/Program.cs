@@ -181,6 +181,8 @@ try
     });
     builder.Services.AddScoped<CertificateIssuanceService>();
     builder.Services.AddScoped<ClientIssuanceService>();
+    builder.Services.AddScoped<Sigyll.Common.Services.Recipes.CertificateRecipeService>();
+    builder.Services.AddScoped<Sigyll.Common.Services.Recipes.RecipeRunService>();
     builder.Services.AddSingleton<IRemoteKeyStore, RemoteKeyStore>();
 
     // Export to Vault KV with the operator's own token (settings in the database, set on the Settings page)
@@ -493,6 +495,21 @@ try
                 .ToListAsync())
             .ToLookup(o => o.TrustDomainId, o => o.CertificateProfileId);
 
+        // The recipes those trust domains offer, described so the portal can tell a client what each makes.
+        var offeredRecipes = (await db.TrustDomainCertificateRecipes
+                .Where(o => trustDomainIds.Contains(o.TrustDomainId))
+                .Select(o => new { o.TrustDomainId, o.CertificateRecipeId })
+                .ToListAsync())
+            .ToLookup(o => o.TrustDomainId, o => o.CertificateRecipeId);
+        var recipeIds = offeredRecipes.SelectMany(g => g).Distinct().ToList();
+        var recipes = recipeIds.Count == 0
+            ? []
+            : await db.CertificateRecipes.AsNoTracking()
+                .Where(r => recipeIds.Contains(r.Id))
+                .Include(r => r.Entries.OrderBy(e => e.Position)).ThenInclude(e => e.CertificateProfile)
+                .OrderBy(r => r.Name).ToListAsync();
+        var recipeNames = recipes.ToDictionary(r => r.Id, r => r.Name);
+
         var response = new CatalogResponse
         {
             TrustDomains = trustDomains.Select(t => new CatalogTrustDomain
@@ -504,6 +521,23 @@ try
                 ApiP12IncludesRoot = t.ApiP12IncludesRoot,
                 ProfileNames = offered[t.Id].Select(id => endEntityNames.GetValueOrDefault(id)).OfType<string>()
                     .Order(StringComparer.OrdinalIgnoreCase).ToList(),
+                RecipeNames = offeredRecipes[t.Id].Select(id => recipeNames.GetValueOrDefault(id)).OfType<string>()
+                    .Order(StringComparer.OrdinalIgnoreCase).ToList(),
+            }).ToList(),
+            Recipes = recipes.Select(r => new CatalogRecipe
+            {
+                Name = r.Name,
+                Description = r.Description,
+                Entries = r.Entries.Select(e => new CatalogRecipeEntry
+                {
+                    Label = e.Label,
+                    Description = e.Description,
+                    ProfileName = e.CertificateProfile.Name,
+                    KeyAlgorithm = e.KeyAlgorithm,
+                    ValidityDays = e.ValidityDays ?? e.CertificateProfile.ValidityDays,
+                    Fault = e.Fault,
+                    FaultDescription = Sigyll.Common.Services.Recipes.RecipeFault.Find(e.Fault)?.Description,
+                }).ToList(),
             }).ToList(),
             Profiles = profiles.Select(t => new CatalogProfile
             {
@@ -629,6 +663,24 @@ try
         operatorContext.RunAs(RaClient);
 
         var result = await clientIssuance.IssueAsync(apiRequest, http.RequestAborted);
+        http.Response.Headers.CacheControl = "no-store";
+        return result.Success ? Results.Ok(result)
+            : Results.Json(result, statusCode: result.Refused ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest);
+    });
+
+    // An approved API client of the portal runs a recipe: every certificate it lists is made with a new key and
+    // returned as a P12 under the client's password. Only where the trust domain offers the recipe and makes keys
+    // for API clients; this is the one way a certificate with a deliberate fault is made.
+    app.MapPost("/api/ra/run-recipe-for-client", async (
+        HttpContext http,
+        RecipeRunApiRequest apiRequest,
+        OperatorContext operatorContext,
+        Sigyll.Common.Services.Recipes.RecipeRunService recipes) =>
+    {
+        if (!RaAuth.IsAuthorized(http, raOptions)) return Results.Unauthorized();
+        operatorContext.RunAs(RaClient);
+
+        var result = await recipes.RunAsync(apiRequest, http.RequestAborted);
         http.Response.Headers.CacheControl = "no-store";
         return result.Success ? Results.Ok(result)
             : Results.Json(result, statusCode: result.Refused ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest);

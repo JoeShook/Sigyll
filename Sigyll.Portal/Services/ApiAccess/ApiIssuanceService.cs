@@ -54,7 +54,8 @@ public sealed record CertificateOrderSan(string? Type, string? Value);
 
 /// <summary>A refusal the API answers with: an RFC 9457 problem.</summary>
 public sealed class ApiProblemException(
-    int status, string code, string title, string? detail = null, TimeSpan? retryAfter = null, string? serialNumber = null)
+    int status, string code, string title, string? detail = null, TimeSpan? retryAfter = null, string? serialNumber = null,
+    IReadOnlyList<string>? serialNumbers = null)
     : Exception(detail ?? title)
 {
     public int Status { get; } = status;
@@ -63,6 +64,9 @@ public sealed class ApiProblemException(
     public string? Detail { get; } = detail;
     public TimeSpan? RetryAfter { get; } = retryAfter;
     public string? SerialNumber { get; } = serialNumber;
+
+    /// <summary>The certificates the problem is about when there are several: those a run of a recipe made.</summary>
+    public IReadOnlyList<string>? SerialNumbers { get; } = serialNumbers;
 }
 
 /// <summary>What came of an order: the record, the P12 when the CA made the key, and whether this is a repeat.</summary>
@@ -177,9 +181,7 @@ public class ApiIssuanceService(
         string clientId, CertificateOrder order, string? idempotencyKey, CancellationToken ct = default)
     {
         var sans = Validate(order);
-        if (idempotencyKey is not null
-            && (idempotencyKey.Length is 0 or > MaxIdempotencyKeyLength || idempotencyKey.Any(c => c is < '!' or > '~')))
-            throw Invalid($"Idempotency-Key must be 1 to {MaxIdempotencyKeyLength} printable ASCII characters without spaces.");
+        CheckIdempotencyKey(idempotencyKey);
 
         var serverMadeKey = string.IsNullOrWhiteSpace(order.Csr);
         var requestHash = Hash(order);
@@ -221,7 +223,7 @@ public class ApiIssuanceService(
                 return Repeat(earlier, requestHash);
         }
 
-        await CheckLimitsAsync(db, client.Id, now, ct);
+        await ApiLimitCheck.DemandAsync(db, limits.Value, client.Id, now, ct);
 
         var record = new ApiCertificate
         {
@@ -453,28 +455,15 @@ public class ApiIssuanceService(
         };
     }
 
-    private static ApiProblemException InProgress() => new(409, "request-in-progress",
+    internal static ApiProblemException InProgress() => new(409, "request-in-progress",
         "A request with this Idempotency-Key is still being answered.", retryAfter: TimeSpan.FromSeconds(5));
 
-    private async Task CheckLimitsAsync(PortalDbContext db, int apiClientId, DateTime now, CancellationToken ct)
+    /// <summary>Refuses an Idempotency-Key that is not 1 to 128 printable ASCII characters. Null, for none sent, is fine.</summary>
+    internal static void CheckIdempotencyKey(string? idempotencyKey)
     {
-        foreach (var (limit, window, name) in new[]
-                 {
-                     (limits.Value.CertificatesPerHour, TimeSpan.FromHours(1), "hour"),
-                     (limits.Value.CertificatesPerDay, TimeSpan.FromHours(24), "24 hours"),
-                 })
-        {
-            if (limit <= 0) continue;
-            var since = now - window;
-            var counted = await db.ApiCertificates.AsNoTracking()
-                .Where(c => c.ApiClientId == apiClientId && c.CreatedAt > since && c.Status != ApiCertificateStatus.Failed)
-                .OrderByDescending(c => c.CreatedAt).Select(c => c.CreatedAt).Take(limit).ToListAsync(ct);
-            if (counted.Count < limit) continue;
-            // The oldest of the last `limit` requests leaves the window first.
-            var wait = counted[^1] + window - now;
-            throw new ApiProblemException(429, "rate-limited", "The client has reached its limit.",
-                $"At most {limit} certificates in any {name}.", retryAfter: wait < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : wait);
-        }
+        if (idempotencyKey is not null
+            && (idempotencyKey.Length is 0 or > MaxIdempotencyKeyLength || idempotencyKey.Any(c => c is < '!' or > '~')))
+            throw Invalid($"Idempotency-Key must be 1 to {MaxIdempotencyKeyLength} printable ASCII characters without spaces.");
     }
 
     private static async Task FailAsync(PortalDbContext db, ApiCertificate record, string error)
@@ -529,9 +518,9 @@ public class ApiIssuanceService(
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
-    private static ApiProblemException Invalid(string detail) => new(400, "invalid-request", "The request is not valid.", detail);
+    internal static ApiProblemException Invalid(string detail) => new(400, "invalid-request", "The request is not valid.", detail);
 
-    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    internal static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static PortalAuditTrail Audit(AsyncServiceScope scope) => scope.ServiceProvider.GetRequiredService<PortalAuditTrail>();
 
