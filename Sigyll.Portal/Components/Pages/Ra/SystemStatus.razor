@@ -9,20 +9,20 @@
 @inject NavigationManager Navigation
 
 <PageTitle>System status</PageTitle>
-<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">System status</FluentLabel>
-<FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8;">
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: .5rem;">System status</FluentText>
+<FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8;">
     Which build of the portal is running, whether what it depends on answers, how it is set up and what is waiting.
-</FluentLabel>
+</FluentText>
 
 @if (_status is null)
 {
-    <FluentProgressRing />
+    <FluentSpinner />
 }
 else
 {
     <div style="display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));">
         <FluentCard>
-            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">This portal</FluentLabel>
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">This portal</FluentText>
             <dl class="status-list">
                 <dt>Version</dt>
                 <dd data-testid="status-version">@_status.Version (@_status.Revision)</dd>
@@ -50,7 +50,7 @@ else
         </FluentCard>
 
         <FluentCard>
-            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">What it depends on</FluentLabel>
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">What it depends on</FluentText>
             <dl class="status-list">
                 <dt>Database</dt>
                 <dd data-testid="status-database" style="color: @Color(_status.Database.Ok);">@_status.Database.Text</dd>
@@ -72,7 +72,7 @@ else
         </FluentCard>
 
         <FluentCard>
-            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">Waiting</FluentLabel>
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">Waiting</FluentText>
             <dl class="status-list">
                 <dt>Requests for staff</dt>
                 <dd>@Number(_status.RequestsWaitingForStaff)</dd>
@@ -84,7 +84,7 @@ else
         </FluentCard>
 
         <FluentCard>
-            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">Accounts and API</FluentLabel>
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">Accounts and API</FluentText>
             <dl class="status-list">
                 <dt>Accounts</dt>
                 <dd>@Number(_status.Accounts), @Number(_status.Staff) of them staff</dd>
@@ -106,7 +106,7 @@ else
         </FluentCard>
 
         <FluentCard Style="grid-column: 1 / -1;" data-testid="status-sign-in">
-            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">Sign-in</FluentLabel>
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">Sign-in</FluentText>
             <dl class="status-list">
                 @if (_status.SignIn.Provider is { } provider)
                 {
@@ -159,7 +159,7 @@ else
     </div>
 
     <div style="margin-top: 1rem; display: flex; gap: .75rem; align-items: center;">
-        <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="Load">Check again</FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="Load">Check again</FluentButton>
         <span style="opacity: .7; font-size: .9rem;">Checked @_status.CheckedAt.ToString("u")</span>
     </div>
 }

@@ -8,13 +8,13 @@
 
 <PageTitle>Sigyll - DIDs</PageTitle>
 
-<FluentLabel Typo="Typography.PageTitle">DIDs</FluentLabel>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">DIDs</FluentText>
 
 <FluentCard Style="margin-top: 1rem;">
     <FluentStack Orientation="Orientation.Horizontal" Style="align-items: center; gap: 0.5rem;">
-        <FluentLabel Typo="Typography.Subject">Decentralized Identifiers minted in Sigyll</FluentLabel>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Decentralized Identifiers minted in Sigyll</FluentText>
         <FluentSpacer />
-        <FluentButton Appearance="Appearance.Accent" OnClick="ShowMintDialog" Disabled="@(!Access.CanOperate)"
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ShowMintDialog" Disabled="@(!Access.CanOperate)"
                       IconStart="@(new Icons.Regular.Size16.Add())">
             Mint DID
         </FluentButton>
@@ -32,23 +32,23 @@
         <TemplateColumn Title="Status">
             @if (context.Deactivated)
             {
-                <FluentBadge Appearance="Appearance.Neutral">deactivated</FluentBadge>
+                <FluentBadge Appearance="BadgeAppearance.Filled" Color="BadgeColor.Informative">deactivated</FluentBadge>
             }
             else
             {
-                <FluentBadge Appearance="Appearance.Accent">active</FluentBadge>
+                <FluentBadge Appearance="BadgeAppearance.Filled">active</FluentBadge>
             }
         </TemplateColumn>
         <TemplateColumn Title="Actions">
             <FluentStack Orientation="Orientation.Horizontal" Wrap="true" Style="gap: 0.25rem;">
-                <FluentButton Size="ButtonSize.Small" Appearance="Appearance.Outline"
+                <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline"
                               IconStart="@(new Icons.Regular.Size16.Eye())"
                               OnClick="@(() => ShowDetail(context))">
                     View
                 </FluentButton>
                 @if (!context.Deactivated)
                 {
-                    <FluentButton Size="ButtonSize.Small" Appearance="Appearance.Outline"
+                    <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline"
                                   IconStart="@(new Icons.Regular.Size16.PlugDisconnected())"
                                   OnClick="@(() => DeactivateAsync(context))" Disabled="@(!Access.CanOperate)">
                         Deactivate
@@ -59,70 +59,68 @@
     </FluentDataGrid>
 </FluentCard>
 
-<FluentDialog @bind-Hidden="@mintDialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 600px; max-height: 80vh; overflow: auto; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Mint DID</FluentDialogHeader>
-    <FluentDialogBody>
-        <FluentSelect TOption="TrustDomainOption" Items="@trustDomainOptions"
-                      OptionValue="@(o => o.Id.ToString())"
+<SgDialog @bind-Hidden="@mintDialogHidden"
+              Style="min-width: 600px; max-height: 80vh; overflow: auto;" Resizable="true">
+    <Header>Mint DID</Header>
+    <Body>
+        <FluentSelect TOption="TrustDomainOption" TValue="TrustDomainOption" Items="@trustDomainOptions"
+                      OptionSelectedComparer="@(OptionComparer.By<TrustDomainOption, int>(o => o.Id))"
                       OptionText="@(o => o.Name)"
-                      @bind-SelectedOption="selectedTrustDomain"
+                      @bind-Value="selectedTrustDomain"
                       Label="Trust Domain" Style="width: 100%;" />
-        <FluentSelect TOption="DidTemplateOption" Items="@didTemplateOptions"
-                      OptionValue="@(o => o.Id.ToString())"
+        <FluentSelect TOption="DidTemplateOption" TValue="DidTemplateOption" Items="@didTemplateOptions"
+                      OptionSelectedComparer="@(OptionComparer.By<DidTemplateOption, int>(o => o.Id))"
                       OptionText="@(o => o.Label)"
-                      @bind-SelectedOption="selectedDidTemplate"
+                      @bind-Value="selectedDidTemplate"
                       Label="DID Template" Style="width: 100%; margin-top: 0.5rem;" />
 
         @if (!string.IsNullOrEmpty(mintError))
         {
-            <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">
                 @mintError
             </FluentMessageBar>
         }
 
         @if (lastMintResult != null)
         {
-            <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.75rem;">Synthesized DID Document</FluentLabel>
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.75rem;">Synthesized DID Document</FluentText>
             <pre style="background: #1e1e1e; color: #d4d4d4; padding: 0.75rem; max-height: 320px; overflow: auto; font-size: 12px; border-radius: 4px;">@lastMintResult.DidDocumentJson</pre>
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="MintAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="MintAsync"
                       Disabled="@(selectedTrustDomain == null || selectedDidTemplate == null || !Access.CanOperate)">
             Mint
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => mintDialogHidden = true)">
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => mintDialogHidden = true)">
             Close
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>
 
-<FluentDialog @bind-Hidden="@detailDialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 800px; max-height: 85vh; overflow: auto; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>DID Document</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog @bind-Hidden="@detailDialogHidden"
+              Style="min-width: 800px; max-height: 85vh; overflow: auto;" Resizable="true">
+    <Header>DID Document</Header>
+    <Body>
         @if (selectedDetail != null)
         {
-            <FluentLabel Typo="Typography.Body"><strong>@selectedDetail.Did</strong></FluentLabel>
+            <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body"><strong>@selectedDetail.Did</strong></FluentText>
             <pre style="background: #1e1e1e; color: #d4d4d4; padding: 0.75rem; max-height: 480px; overflow: auto; font-size: 12px; border-radius: 4px; margin-top: 0.5rem;">@selectedDetail.SynthesizedDocumentJson</pre>
 
-            <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.75rem;">Verification Methods</FluentLabel>
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.75rem;">Verification Methods</FluentText>
             @foreach (var vm in selectedDetail.VerificationMethods)
             {
-                <div style="border: 1px solid var(--neutral-stroke-rest); padding: 0.5rem; margin-top: 0.25rem; border-radius: 4px;">
+                <div style="border: 1px solid var(--colorNeutralStroke1); padding: 0.5rem; margin-top: 0.25rem; border-radius: 4px;">
                     <div style="font-size: 11px;"><code>@vm.MethodId</code></div>
                     <div style="font-size: 11px; margin-top: 0.25rem;">Algorithm: <strong>@vm.KeyAlgorithm</strong> · Purposes: <strong>@vm.Purposes</strong></div>
                     <div style="font-size: 11px; margin-top: 0.25rem;">Public key (multibase): <code>@vm.PublicKeyMultibase</code></div>
                 </div>
             }
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => detailDialogHidden = true)">
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => detailDialogHidden = true)">
             Close
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>

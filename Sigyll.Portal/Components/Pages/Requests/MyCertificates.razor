@@ -13,13 +13,13 @@
         <h1>Certificates</h1>
         <p class="home-who">Every certificate this portal has issued to you.</p>
     </div>
-    <FluentAnchor Href="requests/new" Appearance="Appearance.Accent"
-                  IconStart="@(new Icons.Regular.Size20.AddCircle())">Request a certificate</FluentAnchor>
+    <FluentAnchorButton Href="requests/new" Appearance="ButtonAppearance.Primary"
+                  IconStart="@(new Icons.Regular.Size20.AddCircle())">Request a certificate</FluentAnchorButton>
 </header>
 
 @if (_current is null || _past is null)
 {
-    <FluentProgressRing />
+    <FluentSpinner />
 }
 else if (_current.Count == 0 && _past.Count == 0)
 {

@@ -460,8 +460,8 @@ public partial class ExternalRequests : IDisposable
                 $"Delete '{row.Name}'? This permanently destroys its stored private key and CSR.",
         };
         if (!await KeyConfirmation.EnsureAsync()) return;   // the delete destroys the stored private key
-        var dialog = await DialogService.ShowConfirmationAsync(message, "Delete", "Cancel", "Confirm Delete");
-        if ((await dialog.Result).Cancelled) return;
+        var confirmed = await DialogService.ShowConfirmationAsync(message, "Confirm Delete", "Delete", "Cancel");
+        if (confirmed.Cancelled) return;
 
         if (await RequestService.DeleteAsync(row.Id))
         {

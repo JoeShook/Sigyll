@@ -1,6 +1,6 @@
 # Sigyll — Implemented Features
 
-**Stack**: .NET 10, Blazor Server (InteractiveServer), FluentUI v4, PostgreSQL, BouncyCastle, Serilog, Aspire
+**Stack**: .NET 10, Blazor Server (InteractiveServer), FluentUI v5, PostgreSQL, BouncyCastle, Serilog, Aspire
 **Location**: `examples/CA/` in udap-dotnet repo (see Architecture section for full project structure)
 
 ---
@@ -197,7 +197,7 @@
 - Prevents certificates from being linked to a CA that didn't sign them
 
 ### UI
-- Dark/light theme toggle with FluentDesignTheme
+- Dark/light theme toggle (FluentUI theme service)
 - **One frame in both themes**: the header and the side menu are ink navy; the page is light paper with white cards in the light theme, and deeper navy with raised cards in the dark theme
 - **A person's own pages in the portal**: signed in, the home address (`/`) is theirs: what needs them (a request
   waiting on their domain proof, a certificate within 30 days of its end), their certificates in use, their requests

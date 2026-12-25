@@ -4,12 +4,11 @@
    See LICENSE in the project root for license information. *@
 
 @using Microsoft.JSInterop
-@implements IToastContentComponent<CopyableToastContent>
 
 <FluentStack Orientation="Orientation.Vertical" Style="gap: 0.25rem; width: 100%;">
     <FluentStack Orientation="Orientation.Horizontal" Style="align-items: center; gap: 0.5rem;">
-        <span style="flex: 1; word-break: break-all; user-select: text; cursor: text;">@Content.Message</span>
-        <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
+        <span style="flex: 1; word-break: break-all; user-select: text; cursor: text;">@Message</span>
+        <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small"
                       IconStart="@(copied ? new Icons.Regular.Size16.CheckmarkCircle() : new Icons.Regular.Size16.Copy())"
                       OnClick="CopyAsync"
                       title="Copy to clipboard"
@@ -18,7 +17,7 @@
 </FluentStack>
 
 @code {
-    [Parameter] public CopyableToastContent Content { get; set; } = default!;
+    [Parameter] public string Message { get; set; } = string.Empty;
     [Inject] private IJSRuntime JS { get; set; } = null!;
 
     private bool copied;
@@ -27,7 +26,7 @@
     {
         try
         {
-            await JS.InvokeVoidAsync("sigilCopyText", Content.Message);
+            await JS.InvokeVoidAsync("sigilCopyText", Message);
             copied = true;
             StateHasChanged();
         }

@@ -1,18 +1,34 @@
 @* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
-@* Interactive island: applies the persisted Fluent theme app-wide and toggles dark/light.
-   Rendered InteractiveServer so the toggle works even on the static Identity pages. *@
+@* Interactive island: switches between dark and light. FluentUI's script applies the saved theme (and the accent
+   colour on the body in App.razor) before the page is drawn. Rendered InteractiveServer so the toggle works even
+   on the static Identity pages. *@
 @rendermode InteractiveServer
+@inject IThemeService ThemeService
 
-<FluentDesignTheme @bind-Mode="_mode" CustomColor="#3d35b8" StorageName="sigyll-portal-theme" />
-<FluentButton Appearance="Appearance.Stealth" OnClick="Toggle"
-              Title="@(_mode == DesignThemeModes.Dark ? "Switch to light mode" : "Switch to dark mode")"
-              IconStart="@(_mode == DesignThemeModes.Dark
+<FluentButton Appearance="ButtonAppearance.Subtle" OnClick="ToggleAsync"
+              Title="@(_dark ? "Switch to light mode" : "Switch to dark mode")"
+              IconStart="@(_dark
                   ? new Icons.Regular.Size20.WeatherSunny()
                   : (Icon)new Icons.Regular.Size20.WeatherMoon())" />
 
 @code {
-    private DesignThemeModes _mode = DesignThemeModes.Dark;
+    // The browser knows which theme the page is in (a saved choice, else the system's); read after first render.
+    private bool _dark = true;
 
-    private void Toggle() =>
-        _mode = _mode == DesignThemeModes.Dark ? DesignThemeModes.Light : DesignThemeModes.Dark;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            var dark = await ThemeService.IsDarkModeAsync();
+            if (dark != _dark)
+            {
+                _dark = dark;
+                StateHasChanged();
+            }
+        }
+        catch { }
+    }
+
+    private async Task ToggleAsync() => _dark = await ThemeService.SwitchThemeAsync();
 }

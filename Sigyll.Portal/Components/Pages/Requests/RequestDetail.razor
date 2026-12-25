@@ -16,13 +16,13 @@
 
 @if (_request is null)
 {
-    <FluentProgressRing />
+    <FluentSpinner />
 }
 else
 {
     <p class="page-back"><a href="requests">Requests</a></p>
     <FluentStack VerticalAlignment="VerticalAlignment.Center" Style="margin-bottom: 1rem;">
-        <FluentLabel Typo="Typography.PageTitle">Request @_request.Id</FluentLabel>
+        <FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">Request @_request.Id</FluentText>
         <span class="state state-@RequestWording.Tone(_request.Status)">@RequestWording.Label(_request.Status)</span>
     </FluentStack>
 
@@ -41,22 +41,22 @@ else
     @if (_request.Status is RequestStatus.PendingValidation && _request.Challenges.Count > 0)
     {
         <FluentCard Style="max-width: 820px; margin-bottom: 1rem;">
-            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 8px;">Domain validation (http-01)</FluentLabel>
-            <FluentLabel Typo="Typography.Body" Style="margin-bottom: 10px;">
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: 8px;">Domain validation (http-01)</FluentText>
+            <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 10px;">
                 For each identifier, serve the exact content at the URL shown, then click Verify &amp; issue.
-            </FluentLabel>
+            </FluentText>
             @foreach (var c in _request.Challenges)
             {
-                <div style="margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--neutral-stroke-rest);">
+                <div style="margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--colorNeutralStroke1);">
                     <div>
                         <strong>@c.Identifier</strong>
-                        <FluentBadge BackgroundColor="@(c.Status == DomainValidationStatus.Valid ? "#4caf50" : "#888")" Color="white">@c.Status</FluentBadge>
+                        <FluentBadge BackgroundColor="@(c.Status == DomainValidationStatus.Valid ? "#4caf50" : "#888")" Style="color: white;">@c.Status</FluentBadge>
                     </div>
                     <div style="font-size: .85rem;">URL: <code>@DomainValidationService.ChallengeUrl(c)</code></div>
                     <div style="font-size: .85rem;">Content: <code>@c.KeyAuthorization</code></div>
                 </div>
             }
-            <FluentButton Appearance="Appearance.Accent" OnClick="VerifyAndIssue" Disabled="@_busy">
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="VerifyAndIssue" Disabled="@_busy">
                 @(_busy ? "Checking…" : "Verify & issue")
             </FluentButton>
         </FluentCard>
@@ -64,7 +64,7 @@ else
 
     @if (_request.Status == RequestStatus.PendingRaApproval)
     {
-        <FluentCard Style="max-width: 820px; margin-bottom: 1rem; border-left: 4px solid var(--accent-fill-rest);">
+        <FluentCard Style="max-width: 820px; margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);">
             Awaiting Registration Authority approval.
         </FluentCard>
     }
@@ -72,24 +72,24 @@ else
     @if (_request.Status == RequestStatus.Issued)
     {
         <FluentCard Style="max-width: 820px; margin-bottom: 1rem;">
-            <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 8px;">Issued certificate</FluentLabel>
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: 8px;">Issued certificate</FluentText>
             <div style="font-size: .9rem; margin-bottom: 10px;">
                 Serial: <code>@_request.SerialNumber</code><br />Thumbprint: <code>@_request.Thumbprint</code>
             </div>
             <FluentStack HorizontalGap="10">
-                <FluentAnchor Href="@($"requests/{_request.Id}/download/cert")" Target="_blank" Appearance="Appearance.Accent"
-                              IconStart="@(new Icons.Regular.Size20.ArrowDownload())">Certificate (PEM)</FluentAnchor>
-                <FluentAnchor Href="@($"requests/{_request.Id}/download/chain")" Target="_blank" Appearance="Appearance.Outline"
-                              IconStart="@(new Icons.Regular.Size20.ArrowDownload())">Chain (PEM)</FluentAnchor>
+                <FluentAnchorButton Href="@($"requests/{_request.Id}/download/cert")" Target="LinkTarget.Blank" Appearance="ButtonAppearance.Primary"
+                              IconStart="@(new Icons.Regular.Size20.ArrowDownload())">Certificate (PEM)</FluentAnchorButton>
+                <FluentAnchorButton Href="@($"requests/{_request.Id}/download/chain")" Target="LinkTarget.Blank" Appearance="ButtonAppearance.Outline"
+                              IconStart="@(new Icons.Regular.Size20.ArrowDownload())">Chain (PEM)</FluentAnchorButton>
             </FluentStack>
         </FluentCard>
     }
 
-    <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 6px;">History</FluentLabel>
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: 6px;">History</FluentText>
     <FluentCard Style="max-width: 820px;">
         @foreach (var e in _request.Events.OrderBy(e => e.Id))
         {
-            <FluentStack VerticalAlignment="VerticalAlignment.Center" Style="padding: 4px 0; border-bottom: 1px solid var(--neutral-stroke-rest);">
+            <FluentStack VerticalAlignment="VerticalAlignment.Center" Style="padding: 4px 0; border-bottom: 1px solid var(--colorNeutralStroke1);">
                 <span><strong>@e.EventType</strong> — @e.Detail <span style="opacity:.6;">(@e.Actor)</span></span>
                 <FluentSpacer />
                 <span style="opacity:.6; font-size:.8rem;">@e.At.ToLocalTime().ToString("g")</span>

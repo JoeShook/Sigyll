@@ -66,7 +66,7 @@ dist/AlloyDB/                 # Flyway schema migrations
 
 **Key design principle:** `Sigyll.Common` has zero UI dependencies and can be consumed by CLI tools, APIs, or test harnesses independently.
 
-**Stack:** .NET 10, Blazor Server (InteractiveServer), FluentUI v4, PostgreSQL, BouncyCastle, Serilog
+**Stack:** .NET 10, Blazor Server (InteractiveServer), FluentUI v5, PostgreSQL, BouncyCastle, Serilog
 
 ## Prerequisites
 

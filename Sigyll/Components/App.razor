@@ -17,11 +17,8 @@
     </style>
     @if (PageRenderMode is not null)
     {
-        @* FluentUI's anti-flash helper: <loading-theme> below hides the page, on a background in the saved
-           theme's colour, until the Fluent web components are defined, then shows it fully styled. *@
-        <script src="/_content/Microsoft.FluentUI.AspNetCore.Components/js/loading-theme.js" type="text/javascript"></script>
-        @* Paint the first frame in the theme the page will open in (same rule as loading-theme.js: the saved
-           mode, else the system preference), so a light-theme user doesn't see one dark frame. *@
+        @* Paint the first frame in the theme the page will open in (the same rule as FluentUI's script: the
+           saved mode, else the system preference), so a light-theme user doesn't see one dark frame. *@
         <script src="@Assets["js/theme-preload.js"]"></script>
     }
     <link rel="stylesheet" href="@Assets["css/site.css"]" />
@@ -37,11 +34,9 @@
     }
     <HeadOutlet @rendermode="PageRenderMode" />
 </head>
-<body>
-    @if (PageRenderMode is not null)
-    {
-        <loading-theme storage-name="sigil-theme"></loading-theme>
-    }
+@* data-theme-color is the accent colour FluentUI builds its theme from; no-fuib-style keeps its page-wide
+   styles for plain HTML out, since these pages bring their own. *@
+<body data-theme-color="#3d35b8" no-fuib-style>
     <Routes @rendermode="PageRenderMode" />
     <script src="@Assets["_framework/blazor.web.js"]"></script>
     <script src="@Assets["Components/Account/Shared/PasskeySubmit.razor.js"]" type="module"></script>

@@ -11,14 +11,14 @@
 @inject SystemStatusService StatusService
 @inject IJSRuntime JS
 @inject Microsoft.Extensions.Configuration.IConfiguration Configuration
+@inject IThemeService ThemeService
 @implements IDisposable
 
-<FluentDesignTheme @bind-Mode="themeMode"
-                   CustomColor="#3d35b8"
-                   StorageName="sigil-theme" />
-
-<FluentLayout>
-    <FluentHeader Class="app-header" Style="@(instanceLabel == null ? null : $"border-top: 4px solid {instanceColor};")">
+@* The theme (light or dark, and the accent colour on the body in App.razor) is applied by FluentUI's script
+   before the page is drawn; ThemeService only reads and switches it. *@
+<div class="app-layout">
+    <header class="app-header" style="@(instanceLabel == null ? null : $"border-top: 4px solid {instanceColor};")">
+        <div class="header-gutters">
         @* Phone-width screens only (look.css): the menu is closed until this opens it over the page. *@
         <button type="button" class="app-menu-button" aria-label="Menu" aria-expanded="@(navExpanded ? "true" : "false")"
                 @onclick="@(() => navExpanded = !navExpanded)">
@@ -42,24 +42,24 @@
         <AuthorizeView>
             <Authorized>
                 <div style="display: inline-flex; align-items: center; gap: 0.4rem; margin-right: 0.5rem;">
-                    <FluentAnchor Href="/Account/Manage" Appearance="Appearance.Stealth" title="Account settings">
+                    <FluentAnchorButton Href="/Account/Manage" Appearance="ButtonAppearance.Subtle" title="Account settings">
                         <span style="display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem;">
-                            <FluentIcon Value="@(new Icons.Regular.Size16.Person())" />
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Person())" Color="Color.Primary" />
                             <span class="app-account-name">@context.User.Identity?.Name</span>
                         </span>
-                    </FluentAnchor>
+                    </FluentAnchorButton>
                     <form action="/Account/Logout" method="post" style="display: inline; margin: 0;">
                         <AntiforgeryToken />
                         <input type="hidden" name="ReturnUrl" value="" />
-                        <FluentButton Type="ButtonType.Submit" Appearance="Appearance.Stealth" Title="Sign out">
-                            <FluentIcon Value="@(new Icons.Regular.Size20.SignOut())" />
+                        <FluentButton Type="ButtonType.Submit" Appearance="ButtonAppearance.Subtle" Title="Sign out">
+                            <FluentIcon Value="@(new Icons.Regular.Size20.SignOut())" Color="Color.Primary" />
                         </FluentButton>
                     </form>
                 </div>
             </Authorized>
         </AuthorizeView>
         <div style="position: relative;">
-            <FluentButton Id="status-button" Appearance="Appearance.Stealth"
+            <FluentButton Id="status-button" Appearance="ButtonAppearance.Subtle"
                           OnClick="ToggleStatusAsync"
                           Title="System status">
                 <span style="display: inline-flex; align-items: center; gap: 0.4rem;">
@@ -72,10 +72,10 @@
                 <div style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 999;"
                      @onclick="@(() => statusOpen = false)"></div>
                 <div class="app-header-panel" style="position: absolute; right: 0; top: 100%; z-index: 1000;
-                            background: var(--neutral-layer-floating); color: var(--neutral-foreground-rest);
-                            border: 1px solid var(--neutral-stroke-rest);
+                            background: var(--sg-floating); color: var(--colorNeutralForeground1);
+                            border: 1px solid var(--colorNeutralStroke1);
                             border-radius: 8px; padding: 1rem; min-width: 320px; box-shadow: 0 4px 12px rgba(0,0,0,0.3);">
-                    <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">System Status</FluentLabel>
+                    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: 0.5rem;">System Status</FluentText>
                     @if (status != null)
                     {
                         <div style="display: grid; grid-template-columns: auto 1fr; gap: 0.4rem 0.75rem; font-size: 0.85rem;">
@@ -132,11 +132,11 @@
                             </span>
                         </div>
                         <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 0.75rem;
-                                    padding-top: 0.5rem; border-top: 1px solid var(--neutral-stroke-rest);">
+                                    padding-top: 0.5rem; border-top: 1px solid var(--colorNeutralStroke1);">
                             <span style="font-size: 0.75rem; opacity: 0.6;">
                                 Checked @TimeDisplay.Format(status.CheckedAt, "HH:mm:ss")
                             </span>
-                            <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                            <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                           OnClick="RefreshStatusAsync"
                                           IconStart="@(new Icons.Regular.Size16.ArrowSync())">
                                 Refresh
@@ -145,13 +145,13 @@
                     }
                     else
                     {
-                        <FluentProgressRing />
+                        <FluentSpinner />
                     }
                 </div>
             }
         </div>
         <div style="position: relative;">
-            <FluentButton Id="settings-button" Appearance="Appearance.Stealth"
+            <FluentButton Id="settings-button" Appearance="ButtonAppearance.Subtle"
                           OnClick="@(() => settingsOpen = !settingsOpen)"
                           Title="Settings"
                           IconStart="@(new Icons.Regular.Size20.Settings())" />
@@ -160,54 +160,61 @@
                 <div style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 999;"
                      @onclick="@(() => settingsOpen = false)"></div>
                 <div class="app-header-panel" style="position: absolute; right: 0; top: 100%; z-index: 1000;
-                            background: var(--neutral-layer-floating); color: var(--neutral-foreground-rest);
-                            border: 1px solid var(--neutral-stroke-rest);
+                            background: var(--sg-floating); color: var(--colorNeutralForeground1);
+                            border: 1px solid var(--colorNeutralStroke1);
                             border-radius: 8px; padding: 1rem; min-width: 220px; box-shadow: 0 4px 12px rgba(0,0,0,0.3);">
-                    <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">Settings</FluentLabel>
+                    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: 0.5rem;">Settings</FluentText>
 
                     <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
                         <span style="font-size: 0.9rem;">Theme</span>
-                        <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small" OnClick="ToggleTheme"
-                                      IconStart="@(themeMode == DesignThemeModes.Dark ? new Icons.Regular.Size16.WeatherSunny() : new Icons.Regular.Size16.WeatherMoon())">
-                            @(themeMode == DesignThemeModes.Dark ? "Light" : "Dark")
+                        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" OnClick="ToggleTheme"
+                                      IconStart="@(darkTheme ? new Icons.Regular.Size16.WeatherSunny() : new Icons.Regular.Size16.WeatherMoon())">
+                            @(darkTheme ? "Light" : "Dark")
                         </FluentButton>
                     </div>
 
                     <div style="display: flex; align-items: center; justify-content: space-between;">
                         <span style="font-size: 0.9rem;">Time Zone</span>
-                        <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small" OnClick="ToggleTimeZone">
+                        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" OnClick="ToggleTimeZone">
                             @(TimeDisplay.UseLocalTime ? "Local" : "UTC")
                         </FluentButton>
                     </div>
                 </div>
             }
         </div>
-    </FluentHeader>
+        </div>
+    </header>
     <div class="app-body" style="display: flex; height: calc(100vh - 50px); overflow: hidden;">
-        <FluentNavMenu Class="app-nav" Width="240" Collapsible="true" @bind-Expanded="navExpanded" Title="Navigation">
-            <FluentNavLink Href="/" Match="NavLinkMatch.All" Icon="@(new Icons.Regular.Size20.Home())">Dashboard</FluentNavLink>
-            <FluentNavLink Href="/trust-domains" Icon="@(new Icons.Regular.Size20.Certificate())" Tooltip="Trust domains and their CAs, certificates and CRLs">Trust Domains</FluentNavLink>
-            <FluentNavGroup Title="Certificate Profiles" Tooltip="X.509 certificate profiles (RFC 3647 section 7.1) and SAN lists" Icon="@(new Icons.Regular.Size20.DocumentBulletList())">
-                <FluentNavLink Href="/certificate-profiles" Icon="@(new Icons.Regular.Size20.DocumentBulletList())" Tooltip="What each issued certificate contains: key, validity, key usage, EKU, SANs, CDP/AIA">Certificate Profiles</FluentNavLink>
-                <FluentNavLink Href="/san-lists" Icon="@(new Icons.Regular.Size20.TextBulletListTree())">SAN Lists</FluentNavLink>
-            </FluentNavGroup>
-            <FluentNavGroup Title="DID &amp; VC" Tooltip="Decentralized Identity &amp; Verifiable Credentials" Icon="@(new Icons.Regular.Size20.Key())">
-                <FluentNavLink Href="/dids" Icon="@(new Icons.Regular.Size20.PersonAccounts())">DIDs</FluentNavLink>
-                <FluentNavLink Href="/did-templates" Icon="@(new Icons.Regular.Size20.DocumentBulletList())">DID Templates</FluentNavLink>
-                <FluentNavLink Href="/credentials" Icon="@(new Icons.Regular.Size20.Certificate())">Credentials</FluentNavLink>
-                <FluentNavLink Href="/credential-schemas" Icon="@(new Icons.Regular.Size20.DocumentBulletList())">Credential Schemas</FluentNavLink>
-            </FluentNavGroup>
-            <FluentNavLink Href="/jobs" Icon="@(new Icons.Regular.Size20.Timer())">Jobs</FluentNavLink>
-            <FluentNavLink Href="/audit" Icon="@(new Icons.Regular.Size20.History())" Tooltip="Who issued, revoked, exported or deleted what, and when">Audit Trail</FluentNavLink>
-            <FluentNavLink Href="/import" Icon="@(new Icons.Regular.Size20.ArrowImport())">Import</FluentNavLink>
-            <FluentNavLink Href="/csr" Icon="@(new Icons.Regular.Size20.DocumentEdit())" Tooltip="Generate a CSR from a .p12 without importing it">CSR from File</FluentNavLink>
-            <FluentNavLink Href="/external-requests" Icon="@(new Icons.Regular.Size20.DocumentArrowRight())" Tooltip="CSRs for external CAs — Sigyll keeps the private key until the certificate comes back">External CA Requests</FluentNavLink>
+        <FluentNav Class="@(navExpanded ? "app-nav" : "app-nav collapsed")" Width="@(navExpanded ? "240px" : "40px")"
+                   aria-label="Navigation">
+            @* Folds the menu down to its icons, and opens it again. *@
+            <button type="button" class="app-nav-expander" aria-label="Navigation" title="Navigation"
+                    aria-expanded="@(navExpanded ? "true" : "false")" @onclick="@(() => navExpanded = !navExpanded)">
+                <FluentIcon Value="@(new Icons.Regular.Size20.Navigation())" Color="Color.Custom" CustomColor="currentColor" />
+            </button>
+            <FluentNavItem Href="/" Match="NavLinkMatch.All" IconRest="@(new Icons.Regular.Size20.Home())">Dashboard</FluentNavItem>
+            <FluentNavItem Href="/trust-domains" IconRest="@(new Icons.Regular.Size20.Certificate())" Tooltip="Trust domains and their CAs, certificates and CRLs">Trust Domains</FluentNavItem>
+            <FluentNavCategory Title="Certificate Profiles" Tooltip="X.509 certificate profiles (RFC 3647 section 7.1) and SAN lists" IconRest="@(new Icons.Regular.Size20.DocumentBulletList())">
+                <FluentNavItem Href="/certificate-profiles" IconRest="@(new Icons.Regular.Size20.DocumentBulletList())" Tooltip="What each issued certificate contains: key, validity, key usage, EKU, SANs, CDP/AIA">Certificate Profiles</FluentNavItem>
+                <FluentNavItem Href="/san-lists" IconRest="@(new Icons.Regular.Size20.TextBulletListTree())">SAN Lists</FluentNavItem>
+            </FluentNavCategory>
+            <FluentNavCategory Title="DID &amp; VC" Tooltip="Decentralized Identity &amp; Verifiable Credentials" IconRest="@(new Icons.Regular.Size20.Key())">
+                <FluentNavItem Href="/dids" IconRest="@(new Icons.Regular.Size20.PersonAccounts())">DIDs</FluentNavItem>
+                <FluentNavItem Href="/did-templates" IconRest="@(new Icons.Regular.Size20.DocumentBulletList())">DID Templates</FluentNavItem>
+                <FluentNavItem Href="/credentials" IconRest="@(new Icons.Regular.Size20.Certificate())">Credentials</FluentNavItem>
+                <FluentNavItem Href="/credential-schemas" IconRest="@(new Icons.Regular.Size20.DocumentBulletList())">Credential Schemas</FluentNavItem>
+            </FluentNavCategory>
+            <FluentNavItem Href="/jobs" IconRest="@(new Icons.Regular.Size20.Timer())">Jobs</FluentNavItem>
+            <FluentNavItem Href="/audit" IconRest="@(new Icons.Regular.Size20.History())" Tooltip="Who issued, revoked, exported or deleted what, and when">Audit Trail</FluentNavItem>
+            <FluentNavItem Href="/import" IconRest="@(new Icons.Regular.Size20.ArrowImport())">Import</FluentNavItem>
+            <FluentNavItem Href="/csr" IconRest="@(new Icons.Regular.Size20.DocumentEdit())" Tooltip="Generate a CSR from a .p12 without importing it">CSR from File</FluentNavItem>
+            <FluentNavItem Href="/external-requests" IconRest="@(new Icons.Regular.Size20.DocumentArrowRight())" Tooltip="CSRs for external CAs — Sigyll keeps the private key until the certificate comes back">External CA Requests</FluentNavItem>
             <AuthorizeView Roles="Admin">
-                <FluentNavLink Href="/admin/operators" Icon="@(new Icons.Regular.Size20.PeopleSettings())">Operators</FluentNavLink>
-                <FluentNavLink Href="/admin/settings" Icon="@(new Icons.Regular.Size20.Settings())" Tooltip="Sigyll-wide settings, such as export and backup to Vault">Settings</FluentNavLink>
-                <FluentNavLink Href="/admin/pkcs11" Icon="@(new Icons.Regular.Size20.WindowConsole())" Tooltip="See what an HSM or token offers and check that it signs">PKCS #11 Terminal</FluentNavLink>
+                <FluentNavItem Href="/admin/operators" IconRest="@(new Icons.Regular.Size20.PeopleSettings())">Operators</FluentNavItem>
+                <FluentNavItem Href="/admin/settings" IconRest="@(new Icons.Regular.Size20.Settings())" Tooltip="Sigyll-wide settings, such as export and backup to Vault">Settings</FluentNavItem>
+                <FluentNavItem Href="/admin/pkcs11" IconRest="@(new Icons.Regular.Size20.WindowConsole())" Tooltip="See what an HSM or token offers and check that it signs">PKCS #11 Terminal</FluentNavItem>
             </AuthorizeView>
-        </FluentNavMenu>
+        </FluentNav>
         @if (narrowScreen && navExpanded)
         {
             <div class="app-nav-backdrop" @onclick="@(() => navExpanded = false)"></div>
@@ -222,7 +229,7 @@
                         </CascadingValue>
                     </ChildContent>
                     <ErrorContent>
-                        <FluentMessageBar Intent="@(context is Sigyll.Common.Security.OperatorVerificationRequiredException ? MessageIntent.Info : MessageIntent.Error)" AllowDismiss="false" Style="margin-bottom: 1rem;">
+                        <FluentMessageBar Intent="@(context is Sigyll.Common.Security.OperatorVerificationRequiredException ? MessageBarIntent.Info : MessageBarIntent.Error)" AllowDismiss="false" Style="margin-bottom: 1rem;">
                             @(context switch
                             {
                                 Sigyll.Common.Security.OperatorVerificationRequiredException => "Taking you to confirm it's you…",
@@ -230,21 +237,20 @@
                                 _ => "Something went wrong on this page. The details are in the log.",
                             })
                         </FluentMessageBar>
-                        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => errorBoundary?.Recover())">Try again</FluentButton>
+                        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => errorBoundary?.Recover())">Try again</FluentButton>
                     </ErrorContent>
                 </OperatorErrorBoundary>
             </div>
         </main>
     </div>
-</FluentLayout>
+</div>
 
 <ConfirmItsYou />
-<FluentDialogProvider />
-<FluentToastProvider />
-<FluentMenuProvider />
+<FluentProviders />
 
 @code {
-    private DesignThemeModes themeMode = DesignThemeModes.Dark;
+    // Which theme the page is in. The browser knows (a saved choice, else the system's); read after first render.
+    private bool darkTheme = true;
     private bool hasLoadedTimeZone;
     private bool settingsOpen;
     private bool statusOpen;
@@ -328,6 +334,17 @@
         {
             try
             {
+                var dark = await ThemeService.IsDarkModeAsync();
+                if (dark != darkTheme)
+                {
+                    darkTheme = dark;
+                    StateHasChanged();
+                }
+            }
+            catch { }
+
+            try
+            {
                 narrowScreen = await JS.InvokeAsync<bool>("sigilIsNarrowScreen");
                 if (narrowScreen)
                 {
@@ -367,11 +384,9 @@
         catch { }
     }
 
-    private void ToggleTheme()
+    private async Task ToggleTheme()
     {
-        themeMode = themeMode == DesignThemeModes.Dark
-            ? DesignThemeModes.Light
-            : DesignThemeModes.Dark;
+        darkTheme = await ThemeService.SwitchThemeAsync();
     }
 
     public void Dispose()

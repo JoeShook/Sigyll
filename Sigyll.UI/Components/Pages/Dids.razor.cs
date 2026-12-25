@@ -11,6 +11,7 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.FluentUI.AspNetCore.Components;
+using Sigyll.UI.Services;
 using Sigyll.Common.Data;
 using Sigyll.Did.Services;
 using Sigyll.Did.ViewModels;
@@ -102,10 +103,9 @@ public partial class Dids : IDisposable
 
     private async Task DeactivateAsync(DidDocumentViewModel vm)
     {
-        var dialog = await DialogService.ShowConfirmationAsync(
+        var result = await DialogService.ShowConfirmationAsync(
             $"Deactivate DID '{vm.Did}'? Issued credentials will fail verification.",
-            "Deactivate", "Cancel", "Confirm Deactivate");
-        var result = await dialog.Result;
+            "Confirm Deactivate", "Deactivate", "Cancel");
 
         if (!result.Cancelled)
         {

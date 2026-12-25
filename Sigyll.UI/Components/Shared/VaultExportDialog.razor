@@ -11,24 +11,23 @@
 @inject VaultTokenCache TokenCache
 @inject IToastService ToastService
 
-<FluentDialog Id="@TrustDomainDialogs.VaultExport" @bind-Hidden="@hidden" Modal="true" TrapFocus="true" Style="min-width: 560px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Export to Vault</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.VaultExport" @bind-Hidden="@hidden" Style="min-width: 560px;" Resizable="true">
+    <Header>Export to Vault</Header>
+    <Body>
         @if (plan == null)
         {
             @if (error != null)
             {
-                <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@error</FluentMessageBar>
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false">@error</FluentMessageBar>
             }
             else
             {
-                <FluentProgressRing />
+                <FluentSpinner />
             }
         }
         else if (result != null)
         {
-            <FluentMessageBar Intent="MessageIntent.Success" AllowDismiss="false">
+            <FluentMessageBar Intent="MessageBarIntent.Success" AllowDismiss="false">
                 Wrote version @result.Version of <code>@result.Mount/@result.Path</code>.
             </FluentMessageBar>
             <p style="font-size: 0.85rem; margin-top: 0.75rem;">Fields: @string.Join(", ", result.Fields)</p>
@@ -55,15 +54,15 @@
             @if (plan.Namespace == null)
             {
                 <div style="margin-top: 0.75rem;">
-                    <FluentLabel Weight="FontWeight.Bold">Namespace for trust domain @plan.TrustDomainName</FluentLabel>
+                    <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body sg-typo-bold">Namespace for trust domain @plan.TrustDomainName</FluentText>
                     <p style="font-size: 0.8rem; opacity: 0.7; margin: 0.25rem 0 0.5rem;">
                         This is the first export to Vault for this trust domain. Its certificates will go under this
                         folder of the <code>@plan.Mount</code> mount from now on; only an Admin can change it later.
                     </p>
                     <FluentStack Orientation="Orientation.Horizontal" VerticalAlignment="VerticalAlignment.Center" Style="gap: 0.5rem;">
-                        <FluentTextField @bind-Value="chosenNamespace" Immediate="true"
+                        <FluentTextInput @bind-Value="chosenNamespace" Immediate="true"
                                          Placeholder="e.g. team-a" Style="width: 240px; font-family: monospace;" />
-                        <FluentButton Appearance="Appearance.Outline" OnClick="ListNamespacesAsync"
+                        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="ListNamespacesAsync"
                                       Disabled="@(isBusy || string.IsNullOrWhiteSpace(EffectiveToken))"
                                       title="List the folders your token can see at the top of the mount">
                             List namespaces
@@ -78,7 +77,7 @@
                             }
                             @foreach (var ns in listedNamespaces)
                             {
-                                <FluentButton Appearance="@(ns == chosenNamespace ? Appearance.Accent : Appearance.Lightweight)"
+                                <FluentButton Appearance="@(ns == chosenNamespace ? ButtonAppearance.Primary : ButtonAppearance.Transparent)"
                                               OnClick="@(() => chosenNamespace = ns)">@ns</FluentButton>
                             }
                         </FluentStack>
@@ -95,7 +94,7 @@
             <div style="margin-top: 0.75rem;">
                 @if (TokenCache.Token == null)
                 {
-                    <FluentTextField @bind-Value="token" TextFieldType="TextFieldType.Password" Immediate="true"
+                    <FluentTextInput @bind-Value="token" TextInputType="TextInputType.Password" Immediate="true"
                                      Label="Vault token" Style="width: 100%;" />
                     <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
                         In the Vault UI, open the user menu and click <b>Copy token</b>. Sigyll keeps it in memory for
@@ -105,27 +104,27 @@
                 else
                 {
                     <span style="font-size: 0.85rem;">Using the Vault token you entered earlier in this session.</span>
-                    <FluentButton Appearance="Appearance.Lightweight" OnClick="ForgetToken">Forget it</FluentButton>
+                    <FluentButton Appearance="ButtonAppearance.Transparent" OnClick="ForgetToken">Forget it</FluentButton>
                 }
             </div>
 
             @if (error != null)
             {
-                <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
             }
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
+    </Body>
+    <Footer>
         @if (plan != null && result == null)
         {
-            <FluentButton Appearance="Appearance.Accent" OnClick="ExportAsync" Loading="@isBusy"
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ExportAsync" Loading="@isBusy"
                           Disabled="@(isBusy || string.IsNullOrWhiteSpace(EffectiveToken) || (plan.Namespace == null && string.IsNullOrWhiteSpace(chosenNamespace)))">
                 Export
             </FluentButton>
         }
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => hidden = true)">@(result != null ? "Close" : "Cancel")</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => hidden = true)">@(result != null ? "Close" : "Cancel")</FluentButton>
+    </Footer>
+</SgDialog>
 
 @code {
     private bool hidden = true;

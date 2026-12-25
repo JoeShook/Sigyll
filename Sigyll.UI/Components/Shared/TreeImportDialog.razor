@@ -10,10 +10,9 @@
 @inject TreeImportService TreeImport
 @inject IToastService ToastService
 
-<FluentDialog Id="@TrustDomainDialogs.ZipImport" @bind-Hidden="@hidden" Modal="true" TrapFocus="true" Style="min-width: 560px; max-width: 760px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Import a Sigyll export</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.ZipImport" @bind-Hidden="@hidden" Style="min-width: 560px; max-width: 760px;" Resizable="true">
+    <Header>Import a Sigyll export</Header>
+    <Body>
         @if (preview != null)
         {
             <div style="font-size: 0.9rem;">
@@ -58,7 +57,7 @@
 
             @if (preview.Problems.Count > 0)
             {
-                <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-top: 0.75rem;">
+                <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.75rem;">
                     This file can't be imported here:
                     <ul style="margin: 0.25rem 0 0; padding-left: 1.25rem;">
                         @foreach (var problem in preview.Problems)
@@ -70,14 +69,14 @@
             }
             else if (preview.IsTrustDomain && !CanAdminister)
             {
-                <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-top: 0.75rem;">
+                <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.75rem;">
                     Importing a trust domain creates one, which needs the Admin role.
                 </FluentMessageBar>
             }
             else if (preview.HasKeys)
             {
-                <FluentTextField @bind-Value="password" Immediate="true" AutoComplete="off"
-                                 TextFieldType="@(showPassword ? TextFieldType.Text : TextFieldType.Password)"
+                <FluentTextInput @bind-Value="password" Immediate="true" AutoComplete="off"
+                                 TextInputType="@(showPassword ? TextInputType.Text : TextInputType.Password)"
                                  Label="Password typed when the file was exported" Style="width: 100%; margin-top: 0.75rem;" />
                 <FluentCheckbox @bind-Value="showPassword" Label="Show the password" Style="margin-top: 0.25rem;" />
             }
@@ -85,20 +84,20 @@
 
         @if (error != null)
         {
-            <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
+    </Body>
+    <Footer>
         @if (preview != null)
         {
-            <FluentButton Appearance="Appearance.Accent" OnClick="ImportAsync" Loading="@isBusy"
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ImportAsync" Loading="@isBusy"
                           Disabled="@(isBusy || !preview.CanImport || (preview.HasKeys && string.IsNullOrEmpty(password)) || (preview.IsTrustDomain && !CanAdminister))">
                 Import
             </FluentButton>
         }
-        <FluentButton Appearance="Appearance.Outline" OnClick="Close" Disabled="@isBusy">Cancel</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="Close" Disabled="@isBusy">Cancel</FluentButton>
+    </Footer>
+</SgDialog>
 
 @code {
     private bool hidden = true;

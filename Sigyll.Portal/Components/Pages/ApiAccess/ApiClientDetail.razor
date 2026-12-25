@@ -13,7 +13,7 @@
 
 @if (!_loaded)
 {
-    <FluentProgressRing />
+    <FluentSpinner />
 }
 else if (_client is null)
 {
@@ -108,17 +108,17 @@ else
                             <div class="key-dates">Added @Day(key.AddedAt). @(expiry.Tone == "bad" ? "Expired" : "Expires") @Day(key.ExpiresAt).</div>
                             <UploadedKey Key="key" />
                         </div>
-                        <FluentButton Appearance="Appearance.Outline" Disabled="@(_busy || client.Keys.Count == 1)"
+                        <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@(_busy || client.Keys.Count == 1)"
                                       Title="@(client.Keys.Count == 1 ? "Add the new key first, then remove this one" : "Remove this key")"
                                       OnClick="@(() => RemoveKey(key))">Remove</FluentButton>
                     </li>
                 }
             </ul>
 
-            <FluentTextArea @bind-Value="_newKey" Label="Add a key, to replace one without a gap" Rows="5" data-testid="api-client-key"
+            <FluentTextArea @bind-Value="_newKey" Label="Add a key, to replace one without a gap" Height="7rem" data-testid="api-client-key"
                             Style="width: 100%; font-family: monospace; font-size: 12px;"
                             Placeholder="@ApiClientWording.KeyPlaceholder" />
-            <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" Style="margin: .5rem 0;" OnClick="AddKey">Add key</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" Style="margin: .5rem 0;" OnClick="AddKey">Add key</FluentButton>
             <div aria-live="polite">
                 @if (_message is not null)
                 {

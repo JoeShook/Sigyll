@@ -8,28 +8,26 @@
 
 <PageTitle>Sigyll - External CA Requests</PageTitle>
 
-<FluentLabel Typo="Typography.PageTitle">External CA Requests</FluentLabel>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">External CA Requests</FluentText>
 
-@* AreaRestricted=false: the card otherwise clips the trust domain list when it opens. *@
-<FluentCard AreaRestricted="false" Style="margin-top: 1rem;">
-    <FluentMessageBar Intent="MessageIntent.Info">
+<FluentCard Style="margin-top: 1rem;">
+    <FluentMessageBar Intent="MessageBarIntent.Info">
         CSRs you submit to an external CA. Sigyll generates the key pair, keeps the private key and the CSR, and
         when the CA's certificate comes back matches it to that key and imports it into the trust domain — no
         .key files or OpenSSL. Everything can still be exported to files at any time.
     </FluentMessageBar>
 
     <FluentStack Orientation="Orientation.Horizontal" Style="margin-top: 0.75rem; gap: 0.75rem; align-items: flex-end;" Wrap="true">
-        <FluentSelect TOption="TrustDomainChoice"
+        <FluentSelect TOption="TrustDomainChoice" TValue="TrustDomainChoice"
                       Items="@trustDomains"
                       OptionText="@(t => t.Name)"
-                      SelectedOption="@selectedTrustDomain"
-                      SelectedOptionChanged="OnTrustDomainChanged"
-                      Position="SelectPosition.Below"
+                      Value="@selectedTrustDomain"
+                      ValueChanged="OnTrustDomainChanged"
                       Label="Trust domain"
                       Style="min-width: 240px;" />
         <FluentCheckbox Value="@showCompleted" ValueChanged="OnShowCompletedChanged" Label="Show fulfilled and cancelled" />
         <FluentSpacer />
-        <FluentButton Appearance="Appearance.Accent"
+        <FluentButton Appearance="ButtonAppearance.Primary"
                       IconStart="@(new Icons.Regular.Size16.Add())"
                       OnClick="ShowNewRequestDialog"
                       Disabled="@(selectedTrustDomain == null || !Access.CanOperate)">
@@ -40,7 +38,7 @@
 
 @if (isLoading)
 {
-    <FluentProgressRing Style="margin: 2rem auto; display: block;" />
+    <FluentSpinner Style="margin: 2rem auto; display: block;" />
 }
 else if (requests.Count == 0)
 {
@@ -73,13 +71,13 @@ else
                 @switch (context.Status)
                 {
                     case ExternalRequestStatus.Pending:
-                        <FluentBadge BackgroundColor="#e65100" Color="white">Pending</FluentBadge>
+                        <FluentBadge BackgroundColor="#e65100" Style="color: white;">Pending</FluentBadge>
                         break;
                     case ExternalRequestStatus.Fulfilled:
-                        <FluentBadge BackgroundColor="var(--sg-good)" Color="white">Fulfilled</FluentBadge>
+                        <FluentBadge BackgroundColor="var(--sg-good)" Style="color: white;">Fulfilled</FluentBadge>
                         break;
                     default:
-                        <FluentBadge BackgroundColor="#666" Color="white">Cancelled</FluentBadge>
+                        <FluentBadge BackgroundColor="#666" Style="color: white;">Cancelled</FluentBadge>
                         break;
                 }
             </TemplateColumn>
@@ -92,34 +90,34 @@ else
             </TemplateColumn>
             <TemplateColumn Title="Actions">
                 <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.35rem;" Wrap="true">
-                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.ArrowDownload())"
                                   OnClick="@(() => DownloadCsrAsync(context))" title="Download the CSR (.csr PEM)">
                         CSR
                     </FluentButton>
-                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.Copy())"
                                   OnClick="@(() => CopyCsrAsync(context))" title="Copy the CSR PEM to the clipboard">
                         Copy
                     </FluentButton>
-                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.Key())"
                                   OnClick="@(() => ShowExportKeyDialog(context))" Disabled="@(!Access.CanExportKeys)" title="@(Access.CanExportKeys ? "Export the private key (PKCS#8, encrypted with a passphrase you choose)" : OperatorAccess.ExportKeysHint)">
                         Key
                     </FluentButton>
                     @if (context.Status == ExternalRequestStatus.Pending)
                     {
-                        <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                       IconStart="@(new Icons.Regular.Size16.Edit())"
                                       OnClick="@(() => ShowEditDialog(context))" Disabled="@(!Access.CanOperate)" title="Change subject, SANs or extensions and regenerate the CSR (same key unless you choose to rotate it)">
                             Edit…
                         </FluentButton>
-                        <FluentButton Appearance="Appearance.Accent" Size="ButtonSize.Small"
+                        <FluentButton Appearance="ButtonAppearance.Primary" Size="ButtonSize.Small"
                                       IconStart="@(new Icons.Regular.Size16.Checkmark())"
                                       OnClick="@(() => ShowCompleteDialog(context))" Disabled="@(!Access.CanOperate)" title="Upload the certificate the CA returned">
                             Complete…
                         </FluentButton>
-                        <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                       IconStart="@(new Icons.Regular.Size16.Dismiss())"
                                       OnClick="@(() => CancelAsync(context))" Disabled="@(!Access.CanOperate)" title="Cancel this request (key is kept until deleted)">
                             Cancel
@@ -127,17 +125,17 @@ else
                     }
                     @if (context.Status == ExternalRequestStatus.Fulfilled && context.FulfilledThumbprint != null)
                     {
-                        <FluentButton Appearance="Appearance.Accent" Size="ButtonSize.Small"
+                        <FluentButton Appearance="ButtonAppearance.Primary" Size="ButtonSize.Small"
                                       IconStart="@(new Icons.Regular.Size16.ArrowDownload())"
                                       OnClick="@(() => ShowP12Dialog(context))" Disabled="@(!Access.CanExportKeys)" title="@(Access.CanExportKeys ? "Download certificate + private key as a .p12 with a password you choose" : OperatorAccess.ExportKeysHint)">
                             .p12
                         </FluentButton>
-                        <FluentAnchor Href="@($"/trust-domains/{context.TrustDomainId}?thumbprint={context.FulfilledThumbprint}")"
-                                      Appearance="Appearance.Outline" title="Open the imported certificate on the Trust Domains page">
-                            <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" /> Open
-                        </FluentAnchor>
+                        <FluentAnchorButton Href="@($"/trust-domains/{context.TrustDomainId}?thumbprint={context.FulfilledThumbprint}")"
+                                      Appearance="ButtonAppearance.Outline" title="Open the imported certificate on the Trust Domains page">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Certificate())" Color="Color.Primary" /> Open
+                        </FluentAnchorButton>
                     }
-                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.Delete())"
                                   OnClick="@(() => DeleteAsync(context))" Disabled="@(!Access.CanAdminister)" title="Delete this request and its stored private key"
                                   Style="color: #e94560;">
@@ -150,49 +148,48 @@ else
 }
 
 @* ---------------- New CSR dialog ---------------- *@
-<FluentDialog @bind-Hidden="@newDialogHidden" Modal="true" TrapFocus="true"
-              Style="--dialog-width: 860px; min-width: 680px; max-width: 95vw; max-height: 80vh; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>@(editingId == null ? "New CSR for an external CA" : $"Edit request — {newName}")</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog @bind-Hidden="@newDialogHidden"
+              Style="--dialog-width: 860px; min-width: 680px; max-width: 95vw; max-height: 80vh;" Resizable="true">
+    <Header>@(editingId == null ? "New CSR for an external CA" : $"Edit request — {newName}")</Header>
+    <Body>
         @if (createResult == null)
         {
             <div style="display: flex; flex-direction: column; gap: 0.75rem; max-width: 100%; min-width: 0; overflow-x: hidden;">
                 @if (editingId != null)
                 {
-                    <FluentMessageBar Intent="MessageIntent.Info">
+                    <FluentMessageBar Intent="MessageBarIntent.Info">
                         Saving regenerates the CSR. The stored key pair is reused unless you tick <em>Generate a new key pair</em>,
                         so a resubmission looks like a corrected version of the same request to the CA.
                     </FluentMessageBar>
                 }
 
-                <FluentTextField @bind-Value="newName" Label="Name" Placeholder="e.g. fhirlabs client 2026" Style="width: 100%;" />
+                <FluentTextInput @bind-Value="newName" Label="Name" Placeholder="e.g. fhirlabs client 2026" Style="width: 100%;" />
 
                 @if (editingId == null)
                 {
-                    <FluentSelect TOption="ModelOption"
+                    <FluentSelect TOption="ModelOption" TValue="ModelOption"
                                   Items="@modelOptions"
                                   OptionText="@(m => m.Label)"
-                                  SelectedOption="@selectedModel"
-                                  SelectedOptionChanged="OnModelSelected"
+                                  Value="@selectedModel"
+                                  ValueChanged="OnModelSelected"
                                   Label="Model on an existing certificate (optional — fills in subject and SANs, records renewal lineage)"
                                   Style="width: 100%;" />
                 }
 
-                <FluentTextField @bind-Value="newSubjectDn" Label="Subject DN" Placeholder="CN=https://example.org/fhir, O=My Org, C=US" Style="width: 100%;" />
+                <FluentTextInput @bind-Value="newSubjectDn" Label="Subject DN" Placeholder="CN=https://example.org/fhir, O=My Org, C=US" Style="width: 100%;" />
 
-                <FluentLabel Typo="Typography.Subject">Subject Alternative Names</FluentLabel>
+                <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Subject Alternative Names</FluentText>
                 @foreach (var san in newSans)
                 {
                     <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end;">
-                        <FluentSelect TOption="SanType" Items="@sanTypeOptions" OptionText="@(s => Sigyll.Common.Validators.IssuanceValidator.SanTypeDisplayName(s))"
-                                      @bind-SelectedOption="san.Type" Style="width: 120px; min-width: 0;" />
-                        <FluentTextField @bind-Value="san.Value" Style="flex: 1;" Placeholder="@SanPlaceholder(san.Type)" />
-                        <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                        <FluentSelect TOption="SanType" TValue="SanType" Items="@sanTypeOptions" OptionText="@(s => Sigyll.Common.Validators.IssuanceValidator.SanTypeDisplayName(s))"
+                                      @bind-Value="san.Type" Style="width: 120px; min-width: 0;" />
+                        <FluentTextInput @bind-Value="san.Value" Style="flex: 1;" Placeholder="@SanPlaceholder(san.Type)" />
+                        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                       IconStart="@(new Icons.Regular.Size16.Delete())" OnClick="@(() => newSans.Remove(san))" />
                     </FluentStack>
                 }
-                <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                               IconStart="@(new Icons.Regular.Size16.Add())"
                               OnClick="@(() => newSans.Add(new SanRow()))">
                     Add SAN
@@ -208,8 +205,8 @@ else
                    dialog when it is resized, and the row wraps instead of overflowing. *@
                 <div style="display: flex; flex-wrap: wrap; gap: 1rem;">
                     <div style="flex: 1 1 160px; min-width: 0;">
-                        <FluentSelect TOption="string" Items="@keyAlgorithmOptions"
-                                      SelectedOption="@newKeyAlgorithm" SelectedOptionChanged="OnKeyAlgorithmChanged"
+                        <FluentSelect TOption="string" TValue="string" Items="@keyAlgorithmOptions"
+                                      Value="@newKeyAlgorithm" ValueChanged="OnKeyAlgorithmChanged"
                                       Disabled="@(editingId != null && !editRegenerateKey)"
                                       Label="Key algorithm" Style="width: 100%; min-width: 0;" />
                     <div class="key-algorithm-purpose" style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.15rem;">
@@ -219,27 +216,27 @@ else
                     @if (!SelectedIsPqc)
                     {
                         <div style="flex: 1 1 160px; min-width: 0;">
-                            <FluentSelect TOption="string" Items="@KeySizeOptions"
+                            <FluentSelect TOption="string" TValue="string" Items="@KeySizeOptions"
                                           OptionText="@(s => newKeyAlgorithm == "ECDSA" ? $"P-{s}" : $"{s}-bit")"
-                                          @bind-SelectedOption="newKeySize"
+                                          @bind-Value="newKeySize"
                                           Disabled="@(editingId != null && !editRegenerateKey)"
                                           Label="Key size" Style="width: 100%; min-width: 0;" />
                         </div>
                     }
                     <div style="flex: 1.4 1 240px; min-width: 0;">
-                        <FluentSelect TOption="CsrExtensionProfile" Items="@ProfileOptions"
+                        <FluentSelect TOption="CsrExtensionProfile" TValue="CsrExtensionProfile" Items="@ProfileOptions"
                                       OptionText="@ProfileLabel"
-                                      @bind-SelectedOption="newProfile"
+                                      @bind-Value="newProfile"
                                       Label="Requested extensions" Style="width: 100%; min-width: 0;" />
                     </div>
                 </div>
 
                 <div style="display: flex; flex-wrap: wrap; gap: 1rem;">
                     <div style="flex: 1 1 200px; min-width: 0;">
-                        <FluentTextField @bind-Value="newExternalCaName" Label="External CA (optional)" Placeholder="e.g. EMR Direct" Style="width: 100%;" />
+                        <FluentTextInput @bind-Value="newExternalCaName" Label="External CA (optional)" Placeholder="e.g. EMR Direct" Style="width: 100%;" />
                     </div>
                     <div style="flex: 2 1 240px; min-width: 0;">
-                        <FluentTextField @bind-Value="newNotes" Label="Notes (optional)" Placeholder="ticket number, contact…" Style="width: 100%;" />
+                        <FluentTextInput @bind-Value="newNotes" Label="Notes (optional)" Placeholder="ticket number, contact…" Style="width: 100%;" />
                     </div>
                 </div>
             </div>
@@ -247,49 +244,48 @@ else
         else
         {
             <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-                <FluentMessageBar Intent="MessageIntent.Success">
+                <FluentMessageBar Intent="MessageBarIntent.Success">
                     @(editingId == null ? "Request saved." : "Request updated and CSR regenerated.")
                     The private key is stored in Sigyll; submit this CSR to the external CA and use
                     <strong>Complete…</strong> when the certificate comes back (or simply drop the returned .cer into the
                     Trust Domains page — it is recognised automatically).
                 </FluentMessageBar>
-                <FluentTextArea Value="@createResult.CsrPem" ReadOnly="true" Rows="10"
+                <FluentTextArea Value="@createResult.CsrPem" ReadOnly="true" Height="13rem"
                                 Style="width: 100%; font-family: monospace; font-size: 0.8rem;" />
                 <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem;">
-                    <FluentButton Appearance="Appearance.Accent" IconStart="@(new Icons.Regular.Size16.ArrowDownload())"
+                    <FluentButton Appearance="ButtonAppearance.Primary" IconStart="@(new Icons.Regular.Size16.ArrowDownload())"
                                   OnClick="DownloadCreatedCsrAsync">Download .csr</FluentButton>
-                    <FluentButton Appearance="Appearance.Outline" IconStart="@(new Icons.Regular.Size16.Copy())"
+                    <FluentButton Appearance="ButtonAppearance.Outline" IconStart="@(new Icons.Regular.Size16.Copy())"
                                   OnClick="CopyCreatedCsrAsync">Copy CSR</FluentButton>
                 </FluentStack>
                 <div style="font-size: 0.85rem;"><strong>Public key SHA-256</strong> <code style="word-break: break-all;">@createResult.PublicKeyThumbprint</code></div>
             </div>
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
+    </Body>
+    <Footer>
         @if (createResult == null)
         {
-            <FluentButton Appearance="Appearance.Accent" OnClick="CreateRequestAsync" Disabled="@(NewRequestInvalid || !Access.CanOperate)">
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="CreateRequestAsync" Disabled="@(NewRequestInvalid || !Access.CanOperate)">
                 @(isCreating ? "Generating…" : editingId == null ? "Generate & Save" : "Regenerate CSR & Save")
             </FluentButton>
-            <FluentButton Appearance="Appearance.Outline" OnClick="@(() => newDialogHidden = true)" Disabled="@isCreating">Cancel</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => newDialogHidden = true)" Disabled="@isCreating">Cancel</FluentButton>
         }
         else
         {
-            <FluentButton Appearance="Appearance.Accent" OnClick="@(() => newDialogHidden = true)">Close</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="@(() => newDialogHidden = true)">Close</FluentButton>
         }
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>
 
 @* ---------------- Complete (upload signed certificate) dialog ---------------- *@
-<FluentDialog @bind-Hidden="@completeDialogHidden" Modal="true" TrapFocus="true"
-              Style="--dialog-width: 720px; min-width: 620px; max-width: 95vw; max-height: 80vh; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Complete request — @completeTarget?.Name</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog @bind-Hidden="@completeDialogHidden"
+              Style="--dialog-width: 720px; min-width: 620px; max-width: 95vw; max-height: 80vh;" Resizable="true">
+    <Header>Complete request — @completeTarget?.Name</Header>
+    <Body>
         @if (completeResult?.Success != true)
         {
             <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-                <FluentMessageBar Intent="MessageIntent.Info">
+                <FluentMessageBar Intent="MessageBarIntent.Info">
                     Upload the certificate the CA returned (.cer / .pem / .p7b). Sigyll checks it matches this request's
                     key, bundles it with the stored private key, and imports it into
                     <strong>@completeTarget?.TrustDomainName</strong>.
@@ -297,11 +293,11 @@ else
 
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                     <div>
-                        <FluentLabel Typo="Typography.Body"><strong>Signed certificate</strong></FluentLabel>
+                        <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body"><strong>Signed certificate</strong></FluentText>
                         <FluentInputFile Id="ext-cert-input" Mode="InputFileMode.SaveToTemporaryFolder"
                                          MaximumFileSize="@(5 * 1024 * 1024)" MaximumFileCount="1"
                                          Accept=".cer,.crt,.pem,.der,.p7b" OnCompleted="OnSignedCertUploaded" DragDropZoneVisible="true"
-                                         Style="height: 70px; margin-top: 0.25rem; border: 2px dashed var(--accent-fill-rest); border-radius: 8px; cursor: pointer;">
+                                         Style="height: 70px; margin-top: 0.25rem; border: 2px dashed var(--colorBrandBackground); border-radius: 8px; cursor: pointer;">
                             <ChildContent>
                                 <div style="display: flex; align-items: center; justify-content: center; height: 100%; opacity: 0.7; pointer-events: none; font-size: 0.85rem;">
                                     @(completeCertName ?? "Drop or click to select")
@@ -310,11 +306,11 @@ else
                         </FluentInputFile>
                     </div>
                     <div>
-                        <FluentLabel Typo="Typography.Body"><strong>Chain</strong> (optional)</FluentLabel>
+                        <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body"><strong>Chain</strong> (optional)</FluentText>
                         <FluentInputFile Id="ext-chain-input" Mode="InputFileMode.SaveToTemporaryFolder"
                                          MaximumFileSize="@(5 * 1024 * 1024)" MaximumFileCount="10"
                                          Accept=".cer,.crt,.pem,.der,.p7b" OnCompleted="OnChainUploaded" DragDropZoneVisible="true"
-                                         Style="height: 70px; margin-top: 0.25rem; border: 2px dashed var(--accent-fill-rest); border-radius: 8px; cursor: pointer;">
+                                         Style="height: 70px; margin-top: 0.25rem; border: 2px dashed var(--colorBrandBackground); border-radius: 8px; cursor: pointer;">
                             <ChildContent>
                                 <div style="display: flex; align-items: center; justify-content: center; height: 100%; opacity: 0.7; pointer-events: none; font-size: 0.85rem;">
                                     @(completeChain.Count > 0 ? $"{completeChain.Count} file(s)" : "Drop or click to select")
@@ -326,30 +322,29 @@ else
 
                 @if (completeResult?.NeedsCaSelection == true)
                 {
-                    <FluentMessageBar Intent="MessageIntent.Warning">
+                    <FluentMessageBar Intent="MessageBarIntent.Warning">
                         The issuer <code>@completeResult.IssuerName</code> is not in this trust domain. Add the CA's chain
                         above, or pick the issuing CA:
                     </FluentMessageBar>
-                    <FluentSelect TOption="CaChoice" Items="@caChoices" OptionText="@(c => c.Name)"
-                                  @bind-SelectedOption="selectedIssuingCa" Label="Issuing CA in this trust domain" Style="width: 100%;" />
+                    <FluentSelect TOption="CaChoice" TValue="CaChoice" Items="@caChoices" OptionText="@(c => c.Name)"
+                                  @bind-Value="selectedIssuingCa" Label="Issuing CA in this trust domain" Style="width: 100%;" />
                 }
                 else if (completeResult?.Error != null)
                 {
-                    <FluentMessageBar Intent="MessageIntent.Error">@completeResult.Error</FluentMessageBar>
+                    <FluentMessageBar Intent="MessageBarIntent.Error">@completeResult.Error</FluentMessageBar>
                 }
             </div>
         }
         else
         {
             <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-                <FluentMessageBar Intent="MessageIntent.Success">
+                <FluentMessageBar Intent="MessageBarIntent.Success">
                     Imported <strong>@completeResult.ImportedName</strong> with its private key
                     @(completeResult.ChainCertificatesImported > 0 ? $"(plus {completeResult.ChainCertificatesImported} chain certificate(s))" : "").
-                    <FluentAnchor Href="@($"/trust-domains/{completeResult.TrustDomainId}?thumbprint={completeResult.Thumbprint}")"
-                                  Appearance="Appearance.Hypertext" Style="margin-left: 0.5rem;">Open in Trust Domains</FluentAnchor>
+                    <FluentLink Href="@($"/trust-domains/{completeResult.TrustDomainId}?thumbprint={completeResult.Thumbprint}")" Style="margin-left: 0.5rem;">Open in Trust Domains</FluentLink>
                 </FluentMessageBar>
                 <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem;">
-                    <FluentButton Appearance="Appearance.Accent"
+                    <FluentButton Appearance="ButtonAppearance.Primary"
                                   IconStart="@(new Icons.Regular.Size16.ArrowDownload())"
                                   OnClick="@(async () => { if (completeTarget != null) await ShowP12Dialog(completeTarget); })"
                                   Disabled="@(!Access.CanExportKeys)"
@@ -359,62 +354,60 @@ else
                 </FluentStack>
             </div>
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
+    </Body>
+    <Footer>
         @if (completeResult?.Success != true)
         {
-            <FluentButton Appearance="Appearance.Accent" OnClick="CompleteRequestAsync"
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="CompleteRequestAsync"
                           Disabled="@(isCompleting || completeCertBytes == null || (completeResult?.NeedsCaSelection == true && selectedIssuingCa == null && completeChain.Count == 0) || !Access.CanOperate)">
                 @(isCompleting ? "Importing…" : "Match & Import")
             </FluentButton>
-            <FluentButton Appearance="Appearance.Outline" OnClick="CloseCompleteDialog" Disabled="@isCompleting">Cancel</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Outline" OnClick="CloseCompleteDialog" Disabled="@isCompleting">Cancel</FluentButton>
         }
         else
         {
-            <FluentButton Appearance="Appearance.Accent" OnClick="CloseCompleteDialog">Close</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="CloseCompleteDialog">Close</FluentButton>
         }
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>
 
 @* ---------------- Download .p12 dialog ---------------- *@
-<FluentDialog @bind-Hidden="@p12DialogHidden" Modal="true" TrapFocus="true" Style="min-width: 480px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Download .p12 — @p12Target?.Name</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog @bind-Hidden="@p12DialogHidden" Style="min-width: 480px;" Resizable="true">
+    <Header>Download .p12 — @p12Target?.Name</Header>
+    <Body>
         <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-            <FluentMessageBar Intent="MessageIntent.Info">
+            <FluentMessageBar Intent="MessageBarIntent.Info">
                 Bundles the CA-issued certificate with its private key as PKCS#12, protected by the password below.
                 Use this file to install the certificate where it will be used.
             </FluentMessageBar>
-            <FluentTextField @bind-Value="p12Password" Label="Password for the .p12" TextFieldType="TextFieldType.Password" Style="width: 100%;" />
+            <FluentTextInput @bind-Value="p12Password" Label="Password for the .p12" TextInputType="TextInputType.Password" Style="width: 100%;" />
             <FluentCheckbox @bind-Value="p12IncludeChain" Label="Include the issuing CA chain (as public certificates)" />
         </div>
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="DownloadP12Async" Disabled="@(string.IsNullOrEmpty(p12Password) || !Access.CanExportKeys)">
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="DownloadP12Async" Disabled="@(string.IsNullOrEmpty(p12Password) || !Access.CanExportKeys)">
             Download .p12
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => p12DialogHidden = true)">Cancel</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => p12DialogHidden = true)">Cancel</FluentButton>
+    </Footer>
+</SgDialog>
 
 @* ---------------- Export private key dialog ---------------- *@
-<FluentDialog @bind-Hidden="@exportKeyDialogHidden" Modal="true" TrapFocus="true" Style="min-width: 480px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Export private key — @exportKeyTarget?.Name</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog @bind-Hidden="@exportKeyDialogHidden" Style="min-width: 480px;" Resizable="true">
+    <Header>Export private key — @exportKeyTarget?.Name</Header>
+    <Body>
         <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-            <FluentMessageBar Intent="MessageIntent.Warning">
+            <FluentMessageBar Intent="MessageBarIntent.Warning">
                 The key is exported as PKCS#8 PEM encrypted with the passphrase below (AES-256). The stored copy stays in
                 Sigyll. Anyone holding the file and passphrase can act as this certificate's subject.
             </FluentMessageBar>
-            <FluentTextField @bind-Value="exportKeyPassphrase" Label="Passphrase" TextFieldType="TextFieldType.Password" Style="width: 100%;" />
+            <FluentTextInput @bind-Value="exportKeyPassphrase" Label="Passphrase" TextInputType="TextInputType.Password" Style="width: 100%;" />
         </div>
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="ExportKeyAsync" Disabled="@(string.IsNullOrEmpty(exportKeyPassphrase) || !Access.CanExportKeys)">
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ExportKeyAsync" Disabled="@(string.IsNullOrEmpty(exportKeyPassphrase) || !Access.CanExportKeys)">
             Download .key
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => exportKeyDialogHidden = true)">Cancel</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => exportKeyDialogHidden = true)">Cancel</FluentButton>
+    </Footer>
+</SgDialog>

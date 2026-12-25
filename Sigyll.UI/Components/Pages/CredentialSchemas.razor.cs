@@ -10,6 +10,7 @@
 
 using Microsoft.AspNetCore.Components;
 using Microsoft.FluentUI.AspNetCore.Components;
+using Sigyll.UI.Services;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Vc.Services;
 using Sigyll.UI.Security;
@@ -126,8 +127,7 @@ public partial class CredentialSchemas
             ? $"Delete schema '{s.Name}'? {string.Join("; ", impacts.Select(i => $"{i.Count} {i.Label}"))}"
             : $"Delete schema '{s.Name}'?";
 
-        var dialog = await DialogService.ShowConfirmationAsync(message, "Delete", "Cancel", "Confirm Delete");
-        var result = await dialog.Result;
+        var result = await DialogService.ShowConfirmationAsync(message, "Confirm Delete", "Delete", "Cancel");
 
         if (!result.Cancelled)
         {

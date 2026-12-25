@@ -5,12 +5,18 @@
 
 // Runs before first paint: colour the page in the theme it will open in, so nothing flashes.
 try {
-    var saved = JSON.parse(localStorage.getItem('sigil-theme') || 'null');
-    // The theme component saves the accent colour beside the mode and puts a saved one back over the page's own,
-    // so a browser that last saw an earlier accent would keep it. Only the mode is the operator's choice.
-    if (saved && (saved.primaryColor || saved.neutralColor)) {
-        saved = { mode: saved.mode };
-        localStorage.setItem('sigil-theme', JSON.stringify(saved));
+    // FluentUI keeps the theme under this key and applies it when its script starts.
+    var key = 'fluentui-blazor:theme-settings';
+    var saved = JSON.parse(localStorage.getItem(key) || 'null');
+    // A choice made before the theme moved to that key is carried over once.
+    var old = JSON.parse(localStorage.getItem('sigil-theme') || 'null');
+    if (old) {
+        if ((!saved || !saved.mode) && (old.mode === 'dark' || old.mode === 'light')) {
+            saved = saved || {};
+            saved.mode = old.mode;
+            localStorage.setItem(key, JSON.stringify(saved));
+        }
+        localStorage.removeItem('sigil-theme');
     }
     var mode = saved && saved.mode;
     var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);

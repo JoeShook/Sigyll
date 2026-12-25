@@ -14,15 +14,15 @@
 <PageTitle>Requests</PageTitle>
 
 <FluentStack VerticalAlignment="VerticalAlignment.Center" Style="margin-bottom: 1rem;">
-    <FluentLabel Typo="Typography.PageTitle">Requests</FluentLabel>
+    <FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">Requests</FluentText>
     <FluentSpacer />
-    <FluentAnchor Href="requests/new" Appearance="Appearance.Accent"
-                  IconStart="@(new Icons.Regular.Size20.AddCircle())">Request a certificate</FluentAnchor>
+    <FluentAnchorButton Href="requests/new" Appearance="ButtonAppearance.Primary"
+                  IconStart="@(new Icons.Regular.Size20.AddCircle())">Request a certificate</FluentAnchorButton>
 </FluentStack>
 
 @if (_requests is null)
 {
-    <FluentProgressRing />
+    <FluentSpinner />
 }
 else if (_requests.Count == 0)
 {
@@ -45,7 +45,7 @@ else
             @context.CreatedAt.ToLocalTime().ToString("g")
         </TemplateColumn>
         <TemplateColumn Title="">
-            <FluentAnchor Href="@($"requests/{context.Id}")" Appearance="Appearance.Outline">View</FluentAnchor>
+            <FluentAnchorButton Href="@($"requests/{context.Id}")" Appearance="ButtonAppearance.Outline">View</FluentAnchorButton>
         </TemplateColumn>
     </FluentDataGrid>
 }

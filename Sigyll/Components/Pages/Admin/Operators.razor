@@ -25,14 +25,14 @@
 
 <PageTitle>Operators</PageTitle>
 
-<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: 0.25rem;">Operators</FluentLabel>
-<FluentLabel Style="opacity: 0.7; margin-bottom: 1rem;">
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: 0.25rem;">Operators</FluentText>
+<FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="opacity: 0.7; margin-bottom: 1rem;">
     CA operator accounts. There is no self-registration — accounts are created here.
     New operators should sign in, change their password, and enroll a passkey.
-</FluentLabel>
+</FluentText>
 
 <FluentStack Orientation="Orientation.Horizontal" Style="margin-bottom: 1rem;">
-    <FluentButton Appearance="Appearance.Accent"
+    <FluentButton Appearance="ButtonAppearance.Primary"
                   IconStart="@(new Icons.Regular.Size16.PersonAdd())"
                   OnClick="@(() => createDialogHidden = false)">
         New Operator
@@ -41,7 +41,7 @@
 
 <table class="operators-table" style="width: 100%; border-collapse: collapse; font-size: 0.9rem;">
     <thead>
-        <tr style="text-align: left; border-bottom: 1px solid var(--neutral-stroke-rest);">
+        <tr style="text-align: left; border-bottom: 1px solid var(--colorNeutralStroke1);">
             <th style="padding: 0.5rem;">Email</th>
             <th style="padding: 0.5rem;">Display Name</th>
             <th style="padding: 0.5rem;">Roles</th>
@@ -53,7 +53,7 @@
     <tbody>
         @foreach (var row in operators)
         {
-            <tr style="border-bottom: 1px solid var(--neutral-stroke-divider-rest);">
+            <tr style="border-bottom: 1px solid var(--colorNeutralStroke2);">
                 <td style="padding: 0.5rem;">@row.User.Email</td>
                 <td style="padding: 0.5rem;">@row.User.DisplayName</td>
                 <td style="padding: 0.5rem;">
@@ -73,14 +73,14 @@
                 <td style="padding: 0.5rem; text-align: right;">
                     @if (row.SetupState == null)
                     {
-                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.PeopleTeam())"
                                   OnClick="@(() => ShowEditRolesDialog(row))"
                                   Disabled="@(row.User.Id == currentUserId)"
                                   title="@(row.User.Id == currentUserId ? "Another Admin must change your roles" : "Change this operator's roles")">
                         Roles
                     </FluentButton>
-                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.Key())"
                                   OnClick="@(() => ShowSetPasswordDialog(row.User))"
                                   title="Set a new password for this operator">
@@ -88,14 +88,14 @@
                     </FluentButton>
                     @if (row.User.LockoutEnd > DateTimeOffset.UtcNow)
                     {
-                        <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                       IconStart="@(new Icons.Regular.Size16.LockOpen())"
                                       OnClick="@(() => UnlockAsync(row.User))"
                                       title="End this operator's lockout">
                             Unlock
                         </FluentButton>
                     }
-                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.ShieldDismiss())"
                                   OnClick="@(() => ResetSecondFactorAsync(row.User))"
                                   Disabled="@(row.User.Id == currentUserId || row.SecondFactor == "None")"
@@ -103,7 +103,7 @@
                         Reset 2nd factor
                     </FluentButton>
                     }
-                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.Delete())"
                                   OnClick="@(() => DeleteOperatorAsync(row.User))"
                                   Disabled="@(row.User.Id == currentUserId)"
@@ -117,11 +117,11 @@
 </table>
 
 <FluentCard Style="margin-top: 1.5rem;" id="roles-legend">
-    <FluentLabel Typo="Typography.Subject" Style="margin-bottom: 0.5rem;">Roles</FluentLabel>
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: 0.5rem;">Roles</FluentText>
     <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
         @foreach (var role in SigyllRoles.All)
         {
-            <tr style="border-bottom: 1px solid var(--neutral-stroke-divider-rest);">
+            <tr style="border-bottom: 1px solid var(--colorNeutralStroke2);">
                 <td style="padding: 0.4rem 0.5rem; white-space: nowrap; vertical-align: top;"><strong>@role</strong></td>
                 <td style="padding: 0.4rem 0.5rem;">@SigyllRoles.Describe(role)</td>
             </tr>
@@ -134,15 +134,15 @@
 </FluentCard>
 
 @* Create operator dialog *@
-<FluentDialog @bind-Hidden="@createDialogHidden" Modal="true" TrapFocus="true" Style="min-width: 420px;">
-    <FluentDialogHeader>New Operator</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog @bind-Hidden="@createDialogHidden" Style="min-width: 420px;">
+    <Header>New Operator</Header>
+    <Body>
         <FluentStack Orientation="Orientation.Vertical" Style="gap: 0.75rem;">
-            <FluentTextField @bind-Value="newEmail" Label="Email" Style="width: 100%;" />
-            <FluentTextField @bind-Value="newDisplayName" Label="Display name" Style="width: 100%;" />
-            <FluentTextField @bind-Value="newPassword" Label="Initial password"
-                             TextFieldType="TextFieldType.Password" Style="width: 100%;" />
-            <FluentLabel Typo="Typography.Subject">Roles</FluentLabel>
+            <FluentTextInput @bind-Value="newEmail" Label="Email" Style="width: 100%;" />
+            <FluentTextInput @bind-Value="newDisplayName" Label="Display name" Style="width: 100%;" />
+            <FluentTextInput @bind-Value="newPassword" Label="Initial password"
+                             TextInputType="TextInputType.Password" Style="width: 100%;" />
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Roles</FluentText>
             @foreach (var role in SigyllRoles.All)
             {
                 <FluentCheckbox Value="@newRoles.Contains(role)"
@@ -150,20 +150,20 @@
                                 Label="@role" title="@SigyllRoles.Describe(role)" />
             }
         </FluentStack>
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="CreateOperatorAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="CreateOperatorAsync"
                       Disabled="@(string.IsNullOrWhiteSpace(newEmail) || string.IsNullOrWhiteSpace(newPassword) || newRoles.Count == 0)">
             Create
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => createDialogHidden = true)">Cancel</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => createDialogHidden = true)">Cancel</FluentButton>
+    </Footer>
+</SgDialog>
 
 @* Edit roles dialog *@
-<FluentDialog @bind-Hidden="@editRolesDialogHidden" Modal="true" TrapFocus="true" Style="min-width: 420px;">
-    <FluentDialogHeader>Roles</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog @bind-Hidden="@editRolesDialogHidden" Style="min-width: 420px;">
+    <Header>Roles</Header>
+    <Body>
         <p style="font-size: 0.9rem;">Roles for <code>@editRolesTarget?.Email</code>.</p>
         <FluentStack Orientation="Orientation.Vertical" Style="gap: 0.5rem;">
             @foreach (var role in SigyllRoles.All)
@@ -176,32 +176,32 @@
         <p style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.75rem;">
             KeyCustodian is the only role that can export private keys; Admin does not include it.
         </p>
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="SaveRolesAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveRolesAsync"
                       Disabled="@(editRoles.Count == 0)">
             Save
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => editRolesDialogHidden = true)">Cancel</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => editRolesDialogHidden = true)">Cancel</FluentButton>
+    </Footer>
+</SgDialog>
 
 @* Set password dialog *@
-<FluentDialog @bind-Hidden="@setPasswordDialogHidden" Modal="true" TrapFocus="true" Style="min-width: 420px;">
-    <FluentDialogHeader>Set Password</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog @bind-Hidden="@setPasswordDialogHidden" Style="min-width: 420px;">
+    <Header>Set Password</Header>
+    <Body>
         <p style="font-size: 0.9rem;">Set a new password for <code>@setPasswordTarget?.Email</code>.</p>
-        <FluentTextField @bind-Value="setPasswordValue" Label="New password"
-                         TextFieldType="TextFieldType.Password" Style="width: 100%;" />
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="SetPasswordAsync"
+        <FluentTextInput @bind-Value="setPasswordValue" Label="New password"
+                         TextInputType="TextInputType.Password" Style="width: 100%;" />
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SetPasswordAsync"
                       Disabled="@(string.IsNullOrWhiteSpace(setPasswordValue))">
             Set Password
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => setPasswordDialogHidden = true)">Cancel</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => setPasswordDialogHidden = true)">Cancel</FluentButton>
+    </Footer>
+</SgDialog>
 
 @code {
     private record OperatorRow(SigyllUser User, IList<string> Roles, string SecondFactor, string? SetupState);
@@ -382,10 +382,10 @@
     /// <summary>For an operator who lost their authenticator or passkeys: they set up a new factor at next sign-in.</summary>
     private async Task ResetSecondFactorAsync(SigyllUser user)
     {
-        var dialog = await DialogService.ShowConfirmationAsync(
+        var confirmed = await DialogService.ShowConfirmationAsync(
             $"Remove the authenticator app, recovery codes and passkeys of '{user.Email}'? They are signed out now and must set up a new second factor when they next sign in.",
-            "Reset", "Cancel", "Reset second factor");
-        if ((await dialog.Result).Cancelled) return;
+            "Reset second factor", "Reset", "Cancel");
+        if (confirmed.Cancelled) return;
 
         await OperatorAccounts.ResetSecondFactorAsync(user);
         ToastService.ShowSuccess($"Second factor reset for '{user.Email}'");
@@ -394,10 +394,9 @@
 
     private async Task DeleteOperatorAsync(SigyllUser user)
     {
-        var dialog = await DialogService.ShowConfirmationAsync(
+        var result = await DialogService.ShowConfirmationAsync(
             $"Delete operator '{user.Email}'? They will immediately lose access.",
-            "Delete", "Cancel", "Confirm Delete");
-        var result = await dialog.Result;
+            "Confirm Delete", "Delete", "Cancel");
         if (result.Cancelled) return;
 
         var roles = await UserManager.GetRolesAsync(user);

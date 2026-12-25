@@ -4,11 +4,12 @@
 @inject Microsoft.Extensions.Options.IOptions<Sigyll.Portal.Services.SignIn.ProviderOptions> SignInProvider
 @using System.Security.Claims
 
-<FluentLayout>
+<div class="app-layout">
     @* The header's menu button ticks this. On a phone-width screen that opens the menu over the page (look.css);
        on a wider one it folds the menu down to its icons and back (portal.js). *@
     <input type="checkbox" id="app-nav-toggle" class="app-nav-toggle" aria-label="Menu" />
-    <FluentHeader Class="app-header">
+    <header class="app-header">
+        <div class="header-gutters">
         @if (!IsLanding)
         {
             <label for="app-nav-toggle" class="app-menu-button" title="Menu" data-testid="portal-menu-button">
@@ -59,51 +60,52 @@
             }
             else
             {
-                <FluentAnchor Href="Account/Login" Appearance="Appearance.Stealth" data-testid="portal-sign-in">Sign in</FluentAnchor>
+                <FluentAnchorButton Href="Account/Login" Appearance="ButtonAppearance.Subtle" data-testid="portal-sign-in">Sign in</FluentAnchorButton>
                 @* With a sign-in provider, accounts are made there. *@
                 @if (!SignInProvider.Value.IsEnabled)
                 {
-                    <FluentAnchor Href="Account/Register" Appearance="Appearance.Accent">Register</FluentAnchor>
+                    <FluentAnchorButton Href="Account/Register" Appearance="ButtonAppearance.Primary">Register</FluentAnchorButton>
                 }
             }
             <ThemeToggle />
         </div>
-    </FluentHeader>
+        </div>
+    </header>
 
     <div class="portal-body app-body">
         @if (!IsLanding)
         {
-            <FluentNavMenu Class="app-nav" Width="240" Collapsible="true" Title="Navigation">
-                <FluentNavLink Href="/" Match="NavLinkMatch.All" Icon="@(new Icons.Regular.Size20.Home())">Overview</FluentNavLink>
+            <FluentNav Class="app-nav" Width="240px" aria-label="Navigation">
+                <FluentNavItem Href="/" Match="NavLinkMatch.All" IconRest="@(new Icons.Regular.Size20.Home())">Overview</FluentNavItem>
                 <AuthorizeView>
                     <Authorized>
-                        <FluentNavLink Href="certificates" Icon="@(new Icons.Regular.Size20.Certificate())">Certificates</FluentNavLink>
-                        <FluentNavLink Href="requests" Icon="@(new Icons.Regular.Size20.DocumentBulletList())">Requests</FluentNavLink>
+                        <FluentNavItem Href="certificates" IconRest="@(new Icons.Regular.Size20.Certificate())">Certificates</FluentNavItem>
+                        <FluentNavItem Href="requests" IconRest="@(new Icons.Regular.Size20.DocumentBulletList())">Requests</FluentNavItem>
                         <div class="app-nav-section">For apps</div>
-                        <FluentNavLink Href="api-access" Icon="@(new Icons.Regular.Size20.PlugConnected())">API Access</FluentNavLink>
+                        <FluentNavItem Href="api-access" IconRest="@(new Icons.Regular.Size20.PlugConnected())">API Access</FluentNavItem>
                     </Authorized>
                 </AuthorizeView>
                 <AuthorizeView Roles="RA,PortalAdmin">
                     <Authorized>
                         <div class="app-nav-section">Review</div>
-                        <FluentNavLink Href="ra/queue" Icon="@(new Icons.Regular.Size20.ShieldTask())">RA Queue</FluentNavLink>
-                        <FluentNavLink Href="ra/exchange-purposes" Icon="@(new Icons.Regular.Size20.PeopleTeam())">Exchange Purposes</FluentNavLink>
-                        <FluentNavLink Href="ra/api-clients" Icon="@(new Icons.Regular.Size20.PlugConnected())">API Clients</FluentNavLink>
-                        <FluentNavLink Href="ra/api-certificates" Icon="@(new Icons.Regular.Size20.Certificate())">API Certificates</FluentNavLink>
+                        <FluentNavItem Href="ra/queue" IconRest="@(new Icons.Regular.Size20.ShieldTask())">RA Queue</FluentNavItem>
+                        <FluentNavItem Href="ra/exchange-purposes" IconRest="@(new Icons.Regular.Size20.PeopleTeam())">Exchange Purposes</FluentNavItem>
+                        <FluentNavItem Href="ra/api-clients" IconRest="@(new Icons.Regular.Size20.PlugConnected())">API Clients</FluentNavItem>
+                        <FluentNavItem Href="ra/api-certificates" IconRest="@(new Icons.Regular.Size20.Certificate())">API Certificates</FluentNavItem>
                     </Authorized>
                 </AuthorizeView>
                 <AuthorizeView Roles="PortalAdmin">
                     <Authorized>
                         <div class="app-nav-section">Administration</div>
-                        <FluentNavLink Href="ra/staff" Icon="@(new Icons.Regular.Size20.PersonKey())">Staff</FluentNavLink>
-                        <FluentNavLink Href="ra/sign-in-provider" Icon="@(new Icons.Regular.Size20.PersonArrowRight())">Sign-in Provider</FluentNavLink>
-                        <FluentNavLink Href="ra/system-status" Icon="@(new Icons.Regular.Size20.HeartPulse())">System Status</FluentNavLink>
+                        <FluentNavItem Href="ra/staff" IconRest="@(new Icons.Regular.Size20.PersonKey())">Staff</FluentNavItem>
+                        <FluentNavItem Href="ra/sign-in-provider" IconRest="@(new Icons.Regular.Size20.PersonArrowRight())">Sign-in Provider</FluentNavItem>
+                        <FluentNavItem Href="ra/system-status" IconRest="@(new Icons.Regular.Size20.HeartPulse())">System Status</FluentNavItem>
                     </Authorized>
                 </AuthorizeView>
                 @* The page that says what Sigyll is: the one a visitor sees first. *@
                 <div class="app-nav-section">Sigyll</div>
-                <FluentNavLink Href="about" Icon="@(new Icons.Regular.Size20.Info())" data-testid="portal-nav-about">About Sigyll</FluentNavLink>
-            </FluentNavMenu>
+                <FluentNavItem Href="about" IconRest="@(new Icons.Regular.Size20.Info())" data-testid="portal-nav-about">About Sigyll</FluentNavItem>
+            </FluentNav>
         }
 
         <label for="app-nav-toggle" class="app-nav-backdrop" aria-hidden="true"></label>
@@ -113,7 +115,7 @@
             </div>
         </main>
     </div>
-</FluentLayout>
+</div>
 
 @code {
     private string MainClass => IsLanding ? "portal-main is-landing" : "portal-main";

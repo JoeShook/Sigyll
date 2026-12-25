@@ -15,7 +15,7 @@
     </div>
     @if (_clients is { Count: > 0 })
     {
-        <FluentAnchor Href="api-access/new" Appearance="Appearance.Accent" data-testid="api-client-new">Register an app</FluentAnchor>
+        <FluentAnchorButton Href="api-access/new" Appearance="ButtonAppearance.Primary" data-testid="api-client-new">Register an app</FluentAnchorButton>
     }
 </div>
 
@@ -30,7 +30,7 @@
             <li><strong>The app asks for a token</strong> by signing a short request with its key, then asks for certificates.</li>
         </ol>
         <p style="margin: 1rem 0 0;">
-            <FluentAnchor Href="api-access/new" Appearance="Appearance.Accent" data-testid="api-client-new">Register an app</FluentAnchor>
+            <FluentAnchorButton Href="api-access/new" Appearance="ButtonAppearance.Primary" data-testid="api-client-new">Register an app</FluentAnchorButton>
         </p>
     </section>
 }

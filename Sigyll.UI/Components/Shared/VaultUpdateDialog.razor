@@ -11,24 +11,23 @@
 @inject VaultTokenCache TokenCache
 @inject IToastService ToastService
 
-<FluentDialog Id="@TrustDomainDialogs.VaultUpdate" @bind-Hidden="@hidden" Modal="true" TrapFocus="true" Style="min-width: 600px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Update Vault</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.VaultUpdate" @bind-Hidden="@hidden" Style="min-width: 600px;" Resizable="true">
+    <Header>Update Vault</Header>
+    <Body>
         @if (pending == null)
         {
             @if (error != null)
             {
-                <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@error</FluentMessageBar>
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false">@error</FluentMessageBar>
             }
             else
             {
-                <FluentProgressRing />
+                <FluentSpinner />
             }
         }
         else if (result != null)
         {
-            <FluentMessageBar Intent="@(result.Failures.Count == 0 && result.Notes.Count == 0 ? MessageIntent.Success : MessageIntent.Warning)" AllowDismiss="false">
+            <FluentMessageBar Intent="@(result.Failures.Count == 0 && result.Notes.Count == 0 ? MessageBarIntent.Success : MessageBarIntent.Warning)" AllowDismiss="false">
                 Updated @result.Updated.Count of @pending.Count secrets in <code>@result.Mount</code>.
             </FluentMessageBar>
             @if (result.Notes.Count + result.Failures.Count > 0)
@@ -75,7 +74,7 @@
             <div style="margin-top: 0.75rem;">
                 @if (TokenCache.Token == null)
                 {
-                    <FluentTextField @bind-Value="token" TextFieldType="TextFieldType.Password" Immediate="true"
+                    <FluentTextInput @bind-Value="token" TextInputType="TextInputType.Password" Immediate="true"
                                      Label="Vault token" Style="width: 100%;" />
                     <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
                         In the Vault UI, open the user menu and click <b>Copy token</b>. Sigyll keeps it in memory for
@@ -85,37 +84,37 @@
                 else
                 {
                     <span style="font-size: 0.85rem;">Using the Vault token you entered earlier in this session.</span>
-                    <FluentButton Appearance="Appearance.Lightweight" OnClick="TokenCache.Clear" Disabled="@isBusy">Forget it</FluentButton>
+                    <FluentButton Appearance="ButtonAppearance.Transparent" OnClick="TokenCache.Clear" Disabled="@isBusy">Forget it</FluentButton>
                 }
             </div>
 
             @if (isBusy)
             {
                 <div style="margin-top: 0.75rem; font-size: 0.85rem;">
-                    <FluentProgress Min="0" Max="@pending.Count" Value="@done" />
+                    <FluentProgressBar Min="0" Max="@pending.Count" Value="@done" />
                     @done of @pending.Count secrets
                 </div>
             }
 
             @if (error != null)
             {
-                <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
             }
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
+    </Body>
+    <Footer>
         @if (pending is { Count: > 0 } && result == null)
         {
-            <FluentButton Appearance="Appearance.Accent" OnClick="UpdateAsync" Loading="@isBusy"
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="UpdateAsync" Loading="@isBusy"
                           Disabled="@(isBusy || string.IsNullOrWhiteSpace(EffectiveToken))">
                 Update
             </FluentButton>
         }
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => hidden = true)" Disabled="@isBusy">
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => hidden = true)" Disabled="@isBusy">
             @(result != null || pending is { Count: 0 } ? "Close" : "Later")
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>
 
 @code {
     private bool hidden = true;

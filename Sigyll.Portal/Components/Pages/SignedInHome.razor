@@ -14,14 +14,14 @@
         @* Someone with nothing yet is offered the one button inside the steps below. *@
         @if (!Empty)
         {
-            <FluentAnchor Href="requests/new" Appearance="Appearance.Accent" data-testid="home-request"
-                          IconStart="@(new Icons.Regular.Size20.AddCircle())">Request a certificate</FluentAnchor>
+            <FluentAnchorButton Href="requests/new" Appearance="ButtonAppearance.Primary" data-testid="home-request"
+                          IconStart="@(new Icons.Regular.Size20.AddCircle())">Request a certificate</FluentAnchorButton>
         }
     </header>
 
     @if (_certificates is null || _open is null)
     {
-        <FluentProgressRing />
+        <FluentSpinner />
     }
     else if (Empty)
     {
@@ -43,7 +43,7 @@
                     The certificate and its chain are kept here under Certificates.
                 </li>
             </ol>
-            <FluentAnchor Href="requests/new" Appearance="Appearance.Accent">Request a certificate</FluentAnchor>
+            <FluentAnchorButton Href="requests/new" Appearance="ButtonAppearance.Primary">Request a certificate</FluentAnchorButton>
         </section>
     }
     else
@@ -133,7 +133,7 @@
                     })
                 </p>
             </div>
-            <FluentAnchor Href="ra/queue" Appearance="Appearance.Outline">Open the queue</FluentAnchor>
+            <FluentAnchorButton Href="ra/queue" Appearance="ButtonAppearance.Outline">Open the queue</FluentAnchorButton>
         </section>
     }
 </div>

@@ -120,7 +120,7 @@ public class PortalLookScreenshots(PortalApp app)
                     if (!Wanted($"{shape}-{theme}-{name}")) return;
                     await page.GotoAsync(path);
                     // The saved theme wins over the system one; set it, then load the page again in it.
-                    await page.EvaluateAsync("mode => localStorage.setItem('sigyll-portal-theme', JSON.stringify({ mode }))", theme);
+                    await page.EvaluateAsync("mode => localStorage.setItem('fluentui-blazor:theme-settings', JSON.stringify({ mode }))", theme);
                     await page.ReloadAsync();
                     await page.WaitForTimeoutAsync(2500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-{name}.png") });
@@ -194,10 +194,10 @@ public class PortalLookScreenshots(PortalApp app)
                     await member.GotoAsync("/ra/api-clients");
                     // Other tests leave apps of their own on the page; this run's is the one named Test tool.
                     var domains = member.Locator("section[aria-label='Test tool']").First.GetByTestId("grant-domain");
-                    await domains.First.WaitForAsync();
-                    (await domains.CountAsync()).ShouldBe(2);
+                    // The page is drawn once by the server and again when it comes alive, so the count is waited for.
+                    await Assertions.Expect(domains).ToHaveCountAsync(2);
                     await member.WaitForTimeoutAsync(1500);
-                    await domains.Last.GetByRole(AriaRole.Button, new() { Name = "Add a certificate profile" }).ClickAsync();
+                    await domains.Last.Locator("fluent-button", new() { HasText = "Add a certificate profile" }).ClickAsync();
                     await member.GetByTestId("grant-profile").WaitForAsync();
                     // The trust domain is the one the button sat under, so only the profile is asked for.
                     (await member.GetByTestId("grant-trust-domain").CountAsync()).ShouldBe(0);
@@ -218,10 +218,24 @@ public class PortalLookScreenshots(PortalApp app)
                     var rule = member.Locator("section[aria-label='Test tool']").First.GetByTestId("api-client-name-rule");
                     await rule.GetByTestId("name-rule-edit").ClickAsync();
                     var prefixes = rule.GetByTestId("name-rule-text").Locator("textarea");
+                    // FluentUI sets a new box to its bound value a moment after drawing it, which would wipe text
+                    // typed before then: wait until it has.
+                    await rule.GetByTestId("name-rule-text").EvaluateAsync(
+                        "box => new Promise(done => { const wait = () => box.__fuib && box.__fuib['attr-value'] ? done() : setTimeout(wait, 50); wait(); })");
                     await prefixes.FillAsync("https://app.example.test/client");
                     await prefixes.BlurAsync();
                     await rule.GetByTestId("name-rule-save").ClickAsync();
-                    await Assertions.Expect(rule.GetByTestId("name-rule-error")).ToContainTextAsync("must end with a slash");
+                    try
+                    {
+                        await Assertions.Expect(rule.GetByTestId("name-rule-error")).ToContainTextAsync("must end with a slash");
+                    }
+                    catch (PlaywrightException ex)
+                    {
+                        // Seen once on the build machine and not explained: say what the box held, for the next time.
+                        var held = await rule.GetByTestId("name-rule-text").EvaluateAsync<string>(
+                            "box => JSON.stringify({ value: box.value, attribute: box.getAttribute('value'), typed: box.shadowRoot.querySelector('textarea').value })");
+                        throw new InvalidOperationException($"The name rule box held {held}. {ex.Message}", ex);
+                    }
                     await rule.ScrollIntoViewIfNeededAsync();
                     await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-client-name-rule.png") });
                     var prefix = $"https://app.example.test/{shape}-{theme}/";
@@ -249,7 +263,7 @@ public class PortalLookScreenshots(PortalApp app)
                     await member.Context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
                     // What Add key did is said inside the app's own panel, beside the button.
                     var tool = member.Locator("section[aria-label='Test tool']").First;
-                    await tool.GetByRole(AriaRole.Button, new() { Name = "Add key" }).ClickAsync();
+                    await tool.Locator("fluent-button", new() { HasText = "Add key" }).ClickAsync();
                     await Assertions.Expect(tool.GetByTestId("api-access-error")).ToContainTextAsync("Paste a public key");
                     // Under a key: the certificate that was uploaded for it, with its fingerprint.
                     var upload = tool.GetByTestId("api-key-upload").First;
@@ -262,7 +276,7 @@ public class PortalLookScreenshots(PortalApp app)
                         await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-key-upload.png") });
                     }
                     // The box a key is pasted into can be dragged taller, and it grows when it is.
-                    var box = member.GetByTestId("api-client-key").Locator("textarea");
+                    var box = member.GetByTestId("api-client-key");
                     (await box.EvaluateAsync<string>("e => getComputedStyle(e).resize")).ShouldBe("vertical");
                     await box.ScrollIntoViewIfNeededAsync();
                     var before = (await box.BoundingBoxAsync())!;
@@ -299,7 +313,7 @@ public class PortalLookScreenshots(PortalApp app)
                     // has no button of its own.
                     await member.GotoAsync("/requests");
                     await member.WaitForTimeoutAsync(2000);
-                    var nav = member.Locator(".fluent-nav-menu");
+                    var nav = member.Locator(".app-nav");
                     (await member.Locator(".app-nav .expander").IsVisibleAsync()).ShouldBeFalse();
                     (await nav.BoundingBoxAsync())!.Width.ShouldBeGreaterThan(200);
                     await member.GetByTestId("portal-menu-button").ClickAsync();
@@ -311,7 +325,7 @@ public class PortalLookScreenshots(PortalApp app)
                     (await nav.BoundingBoxAsync())!.Width.ShouldBeGreaterThan(200);
                     await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-menu.png") });
                     // The page that says what Sigyll is can be reached from the menu.
-                    await member.Locator(".app-nav").GetByRole(AriaRole.Link, new() { Name = "About Sigyll" }).ClickAsync();
+                    await member.Locator(".app-nav a", new() { HasText = "About Sigyll" }).ClickAsync();
                     await member.WaitForURLAsync("**/about");
                 }
                 if (shape == "phone" && Wanted($"{shape}-{theme}-menu"))
@@ -377,7 +391,7 @@ public class PortalLookScreenshots(PortalApp app)
                         var picture = $"{shape}-{theme}-{mode}-{name}";
                         if (only.Length > 0 && !only.Any(picture.Contains)) continue;
                         await page.GotoAsync(path);
-                        await page.EvaluateAsync("mode => localStorage.setItem('sigyll-portal-theme', JSON.stringify({ mode }))", theme);
+                        await page.EvaluateAsync("mode => localStorage.setItem('fluentui-blazor:theme-settings', JSON.stringify({ mode }))", theme);
                         await page.ReloadAsync();
                         await page.WaitForTimeoutAsync(2500);
                         await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{picture}.png") });
@@ -403,8 +417,8 @@ public class PortalLookScreenshots(PortalApp app)
             await page.WaitForTimeoutAsync(2500);
             // A row of the request form's names, each with a drop-down, is there once one is added.
             if (first is not null)
-                await page.GetByRole(AriaRole.Button, new() { Name = first }).ClickAsync();
-            var selects = page.Locator("fluent-select");
+                await page.Locator("fluent-button", new() { HasText = first }).ClickAsync();
+            var selects = page.Locator("fluent-dropdown");
             await selects.First.WaitForAsync();
             for (var i = 0; i < await selects.CountAsync(); i++)
             {

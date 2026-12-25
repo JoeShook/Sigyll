@@ -8,13 +8,13 @@
 
 <PageTitle>Sigyll - DID Templates</PageTitle>
 
-<FluentLabel Typo="Typography.PageTitle">DID Templates</FluentLabel>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">DID Templates</FluentText>
 
 <FluentCard Style="margin-top: 1rem;">
     <FluentStack Orientation="Orientation.Horizontal" Style="align-items: center; gap: 0.5rem;">
-        <FluentLabel Typo="Typography.Subject">Templates for minting DIDs (Phase A: did:key)</FluentLabel>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Templates for minting DIDs (Phase A: did:key)</FluentText>
         <FluentSpacer />
-        <FluentButton Appearance="Appearance.Accent" OnClick="ShowAddDialog" Disabled="@(!Access.CanAdminister)"
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ShowAddDialog" Disabled="@(!Access.CanAdminister)"
                       IconStart="@(new Icons.Regular.Size16.Add())">
             New DID Template
         </FluentButton>
@@ -30,19 +30,19 @@
         <TemplateColumn Title="Preset">
             @if (context.IsPreset)
             {
-                <FluentBadge Appearance="Appearance.Accent">preset</FluentBadge>
+                <FluentBadge Appearance="BadgeAppearance.Filled">preset</FluentBadge>
             }
         </TemplateColumn>
         <TemplateColumn Title="Actions">
             <FluentStack Orientation="Orientation.Horizontal" Wrap="true" Style="gap: 0.25rem;">
-                <FluentButton Size="ButtonSize.Small" Appearance="Appearance.Outline"
+                <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline"
                               IconStart="@(new Icons.Regular.Size16.Edit())"
                               OnClick="@(() => ShowEditDialog(context))">
                     Edit
                 </FluentButton>
                 @if (!context.IsPreset)
                 {
-                    <FluentButton Size="ButtonSize.Small" Appearance="Appearance.Outline"
+                    <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline"
                                   IconStart="@(new Icons.Regular.Size16.Delete())"
                                   OnClick="@(() => DeleteAsync(context))" Disabled="@(!Access.CanAdminister)">
                         Delete
@@ -53,17 +53,16 @@
     </FluentDataGrid>
 </FluentCard>
 
-<FluentDialog @bind-Hidden="@dialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 600px; max-height: 80vh; overflow: auto; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>@(isEditing ? "Edit DID Template" : "New DID Template")</FluentDialogHeader>
-    <FluentDialogBody>
-        <FluentTextField @bind-Value="editName" Label="Name" Style="width: 100%;"
+<SgDialog @bind-Hidden="@dialogHidden"
+              Style="min-width: 600px; max-height: 80vh; overflow: auto;" Resizable="true">
+    <Header>@(isEditing ? "Edit DID Template" : "New DID Template")</Header>
+    <Body>
+        <FluentTextInput @bind-Value="editName" Label="Name" Style="width: 100%;"
                          Placeholder="did:key (Ed25519)" />
-        <FluentTextField @bind-Value="editDescription" Label="Description" Style="width: 100%; margin-top: 0.5rem;"
+        <FluentTextInput @bind-Value="editDescription" Label="Description" Style="width: 100%; margin-top: 0.5rem;"
                          Placeholder="Self-describing DID using Ed25519." />
 
-        <FluentSelect TOption="string" @bind-Value="editMethod" Label="Method"
+        <FluentSelect TOption="string" TValue="string" @bind-Value="editMethod" Label="Method"
                       Style="margin-top: 0.5rem; width: 200px;">
             @foreach (var m in supportedMethods)
             {
@@ -71,7 +70,7 @@
             }
         </FluentSelect>
 
-        <FluentSelect TOption="string" @bind-Value="editKeyAlgorithm" Label="Key Algorithm"
+        <FluentSelect TOption="string" TValue="string" @bind-Value="editKeyAlgorithm" Label="Key Algorithm"
                       Style="margin-top: 0.5rem; width: 200px;">
             @foreach (var a in supportedAlgorithms)
             {
@@ -79,17 +78,17 @@
             }
         </FluentSelect>
 
-        <FluentTextField @bind-Value="editDefaultPurposes" Label="Default Purposes (semicolon-delimited)"
+        <FluentTextInput @bind-Value="editDefaultPurposes" Label="Default Purposes (semicolon-delimited)"
                          Style="width: 100%; margin-top: 0.5rem;"
                          Placeholder="assertionMethod;authentication" />
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="SaveAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveAsync"
                       Disabled="@(string.IsNullOrWhiteSpace(editName) || !Access.CanAdminister)">
             @(isEditing ? "Save" : "Create")
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => dialogHidden = true)">
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => dialogHidden = true)">
             Cancel
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>

@@ -265,7 +265,7 @@ Background reading (Red Sift, Ivan Ristic):
 - High-assurance CT monitoring — https://redsift.com/guides/a-guide-to-high-assurance-certificate-transparency-monitoring
 
 ## Architecture Notes
-- **Stack**: .NET 10+, Blazor Server (InteractiveServer), FluentUI v4, PostgreSQL, BouncyCastle, Serilog
+- **Stack**: .NET 10+, Blazor Server (InteractiveServer), FluentUI v5, PostgreSQL, BouncyCastle, Serilog
 - **Location**: its own repository (extracted from udap-dotnet's `examples/CA/` with history)
 - **UI patterns**: Follow TouchStoneNginxProxy and MimeScope (FluentUI v4, code-behind, dark theme)
 - **Trust Domains**: Generic PKI hierarchy separator (formerly "Communities"), not tied to UDAP semantics

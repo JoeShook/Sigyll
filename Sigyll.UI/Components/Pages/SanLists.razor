@@ -9,13 +9,13 @@
 
 <PageTitle>Sigyll - SAN Lists</PageTitle>
 
-<FluentLabel Typo="Typography.PageTitle">SAN Lists</FluentLabel>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">SAN Lists</FluentText>
 
 <FluentCard Style="margin-top: 1rem;">
     <FluentStack Orientation="Orientation.Horizontal" Style="align-items: center; gap: 0.5rem;">
-        <FluentLabel Typo="Typography.Subject">Reusable Subject Alternative Name Lists</FluentLabel>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Reusable Subject Alternative Name Lists</FluentText>
         <FluentSpacer />
-        <FluentButton Appearance="Appearance.Accent" OnClick="ShowAddDialog" Disabled="@(!Access.CanAdminister)"
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ShowAddDialog" Disabled="@(!Access.CanAdminister)"
                       IconStart="@(new Icons.Regular.Size16.Add())">
             New SAN List
         </FluentButton>
@@ -33,12 +33,12 @@
         </TemplateColumn>
         <TemplateColumn Title="Actions">
             <FluentStack Orientation="Orientation.Horizontal" Wrap="true" Style="gap: 0.25rem;">
-                <FluentButton Size="ButtonSize.Small" Appearance="Appearance.Outline"
+                <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline"
                               IconStart="@(new Icons.Regular.Size16.Edit())"
                               OnClick="@(() => ShowEditDialog(context))">
                     Edit
                 </FluentButton>
-                <FluentButton Size="ButtonSize.Small" Appearance="Appearance.Outline"
+                <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline"
                               IconStart="@(new Icons.Regular.Size16.Delete())"
                               OnClick="@(() => DeleteSanListAsync(context))" Disabled="@(!Access.CanAdminister)">
                     Delete
@@ -48,48 +48,47 @@
     </FluentDataGrid>
 </FluentCard>
 
-<FluentDialog @bind-Hidden="@dialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 700px; max-height: 80vh; overflow: auto; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>@(isEditing ? "Edit SAN List" : "New SAN List")</FluentDialogHeader>
-    <FluentDialogBody>
-        <FluentTextField @bind-Value="editName" Label="Name" Style="width: 100%;"
+<SgDialog @bind-Hidden="@dialogHidden"
+              Style="min-width: 700px; max-height: 80vh; overflow: auto;" Resizable="true">
+    <Header>@(isEditing ? "Edit SAN List" : "New SAN List")</Header>
+    <Body>
+        <FluentTextInput @bind-Value="editName" Label="Name" Style="width: 100%;"
                          Placeholder="TEFCA Exchange Purpose Codes" />
-        <FluentTextField @bind-Value="editDescription" Label="Description" Style="width: 100%; margin-top: 0.5rem;"
+        <FluentTextInput @bind-Value="editDescription" Label="Description" Style="width: 100%; margin-top: 0.5rem;"
                          Placeholder="XP codes for TEFCA participant certificates" />
 
-        <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.75rem;">SAN Entries</FluentLabel>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.75rem;">SAN Entries</FluentText>
         @foreach (var entry in editEntries)
         {
             <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end; margin-bottom: 0.25rem;">
-                <FluentSelect TOption="string" Value="@entry.Type" ValueChanged="@(v => entry.Type = v ?? "URI")"
+                <FluentSelect TOption="string" TValue="string" Value="@entry.Type" ValueChanged="@(v => entry.Type = v ?? "URI")"
                               Style="width: 100px;">
                     @foreach (var t in sanTypeNames)
                     {
                         <FluentOption Value="@t">@t</FluentOption>
                     }
                 </FluentSelect>
-                <FluentTextField @bind-Value="entry.Value" Style="flex: 1;"
+                <FluentTextInput @bind-Value="entry.Value" Style="flex: 1;"
                                  Placeholder="@(entry.Type == "NPI" ? "1234567893 (10-digit NPI)" : "urn:oid:2.16.840.1.113883.3.7204.1.5.2.1#T-TRTMNT")" />
-                <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                               IconStart="@(new Icons.Regular.Size16.Delete())"
                               OnClick="@(() => editEntries.Remove(entry))" />
             </FluentStack>
         }
-        <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                       IconStart="@(new Icons.Regular.Size16.Add())"
                       OnClick="@(() => editEntries.Add(new SanEntry()))"
                       Style="margin-top: 0.25rem;">
             Add SAN
         </FluentButton>
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="SaveAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveAsync"
                       Disabled="@(string.IsNullOrWhiteSpace(editName) || !Access.CanAdminister)">
             @(isEditing ? "Save" : "Create")
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => dialogHidden = true)">
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => dialogHidden = true)">
             Cancel
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>

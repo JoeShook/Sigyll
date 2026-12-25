@@ -10,7 +10,7 @@
 @if (result == null)
 {
     <div style="display: flex; flex-direction: column; gap: 0.75rem; max-width: 100%; min-width: 0; overflow-x: hidden;">
-        <FluentMessageBar Intent="MessageIntent.Info">
+        <FluentMessageBar Intent="MessageBarIntent.Info">
             Builds a PKCS#10 request from this certificate's subject and SANs so an external CA can
             issue the renewal. Nothing is stored — download or copy the CSR and submit it. If the CSR
             reuses the certificate's key and the certificate is later imported into Sigyll, the
@@ -31,11 +31,11 @@
         @* A labeled FluentSelect renders its label beside the control, and the control has a built-in minimum
            width: wrap each one so the label sits above it and the control can narrow with the dialog. *@
         <div style="min-width: 0;">
-            <FluentSelect TOption="string"
+            <FluentSelect TOption="string" TValue="string"
                           Items="@keyModeOptions"
                           OptionText="@(o => o == "reuse" ? "Reuse this certificate's private key (renew only, same key)" : "Generate a new key pair (re-key) — subject, SANs and extensions still come from this certificate")"
                           OptionDisabled="@(o => o == "reuse" && !HasPrivateKey)"
-                          @bind-SelectedOption="keyMode"
+                          @bind-Value="keyMode"
                           Label="Key"
                           Style="width: 100%; min-width: 0;" />
         </div>
@@ -44,10 +44,10 @@
         {
             <div style="display: flex; flex-wrap: wrap; gap: 1rem;">
                 <div style="flex: 1 1 200px; min-width: 0;">
-                    <FluentSelect TOption="string"
+                    <FluentSelect TOption="string" TValue="string"
                                   Items="@keyAlgorithmOptions"
-                                  SelectedOption="@newKeyAlgorithm"
-                                  SelectedOptionChanged="OnKeyAlgorithmChanged"
+                                  Value="@newKeyAlgorithm"
+                                  ValueChanged="OnKeyAlgorithmChanged"
                                   Label="Algorithm"
                                   Style="width: 100%; min-width: 0;" />
                 <div class="key-algorithm-purpose" style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.15rem;">
@@ -57,47 +57,47 @@
                 @if (!SelectedIsPqc)
                 {
                     <div style="flex: 1 1 160px; min-width: 0;">
-                        <FluentSelect TOption="string"
+                        <FluentSelect TOption="string" TValue="string"
                                       Items="@KeySizeOptions"
                                       OptionText="@(s => newKeyAlgorithm == "ECDSA" ? $"P-{s}" : $"{s}-bit")"
-                                      @bind-SelectedOption="newKeySize"
+                                      @bind-Value="newKeySize"
                                       Label="Key size"
                                       Style="width: 100%; min-width: 0;" />
                     </div>
                 }
             </div>
-            <FluentTextField @bind-Value="newKeyPassphrase"
+            <FluentTextInput @bind-Value="newKeyPassphrase"
                              Label="Passphrase for the downloaded private key"
-                             TextFieldType="TextFieldType.Password"
+                             TextInputType="TextInputType.Password"
                              Style="width: 100%;" />
-            <FluentMessageBar Intent="MessageIntent.Warning">
+            <FluentMessageBar Intent="MessageBarIntent.Warning">
                 The new private key is <strong>not stored in Sigyll</strong>. Download it (PKCS#8, encrypted with
                 this passphrase) and keep it with the CSR. When the CA returns the certificate, combine them into a
                 .p12 before importing.
             </FluentMessageBar>
         }
 
-        <FluentTextField @bind-Value="subjectDn"
+        <FluentTextInput @bind-Value="subjectDn"
                          Label="Subject DN"
                          Style="width: 100%;" />
 
-        <FluentLabel Typo="Typography.Subject">Subject Alternative Names</FluentLabel>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Subject Alternative Names</FluentText>
         @foreach (var san in sans)
         {
             <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end;">
-                <FluentSelect TOption="SanType"
+                <FluentSelect TOption="SanType" TValue="SanType"
                               Items="@sanTypeOptions"
                               OptionText="@(s => Sigyll.Common.Validators.IssuanceValidator.SanTypeDisplayName(s))"
-                              @bind-SelectedOption="san.Type"
+                              @bind-Value="san.Type"
                               Style="width: 120px; min-width: 0; flex: none;" />
-                <FluentTextField @bind-Value="san.Value" Style="flex: 1; min-width: 0;"
+                <FluentTextInput @bind-Value="san.Value" Style="flex: 1; min-width: 0;"
                                  Placeholder="@SanPlaceholder(san.Type)" />
-                <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                               IconStart="@(new Icons.Regular.Size16.Delete())"
                               OnClick="@(() => sans.Remove(san))" />
             </FluentStack>
         }
-        <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                       IconStart="@(new Icons.Regular.Size16.Add())"
                       OnClick="@(() => sans.Add(new EditableSan { Type = SanType.Uri, Value = string.Empty }))">
             Add SAN
@@ -107,12 +107,12 @@
                         Label="Include this certificate's Key Usage, Extended Key Usage and Basic Constraints as requested extensions" />
 
         <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; margin-top: 0.5rem;">
-            <FluentButton Appearance="Appearance.Accent" OnClick="GenerateAsync" Disabled="@FormInvalid">
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="GenerateAsync" Disabled="@FormInvalid">
                 @(isGenerating ? "Generating..." : "Generate CSR")
             </FluentButton>
             @if (OnClose.HasDelegate)
             {
-                <FluentButton Appearance="Appearance.Outline" OnClick="CloseAsync" Disabled="@isGenerating">
+                <FluentButton Appearance="ButtonAppearance.Outline" OnClick="CloseAsync" Disabled="@isGenerating">
                     Cancel
                 </FluentButton>
             }
@@ -122,28 +122,28 @@
 else
 {
     <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-        <FluentMessageBar Intent="MessageIntent.Success">
+        <FluentMessageBar Intent="MessageBarIntent.Success">
             CSR ready — @result.KeyAlgorithm @result.KeySize-bit, subject <code>@result.SubjectDn</code>.
             Submit it to the external CA, then import the certificate it returns.
         </FluentMessageBar>
 
-        <FluentTextArea Value="@result.CsrPem" ReadOnly="true" Rows="12"
+        <FluentTextArea Value="@result.CsrPem" ReadOnly="true" Height="15.5rem"
                         Style="width: 100%; font-family: monospace; font-size: 0.8rem;" />
 
         <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem;" Wrap="true">
-            <FluentButton Appearance="Appearance.Accent"
+            <FluentButton Appearance="ButtonAppearance.Primary"
                           IconStart="@(new Icons.Regular.Size16.ArrowDownload())"
                           OnClick="DownloadCsrAsync">
                 Download .csr
             </FluentButton>
-            <FluentButton Appearance="Appearance.Outline"
+            <FluentButton Appearance="ButtonAppearance.Outline"
                           IconStart="@(new Icons.Regular.Size16.Copy())"
                           OnClick="CopyCsrAsync">
                 Copy CSR
             </FluentButton>
             @if (result.EncryptedPrivateKeyPem != null)
             {
-                <FluentButton Appearance="Appearance.Outline"
+                <FluentButton Appearance="ButtonAppearance.Outline"
                               IconStart="@(new Icons.Regular.Size16.Key())"
                               OnClick="DownloadPrivateKeyAsync"
                               Style="color: #ff9800;">
@@ -154,7 +154,7 @@ else
 
         @if (result.EncryptedPrivateKeyPem != null)
         {
-            <FluentMessageBar Intent="MessageIntent.Warning">
+            <FluentMessageBar Intent="MessageBarIntent.Warning">
                 This key exists only on this screen. Download it now — leaving discards it and the CSR
                 becomes unusable.
             </FluentMessageBar>
@@ -166,12 +166,12 @@ else
         </div>
 
         <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; margin-top: 0.5rem;">
-            <FluentButton Appearance="Appearance.Outline" OnClick="StartOver">
+            <FluentButton Appearance="ButtonAppearance.Outline" OnClick="StartOver">
                 Start over
             </FluentButton>
             @if (OnClose.HasDelegate)
             {
-                <FluentButton Appearance="Appearance.Accent" OnClick="CloseAsync">
+                <FluentButton Appearance="ButtonAppearance.Primary" OnClick="CloseAsync">
                     Close
                 </FluentButton>
             }

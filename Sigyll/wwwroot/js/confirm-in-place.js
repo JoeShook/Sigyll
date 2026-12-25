@@ -6,28 +6,10 @@ window.sigyllConfirm = (function () {
     var bound = null;      // { page, ticket, goId, codeId }
     var start = null;      // what the endpoint said: method, account, anti-forgery header and token
     var busy = false;
-    var released = [];     // dialogs underneath whose hold on keyboard focus is suspended while the prompt is open
 
-    // Two dialogs that both keep focus inside themselves take it from each other without end. The prompt opens
-    // over whatever dialog is open, so that one lets go until the prompt closes.
-    function suspendFocusHolds(promptId) {
-        resumeFocusHolds();
-        document.querySelectorAll('fluent-dialog').forEach(function (dialog) {
-            if (dialog.id === promptId || dialog.hasAttribute('hidden') || !dialog.trapFocus) return;
-            dialog.trapFocus = false;
-            // The setting alone leaves the dialog listening; this stops it.
-            if (typeof dialog.updateTrapFocus === 'function') dialog.updateTrapFocus(false);
-            released.push(dialog);
-        });
-    }
-
-    function resumeFocusHolds() {
-        released.forEach(function (dialog) {
-            if (!dialog.isConnected) return;
-            dialog.trapFocus = true;
-            if (typeof dialog.updateTrapFocus === 'function') dialog.updateTrapFocus();
-        });
-        released = [];
+    function isOpen(dialog) {
+        var panel = dialog.shadowRoot && dialog.shadowRoot.querySelector('dialog');
+        return !!panel && panel.open;
     }
 
     async function load() {
@@ -110,17 +92,13 @@ window.sigyllConfirm = (function () {
 
     return {
         // "passkey", "code" or "none": how this operator confirms. Asked before the prompt is drawn.
-        // The dialog underneath lets go of keyboard focus here, before the prompt appears.
         method: async function (promptId) {
-            var method = (await load()).method;
-            suspendFocusHolds(promptId);
-            return method;
+            return (await load()).method;
         },
-        // The prompt closed: the dialog underneath holds focus again.
+        // The prompt closed: the dialog underneath takes keyboard focus again.
         release: function () {
-            resumeFocusHolds();
-            var top = Array.from(document.querySelectorAll('fluent-dialog')).filter(function (d) { return !d.hasAttribute('hidden'); }).pop();
-            var first = top && top.querySelector('fluent-text-field, fluent-button:not([disabled])');
+            var top = Array.from(document.querySelectorAll('fluent-dialog')).filter(isOpen).pop();
+            var first = top && top.querySelector('fluent-text-input, fluent-button:not([disabled])');
             if (first && first.focus) first.focus();
         },
         bind: function (page, ticket, goId, codeId) {
@@ -140,7 +118,6 @@ window.sigyllConfirm = (function () {
         unbind: function () {
             document.removeEventListener('click', onClick);
             document.removeEventListener('keydown', onKeyDown, true);
-            resumeFocusHolds();
             bound = null;
         }
     };

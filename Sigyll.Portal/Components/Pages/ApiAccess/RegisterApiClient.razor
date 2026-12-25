@@ -10,7 +10,7 @@
 
 <PageTitle>Register an app</PageTitle>
 <p class="page-back"><a href="api-access">API Access</a></p>
-<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: 1rem;">Register an app</FluentLabel>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: 1rem;">Register an app</FluentText>
 
 <section class="panel app-panel" id="register">
     <ol class="key-steps">
@@ -31,14 +31,14 @@
             <strong>Name the app and paste the certificate.</strong>
             Paste what is in <code>app-cert.pem</code>, with or without its BEGIN and END lines.
             <FluentStack Orientation="Orientation.Vertical" VerticalGap="12" Style="margin-top: .6rem;">
-                <FluentTextField @bind-Value="_name" Label="App name" Maxlength="@ApiClientService.MaxNameLength"
+                <FluentTextInput @bind-Value="_name" Label="App name" MaxLength="@ApiClientService.MaxNameLength"
                                  Style="width: 100%;" data-testid="api-client-name" />
-                <FluentTextArea @bind-Value="_key" Label="Certificate or JWK" data-testid="api-client-key" Rows="8"
+                <FluentTextArea @bind-Value="_key" Label="Certificate or JWK" data-testid="api-client-key" Height="10.5rem"
                                 Style="width: 100%; font-family: monospace; font-size: 12px;"
                                 Placeholder="@ApiClientWording.KeyPlaceholder" />
                 <span class="key-dates">Accepted: @ApiClientKeyParser.AcceptedKinds. Never paste a private key.</span>
                 <div>
-                    <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="Register"
+                    <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="Register"
                                   data-testid="api-client-register">Request access</FluentButton>
                 </div>
                 @if (_error is not null)

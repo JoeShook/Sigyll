@@ -9,15 +9,15 @@
 @inject NavigationManager Navigation
 
 <PageTitle>Sign-in provider</PageTitle>
-<FluentLabel Typo="Typography.PageTitle" Style="margin-bottom: .5rem;">Sign-in provider</FluentLabel>
-<FluentLabel Typo="Typography.Body" Style="margin-bottom: 1rem; opacity: .8;">
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: .5rem;">Sign-in provider</FluentText>
+<FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8;">
     Hand the portal's sign-in to an OpenID Connect provider, such as an accounts server. People then sign in there,
     and the portal keeps no passwords or passkeys in use. Four steps, in order.
-</FluentLabel>
+</FluentText>
 
 @if (_message is not null)
 {
-    <FluentCard data-testid="provider-message" Style="margin-bottom: 1rem; border-left: 4px solid var(--accent-fill-rest);">@_message</FluentCard>
+    <FluentCard data-testid="provider-message" Style="margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);">@_message</FluentCard>
 }
 @if (_error is not null)
 {
@@ -26,7 +26,7 @@
 
 @if (_view is null)
 {
-    <FluentProgressRing />
+    <FluentSpinner />
 }
 else
 {
@@ -44,9 +44,9 @@ else
     }
 
     <FluentCard Style="margin-bottom: 1.25rem;" data-testid="provider-progress">
-        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .6rem;">
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .6rem;">
             @(_view.InForce is { } issuer ? $"People sign in through {issuer}" : "The portal signs people in itself")
-        </FluentLabel>
+        </FluentText>
         <ul class="provider-steps">
             <li>@Badge(key is not null || _form.PublicClient, "Done", "To do") <a href="@Here("key")">A key in use</a>@(_form.PublicClient ? " (not needed: public client)" : "")</li>
             <li>@Badge(null, "", "You do this there") <a href="@Here("register")">This portal registered at the provider</a></li>
@@ -62,7 +62,7 @@ else
     </FluentCard>
 
     <FluentCard Style="margin-bottom: 1.25rem;" id="key">
-        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">1. Make this portal's key</FluentLabel>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">1. Make this portal's key</FluentText>
         <div class="provider-hint">
             The portal proves itself to the provider by signing with this key. The private half stays here, encrypted, and
             is never shown. A key is good for a year, and what you copy to the provider says so: a certificate the key
@@ -110,9 +110,9 @@ else
                 <div style="white-space: nowrap;">
                     @if (!each.InUse)
                     {
-                        <FluentButton Appearance="Appearance.Accent" Disabled="@locked" OnClick="@(() => UseKey(each))">Put in use</FluentButton>
+                        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@locked" OnClick="@(() => UseKey(each))">Put in use</FluentButton>
                     }
-                    <FluentButton Appearance="Appearance.Outline" Disabled="@locked" Style="margin-left: .4rem;" OnClick="@(() => RemoveKey(each))">Delete</FluentButton>
+                    <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@locked" Style="margin-left: .4rem;" OnClick="@(() => RemoveKey(each))">Delete</FluentButton>
                 </div>
             </div>
         }
@@ -120,13 +120,13 @@ else
         {
             <div class="provider-hint">Add the waiting key at the provider (step 2) before you put it in use.</div>
         }
-        <FluentButton Id="provider-make-key" Appearance="@(_view.Keys.Count == 0 ? Appearance.Accent : Appearance.Outline)" Disabled="@locked" OnClick="MakeKey">
+        <FluentButton Id="provider-make-key" Appearance="@(_view.Keys.Count == 0 ? ButtonAppearance.Primary : ButtonAppearance.Outline)" Disabled="@locked" OnClick="MakeKey">
             @(_view.Keys.Count == 0 ? "Make a key" : "Make a new key")
         </FluentButton>
     </FluentCard>
 
     <FluentCard Style="margin-bottom: 1.25rem;" id="register">
-        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">2. Register this portal at the provider</FluentLabel>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">2. Register this portal at the provider</FluentText>
         <div class="provider-hint">
             In the provider's own administration pages, add this portal as an app with these values. It gives you a client id.
         </div>
@@ -165,17 +165,17 @@ else
     </FluentCard>
 
     <FluentCard Style="margin-bottom: 1.25rem;" id="provider">
-        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">3. Tell this portal about the provider</FluentLabel>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">3. Tell this portal about the provider</FluentText>
         <div style="display: grid; gap: .9rem; max-width: 44rem;">
             <div>
-                <FluentTextField @bind-Value="_form.Issuer" Immediate="true" Label="The provider's address (its issuer)" Id="provider-issuer" Disabled="@locked"
+                <FluentTextInput @bind-Value="_form.Issuer" Immediate="true" Label="The provider's address (its issuer)" Id="provider-issuer" Disabled="@locked"
                                  Placeholder="accounts.example.org" AutoComplete="off" Style="width: 100%;" />
                 <div class="provider-hint">
                     Type the address people sign in at, such as <code>accounts.example.org</code>, and press Verify. The portal
                     asks the provider and fills in its issuer exactly as the provider spells it.
                 </div>
                 <div style="display: flex; gap: .6rem; align-items: center; flex-wrap: wrap;">
-                    <FluentButton Id="provider-check" Appearance="Appearance.Outline" Disabled="@(_busy || string.IsNullOrWhiteSpace(_form.Issuer))" OnClick="Check">Verify</FluentButton>
+                    <FluentButton Id="provider-check" Appearance="ButtonAppearance.Outline" Disabled="@(_busy || string.IsNullOrWhiteSpace(_form.Issuer))" OnClick="Check">Verify</FluentButton>
                     @if (_check is not null)
                     {
                         @Badge(_check.Ok, "Verified", "Not verified")
@@ -184,11 +184,11 @@ else
                 </div>
             </div>
             <div>
-                <FluentTextField @bind-Value="_form.ClientId" Immediate="true" Label="Client id" Id="provider-client-id" Disabled="@locked" AutoComplete="off" Style="width: 100%;" />
+                <FluentTextInput @bind-Value="_form.ClientId" Immediate="true" Label="Client id" Id="provider-client-id" Disabled="@locked" AutoComplete="off" Style="width: 100%;" />
                 <div class="provider-hint">The id the provider gave this portal when you registered it in step 2. Some providers have you choose it.</div>
             </div>
             <div>
-                <FluentTextField @bind-Value="_form.DisplayName" Label="Name on the sign-in button" Id="provider-name" Disabled="@locked"
+                <FluentTextInput @bind-Value="_form.DisplayName" Label="Name on the sign-in button" Id="provider-name" Disabled="@locked"
                                  Placeholder="Single sign-on" AutoComplete="off" Style="width: 100%;" />
                 <div class="provider-hint">What people see on the login page: "Log in with" and this name.</div>
             </div>
@@ -203,14 +203,14 @@ else
                         <div class="provider-hint">Keep the key. A public client is for a provider on a developer's machine.</div>
                     </div>
                     <div>
-                        <FluentLabel>How the provider says a second factor was used</FluentLabel>
+                        <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body">How the provider says a second factor was used</FluentText>
                         <div class="provider-hint">
                             Staff are let in only when the provider reports one. Left empty, the portal looks for the standard sign:
                             <code>amr</code> containing <code>mfa</code>. Fill these in only if the provider's documentation names other values.
                         </div>
-                        <FluentTextField @bind-Value="_form.SecondFactorAcr" Label="acr is one of" Id="provider-acr" Disabled="@locked"
+                        <FluentTextInput @bind-Value="_form.SecondFactorAcr" Label="acr is one of" Id="provider-acr" Disabled="@locked"
                                          AutoComplete="off" Style="width: 100%;" />
-                        <FluentTextField @bind-Value="_form.SecondFactorAmr" Label="or amr contains one of" Id="provider-amr" Disabled="@locked"
+                        <FluentTextInput @bind-Value="_form.SecondFactorAmr" Label="or amr contains one of" Id="provider-amr" Disabled="@locked"
                                          AutoComplete="off" Style="width: 100%; margin-top: .5rem;" />
                         <div class="provider-hint">Values separated by spaces.</div>
                     </div>
@@ -228,7 +228,7 @@ else
     </FluentCard>
 
     <FluentCard Style="margin-bottom: 1.25rem;" id="finish">
-        <FluentLabel Typo="Typography.Subject" Style="margin-bottom: .5rem;">4. Bring the administrators over, then close the emergency sign-in</FluentLabel>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">4. Bring the administrators over, then close the emergency sign-in</FluentText>
         <div class="provider-hint">
             While it is open, portal administrators can still sign in with the portal's own password and second factor, at
             the address below. The login page offers only the provider and does not mention this address, so keep it
@@ -249,7 +249,7 @@ else
     </FluentCard>
 
     <div style="display: flex; gap: .75rem; align-items: center; margin-bottom: 2rem;">
-        <FluentButton Id="provider-save" Appearance="Appearance.Accent" Disabled="@locked" OnClick="Save">Save</FluentButton>
+        <FluentButton Id="provider-save" Appearance="ButtonAppearance.Primary" Disabled="@locked" OnClick="Save">Save</FluentButton>
         <span class="provider-hint" style="margin: 0;">A saved change is in force at once. Nothing restarts.</span>
     </div>
 }
@@ -262,20 +262,20 @@ else
         border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
     .provider-badge.ok { color: var(--success, #2e7d32); }
     .provider-badge.todo { color: var(--warning, #b26a00); }
-    .provider-badge.manual { color: var(--neutral-foreground-hint, #6b6b6b); }
+    .provider-badge.manual { color: var(--colorNeutralForeground3, #6b6b6b); }
     .provider-advanced summary { cursor: pointer; font-weight: 600; }
     .provider-key { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; justify-content: space-between;
-        border: 1px solid var(--neutral-stroke-divider-rest); border-radius: 6px; padding: .75rem; margin-bottom: .75rem; }
+        border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; padding: .75rem; margin-bottom: .75rem; }
     .provider-records { width: 100%; border-collapse: collapse; font-size: .92rem; }
     .provider-records th { text-align: left; font-weight: 600; opacity: .7; padding: .35rem .6rem .35rem 0; }
-    .provider-records td { padding: .5rem .6rem .5rem 0; border-top: 1px solid var(--neutral-stroke-divider-rest); vertical-align: top; }
+    .provider-records td { padding: .5rem .6rem .5rem 0; border-top: 1px solid var(--colorNeutralStroke2); vertical-align: top; }
     .provider-records td:first-child { width: 16rem; }
     .provider-records td:last-child { width: 1%; padding-right: 0; white-space: nowrap; }
     .provider-records code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .84rem; display: block; max-height: 9rem; overflow-y: auto; }
     .provider-copy { display: inline-flex; gap: .35rem; align-items: center; font: inherit; font-size: .82rem; padding: .2rem .7rem; border-radius: 4px; cursor: pointer;
-        color: inherit; background: transparent; border: 1px solid var(--neutral-stroke-rest); }
-    .provider-copy:hover { background: var(--neutral-fill-stealth-hover); }
-    .provider-copy:focus-visible { outline: 2px solid var(--accent-fill-rest); outline-offset: 2px; }
+        color: inherit; background: transparent; border: 1px solid var(--colorNeutralStroke1); }
+    .provider-copy:hover { background: var(--colorSubtleBackgroundHover); }
+    .provider-copy:focus-visible { outline: 2px solid var(--colorBrandBackground); outline-offset: 2px; }
 </style>
 
 @code {
@@ -334,7 +334,7 @@ else
     /// <summary>A button that puts <paramref name="value"/> on the clipboard and says so (portal.js, data-copy).</summary>
     private static RenderFragment Copy(string value, string what, string label = "Copy") =>
         @<button type="button" class="provider-copy" data-copy="@value" aria-label="Copy: @what" title="Copy: @what">
-            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Neutral" />
+            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Default" />
             <span data-copy-label>@label</span>
         </button>;
 

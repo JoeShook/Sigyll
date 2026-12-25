@@ -178,7 +178,7 @@ public class PqcChainPolicyUiTests
             // ---- Edit…: set Refuse ----
             await menuItems.Filter(new() { HasText = "Edit…" }).ClickAsync();
             var dialog = page.Locator("fluent-dialog", new() { HasText = "Edit Trust Domain" });
-            var policy = dialog.Locator("fluent-select");
+            var policy = dialog.Locator("fluent-dropdown");
             await policy.WaitForAsync();
             await policy.ClickAsync();
             await dialog.Locator("fluent-option", new() { HasText = "Refuse:" }).ClickAsync();
@@ -198,7 +198,7 @@ public class PqcChainPolicyUiTests
 
             // ---- Refuse together with "Require CA keys held in an HSM" is blocked in the dialog ----
             await details.Locator("fluent-button", new() { HasText = "Edit" }).ClickAsync();
-            await dialog.Locator("fluent-switch", new() { HasText = "Require CA keys held in an HSM" }).ClickAsync();
+            await dialog.Locator("fluent-field", new() { HasText = "Require CA keys held in an HSM" }).Locator("fluent-switch").ClickAsync();
             var conflict = page.Locator("#pqc-hardware-conflict");
             await conflict.WaitForAsync();
             (await conflict.InnerTextAsync()).ShouldContain(PqcChainRule.HardwareConflict[..40]);
@@ -210,7 +210,7 @@ public class PqcChainPolicyUiTests
             // ---- Add Trust Domain, from the toolbar: the new one is selected ----
             await page.Locator("fluent-button", new() { HasText = "Add Trust Domain" }).ClickAsync();
             var addDialog = page.Locator("fluent-dialog", new() { HasText = "Add Trust Domain" }).Last;
-            var name = addDialog.Locator("fluent-text-field").First.Locator("input");
+            var name = addDialog.Locator("fluent-text-input").First.Locator("input");
             await name.FillAsync("PQC UI Added");
             await name.PressAsync("Tab");
             await page.WaitForTimeoutAsync(500);
@@ -222,7 +222,7 @@ public class PqcChainPolicyUiTests
             await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == $"/trust-domains/{addedId}");
             (await details.InnerTextAsync()).ShouldContain("No certificates found in this trust domain.");
             // The trust domain picker follows.
-            (await page.Locator("fluent-select").First.EvaluateAsync<string>("el => el.displayValue")).ShouldBe("PQC UI Added");
+            (await page.Locator("fluent-dropdown").First.EvaluateAsync<string>("el => el.displayValue")).ShouldBe("PQC UI Added");
             await Shot("6-added-trust-domain");
 
             // ---- Delete…, from its right-click menu: it holds no certificates, so only the confirmation dialog ----
@@ -305,7 +305,7 @@ public class PqcChainPolicyUiTests
 
             // ---- The tree's filter answers with the matches themselves, not the CAs that hold them ----
             await page.Locator("fluent-button[title='Filter certificates and CRLs']").ClickAsync();
-            var filter = page.Locator("fluent-search[placeholder='Filter by CN, subject, thumbprint...'] input");
+            var filter = page.Locator("fluent-text-input[placeholder='Filter by CN, subject, thumbprint...'] input");
             await filter.FillAsync("mixed-leaf");
             var hit = page.Locator(".sg-hit");
             await hit.First.WaitForAsync();
@@ -331,24 +331,24 @@ public class PqcChainPolicyUiTests
             await warning.First.WaitForAsync();
 
             // ---- Downloading the leaf's .p12 asks the Admin to confirm it's them first ----
-            // Straight to the confirm page, with no "your role does not allow" on the way: watch for it across the navigation.
+            // Straight to the prompt, with no "your role does not allow" on the way: watch for it.
             await page.EvaluateAsync("""
                 () => new MutationObserver(() => {
                     if (document.body.innerText.includes('does not allow')) sessionStorage.setItem('sawRoleError', '1');
                 }).observe(document.body, { childList: true, subtree: true, characterData: true })
                 """);
             await page.Locator("fluent-button[title='Download certificate + private key (.p12)']").ClickAsync();
-            await page.WaitForURLAsync(url => url.Contains("/Account/Confirm", StringComparison.Ordinal));
+            // The prompt opens over the page, which stays where it is.
+            var confirmCode = page.Locator("#dialog-confirm-its-you #confirm-its-you-code input");
+            await confirmCode.WaitForAsync();
             (await page.EvaluateAsync<string?>("() => sessionStorage.getItem('sawRoleError')")).ShouldBeNull();
-            await page.Locator("input[name='Input.Code']").WaitForAsync();
             await Shot("9-confirm");
 
-            await page.Locator("input[name='Input.Code']").FillAsync(Totp.Code(totpKey));
-            await page.Locator("input[name='Input.Code']").PressAsync("Enter");
+            await confirmCode.FillAsync(Totp.Code(totpKey));
+            await confirmCode.PressAsync("Enter");
 
-            // Back on the Explorer, the same certificate selected and the .p12 dialog open again.
-            await page.WaitForURLAsync(url => url.Contains($"/trust-domains/{warn.TrustDomainId}", StringComparison.Ordinal));
-            new Uri(page.Url).Query.ShouldContain(leafThumbprint);
+            // Still on the Explorer, the same certificate selected and the .p12 dialog open.
+            new Uri(page.Url).AbsolutePath.ShouldBe($"/trust-domains/{warn.TrustDomainId}");
             var downloadButton = page.Locator("fluent-dialog", new() { HasText = "Download .p12" })
                 .Locator("fluent-button", new() { HasText = "Download" }).First;
             await downloadButton.WaitForAsync();

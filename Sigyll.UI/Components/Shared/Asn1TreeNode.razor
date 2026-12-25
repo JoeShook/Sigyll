@@ -7,7 +7,7 @@
 
 @if (Node != null && Node.IsConstructed && Node.Children.Count > 0)
 {
-    <FluentTreeItem Text="@FormatLabel(Node)" @bind-Expanded="expanded" InitiallyExpanded="true">
+    <FluentTreeItem Text="@FormatLabel(Node)" @bind-Expanded="expanded">
         @foreach (var child in Node.Children)
         {
             <Asn1TreeNode Node="@child" />

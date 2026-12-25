@@ -17,37 +17,37 @@
 @inject IConfirmationTickets Tickets
 @inject IJSRuntime JS
 
-<FluentDialog Id="@DialogId" Hidden="@(!open)" HiddenChanged="@OnHiddenChanged" Modal="true" TrapFocus="true" Style="min-width: 420px; max-width: 520px;">
-    <FluentDialogHeader>Confirm it's you</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@DialogId" Hidden="@(!open)" HiddenChanged="@OnHiddenChanged" Style="min-width: 420px; max-width: 520px;">
+    <Header>Confirm it's you</Header>
+    <Body>
         <p style="margin: 0 0 0.75rem 0;">
             Exporting or destroying a private key needs a fresh check, not only a signed-in session.
             It counts for @RecentVerification.Window.TotalMinutes.ToString("0") minutes, and what you have entered on this page stays as it is.
         </p>
         @if (method == "code")
         {
-            <FluentTextField Id="@CodeId" Label="Authenticator code" Placeholder="123456" AutoComplete="one-time-code"
-                             InputMode="InputMode.Numeric" Style="width: 100%;" />
+            <FluentTextInput Id="@CodeId" Label="Authenticator code" Placeholder="123456" AutoComplete="one-time-code"
+                             InputMode="TextInputMode.Numeric" Style="width: 100%;" />
         }
         else if (method == "none")
         {
-            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">
+            <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false">
                 This account has no passkey and no authenticator app. Add one under your account first.
             </FluentMessageBar>
         }
         @if (error != null)
         {
-            <FluentMessageBar Id="confirm-its-you-error" Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
+            <FluentMessageBar Id="confirm-its-you-error" Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
+    </Body>
+    <Footer>
         @* The browser listens for this button's click itself: a passkey prompt must start from the click. *@
-        <FluentButton Id="@GoId" Appearance="Appearance.Accent" Disabled="@(method is null or "none")">
+        <FluentButton Id="@GoId" Appearance="ButtonAppearance.Primary" Disabled="@(method is null or "none")">
             @(busy ? "Confirming…" : method == "code" ? "Confirm" : "Confirm with your passkey")
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => Finish(false))">Cancel</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => Finish(false))">Cancel</FluentButton>
+    </Footer>
+</SgDialog>
 
 @code {
     public const string DialogId = "dialog-confirm-its-you";

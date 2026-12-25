@@ -8,13 +8,13 @@
 
 <PageTitle>Sigyll - Certificate Profiles</PageTitle>
 
-<FluentLabel Typo="Typography.PageTitle">Certificate Profiles</FluentLabel>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">Certificate Profiles</FluentText>
 
 <FluentCard Style="margin-top: 1rem;">
     <FluentStack Orientation="Orientation.Horizontal" Style="align-items: center; gap: 0.5rem;">
-        <FluentLabel Typo="Typography.Subject">Certificate Profiles</FluentLabel>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Certificate Profiles</FluentText>
         <FluentSpacer />
-        <FluentButton Appearance="Appearance.Accent" OnClick="ShowAddDialog" Disabled="@(!Access.CanAdminister)"
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ShowAddDialog" Disabled="@(!Access.CanAdminister)"
                       IconStart="@(new Icons.Regular.Size16.Add())">
             Add Profile
         </FluentButton>
@@ -27,7 +27,7 @@
             @{
                 var (bg, label) = GetTypeBadge(context.CertificateType);
             }
-            <FluentBadge BackgroundColor="@bg" Color="white" Style="font-size: 0.75rem;">@label</FluentBadge>
+            <FluentBadge BackgroundColor="@bg" Style="color: white; font-size: 0.75rem;">@label</FluentBadge>
         </TemplateColumn>
         <PropertyColumn Property="@(t => t.KeyAlgorithm)" Title="Algorithm" />
         <TemplateColumn Title="Key Size">
@@ -44,23 +44,23 @@
         <TemplateColumn Title="Preset">
             @if (context.IsPreset)
             {
-                <FluentBadge BackgroundColor="var(--sg-tag)" Color="white" Style="font-size: 0.7rem;">Preset</FluentBadge>
+                <FluentBadge BackgroundColor="var(--sg-tag)" Style="color: white; font-size: 0.7rem;">Preset</FluentBadge>
             }
         </TemplateColumn>
         <TemplateColumn Title="Actions">
-            <FluentButton Size="ButtonSize.Small" Appearance="Appearance.Outline"
+            <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline"
                           IconStart="@(new Icons.Regular.Size16.Edit())"
                           OnClick="@(() => ShowEditDialog(context))">
                 Edit
             </FluentButton>
-            <FluentButton Size="ButtonSize.Small" Appearance="Appearance.Outline"
+            <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline"
                           IconStart="@(new Icons.Regular.Size16.Copy())"
                           OnClick="@(() => CloneProfileAsync(context))" Disabled="@(!Access.CanAdminister)">
                 Clone
             </FluentButton>
             @if (!context.IsPreset)
             {
-                <FluentButton Size="ButtonSize.Small" Appearance="Appearance.Outline"
+                <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline"
                               IconStart="@(new Icons.Regular.Size16.Delete())"
                               OnClick="@(() => DeleteProfileAsync(context))" Disabled="@(!Access.CanAdminister)">
                     Delete
@@ -71,44 +71,43 @@
 </FluentCard>
 
 @* Add/Edit Dialog *@
-<FluentDialog @bind-Hidden="@dialogHidden" Modal="true" TrapFocus="true"
-              Style="--dialog-width: 900px; min-width: 700px; max-width: 95vw; max-height: 80vh; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>@(isEditing ? "Edit Profile" : "Add Profile")</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog @bind-Hidden="@dialogHidden"
+              Style="--dialog-width: 900px; min-width: 700px; max-width: 95vw; max-height: 80vh;" Resizable="true">
+    <Header>@(isEditing ? "Edit Profile" : "Add Profile")</Header>
+    <Body>
         <div style="display: flex; flex-direction: column; gap: 0.75rem; max-width: 100%; min-width: 0; overflow-x: hidden;">
 
             @* General *@
-            <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.25rem;">General</FluentLabel>
-            <FluentTextField @bind-Value="editName" Label="Name" Style="width: 100%;" />
-            <FluentTextField @bind-Value="editDescription" Label="Description" Style="width: 100%;" />
-            <FluentSelect TOption="CertificateType" @bind-SelectedOption="editCertType" Label="Certificate Type"
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.25rem;">General</FluentText>
+            <FluentTextInput @bind-Value="editName" Label="Name" Style="width: 100%;" />
+            <FluentTextInput @bind-Value="editDescription" Label="Description" Style="width: 100%;" />
+            <FluentSelect TOption="CertificateType" TValue="CertificateType" @bind-Value="editCertType" Label="Certificate Type"
                           Items="@certTypes" OptionText="@(ct => GetCertTypeLabel(ct))"
                           Style="width: 100%;" />
-            <FluentNumberField @bind-Value="editValidityDays" Label="Validity (days)" Min="1" Style="width: 100%;" />
+            <SgNumberInput @bind-Value="editValidityDays" Label="Validity (days)" Min="1" Style="width: 100%;" />
 
             @* Key Parameters *@
-            <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.5rem;">Key Parameters</FluentLabel>
-            <FluentSelect TOption="string" SelectedOption="@editKeyAlgorithm"
-                          SelectedOptionChanged="OnKeyAlgorithmChanged" Label="Key Algorithm"
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Key Parameters</FluentText>
+            <FluentSelect TOption="string" TValue="string" Value="@editKeyAlgorithm"
+                          ValueChanged="OnKeyAlgorithmChanged" Label="Key Algorithm"
                           Items="@keyAlgorithms" OptionText="@(a => PqcAlgorithms.FamilyLabel(a))"
                           Id="key-algorithm" Style="width: 100%;" />
             @if (KeyUsageMismatch is { } mismatch)
             {
-                <FluentMessageBar Id="key-usage-mismatch" Intent="MessageIntent.Warning" AllowDismiss="false">@mismatch</FluentMessageBar>
+                <FluentMessageBar Id="key-usage-mismatch" Intent="MessageBarIntent.Warning" AllowDismiss="false">@mismatch</FluentMessageBar>
             }
             @if (editKeyAlgorithm == "RSA")
             {
-                <FluentSelect TOption="int" @bind-SelectedOption="editKeySize" Label="Key Size (bits)"
+                <FluentSelect TOption="int" TValue="int" @bind-Value="editKeySize" Label="Key Size (bits)"
                               Items="@rsaKeySizes" OptionText="@(s => s.ToString())"
                               Style="width: 100%;" />
-                <FluentSelect TOption="string" @bind-SelectedOption="editHashAlgorithm" Label="Hash Algorithm"
+                <FluentSelect TOption="string" TValue="string" @bind-Value="editHashAlgorithm" Label="Hash Algorithm"
                               Items="@hashAlgorithms" Style="width: 100%;" />
             }
             else if (editKeyAlgorithm == "ECDSA")
             {
-                <FluentSelect TOption="string" SelectedOption="@editEcdsaCurve"
-                              SelectedOptionChanged="OnEcdsaCurveChanged" Label="ECDSA Curve"
+                <FluentSelect TOption="string" TValue="string" Value="@editEcdsaCurve"
+                              ValueChanged="OnEcdsaCurveChanged" Label="ECDSA Curve"
                               Items="@ecdsaCurves" Style="width: 100%;" />
                 <div style="font-size: 0.8rem; opacity: 0.6; margin-top: -0.25rem;">
                     Signing algorithm: @GetEcdsaSigningAlgorithmLabel()
@@ -116,8 +115,8 @@
             }
             else
             {
-                <FluentSelect TOption="string" Items="@PqcParameterIds"
-                              SelectedOption="@editPqcId" SelectedOptionChanged="OnPqcParameterChanged"
+                <FluentSelect TOption="string" TValue="string" Items="@PqcParameterIds"
+                              Value="@editPqcId" ValueChanged="OnPqcParameterChanged"
                               OptionText="@(id => PqcAlgorithms.LabelOf(id))"
                               Label="Parameter set" Style="width: 100%;" />
                 <div style="font-size: 0.8rem; opacity: 0.6; margin-top: -0.25rem;">
@@ -126,9 +125,9 @@
             }
 
             @* Extensions *@
-            <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.5rem;">Extensions</FluentLabel>
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Extensions</FluentText>
 
-            <FluentLabel>Key Usage</FluentLabel>
+            <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body">Key Usage</FluentText>
             <div style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
                 @foreach (var ku in keyUsageOptions)
                 {
@@ -140,7 +139,7 @@
             </div>
             <FluentCheckbox @bind-Value="editIsKeyUsageCritical" Label="Key Usage is Critical" />
 
-            <FluentLabel>Extended Key Usage</FluentLabel>
+            <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body">Extended Key Usage</FluentText>
             <div style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
                 @foreach (var eku in ekuOptions)
                 {
@@ -150,7 +149,7 @@
                                     ValueChanged="@(v => ToggleEku(oid, v))" />
                 }
             </div>
-            <FluentTextField Value="@editCustomEkuOids"
+            <FluentTextInput Value="@editCustomEkuOids"
                              ValueChanged="@(v => { editCustomEkuOids = v; SyncEkuOids(); })"
                              Label="Additional OIDs (semicolon-delimited)" Style="width: 100%;"
                              Placeholder="1.3.6.1.5.5.7.3.9" />
@@ -162,7 +161,7 @@
             }
             <FluentCheckbox @bind-Value="editIsEkuCritical" Label="EKU is Critical" />
 
-            <FluentTextField Value="@editCertificatePolicyOids"
+            <FluentTextInput Value="@editCertificatePolicyOids"
                              ValueChanged="@(v => { editCertificatePolicyOids = v; ValidateCertificatePolicies(); })"
                              Label="Certificate Policies (OIDs, semicolon-delimited)" Style="width: 100%;"
                              Placeholder="2.23.140.1.2.1" />
@@ -183,30 +182,30 @@
             </div>
             @if (editIsBasicConstraintsCa)
             {
-                <FluentNumberField @bind-Value="editPathLengthConstraint" Label="Path Length Constraint (leave empty for unlimited)"
+                <SgNumberInput @bind-Value="editPathLengthConstraint" Label="Path Length Constraint (leave empty for unlimited)"
                                    Min="0" Style="width: 100%;" />
             }
 
-            <FluentTextField @bind-Value="editSubjectTemplate" Label="Subject DN Template"
+            <FluentTextInput @bind-Value="editSubjectTemplate" Label="Subject DN Template"
                              Placeholder="CN={Name}, O={Org}, C=US" Style="width: 100%;" />
 
             @* Distribution *@
-            <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.5rem;">Distribution</FluentLabel>
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Distribution</FluentText>
             <FluentCheckbox @bind-Value="editIncludeCdp" Label="Include CRL Distribution Point" />
             @if (editIncludeCdp)
             {
-                <FluentTextField @bind-Value="editCdpUrlTemplate" Label="CDP URL Template"
+                <FluentTextInput @bind-Value="editCdpUrlTemplate" Label="CDP URL Template"
                                  Placeholder="http://crl.example.com/{CAName}.crl" Style="width: 100%;" />
             }
             <FluentCheckbox @bind-Value="editIncludeAia" Label="Include Authority Information Access" />
             @if (editIncludeAia)
             {
-                <FluentTextField @bind-Value="editAiaUrlTemplate" Label="AIA URL Template"
+                <FluentTextInput @bind-Value="editAiaUrlTemplate" Label="AIA URL Template"
                                  Placeholder="http://crl.example.com/{CAName}.cer" Style="width: 100%;" />
             }
 
             @* SAN Types *@
-            <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.5rem;">Subject Alternative Name Types</FluentLabel>
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Subject Alternative Name Types</FluentText>
             <div style="display: flex; gap: 1rem;">
                 <FluentCheckbox @bind-Value="editSanUri" Label="URI" />
                 <FluentCheckbox @bind-Value="editSanDns" Label="DNS" />
@@ -218,10 +217,10 @@
             @* SAN Lists *@
             @if (availableSanLists.Count > 0)
             {
-                <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.5rem;">SAN Lists</FluentLabel>
-                <FluentLabel Style="font-size: 0.8rem; opacity: 0.7; margin-bottom: 0.25rem;">
+                <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">SAN Lists</FluentText>
+                <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="font-size: 0.8rem; opacity: 0.7; margin-bottom: 0.25rem;">
                     Attach reusable SAN lists. During issuance, users can pick SANs from these lists.
-                </FluentLabel>
+                </FluentText>
                 @foreach (var sl in availableSanLists)
                 {
                     var isChecked = editSelectedSanListIds.Contains(sl.Id);
@@ -232,17 +231,17 @@
                 }
             }
         </div>
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="SaveProfileAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveProfileAsync"
                       Disabled="@(string.IsNullOrWhiteSpace(editName) || certificatePolicyError != null || !Access.CanAdminister)">
             @(isEditing ? "Save" : "Create")
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => dialogHidden = true)">
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => dialogHidden = true)">
             Cancel
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>
 
 <Sigyll.UI.Components.Shared.ImpactConfirmDialog Hidden="@impactDialogHidden"
                                                 Title="@impactDialogTitle"

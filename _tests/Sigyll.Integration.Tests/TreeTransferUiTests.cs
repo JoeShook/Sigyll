@@ -156,7 +156,7 @@ public class TreeTransferUiTests
                 await exportDialog.GetByText("Saved as").WaitForAsync();
 
                 // ---- With keys: asked to confirm it's them over the open dialog, which stays as it was ----
-                var includeKeys = exportDialog.Locator("fluent-checkbox", new() { HasText = "Include private keys" });
+                var includeKeys = exportDialog.Locator("fluent-field", new() { HasText = "Include private keys" }).Locator("fluent-checkbox");
                 await includeKeys.ClickAsync();
                 var confirm = page.Locator("#dialog-confirm-its-you");
                 await confirm.GetByText("needs a fresh check").WaitForAsync();
@@ -168,18 +168,18 @@ public class TreeTransferUiTests
                 await confirm.GetByText("Wrong code.").WaitForAsync();
                 await code.FillAsync(Totp.Code(totpKey));
                 await code.PressAsync("Enter");
-                await page.WaitForFunctionAsync("() => document.getElementById('dialog-confirm-its-you').hasAttribute('hidden')");
+                await page.WaitForFunctionAsync("() => !document.getElementById('dialog-confirm-its-you').shadowRoot.querySelector('dialog').open");
                 await Shot("0b-confirmed-in-place");
 
                 // The export dialog is still open, now asking for the password; nothing was loaded again.
                 page.Url.ShouldBe(urlBefore);
                 await exportDialog.GetByText("Password for the keys in this file").WaitForAsync();
                 await exportDialog.GetByText("Saved as").WaitForAsync();
-                var exportPasswords = exportDialog.Locator("fluent-text-field input");
+                var exportPasswords = exportDialog.Locator("fluent-text-input input");
                 await exportPasswords.Nth(0).FillAsync(ExportPassword);
                 await exportPasswords.Nth(1).FillAsync(ExportPassword);
                 var withKeys = await page.RunAndWaitForDownloadAsync(() =>
-                    exportDialog.Locator("fluent-button", new() { HasText = "Export" }).Last.ClickAsync());
+                    exportDialog.Locator("fluent-button:not([disabled])", new() { HasText = "Export" }).Last.ClickAsync());
                 var withKeysPath = Path.Combine(publishRoot, "downloaded-with-keys.zip");
                 await withKeys.SaveAsAsync(withKeysPath);
                 TreeArchive.Read(await File.ReadAllBytesAsync(withKeysPath)).Item2.Keys.ShouldContain(k => k.StartsWith("keys/"));
@@ -231,12 +231,12 @@ public class TreeTransferUiTests
                 (await IsDisabledAsync(import)).ShouldBeTrue();
                 await Shot("2-import-ready");
 
-                var passwordField = importDialog.Locator("fluent-text-field input");
+                var passwordField = importDialog.Locator("fluent-text-input input");
                 await passwordField.FillAsync("not the export password");
-                await import.ClickAsync();
+                await importDialog.Locator("fluent-button:not([disabled])", new() { HasText = "Import" }).Last.ClickAsync();
                 await importDialog.GetByText("That is not the password the file was exported with.").WaitForAsync();
                 await passwordField.FillAsync(ExportPassword);
-                await import.ClickAsync();
+                await importDialog.Locator("fluent-button:not([disabled])", new() { HasText = "Import" }).Last.ClickAsync();
 
                 var importedRoot = page.Locator($"#tree-td-{targetId}").Locator("fluent-tree-item", new() { HasText = "Transfer Root" });
                 await importedRoot.First.WaitForAsync();
@@ -269,7 +269,7 @@ public class TreeTransferUiTests
                 (await IsDisabledAsync(test)).ShouldBeTrue();
                 await editDialog.Locator(".publishing-root").ClickAsync();
                 await Assertions.Expect(publishingPath).ToHaveValueAsync(publishRoot);
-                await test.ClickAsync();
+                await editDialog.Locator("fluent-button:not([disabled])", new() { HasText = "Test" }).ClickAsync();
                 await editDialog.GetByText("found it there and removed it").WaitForAsync();
                 Directory.GetFiles(publishRoot, PublishedFiles_CheckFileName).ShouldBeEmpty();
                 await Shot("4-publishing-tested");
@@ -278,7 +278,7 @@ public class TreeTransferUiTests
                 await publishingPath.FillAsync(outside);
                 await editDialog.GetByText("This deployment allows:").WaitForAsync();
                 await editDialog.Locator("fluent-button", new() { HasText = "Save" }).ClickAsync();
-                await editDialog.Locator(".fluent-messagebar", new() { HasText = "This deployment allows:" }).WaitForAsync();
+                await editDialog.Locator("fluent-message-bar", new() { HasText = "This deployment allows:" }).WaitForAsync();
                 await Shot("5-publishing-outside");
                 await using (var scope = factory.Services.CreateAsyncScope())
                 {
@@ -382,7 +382,7 @@ public class TreeTransferUiTests
             var exportDialog = page.Locator("fluent-dialog", new() { HasText = "as one zip file that another Sigyll can import" }).Last;
             await exportDialog.GetByText("Include private keys (2)").WaitForAsync();
             var urlBefore = page.Url;
-            await exportDialog.Locator("fluent-checkbox", new() { HasText = "Include private keys" }).ClickAsync();
+            await exportDialog.Locator("fluent-field", new() { HasText = "Include private keys" }).Locator("fluent-checkbox").ClickAsync();
 
             var confirm = page.Locator("#dialog-confirm-its-you");
             var go = confirm.Locator("#confirm-its-you-go");
@@ -391,7 +391,7 @@ public class TreeTransferUiTests
             if (!string.IsNullOrEmpty(screenshots))
                 await page.ScreenshotAsync(new() { Path = Path.Combine(screenshots, "transfer-0c-confirm-with-passkey.png"), FullPage = true });
             await go.ClickAsync();
-            await page.WaitForFunctionAsync("() => document.getElementById('dialog-confirm-its-you').hasAttribute('hidden')");
+            await page.WaitForFunctionAsync("() => !document.getElementById('dialog-confirm-its-you').shadowRoot.querySelector('dialog').open");
 
             page.Url.ShouldBe(urlBefore);
             await exportDialog.GetByText("Password for the keys in this file").WaitForAsync();

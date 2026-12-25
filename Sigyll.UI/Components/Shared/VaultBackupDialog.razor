@@ -13,24 +13,23 @@
 @inject IToastService ToastService
 @inject KeyActionConfirmation KeyConfirmation
 
-<FluentDialog Id="@TrustDomainDialogs.VaultBackup" @bind-Hidden="@hidden" Modal="true" TrapFocus="true" Style="min-width: 600px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Back up to Vault</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.VaultBackup" @bind-Hidden="@hidden" Style="min-width: 600px;" Resizable="true">
+    <Header>Back up to Vault</Header>
+    <Body>
         @if (plan == null)
         {
             @if (error != null)
             {
-                <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@error</FluentMessageBar>
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false">@error</FluentMessageBar>
             }
             else
             {
-                <FluentProgressRing />
+                <FluentSpinner />
             }
         }
         else if (result != null)
         {
-            <FluentMessageBar Intent="@(result.Failures.Count == 0 ? MessageIntent.Success : MessageIntent.Warning)" AllowDismiss="false">
+            <FluentMessageBar Intent="@(result.Failures.Count == 0 ? MessageBarIntent.Success : MessageBarIntent.Warning)" AllowDismiss="false">
                 Wrote @result.SecretsWritten of @result.SecretsPlanned secrets under <code>@result.Mount/@result.Root</code>.
                 @if (result.SecretsUnchanged > 0)
                 {
@@ -48,7 +47,7 @@
             }
 
             <div style="margin-top: 1rem;">
-                <FluentLabel Weight="FontWeight.Bold">Secrets no certificate uses</FluentLabel>
+                <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body sg-typo-bold">Secrets no certificate uses</FluentText>
                 @if (result.Orphans == null)
                 {
                     <p style="font-size: 0.85rem; opacity: 0.8; margin: 0.25rem 0 0;">@result.OrphanCheckError</p>
@@ -66,10 +65,10 @@
                         example one that was deleted or moved. Removing a secret deletes it from Vault for good, with
                         all its versions.
                     </p>
-                    <div style="max-height: 240px; overflow-y: auto; border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; padding: 0 0.5rem;">
+                    <div style="max-height: 240px; overflow-y: auto; border: 1px solid var(--colorNeutralStroke1); border-radius: 4px; padding: 0 0.5rem;">
                         @foreach (var orphan in orphans)
                         {
-                            <div style="display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.35rem 0; border-bottom: 1px solid var(--neutral-stroke-divider-rest);">
+                            <div style="display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.35rem 0; border-bottom: 1px solid var(--colorNeutralStroke2);">
                                 <FluentCheckbox Value="@selectedOrphans.Contains(orphan.Path)"
                                                 ValueChanged="@((bool v) => ToggleOrphan(orphan.Path, v))"
                                                 Disabled="@isBusy" aria-label="@($"Remove {orphan.Path}")" />
@@ -84,27 +83,27 @@
                     </div>
                     @if (EffectiveToken == null)
                     {
-                        <FluentTextField @bind-Value="token" TextFieldType="TextFieldType.Password" Immediate="true"
+                        <FluentTextInput @bind-Value="token" TextInputType="TextInputType.Password" Immediate="true"
                                          Label="Vault token" Style="width: 100%; margin-top: 0.5rem;" />
                     }
                     @if (confirmingRemoval)
                     {
-                        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-top: 0.5rem;">
+                        <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.5rem;">
                             Delete @selectedOrphans.Count @(selectedOrphans.Count == 1 ? "secret" : "secrets") from Vault for good? This can't be undone.
                             <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem;">
-                                <FluentButton Appearance="Appearance.Accent" OnClick="RemoveSelectedAsync" Loading="@isBusy" Disabled="@isBusy">Remove</FluentButton>
-                                <FluentButton Appearance="Appearance.Outline" OnClick="@(() => confirmingRemoval = false)" Disabled="@isBusy">Cancel</FluentButton>
+                                <FluentButton Appearance="ButtonAppearance.Primary" OnClick="RemoveSelectedAsync" Loading="@isBusy" Disabled="@isBusy">Remove</FluentButton>
+                                <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => confirmingRemoval = false)" Disabled="@isBusy">Cancel</FluentButton>
                             </div>
                         </FluentMessageBar>
                     }
                     else
                     {
                         <FluentStack Orientation="Orientation.Horizontal" VerticalAlignment="VerticalAlignment.Center" Style="gap: 0.5rem; margin-top: 0.5rem;">
-                            <FluentButton Appearance="Appearance.Outline" OnClick="@(() => confirmingRemoval = true)"
+                            <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => confirmingRemoval = true)"
                                           Disabled="@(isBusy || selectedOrphans.Count == 0 || string.IsNullOrWhiteSpace(EffectiveToken))">
                                 Remove selected from Vault
                             </FluentButton>
-                            <FluentButton Appearance="Appearance.Lightweight" OnClick="SelectAllOrphans" Disabled="@isBusy">
+                            <FluentButton Appearance="ButtonAppearance.Transparent" OnClick="SelectAllOrphans" Disabled="@isBusy">
                                 @(selectedOrphans.Count == orphans.Count ? "Select none" : "Select all")
                             </FluentButton>
                         </FluentStack>
@@ -133,7 +132,7 @@
 
             @if (error != null)
             {
-                <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
             }
 
             <p style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.75rem;">
@@ -205,15 +204,15 @@
             @if (plan.Namespace == null)
             {
                 <div style="margin-top: 0.75rem;">
-                    <FluentLabel Weight="FontWeight.Bold">Namespace for trust domain @plan.TrustDomainName</FluentLabel>
+                    <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body sg-typo-bold">Namespace for trust domain @plan.TrustDomainName</FluentText>
                     <p style="font-size: 0.8rem; opacity: 0.7; margin: 0.25rem 0 0.5rem;">
                         This is the first export to Vault for this trust domain. Its certificates will go under this
                         folder of the <code>@plan.Mount</code> mount from now on; only an Admin can change it later.
                     </p>
                     <FluentStack Orientation="Orientation.Horizontal" VerticalAlignment="VerticalAlignment.Center" Style="gap: 0.5rem;">
-                        <FluentTextField @bind-Value="chosenNamespace" Immediate="true"
+                        <FluentTextInput @bind-Value="chosenNamespace" Immediate="true"
                                          Placeholder="e.g. team-a" Style="width: 240px; font-family: monospace;" />
-                        <FluentButton Appearance="Appearance.Outline" OnClick="ListNamespacesAsync"
+                        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="ListNamespacesAsync"
                                       Disabled="@(isBusy || string.IsNullOrWhiteSpace(EffectiveToken))"
                                       title="List the folders your token can see at the top of the mount">
                             List namespaces
@@ -228,7 +227,7 @@
                             }
                             @foreach (var ns in listedNamespaces)
                             {
-                                <FluentButton Appearance="@(ns == chosenNamespace ? Appearance.Accent : Appearance.Lightweight)"
+                                <FluentButton Appearance="@(ns == chosenNamespace ? ButtonAppearance.Primary : ButtonAppearance.Transparent)"
                                               OnClick="@(() => chosenNamespace = ns)">@ns</FluentButton>
                             }
                         </FluentStack>
@@ -239,7 +238,7 @@
             <div style="margin-top: 0.75rem;">
                 @if (TokenCache.Token == null)
                 {
-                    <FluentTextField @bind-Value="token" TextFieldType="TextFieldType.Password" Immediate="true"
+                    <FluentTextInput @bind-Value="token" TextInputType="TextInputType.Password" Immediate="true"
                                      Label="Vault token" Style="width: 100%;" />
                     <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
                         In the Vault UI, open the user menu and click <b>Copy token</b>. Sigyll keeps it in memory for
@@ -249,35 +248,35 @@
                 else
                 {
                     <span style="font-size: 0.85rem;">Using the Vault token you entered earlier in this session.</span>
-                    <FluentButton Appearance="Appearance.Lightweight" OnClick="ForgetToken" Disabled="@isBusy">Forget it</FluentButton>
+                    <FluentButton Appearance="ButtonAppearance.Transparent" OnClick="ForgetToken" Disabled="@isBusy">Forget it</FluentButton>
                 }
             </div>
 
             @if (isBusy)
             {
                 <div style="margin-top: 0.75rem; font-size: 0.85rem;">
-                    <FluentProgress Min="0" Max="@plan.Secrets.Count" Value="@done" />
+                    <FluentProgressBar Min="0" Max="@plan.Secrets.Count" Value="@done" />
                     @done of @plan.Secrets.Count secrets
                 </div>
             }
 
             @if (error != null)
             {
-                <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
             }
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
+    </Body>
+    <Footer>
         @if (plan != null && result == null)
         {
-            <FluentButton Appearance="Appearance.Accent" OnClick="BackupAsync" Loading="@isBusy"
+            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="BackupAsync" Loading="@isBusy"
                           Disabled="@(isBusy || plan.Secrets.Count == 0 || string.IsNullOrWhiteSpace(EffectiveToken) || (plan.Namespace == null && string.IsNullOrWhiteSpace(chosenNamespace)))">
                 Back up
             </FluentButton>
         }
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => hidden = true)" Disabled="@isBusy">@(result != null ? "Close" : "Cancel")</FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => hidden = true)" Disabled="@isBusy">@(result != null ? "Close" : "Cancel")</FluentButton>
+    </Footer>
+</SgDialog>
 
 @code {
     private bool hidden = true;

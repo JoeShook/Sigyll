@@ -10,19 +10,29 @@
 (function () {
     function apply() {
         try {
-            var saved = JSON.parse(localStorage.getItem('sigyll-portal-theme') || 'null');
-            // The theme component saves the accent colour beside the mode and puts a saved one back over the
-            // page's own, so a browser that last saw an earlier accent would keep it. Only the mode is kept.
-            if (saved && (saved.primaryColor || saved.neutralColor)) {
-                saved = { mode: saved.mode };
-                localStorage.setItem('sigyll-portal-theme', JSON.stringify(saved));
+            // FluentUI keeps the theme under this key and applies it when its script starts.
+            var key = 'fluentui-blazor:theme-settings';
+            var saved = JSON.parse(localStorage.getItem(key) || 'null');
+            // A choice made before the theme moved to that key is carried over once.
+            var old = JSON.parse(localStorage.getItem('sigyll-portal-theme') || 'null');
+            if (old) {
+                if ((!saved || !saved.mode) && (old.mode === 'dark' || old.mode === 'light')) {
+                    saved = saved || {};
+                    saved.mode = old.mode;
+                    localStorage.setItem(key, JSON.stringify(saved));
+                }
+                localStorage.removeItem('sigyll-portal-theme');
             }
             var mode = saved && saved.mode;
             var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
             var root = document.documentElement;
             root.style.backgroundColor = dark ? '#0b1220' : '#f3f4f8';
             root.style.colorScheme = dark ? 'dark' : 'light';
-            if (document.body) document.body.dataset.theme = dark ? 'dark' : 'light';
+            // FluentUI marks the dark theme with data-theme on the body and leaves it off in the light one.
+            if (document.body) {
+                if (dark) document.body.dataset.theme = 'dark';
+                else delete document.body.dataset.theme;
+            }
         } catch (e) { }
     }
 

@@ -11,6 +11,7 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.FluentUI.AspNetCore.Components;
+using Sigyll.UI.Services;
 using Sigyll.Common.Data;
 using Sigyll.Vc.Services;
 using Sigyll.Vc.ViewModels;
@@ -136,10 +137,9 @@ public partial class Credentials : IDisposable
 
     private async Task RevokeAsync(IssuedCredentialViewModel c)
     {
-        var dialog = await DialogService.ShowConfirmationAsync(
+        var result = await DialogService.ShowConfirmationAsync(
             $"Revoke credential {c.CredentialId}? Verifiers checking status will reject it.",
-            "Revoke", "Cancel", "Confirm Revoke");
-        var result = await dialog.Result;
+            "Confirm Revoke", "Revoke", "Cancel");
 
         if (!result.Cancelled)
         {

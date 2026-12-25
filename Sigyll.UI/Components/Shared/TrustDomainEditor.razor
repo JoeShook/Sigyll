@@ -6,14 +6,13 @@
 @* The Add and Edit dialogs for a trust domain, with the folder browser for its publishing paths. The Certificate
    Trust Domains page opens them with ShowAdd / ShowEdit and reloads when OnAdded / OnSaved fires. *@
 
-<FluentDialog Id="@TrustDomainDialogs.AddDomain" @bind-Hidden="@addDialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 600px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Add Trust Domain</FluentDialogHeader>
-    <FluentDialogBody>
-        <FluentTextField @bind-Value="newTrustDomainName" Label="Name" Style="width: 100%;" />
-        <FluentTextField @bind-Value="newTrustDomainDescription" Label="Description" Style="width: 100%; margin-top: 0.5rem;" />
-        <FluentNumberField @bind-Value="newTrustDomainExpiry" Label="CRL Validity (Days)" Min="1" Max="365"
+<SgDialog Id="@TrustDomainDialogs.AddDomain" @bind-Hidden="@addDialogHidden"
+              Style="min-width: 600px;" Resizable="true">
+    <Header>Add Trust Domain</Header>
+    <Body>
+        <FluentTextInput @bind-Value="newTrustDomainName" Label="Name" Style="width: 100%;" />
+        <FluentTextInput @bind-Value="newTrustDomainDescription" Label="Description" Style="width: 100%; margin-top: 0.5rem;" />
+        <SgNumberInput @bind-Value="newTrustDomainExpiry" Label="CRL Validity (Days)" Min="1" Max="365"
                            Style="width: 100%; margin-top: 0.5rem;" />
         <FluentSwitch @bind-Value="editApiSoftwareP12" Disabled="@(!Access.CanAdminister)"
                       Label="Make keys for the portal's API clients" Style="margin-top: 0.75rem;" />
@@ -30,14 +29,14 @@
                 On unless you switch it off. Off, the P12 holds the certificate, its key and the intermediate CAs only.
             </div>
         }
-        <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.5rem;">Certificate Server Base URLs</FluentLabel>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Certificate Server Base URLs</FluentText>
         @foreach (var url in newTrustDomainBaseUrls)
         {
-            <FluentStack Orientation="Orientation.Vertical" Style="gap: 0.25rem; margin-top: 0.25rem; padding: 0.5rem; border: 1px solid var(--neutral-stroke-rest); border-radius: 4px;">
+            <FluentStack Orientation="Orientation.Vertical" Style="gap: 0.25rem; margin-top: 0.25rem; padding: 0.5rem; border: 1px solid var(--colorNeutralStroke1); border-radius: 4px;">
                 <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end;">
-                    <FluentTextField @bind-Value="url.Value" Label="Base URL" Style="flex: 1;"
+                    <FluentTextInput @bind-Value="url.Value" Label="Base URL" Style="flex: 1;"
                                      Placeholder="http://host.docker.internal:5033" />
-                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.Delete())"
                                   Title="Remove base URL"
                                   OnClick="@(() => newTrustDomainBaseUrls.Remove(url))" />
@@ -45,7 +44,7 @@
                 <PublishingPathField @bind-Value="url.PublishingBasePath" OnBrowse="@(() => ShowFolderBrowser(url))" />
             </FluentStack>
         }
-        <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                       IconStart="@(new Icons.Regular.Size16.Add())"
                       OnClick="@(() => newTrustDomainBaseUrls.Add(new BaseUrlEntry()))"
                       Style="margin-top: 0.25rem;">
@@ -53,28 +52,27 @@
         </FluentButton>
         @if (publishingError != null)
         {
-            <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">@publishingError</FluentMessageBar>
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">@publishingError</FluentMessageBar>
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="AddTrustDomainAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="AddTrustDomainAsync"
                       Disabled="@(string.IsNullOrWhiteSpace(newTrustDomainName) || !Access.CanAdminister)">
             Create
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => addDialogHidden = true)">
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => addDialogHidden = true)">
             Cancel
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>
 
-<FluentDialog Id="@TrustDomainDialogs.EditDomain" @bind-Hidden="@editDialogHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 600px; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Edit Trust Domain</FluentDialogHeader>
-    <FluentDialogBody>
-        <FluentTextField @bind-Value="editTrustDomainName" Label="Name" Style="width: 100%;" />
-        <FluentTextField @bind-Value="editTrustDomainDescription" Label="Description" Style="width: 100%; margin-top: 0.5rem;" />
-        <FluentNumberField @bind-Value="editTrustDomainExpiry" Label="CRL Validity (Days)" Min="1" Max="365"
+<SgDialog Id="@TrustDomainDialogs.EditDomain" @bind-Hidden="@editDialogHidden"
+              Style="min-width: 600px;" Resizable="true">
+    <Header>Edit Trust Domain</Header>
+    <Body>
+        <FluentTextInput @bind-Value="editTrustDomainName" Label="Name" Style="width: 100%;" />
+        <FluentTextInput @bind-Value="editTrustDomainDescription" Label="Description" Style="width: 100%; margin-top: 0.5rem;" />
+        <SgNumberInput @bind-Value="editTrustDomainExpiry" Label="CRL Validity (Days)" Min="1" Max="365"
                            Style="width: 100%; margin-top: 0.5rem;" />
         <FluentSwitch @bind-Value="editRequireHardwareKeys" Disabled="@(!Access.CanAdminister)"
                       Label="Require CA keys held in an HSM" Style="margin-top: 0.75rem;" />
@@ -84,13 +82,13 @@
         </div>
         @if (editRequireHardwareKeys && editNonHardwareCaKeyCount > 0)
         {
-            <FluentMessageBar Id="hardware-keys-warning" Intent="@MessageIntent.Warning" AllowDismiss="false" Style="margin-top: 0.5rem;">
+            <FluentMessageBar Id="hardware-keys-warning" Intent="@MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.5rem;">
                 @editNonHardwareCaKeyCount @(editNonHardwareCaKeyCount == 1 ? "CA in this trust domain holds its key" : "CAs in this trust domain hold their keys")
                 outside an HSM and will stop issuing.
             </FluentMessageBar>
         }
-        <FluentSelect TOption="PqcChainPolicy" Items="@PqcChainPolicies" Label="Post-quantum certificates under a classical CA"
-                      OptionText="@DescribePqcChainPolicy" @bind-SelectedOption="editPqcChainPolicy"
+        <FluentSelect TOption="PqcChainPolicy" TValue="PqcChainPolicy" Items="@PqcChainPolicies" Label="Post-quantum certificates under a classical CA"
+                      OptionText="@DescribePqcChainPolicy" @bind-Value="editPqcChainPolicy"
                       Disabled="@(!Access.CanAdminister)" Style="width: 100%; margin-top: 0.75rem;" />
         <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
             A post-quantum certificate (ML-DSA, SLH-DSA, composite ML-DSA or ML-KEM) gets no quantum protection when any
@@ -98,19 +96,19 @@
         </div>
         @if (PqcHardwareConflict)
         {
-            <FluentMessageBar Id="pqc-hardware-conflict" Intent="@MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">
+            <FluentMessageBar Id="pqc-hardware-conflict" Intent="@MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">
                 @PqcChainRule.HardwareConflict
             </FluentMessageBar>
         }
         <TrustDomainProfilesSection @ref="offeredProfiles" TrustDomainId="@editTrustDomainId" Open="@(!editDialogHidden)" />
-        <FluentLabel Typo="Typography.Subject" Style="margin-top: 0.5rem;">Certificate Server Base URLs</FluentLabel>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Certificate Server Base URLs</FluentText>
         @foreach (var url in editTrustDomainBaseUrls)
         {
-            <FluentStack Orientation="Orientation.Vertical" Style="gap: 0.25rem; margin-top: 0.25rem; padding: 0.5rem; border: 1px solid var(--neutral-stroke-rest); border-radius: 4px;">
+            <FluentStack Orientation="Orientation.Vertical" Style="gap: 0.25rem; margin-top: 0.25rem; padding: 0.5rem; border: 1px solid var(--colorNeutralStroke1); border-radius: 4px;">
                 <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end;">
-                    <FluentTextField @bind-Value="url.Value" Label="Base URL" Style="flex: 1;"
+                    <FluentTextInput @bind-Value="url.Value" Label="Base URL" Style="flex: 1;"
                                      Placeholder="http://host.docker.internal:5033" />
-                    <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.Delete())"
                                   Title="Remove base URL"
                                   OnClick="@(() => editTrustDomainBaseUrls.Remove(url))" />
@@ -118,7 +116,7 @@
                 <PublishingPathField @bind-Value="url.PublishingBasePath" OnBrowse="@(() => ShowFolderBrowser(url))" />
             </FluentStack>
         }
-        <FluentButton Appearance="Appearance.Outline" Size="ButtonSize.Small"
+        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                       IconStart="@(new Icons.Regular.Size16.Add())"
                       OnClick="@(() => editTrustDomainBaseUrls.Add(new BaseUrlEntry()))"
                       Style="margin-top: 0.25rem;">
@@ -126,69 +124,68 @@
         </FluentButton>
         @if (publishingError != null)
         {
-            <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">@publishingError</FluentMessageBar>
+            <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">@publishingError</FluentMessageBar>
         }
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="SaveEditAsync"
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveEditAsync"
                       Disabled="@(string.IsNullOrWhiteSpace(editTrustDomainName) || !Access.CanAdminister || PqcHardwareConflict)">
             Save
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => editDialogHidden = true)">
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => editDialogHidden = true)">
             Cancel
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>
 
-<FluentDialog Id="@TrustDomainDialogs.Folder" @bind-Hidden="@folderBrowserHidden" Modal="true" TrapFocus="true"
-              Style="min-width: 600px; max-height: 80vh; position: relative;">
-    <div class="sigil-resize-handle"></div>
-    <FluentDialogHeader>Select Folder</FluentDialogHeader>
-    <FluentDialogBody>
+<SgDialog Id="@TrustDomainDialogs.Folder" @bind-Hidden="@folderBrowserHidden"
+              Style="min-width: 600px; max-height: 80vh;" Resizable="true">
+    <Header>Select Folder</Header>
+    <Body>
         <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: center; margin-bottom: 0.5rem;">
             <FluentCheckbox @bind-Value="folderBrowserUseRelative" Label="Relative path" />
             <FluentSpacer />
-            <FluentLabel Typo="Typography.Body" Style="color: var(--neutral-foreground-hint); font-size: 0.85rem;">
+            <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="color: var(--colorNeutralForeground3); font-size: 0.85rem;">
                 App root: @appBasePath
-            </FluentLabel>
+            </FluentText>
         </FluentStack>
-        <FluentTextField Value="@folderBrowserDisplayPath" ReadOnly="true" Label="Selected path"
+        <FluentTextInput Value="@folderBrowserDisplayPath" ReadOnly="true" Label="Selected path"
                          Style="width: 100%; margin-bottom: 0.5rem;" />
-        <div style="border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; max-height: 400px; overflow-y: auto;">
+        <div style="border: 1px solid var(--colorNeutralStroke1); border-radius: 4px; max-height: 400px; overflow-y: auto;">
             @if (!string.IsNullOrEmpty(folderBrowserCurrentPath) && Directory.GetParent(folderBrowserCurrentPath) != null)
             {
                 <div style="padding: 0.4rem 0.75rem; cursor: pointer; display: flex; align-items: center; gap: 0.5rem;"
                      @onclick="FolderBrowserNavigateUp"
                      class="hover-highlight">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowUp())" />
+                    <FluentIcon Value="@(new Icons.Regular.Size16.ArrowUp())" Color="Color.Primary" />
                     <span>..</span>
                 </div>
             }
             @foreach (var dir in folderBrowserSubdirectories)
             {
                 <div style="padding: 0.4rem 0.75rem; cursor: pointer; display: flex; align-items: center; gap: 0.5rem;
-                            @(dir == folderBrowserSelectedSubdir ? "background: var(--accent-fill-rest); color: var(--foreground-on-accent-rest);" : "")"
+                            @(dir == folderBrowserSelectedSubdir ? "background: var(--colorBrandBackground); color: var(--colorNeutralForegroundOnBrand);" : "")"
                      @onclick="@(() => FolderBrowserSelectDir(dir))"
                      @ondblclick="@(() => FolderBrowserNavigateInto(dir))"
                      class="hover-highlight">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.Folder())" />
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Folder())" Color="Color.Primary" />
                     <span>@Path.GetFileName(dir)</span>
                 </div>
             }
             @if (folderBrowserSubdirectories.Count == 0)
             {
-                <div style="padding: 0.75rem; color: var(--neutral-foreground-hint); font-style: italic;">
+                <div style="padding: 0.75rem; color: var(--colorNeutralForeground3); font-style: italic;">
                     No subdirectories
                 </div>
             }
         </div>
-    </FluentDialogBody>
-    <FluentDialogFooter>
-        <FluentButton Appearance="Appearance.Accent" OnClick="FolderBrowserConfirm">
+    </Body>
+    <Footer>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="FolderBrowserConfirm">
             Select
         </FluentButton>
-        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => folderBrowserHidden = true)">
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => folderBrowserHidden = true)">
             Cancel
         </FluentButton>
-    </FluentDialogFooter>
-</FluentDialog>
+    </Footer>
+</SgDialog>

@@ -23,7 +23,7 @@
         {
             <p class="panel-empty">Any name its certificate profiles allow.</p>
         }
-        <FluentButton Appearance="Appearance.Stealth" OnClick="@Open" data-testid="name-rule-edit"
+        <FluentButton Appearance="ButtonAppearance.Subtle" OnClick="@Open" data-testid="name-rule-edit"
                       IconStart="@(new Icons.Regular.Size16.Edit())">@(Rule.Limits ? "Change" : "Limit to a prefix")</FluentButton>
     }
     else
@@ -32,11 +32,11 @@
             One address per line, each ending in a slash, such as <code>https://app.example.org/client/</code>.
             Every name the app asks for must then be a URI that starts with one of them. Leave it empty for no limit.
         </p>
-        <FluentTextArea @bind-Value="_text" Rows="3" Style="width: 100%;" AriaLabel="@($"URI prefixes for {Client.Name}")"
+        <FluentTextArea @bind-Value="_text" Height="4.5rem" Style="width: 100%;" AriaLabel="@($"URI prefixes for {Client.Name}")"
                         data-testid="name-rule-text" Placeholder="https://app.example.org/client/" />
         <div class="grant-form">
-            <FluentButton Appearance="Appearance.Accent" Disabled="@_busy" OnClick="@Save" data-testid="name-rule-save">Save</FluentButton>
-            <FluentButton Appearance="Appearance.Outline" Disabled="@_busy" OnClick="@(() => _editing = false)">Close</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="@Save" data-testid="name-rule-save">Save</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => _editing = false)">Close</FluentButton>
             @if (_error is not null)
             {
                 <span role="alert" class="state state-bad" data-testid="name-rule-error">@_error</span>

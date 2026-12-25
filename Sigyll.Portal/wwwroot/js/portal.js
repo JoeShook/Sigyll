@@ -3,57 +3,37 @@
 //                         Joseph.Shook@Surescripts.com
 // See LICENSE in the project root for license information.
 
-// On a narrow screen the nav menu starts collapsed, so the page (and the landing galaxy) get the width.
-// Expanding it again is the menu button. Crossing back to a wide window opens it, which is how it is drawn.
+// The side menu folds down to its icons from the header's menu button. On a narrow screen it starts folded, so the
+// page (and the landing galaxy) get the width; crossing back to a wide window opens it. The layout is drawn
+// without a circuit, and enhanced navigation draws the menu open again, so the state is kept here.
 (function () {
     var narrow = window.matchMedia('(max-width: 860px)');
-    var wasNarrow = narrow.matches;
+    var collapsed = narrow.matches;
 
-    function expander() {
-        return document.querySelector('.fluent-nav-menu .expander');
+    function apply() {
+        var nav = document.querySelector('.app-nav');
+        if (!nav) return;
+        nav.classList.toggle('collapsed', collapsed);
     }
 
-    function fitNav() {
-        var button = expander();
-        if (!button) return false;
-        var nav = document.querySelector('.fluent-nav-menu');
-        var wide = nav && nav.getBoundingClientRect().width > 80;
-        if (narrow.matches && wide && button.getAttribute('aria-expanded') !== 'false') button.click();
-        nav = document.querySelector('.fluent-nav-menu');
-        return !narrow.matches || (nav && nav.getBoundingClientRect().width <= 80);
-    }
+    // The header's menu button. On a phone-width screen its checkbox opens the menu over the page (look.css). On a
+    // wider one the same press folds the menu down to its icons and back.
+    document.addEventListener('change', function (e) {
+        if (!e.target || e.target.id !== 'app-nav-toggle') return;
+        if (window.matchMedia('(max-width: 640px)').matches) return;
+        collapsed = !collapsed;
+        apply();
+    });
+    narrow.addEventListener('change', function () {
+        collapsed = narrow.matches;
+        apply();
+    });
 
-    // The menu's click handler arrives with the Fluent script, after this file. Retry until the rail collapses.
-    var tries = 0;
-    function untilFit() {
-        tries += 1;
-        if (!fitNav() && tries < 40) window.setTimeout(untilFit, 100);
-    }
-
-    function onChange() {
-        var button = expander();
-        if (button && !narrow.matches && wasNarrow && button.getAttribute('aria-expanded') !== 'true')
-            button.click();
-        wasNarrow = narrow.matches;
-        tries = 0;
-        untilFit();
-    }
-
-    untilFit();
-    narrow.addEventListener('change', onChange);
-    window.addEventListener('load', untilFit);
+    apply();
+    document.addEventListener('DOMContentLoaded', apply);
     if (window.Blazor && window.Blazor.addEventListener)
-        window.Blazor.addEventListener('enhancedload', untilFit);
+        window.Blazor.addEventListener('enhancedload', apply);
 })();
-
-// The header's menu button. On a phone-width screen its checkbox opens the menu over the page (look.css). On a
-// wider one the same press folds the menu down to its icons and back, through the menu's own hidden control.
-document.addEventListener('change', function (e) {
-    if (!e.target || e.target.id !== 'app-nav-toggle') return;
-    if (window.matchMedia('(max-width: 640px)').matches) return;
-    var own = document.querySelector('.fluent-nav-menu .expander');
-    if (own) own.click();
-});
 
 // Development-only demo logins on the Login page: a button carries the account to fill in; you still press Log in.
 document.addEventListener('click', function (e) {

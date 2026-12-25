@@ -11,7 +11,7 @@
 @inject OperatorAccess Access
 
 <div id="trust-domain-profiles" style="margin-top: 0.75rem;">
-    <FluentLabel Typo="Typography.Subject">Certificate profiles offered in this trust domain</FluentLabel>
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Certificate profiles offered in this trust domain</FluentText>
     <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
         Certificates are issued in this trust domain only from the profiles ticked here, by an operator or for the
         portal. A new profile starts ticked in every trust domain; untick the ones this trust domain should not issue.
@@ -31,7 +31,7 @@
             var type = group.Key;
             var ticked = group.Count(r => r.Offered);
             <div class="offered-profile-group" data-certificate-type="@type"
-                 style="margin-top: 0.5rem; padding: 0.5rem; border: 1px solid var(--neutral-stroke-rest); border-radius: 4px;">
+                 style="margin-top: 0.5rem; padding: 0.5rem; border: 1px solid var(--colorNeutralStroke1); border-radius: 4px;">
                 @* The name and the count wrap between themselves on a phone; the two buttons stay side by side. *@
                 <div style="display: flex; align-items: center; gap: 0.5rem;">
                     <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; margin-right: auto; min-width: 0;">
@@ -39,11 +39,11 @@
                         <span style="font-size: 0.8rem; opacity: 0.7; white-space: nowrap;">@ticked of @group.Count() offered</span>
                     </div>
                     <div style="display: flex; flex-shrink: 0;">
-                        <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
+                        <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small"
                                       Disabled="@(!Access.CanAdminister || ticked == group.Count())"
                                       Title="@($"Offer every {TypeName(type).ToLowerInvariant()} profile")"
                                       OnClick="@(() => SetGroup(type, true))">Select all</FluentButton>
-                        <FluentButton Appearance="Appearance.Stealth" Size="ButtonSize.Small"
+                        <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small"
                                       Disabled="@(!Access.CanAdminister || ticked == 0)"
                                       Title="@($"Offer no {TypeName(type).ToLowerInvariant()} profile")"
                                       OnClick="@(() => SetGroup(type, false))">Clear</FluentButton>
@@ -53,7 +53,7 @@
                     @foreach (var row in group)
                     {
                         var offered = row;
-                        <FluentCheckbox Value="@offered.Offered" ValueChanged="@(value => offered.Offered = value)"
+                        <FluentCheckbox Value="@offered.Offered" ValueChanged="@((bool value) => offered.Offered = value)"
                                         Disabled="@(!Access.CanAdminister)" Label="@offered.Profile.Name"
                                         title="@offered.Profile.Description" />
                     }
@@ -62,7 +62,7 @@
         }
         @if (rows.All(r => !r.Offered))
         {
-            <FluentMessageBar Id="no-profiles-offered" Intent="@MessageIntent.Warning" AllowDismiss="false" Style="margin-top: 0.5rem;">
+            <FluentMessageBar Id="no-profiles-offered" Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.5rem;">
                 With no profile ticked, nothing can be issued in this trust domain.
             </FluentMessageBar>
         }

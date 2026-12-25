@@ -1,0 +1,97 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@* A dialog written in the page and shown or hidden with a flag. FluentDialog itself is opened and closed by
+   calling it, so this keeps the flag and the dialog in step: it opens when Hidden turns false and closes when
+   it turns true. A click outside it does not close it, and sigyll.js keeps Escape from closing it; if it is
+   closed some other way, the flag follows. *@
+
+<FluentDialog @ref="dialog" Id="@DialogId" Class="@PanelClass" Style="@PanelStyle" Modal="true"
+              OnStateChange="OnStateChangeAsync" @attributes="AdditionalAttributes">
+    <FluentDialogBody>
+        <TitleTemplate>
+            <div class="sg-dialog-header">@Header</div>
+        </TitleTemplate>
+        <ChildContent>
+            @if (Resizable)
+            {
+                <div class="sigil-resize-handle"></div>
+            }
+            <div class="sg-dialog-body" style="@BodyStyle">@Body</div>
+        </ChildContent>
+        <ActionTemplate>
+            @Footer
+        </ActionTemplate>
+    </FluentDialogBody>
+</FluentDialog>
+
+@code {
+    private FluentDialog? dialog;
+
+    // Whether the dialog on the page has been asked to open.
+    private bool shown;
+
+    [Parameter] public string? Id { get; set; }
+    [Parameter] public string? Class { get; set; }
+
+    // FluentDialog is shown and hidden by its id, so it always has one.
+    private readonly string generatedId = "sg-dialog-" + Guid.NewGuid().ToString("N")[..8];
+    private string DialogId => string.IsNullOrEmpty(Id) ? generatedId : Id;
+
+    private string PanelClass => string.IsNullOrEmpty(Class) ? "sg-dialog" : "sg-dialog " + Class;
+
+    /// <summary>Applied to the dialog's panel, for example a minimum width.</summary>
+    [Parameter] public string? Style { get; set; }
+
+    // The panel is 640px wide unless told otherwise and never wider than the screen. A width given the old way,
+    // as --dialog-width, still counts.
+    private string PanelStyle =>
+        "width: 640px; max-width: calc(100vw - 1rem); " + (Style ?? string.Empty).Replace("--dialog-width:", "width:");
+
+    /// <summary>Applied to the part between the header and the buttons.</summary>
+    [Parameter] public string? BodyStyle { get; set; }
+
+    [Parameter] public bool Hidden { get; set; } = true;
+    [Parameter] public EventCallback<bool> HiddenChanged { get; set; }
+
+    /// <summary>Whether the dialog has a handle on its right edge to make it wider.</summary>
+    [Parameter] public bool Resizable { get; set; }
+
+    [Parameter] public RenderFragment? Header { get; set; }
+    [Parameter] public RenderFragment? Body { get; set; }
+    [Parameter] public RenderFragment? Footer { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)]
+    public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (dialog is null) return;
+
+        if (!Hidden && !shown)
+        {
+            shown = true;
+            await dialog.ShowAsync();
+        }
+        else if (Hidden && shown)
+        {
+            shown = false;
+            await dialog.HideAsync();
+        }
+    }
+
+    private async Task OnStateChangeAsync(DialogEventArgs args)
+    {
+        // Closed on the page itself, not by the flag.
+        if (args.State != DialogState.Closed || !shown) return;
+
+        shown = false;
+        if (!Hidden)
+        {
+            Hidden = true;
+            await HiddenChanged.InvokeAsync(true);
+        }
+    }
+}

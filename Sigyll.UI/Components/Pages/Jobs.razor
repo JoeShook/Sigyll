@@ -9,17 +9,17 @@
 
 <PageTitle>Sigyll - Jobs</PageTitle>
 
-<FluentLabel Typo="Typography.PageTitle">Jobs</FluentLabel>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">Jobs</FluentText>
 
 @if (isLoading)
 {
-    <FluentProgressRing Style="margin: 2rem auto; display: block;" />
+    <FluentSpinner Style="margin: 2rem auto; display: block;" />
 }
 else
 {
     @* --- Recurring Jobs --- *@
     <FluentCard Style="margin-top: 1rem;">
-        <FluentLabel Typo="Typography.Subject">Recurring Jobs</FluentLabel>
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Recurring Jobs</FluentText>
 
         @if (recurringJobs.Count == 0)
         {
@@ -31,10 +31,10 @@ else
                 <PropertyColumn Property="@(j => j.JobId)" Title="Job" />
                 <TemplateColumn Title="Schedule (Cron)">
                     <FluentStack Orientation="Orientation.Horizontal" VerticalAlignment="VerticalAlignment.Center" Style="gap: 0.5rem;">
-                        <FluentTextField @bind-Value="@context.EditableCron" ReadOnly="@(!Access.CanAdminister)" Style="width: 160px; font-family: monospace;" />
+                        <FluentTextInput @bind-Value="@context.EditableCron" ReadOnly="@(!Access.CanAdminister)" Style="width: 160px; font-family: monospace;" />
                         @if (context.EditableCron != context.OriginalCron)
                         {
-                            <FluentButton Appearance="Appearance.Accent" OnClick="@(() => SaveCron(context))">Save</FluentButton>
+                            <FluentButton Appearance="ButtonAppearance.Primary" OnClick="@(() => SaveCron(context))">Save</FluentButton>
                         }
                     </FluentStack>
                     @if (context.CronError != null)
@@ -52,11 +52,11 @@ else
                 <TemplateColumn Title="Result">
                     @if (context.LastResult == "Succeeded")
                     {
-                        <FluentBadge Appearance="Appearance.Accent" BackgroundColor="#2e7d32" Color="white">Succeeded</FluentBadge>
+                        <FluentBadge Class="sg-badge-accent" BackgroundColor="#2e7d32" Style="color: white;">Succeeded</FluentBadge>
                     }
                     else if (context.LastResult == "Failed")
                     {
-                        <FluentBadge BackgroundColor="#c62828" Color="white" title="@context.LastError">Failed</FluentBadge>
+                        <FluentBadge BackgroundColor="#c62828" title="@context.LastError" Style="color: white;">Failed</FluentBadge>
                         <div style="font-size: 0.8rem; white-space: normal;">@context.LastError</div>
                     }
                     else
@@ -66,7 +66,7 @@ else
                 </TemplateColumn>
                 <TemplateColumn Title="Next Run">@When(context.NextRunAt)</TemplateColumn>
                 <TemplateColumn Title="Actions">
-                    <FluentButton Appearance="Appearance.Outline" Disabled="@(!Access.CanOperate)" OnClick="@(() => TriggerJob(context))">Run Now</FluentButton>
+                    <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@(!Access.CanOperate)" OnClick="@(() => TriggerJob(context))">Run Now</FluentButton>
                 </TemplateColumn>
             </FluentDataGrid>
 
@@ -81,7 +81,7 @@ else
     </FluentCard>
 
     @* --- CRL Status grouped by TrustDomain --- *@
-    <FluentLabel Typo="Typography.Subject" Style="margin-top: 1rem;">CRL Auto-Renewal Status</FluentLabel>
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 1rem;">CRL Auto-Renewal Status</FluentText>
 
     @if (crlStatuses.Count == 0)
     {
@@ -94,7 +94,7 @@ else
         @foreach (var group in crlStatusesByTrustDomain)
         {
             <FluentCard Style="margin-top: 0.5rem;">
-                <FluentLabel Typo="Typography.Body" Weight="FontWeight.Bold">@group.Key</FluentLabel>
+                <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body sg-typo-bold">@group.Key</FluentText>
                 <FluentDataGrid Items="@group.Value.AsQueryable()" Style="margin-top: 0.25rem;">
                     <PropertyColumn Property="@(s => s.CaName)" Title="CA" />
                     <PropertyColumn Property="@(s => s.LatestCrlNumber)" Title="CRL #" />
@@ -111,16 +111,16 @@ else
                     <TemplateColumn Title="Status">
                         @if (context.NeedsRenewal)
                         {
-                            <FluentBadge Appearance="Appearance.Accent" BackgroundColor="#e65100" Color="white">Renewal Due</FluentBadge>
+                            <FluentBadge Class="sg-badge-accent" BackgroundColor="#e65100" Style="color: white;">Renewal Due</FluentBadge>
                         }
                         else
                         {
-                            <FluentBadge Appearance="Appearance.Accent" BackgroundColor="var(--sg-good)" Color="white">Current</FluentBadge>
+                            <FluentBadge Class="sg-badge-accent" BackgroundColor="var(--sg-good)" Style="color: white;">Current</FluentBadge>
                         }
                     </TemplateColumn>
                     <PropertyColumn Property="@(s => s.RevokedCount)" Title="Revocations" />
                     <TemplateColumn Title="Actions">
-                        <FluentButton Appearance="Appearance.Outline"
+                        <FluentButton Appearance="ButtonAppearance.Outline"
                                       Disabled="@(context.IsGenerating || !Access.CanOperate)"
                                       OnClick="@(() => GenerateCrl(context))">
                             @(context.HasCrl ? "Regenerate CRL" : "Generate CRL")

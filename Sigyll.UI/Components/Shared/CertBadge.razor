@@ -8,7 +8,7 @@
 @if (!(HideValid && Status == CertificateStatus.Valid))
 {
     <span role="img" aria-label="@AccessibleName()">
-        <FluentBadge BackgroundColor="@GetBackgroundColor()" Color="white" Style="font-size: 0.75rem;">
+        <FluentBadge BackgroundColor="@GetBackgroundColor()" Style="color: white; font-size: 0.75rem;">
             @GetLabel()
         </FluentBadge>
     </span>

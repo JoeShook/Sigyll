@@ -3,10 +3,10 @@ html, body {
     margin: 0;
 }
 
-/* Follow the Fluent theme (set by FluentDesignTheme) so static Identity pages also adapt. */
+/* Follow the Fluent theme (body data-theme, set by FluentUI) so static Identity pages also adapt. */
 body {
     background-color: var(--sg-canvas, #0b1220);
-    color: var(--neutral-foreground-rest, #e8e8e8);
+    color: var(--colorNeutralForeground1, #e8e8e8);
 }
 
 a, .btn-link {

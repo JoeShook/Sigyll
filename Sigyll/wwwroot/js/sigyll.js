@@ -73,7 +73,7 @@ window.sigilDownloadText = function(fileName, text, mimeType) {
     setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
 };
 
-// FluentDataGrid v4 quirk: when GridTemplateColumns uses minmax/fr/auto and
+// FluentDataGrid quirk: when GridTemplateColumns uses minmax/fr/auto and
 // ResizableColumns="true", the resize handles only become reliably grabbable
 // after the first drag — Fluent's own moveHandler converts every minmax track
 // to a fixed pixel width and sets tableLayout: fixed at that point. We do the
@@ -83,13 +83,13 @@ window.sigilFreezeResizableGrids = function() {
     requestAnimationFrame(function() {
         document.querySelectorAll('table.fluent-data-grid').forEach(function(grid) {
             if (grid.dataset.sigilFrozen === '1') return;
-            if (grid.querySelectorAll('.actual-resize-handle').length === 0) return;
+            if (grid.querySelectorAll('[actual-resize-handle], [resize-handle]').length === 0) return;
             var profile = grid.style.gridTemplateColumns || '';
             if (!/minmax\(|fr\b|\bauto\b/.test(profile)) {
                 grid.dataset.sigilFrozen = '1';
                 return;
             }
-            var headers = grid.querySelectorAll('thead .column-header');
+            var headers = grid.querySelectorAll('thead th[cell-type="columnheader"]');
             if (headers.length === 0) return;
             var widths = [];
             for (var i = 0; i < headers.length; i++) {
@@ -123,6 +123,19 @@ document.addEventListener('contextmenu', function(e) {
         } catch (err) { /* page navigated away; ref is stale */ }
     }
 });
+// A click on a tree row selects it and leaves its branch as it is; only the arrow opens or closes a branch.
+// FluentUI 5's tree does both on any click unless the click is marked as handled, so a click that is not on
+// the arrow is marked here, before the tree sees it, and the row is selected the way the tree would.
+document.addEventListener('click', function(e) {
+    var item = e.target && e.target.closest && e.target.closest('fluent-tree-item');
+    if (!item) return;
+    var path = e.composedPath ? e.composedPath() : [];
+    for (var i = 0; i < path.length && path[i] !== item; i++) {
+        if (path[i].getAttribute && path[i].getAttribute('part') === 'chevron') return;
+    }
+    e.preventDefault();
+    item.selected = true;
+}, true);
 // A click on the tree row that is already the current one changes nothing in the tree, so the page is told:
 // it is how to get back to a CA from one of its certificates. Not for the arrow that opens or closes a branch.
 document.addEventListener('click', function(e) {
@@ -130,7 +143,7 @@ document.addEventListener('click', function(e) {
     if (!item || !item.id) return;
     var path = e.composedPath ? e.composedPath() : [];
     for (var i = 0; i < path.length && path[i] !== item; i++) {
-        if (path[i].classList && path[i].classList.contains('expand-collapse-button')) return;
+        if (path[i].getAttribute && path[i].getAttribute('part') === 'chevron') return;
     }
     var ref = window.sigilTreeMenuRef;
     if (ref) {
@@ -243,30 +256,31 @@ window.sigilHighlightTree = function(selectedId, issuerId) {
     }
 };
 
+// A dialog's visible panel is the <dialog> element inside the fluent-dialog (its shadow part "dialog").
+function sigilDialogPanel(dialog) {
+    return dialog && dialog.shadowRoot && dialog.shadowRoot.querySelector('dialog');
+}
+
 window.sigilDialogResize = (function() {
     document.addEventListener('mousedown', function(e) {
         var handle = e.target.closest('.sigil-resize-handle');
         if (!handle) return;
         e.preventDefault();
         var dialog = handle.closest('fluent-dialog');
-        if (!dialog) return;
-        var control = dialog.shadowRoot && dialog.shadowRoot.querySelector('[part="control"]');
-        var target = control || dialog;
-        var rect = target.getBoundingClientRect();
+        var panel = sigilDialogPanel(dialog);
+        if (!panel) return;
+        var rect = panel.getBoundingClientRect();
         var centerX = rect.left + rect.width / 2;
         // Capture the dialog's declared min-width once and honor it during resize.
-        // (After the first resize we overwrite style.minWidth, so we cache it.)
         var floorW = parseInt(dialog.getAttribute('data-sigil-min-width'));
         if (!floorW) {
-            floorW = parseInt(dialog.style.minWidth)
-                  || parseInt(getComputedStyle(dialog).minWidth)
-                  || 500;
+            floorW = parseInt(getComputedStyle(panel).minWidth) || 500;
             dialog.setAttribute('data-sigil-min-width', floorW);
         }
         function onMove(ev) {
             var newW = Math.max(floorW, 2 * (ev.clientX - centerX));
-            dialog.style.setProperty('--dialog-width', newW + 'px');
-            dialog.style.minWidth = newW + 'px';
+            // The dialog's own width comes from a rule outside it, which an ordinary inline width would lose to.
+            panel.style.setProperty('width', newW + 'px', 'important');
         }
         function onUp() {
             document.removeEventListener('mousemove', onMove);
@@ -277,22 +291,18 @@ window.sigilDialogResize = (function() {
     });
 })();
 
-// Dialogs can be dragged by their header, to see what is behind them. The visible panel is the shadow part
-// "control"; it is shifted with a transform, kept on screen, and put back in the centre when the dialog closes.
+// Dialogs can be dragged by their header, to see what is behind them. The panel is shifted with a transform,
+// kept on screen, and put back in the centre when the dialog closes.
 (function() {
-    var interactive = 'button, a, input, select, textarea, label, fluent-button, fluent-anchor, fluent-text-field, '
-        + 'fluent-select, fluent-combobox, fluent-checkbox, fluent-switch, [role="button"]';
-
-    function panelOf(dialog) {
-        return dialog.shadowRoot && dialog.shadowRoot.querySelector('[part="control"]');
-    }
+    var interactive = 'button, a, input, select, textarea, label, fluent-button, fluent-anchor-button, fluent-link, '
+        + 'fluent-text-input, fluent-dropdown, fluent-checkbox, fluent-switch, [role="button"]';
 
     document.addEventListener('mousedown', function(e) {
         if (e.button !== 0) return;
-        var header = e.target.closest('.fluent-dialog-header');
+        var header = e.target.closest('.sg-dialog-header');
         if (!header || e.target.closest(interactive)) return;
         var dialog = header.closest('fluent-dialog');
-        var panel = dialog && panelOf(dialog);
+        var panel = sigilDialogPanel(dialog);
         if (!panel) return;
         e.preventDefault();
 
@@ -320,17 +330,29 @@ window.sigilDialogResize = (function() {
         document.addEventListener('mouseup', onUp);
     });
 
-    new MutationObserver(function(records) {
-        records.forEach(function(record) {
-            var dialog = record.target;
-            if (dialog.localName !== 'fluent-dialog' || !dialog.hasAttribute('hidden')) return;
-            delete dialog.dataset.sigyllDragX;
-            delete dialog.dataset.sigyllDragY;
-            var panel = panelOf(dialog);
-            if (panel) panel.style.transform = '';
-        });
-    }).observe(document.documentElement, { attributes: true, attributeFilter: ['hidden'], subtree: true });
+    // A fluent-dialog says when it has opened or closed.
+    document.addEventListener('toggle', function(e) {
+        var dialog = e.target;
+        if (!dialog || dialog.localName !== 'fluent-dialog') return;
+        var panel = sigilDialogPanel(dialog);
+        if (!panel || panel.open) return;
+        delete dialog.dataset.sigyllDragX;
+        delete dialog.dataset.sigyllDragY;
+        panel.style.transform = '';
+    }, true);
 })();
+
+// A dialog written in a page (SgDialog) closes from its own buttons. Escape would close it without telling the
+// page what to do with what was typed, so the key is kept from the dialog; the Trust Domains page gives it a
+// meaning of its own (explorer-keys.js). A list of choices open inside the dialog still closes on Escape.
+document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Escape') return;
+    var open = Array.from(document.querySelectorAll('fluent-dialog.sg-dialog')).some(function(dialog) {
+        var panel = sigilDialogPanel(dialog);
+        return panel && panel.open;
+    });
+    if (open) e.preventDefault();
+}, true);
 
 window.sigilColResize = function(table) {
     if (!table) return;
