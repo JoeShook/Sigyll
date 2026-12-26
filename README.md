@@ -21,6 +21,7 @@ audits CAs are held to (WebTrust for CAs, ETSI EN 319 411, and healthcare framew
 
 | Read | For |
 |---|---|
+| [Architecture](Sigyll/docs/ARCHITECTURE.md) | A map of who reaches Sigyll, through which door, and what relying parties read |
 | [Security architecture](Sigyll/docs/SECURITY-ARCHITECTURE.md) | How Sigyll protects keys, issuance, revocation and the audit record |
 | [Audit readiness](Sigyll/docs/AUDIT-READINESS.md) | The controls CA audits examine, what is in place, and the plan for the rest |
 | [Security policy](SECURITY.md) | How to report a vulnerability |
