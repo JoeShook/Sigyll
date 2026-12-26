@@ -159,6 +159,11 @@ builder.Services.AddHttpClient<CaApiClient>((sp, client) =>
                 HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
         return handler;
     });
+// The portal's own key for its calls to the CA: made and replaced on the CA connection page.
+Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton(builder.Services, TimeProvider.System);
+builder.Services.AddSingleton<Sigyll.Portal.Services.CaCall.CaCallKeyProtector>();
+builder.Services.AddSingleton<Sigyll.Portal.Services.CaCall.CaCallSigner>();
+builder.Services.AddScoped<Sigyll.Portal.Services.CaCall.CaCallKeyService>();
 builder.Services.AddScoped<CatalogService>();
 builder.Services.AddSingleton<IssuancePolicyService>();
 builder.Services.AddScoped<DomainValidationService>();
@@ -192,6 +197,10 @@ else
 builder.Services.AddHsts(options => options.MaxAge = TimeSpan.FromDays(365));
 
 var app = builder.Build();
+
+// A key handed over in the settings is read now, so one that does not read stops the portal here and not at its first call.
+if (app.Services.GetRequiredService<Sigyll.Portal.Services.CaCall.CaCallSigner>().SetByDeployment)
+    app.Logger.LogInformation("Calls to the CA are signed with the key from Portal:CaCall:PrivateKey");
 
 // Seed data. The schema is Flyway's (dist/AlloyDB/portal), applied before the portal starts.
 using (var scope = app.Services.CreateScope())

@@ -65,6 +65,7 @@ public class LookScreenshots
         ("external-requests", "/external-requests"),
         ("operators", "/admin/operators"),
         ("settings", "/admin/settings"),
+        ("portal-keys", "/admin/portal-keys"),
         ("account", "/Account/Manage"),
     ];
 
@@ -146,6 +147,7 @@ public class LookScreenshots
         factory.StartServer();
         var totpKey = await CreateAdminAsync(factory.Services);
         var trustDomainId = await SeedAsync(factory.Services);
+        await SeedPortalKeysAsync(factory.Services);
 
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
@@ -193,6 +195,12 @@ public class LookScreenshots
                     catch (TimeoutException) { }
                     await page.WaitForTimeoutAsync(2500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
+                    if (name == "portal-keys")
+                    {
+                        // The list of keys is below the form.
+                        await page.Locator(".pk-key").Last.ScrollIntoViewIfNeededAsync();
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-list.png") });
+                    }
                 }
 
                 foreach (var (name, path, button) in Dialogs)
@@ -281,6 +289,36 @@ public class LookScreenshots
 
     // A trust domain with a root, an intermediate, a few certificates in different states, and CRLs; and a second
     // trust domain whose root came without its key, so its CRL has to be replaced by hand.
+    /// <summary>Keys for the Portal keys page to list: one in use, one about to expire, one revoked.</summary>
+    private static async Task SeedPortalKeysAsync(IServiceProvider services)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<SigyllDbContext>>().CreateDbContextAsync();
+        var now = DateTime.UtcNow;
+        foreach (var (name, expiresInDays, usedMinutesAgo, revoked) in new (string, int, int?, bool)[]
+                 {
+                     ("Portal at portal.lakeside.example", 340, 2, false),
+                     ("Portal at portal.lakeside.example (before)", 12, 90, false),
+                     ("Portal at staging.lakeside.example", 200, null, true),
+                 })
+        {
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            db.RaCallerKeys.Add(new RaCallerKey
+            {
+                Name = name,
+                KeyId = Sigyll.Contracts.RaCallKey.KeyIdOf(key),
+                PublicKeyPem = key.ExportSubjectPublicKeyInfoPem(),
+                CreatedBy = AdminEmail,
+                CreatedAt = now.AddDays(expiresInDays - 365),
+                ExpiresAt = now.AddDays(expiresInDays),
+                LastUsedAt = usedMinutesAgo is { } minutes ? now.AddMinutes(-minutes) : null,
+                RevokedAt = revoked ? now.AddDays(-3) : null,
+                RevokedBy = revoked ? AdminEmail : null,
+            });
+        }
+        await db.SaveChangesAsync();
+    }
+
     private static async Task<int> SeedAsync(IServiceProvider services)
     {
         await using var scope = services.CreateAsyncScope();

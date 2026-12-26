@@ -29,12 +29,12 @@ under the Aspire AppHost on a desktop, with Vault in place of Secret Manager.
 
 | Part | What it is | Reached by |
 |---|---|---|
-| Sigyll admin (the CA) | Issues, renews and revokes; signs CRLs on a schedule; holds trust domains, certificate profiles, recipes and the audit trail | Operators, through the sign-in proxy; the portal, through the RA API |
+| Sigyll admin (the CA) | Issues, renews and revokes; signs CRLs on a schedule; holds trust domains, certificate profiles, recipes and the audit trail | Operators, through the sign-in proxy; the portal, through the RA API, each call signed with the portal's own key |
 | Sigyll portal (the RA) | Requests and the approval queue, API clients and their grants, ACME accounts and orders | People in a browser, apps on the REST API, ACME clients |
 | Accounts service | An OpenID Connect provider the portal hands sign-in to | The portal, with a signed client key |
 | Publication point | A web server or storage bucket holding CRLs and CA certificates | The CA writes; anyone reads |
 | Database | One PostgreSQL server with a CA database and a portal database, both owned by Flyway scripts | The CA and the portal, each its own database |
-| Secret store | The master key that wraps CA keys, and the RA API's shared key | Both apps, at start |
+| Secret store | The master key that wraps CA keys. Until a deployment retires it, also the RA API's shared key of earlier releases | Both apps, at start |
 
 ### The three doors of the portal
 
@@ -69,6 +69,7 @@ only says which lines of the map to trust.
 | People to portal pages | In use | Sign-in goes to the accounts service |
 | Apps to the REST API | In use | UdapEd is the first client |
 | Scheduled CRLs to the publication point | In use | |
+| Portal to CA, signed calls | Built; each deployment switches over once | The portal makes its key on its CA Connection page and an Admin registers the public half on the CA's Portal Keys page. Until then, and while `Ra:ApiKey` is still set, the shared key of earlier releases lets the portal in. See [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md), "Separation of duties" |
 | ACME accounts, orders, http-01 | Built, off by default | Behind `Acme:Enabled`. Not yet tried with a real ACME client |
 | Page for the binding credential | Not built | The service exists; RA staff have no page for step 2 |
 | UDAP names over ACME | Not built | ACME orders take DNS names only. A UDAP client certificate carries a URI name, so step 4 needs a rule for it |

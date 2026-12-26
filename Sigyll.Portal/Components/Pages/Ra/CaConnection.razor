@@ -1,0 +1,363 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@page "/ra/ca-connection"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "PortalAdmin")]
+@using Microsoft.AspNetCore.Authorization
+@using Sigyll.Portal.Services.CaCall
+@inject CaCallKeyService Keys
+@inject AuthenticationStateProvider AuthState
+@inject NavigationManager Navigation
+
+<PageTitle>CA connection</PageTitle>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: .5rem;">CA connection</FluentText>
+<FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8;">
+    This portal holds no CA key: it asks the CA to sign. It proves each request is its own by signing it with a key
+    made here. The CA keeps the public half. Four steps, in order.
+</FluentText>
+
+@if (_message is not null)
+{
+    <FluentCard data-testid="ca-message" Style="margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);">@_message</FluentCard>
+}
+@if (_error is not null)
+{
+    <FluentCard role="alert" data-testid="ca-error" Style="margin-bottom: 1rem; border-left: 4px solid var(--error, #c62828);">@_error</FluentCard>
+}
+
+@if (_view is null)
+{
+    <FluentSpinner />
+}
+else
+{
+    var locked = _busy || _view.SetByDeployment;
+    var inUse = _view.Keys.FirstOrDefault(k => k.InUse);
+    var waiting = _view.Keys.FirstOrDefault(k => !k.InUse);
+    var shown = waiting ?? inUse;
+    var now = DateTime.UtcNow;
+
+    @if (_view.SetByDeployment)
+    {
+        <FluentCard Style="margin-bottom: 1.25rem;">
+            The key is set in the deployment's settings (<code>Portal:CaCall:PrivateKey</code>) and is changed there. Its
+            public half goes in the CA's settings (<code>Ra:CallerKeys</code>) or on the CA's Portal keys page.
+        </FluentCard>
+    }
+
+    <FluentCard Style="margin-bottom: 1.25rem;" data-testid="ca-progress">
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .6rem;">
+            @(inUse is null ? "The portal's calls to the CA are not signed yet" : "The portal signs its calls to the CA")
+        </FluentText>
+        <ul class="ca-steps">
+            <li>@Badge(_view.Keys.Count > 0, "Done", "To do") <a href="@Here("key")">A key made here</a></li>
+            <li>@Badge(null, "", "You do this there") <a href="@Here("register")">Its public half registered at the CA</a></li>
+            <li>@Badge(Checked(shown)?.Ok, "Verified", Checked(shown) is null ? "Not checked" : "Not yet") <a href="@Here("verify")">The CA takes a call signed with it</a></li>
+            <li>@Badge(inUse is not null && waiting is null, "In use", inUse is null ? "To do" : "New key waiting") <a href="@Here("use")">The key in use</a></li>
+            @if (_view.UsesMutualTls)
+            {
+                <li>@Badge(null, "", "Also on") <span>The CA is reached with a client certificate (mutual TLS) as well.</span></li>
+            }
+            else
+            {
+                <li>@Badge(!_view.SharedKeySent, "Off", "Still sent") <a href="@Here("finish")">The shared key of earlier releases</a></li>
+            }
+        </ul>
+        <div class="ca-hint" style="margin-bottom: 0;">The CA is at <code>@(_view.CaAddress is { Length: > 0 } address ? address : "an address not set (Portal:CaBaseUrl)")</code></div>
+    </FluentCard>
+
+    <FluentCard Style="margin-bottom: 1.25rem;" id="key">
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">1. Make this portal's key</FluentText>
+        <div class="ca-hint">
+            The private half stays here, encrypted, and is never shown. A key is good for a year, and what you copy to
+            the CA says so: a certificate the key signed itself, or a JSON Web Key with an expiry.
+        </div>
+        @if (_view.Keys.Count == 0)
+        {
+            <div style="margin-bottom: .75rem;">No key yet.</div>
+        }
+        @foreach (var each in _view.Keys)
+        {
+            <div data-testid="ca-key" class="ca-key">
+                <div style="min-width: 0; overflow-wrap: anywhere;">
+                    @Badge(each.InUse, "In use", "Waiting")
+                    <span style="opacity: .7;"> ES256@(each.CreatedAt is { } made ? $", made {made:d MMM yyyy} by {each.CreatedBy}" : $", from {each.CreatedBy}")</span>
+                    <div style="overflow-wrap: anywhere; margin: .3rem 0;"><span style="opacity: .7;">Key id @each.KeyId</span></div>
+                    <div style="margin: .3rem 0;" data-testid="ca-key-expiry">
+                        @if (each.ExpiresAt is not { } expires)
+                        {
+                            <span style="opacity: .7;">No expiry of its own: the deployment replaces it.</span>
+                        }
+                        else if (each.Expired(now))
+                        {
+                            <span class="state state-bad">Expired</span>
+                            <span style="opacity: .7;"> on @expires.ToString("d MMM yyyy"). The CA refuses it. Make a new key, register it at the CA, then switch to it.</span>
+                        }
+                        else if (each.ExpiresSoon(now))
+                        {
+                            <span class="state state-warn">Expires soon</span>
+                            <span style="opacity: .7;"> on @expires.ToString("d MMM yyyy"). Make a new key, register it at the CA, then switch to it.</span>
+                        }
+                        else
+                        {
+                            <span style="opacity: .7;">Expires @expires.ToString("d MMM yyyy")</span>
+                        }
+                    </div>
+                    <div style="display: flex; gap: .4rem; flex-wrap: wrap;">
+                        @Copy(each.PublicPem, each.ExpiresAt is null ? "Public key, as PEM" : "Public key, as a certificate (PEM)", each.ExpiresAt is null ? "Public key (PEM)" : "Certificate (PEM)")
+                        @Copy(each.PublicJwk, "Public key, as a JSON Web Key", "Public key (JWK)")
+                        @Copy(each.KeyId, "Key id", "Key id")
+                    </div>
+                </div>
+                @if (!each.InUse)
+                {
+                    <div style="white-space: nowrap;">
+                        <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@locked" OnClick="@(() => RemoveKey(each))">Delete</FluentButton>
+                    </div>
+                }
+            </div>
+        }
+        @if (!_view.SetByDeployment)
+        {
+            <FluentButton Id="ca-make-key" Appearance="@(_view.Keys.Count == 0 ? ButtonAppearance.Primary : ButtonAppearance.Outline)" Disabled="@locked" OnClick="MakeKey">
+                @(_view.Keys.Count == 0 ? "Make a key" : "Make a new key")
+            </FluentButton>
+            @if (inUse is not null)
+            {
+                <span class="ca-hint" style="margin-left: .6rem;">A new key waits beside the one in use until you switch to it in step 4.</span>
+            }
+        }
+    </FluentCard>
+
+    <FluentCard Style="margin-bottom: 1.25rem;" id="register">
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">2. Register the key at the CA</FluentText>
+        <div class="ca-hint">
+            An Admin of the CA opens <strong>Portal Keys</strong> in the CA's admin app and registers a key with these values.
+            Either form of the key will do.
+        </div>
+        <div style="overflow-x: auto;">
+            <table class="ca-records">
+                <thead>
+                    <tr><th>The CA asks for</th><th>Give it</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @Record("Name", SuggestedName, "ca-name")
+                    @if (shown is null)
+                    {
+                        <tr><td>The portal's public key</td><td colspan="2" style="opacity: .7;">Make a key in step 1 first.</td></tr>
+                    }
+                    else
+                    {
+                        @Record($"The portal's public key{(waiting is not null && inUse is not null ? " (the waiting key)" : "")}, as {(shown.ExpiresAt is null ? "PEM" : "a certificate it signed itself (PEM)")}", shown.PublicPem, "ca-pem")
+                        @Record("or the same key, as a JSON Web Key", shown.PublicJwk, "ca-jwk")
+                        @if (shown.ExpiresAt is { } keyEnds)
+                        {
+                            @Record("Key expires", keyEnds.ToString("u"), null, copy: false)
+                        }
+                        @Record("Key id, to check it is the same key there", shown.KeyId, "ca-key-id")
+                    }
+                </tbody>
+            </table>
+        </div>
+    </FluentCard>
+
+    <FluentCard Style="margin-bottom: 1.25rem;" id="verify">
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">3. Verify</FluentText>
+        <div class="ca-hint">
+            The portal makes one call to the CA signed with the key@(waiting is not null && inUse is not null ? " that is waiting" : ""),
+            with nothing else to get in by, and says what came back. Nothing is changed by it.
+        </div>
+        <div style="display: flex; gap: .6rem; align-items: center; flex-wrap: wrap;">
+            <FluentButton Id="ca-verify" Appearance="ButtonAppearance.Outline" Disabled="@(_busy || shown is null)" OnClick="@(() => Verify(shown!))">Verify</FluentButton>
+            @if (Checked(shown) is { } check)
+            {
+                @Badge(check.Ok, "Verified", "Not yet")
+                <span data-testid="ca-verify-result">@check.Text</span>
+            }
+        </div>
+    </FluentCard>
+
+    <FluentCard Style="margin-bottom: 1.25rem;" id="use">
+        <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">4. Put the key in use</FluentText>
+        @if (_view.SetByDeployment)
+        {
+            <div class="ca-hint" style="margin-bottom: 0;">The key from the settings is in use from the moment the portal starts.</div>
+        }
+        else if (waiting is null)
+        {
+            <div class="ca-hint" style="margin-bottom: 0;">
+                @(inUse is null ? "Make a key in step 1 first." : "The key in use signs every call. Nothing is waiting.")
+            </div>
+        }
+        else
+        {
+            <div class="ca-hint">
+                From then on every call to the CA is signed with it@(inUse is null ? "." : ", and the key before it is deleted from this portal. Afterwards, revoke the old key on the CA's Portal keys page.")
+                @(Checked(waiting)?.Ok == true ? "" : " Verify it first: a key the CA does not take would stop the portal's requests once the shared key is gone.")
+            </div>
+            <FluentButton Id="ca-use-key" Appearance="ButtonAppearance.Primary" Disabled="@locked" OnClick="@(() => UseKey(waiting))">
+                @(inUse is null ? "Start using this key" : "Switch to the new key")
+            </FluentButton>
+        }
+    </FluentCard>
+
+    @if (!_view.UsesMutualTls)
+    {
+        <FluentCard Style="margin-bottom: 2rem;" id="finish">
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">Afterwards: retire the shared key</FluentText>
+            <div class="ca-hint" style="margin-bottom: 0;">
+                @if (_view.SharedKeySent)
+                {
+                    <span>
+                        @Badge(false, "", "Still sent") Earlier releases let the portal in with one secret both sides held, and it still goes
+                        out beside the signature. Once step 3 says Verified and the key is in use, whoever runs this deployment
+                        removes it from both sides: <code>Portal:RaApiKey</code> here and <code>Ra:ApiKey</code> at the CA.
+                    </span>
+                }
+                else
+                {
+                    <span>@Badge(true, "Off", "") This portal sends no shared key. Its signature is the only way in.</span>
+                }
+            </div>
+        </FluentCard>
+    }
+}
+
+<style>
+    .ca-hint { font-size: .88rem; opacity: .8; margin: .25rem 0 .6rem; }
+    .ca-steps { list-style: none; margin: 0 0 .6rem; padding: 0; display: grid; gap: .4rem; font-size: .95rem; }
+    .ca-steps li { display: flex; gap: .6rem; align-items: baseline; }
+    .ca-steps li > :last-child { min-width: 0; }
+    .ca-badge { display: inline-block; min-width: 6.5rem; text-align: center; font-size: .78rem; font-weight: 600; padding: .1rem .5rem;
+        border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+    .ca-badge.ok { color: var(--success, #2e7d32); }
+    .ca-badge.todo { color: var(--warning, #b26a00); }
+    .ca-badge.manual { color: var(--colorNeutralForeground3, #6b6b6b); }
+    .ca-key { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; justify-content: space-between;
+        border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; padding: .75rem; margin-bottom: .75rem; }
+    .ca-records { width: 100%; border-collapse: collapse; font-size: .92rem; }
+    .ca-records th { text-align: left; font-weight: 600; opacity: .7; padding: .35rem .6rem .35rem 0; }
+    .ca-records td { padding: .5rem .6rem .5rem 0; border-top: 1px solid var(--colorNeutralStroke2); vertical-align: top; }
+    .ca-records td:first-child { width: 16rem; }
+    .ca-records td:last-child { width: 1%; padding-right: 0; white-space: nowrap; }
+    .ca-records code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .84rem; display: block; max-height: 9rem; overflow-y: auto; }
+    /* On a phone each value gets the full width: what the CA asks for, the value, then its copy button. */
+    @@media (max-width: 640px) {
+        .ca-records thead { display: none; }
+        .ca-records, .ca-records tbody, .ca-records tr, .ca-records td { display: block; }
+        .ca-records tr { border-top: 1px solid var(--colorNeutralStroke2); padding: .5rem 0; }
+        .ca-records td, .ca-records td:first-child, .ca-records td:last-child { width: auto; border-top: 0; padding: .15rem 0; white-space: normal; }
+        .ca-records td:first-child { font-weight: 600; }
+    }
+    .ca-copy { display: inline-flex; gap: .35rem; align-items: center; font: inherit; font-size: .82rem; padding: .2rem .7rem; border-radius: 4px; cursor: pointer;
+        color: inherit; background: transparent; border: 1px solid var(--colorNeutralStroke1); }
+    .ca-copy:hover { background: var(--colorSubtleBackgroundHover); }
+    .ca-copy:focus-visible { outline: 2px solid var(--colorBrandBackground); outline-offset: 2px; }
+</style>
+
+@code {
+    private CaConnectionView? _view;
+    private readonly Dictionary<string, CaCallCheck> _checks = [];
+    private string? _message;
+    private string? _error;
+    private bool _busy;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+        _view = await Keys.GetAsync(await Me());
+        StateHasChanged();
+        // The CA is asked as the page opens, so the badge is true without a press.
+        if ((_view.Keys.FirstOrDefault(k => !k.InUse) ?? _view.Keys.FirstOrDefault()) is { } key)
+        {
+            try
+            {
+                _checks[key.KeyId] = await Keys.VerifyAsync(await Me(), key.Id);
+            }
+            catch (CaCallKeyException)
+            {
+                // The key went while the page opened; the next action says so.
+            }
+            StateHasChanged();
+        }
+    }
+
+    private async Task<System.Security.Claims.ClaimsPrincipal> Me() =>
+        (await AuthState.GetAuthenticationStateAsync()).User;
+
+    private CaCallCheck? Checked(CaCallKeyView? key) =>
+        key is not null && _checks.TryGetValue(key.KeyId, out var check) ? check : null;
+
+    /// <summary>A name for the key at the CA: this portal's own host.</summary>
+    private string SuggestedName => $"Portal at {new Uri(Navigation.BaseUri).Host}";
+
+    /// <summary>A link to a step on this page. The page has a base address, so a bare #name would leave it.</summary>
+    private string Here(string step) => $"{Navigation.ToBaseRelativePath(Navigation.Uri).Split('#')[0]}#{step}";
+
+    /// <summary>A step's state: done, still to do, or (null) something the portal cannot see for itself.</summary>
+    private static RenderFragment Badge(bool? done, string whenDone, string otherwise) =>
+        @<span class="ca-badge @(done switch { true => "ok", false => "todo", null => "manual" })">@(done == true ? whenDone : otherwise)</span>;
+
+    /// <summary>A button that puts <paramref name="value"/> on the clipboard and says so (portal.js, data-copy).</summary>
+    private static RenderFragment Copy(string value, string what, string label = "Copy") =>
+        @<button type="button" class="ca-copy" data-copy="@value" aria-label="Copy: @what" title="Copy: @what">
+            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Default" />
+            <span data-copy-label>@label</span>
+        </button>;
+
+    /// <summary>One value the CA asks for, with a button that copies it (portal.js, data-copy).</summary>
+    private static RenderFragment Record(string asks, string value, string? testId, bool copy = true) =>
+        @<tr>
+            <td>@asks</td>
+            <td><code data-testid="@testId">@value</code></td>
+            <td>
+                @if (copy)
+                {
+                    @Copy(value, asks)
+                }
+            </td>
+        </tr>;
+
+    private Task Verify(CaCallKeyView key) => Do(async me =>
+    {
+        _checks[key.KeyId] = await Keys.VerifyAsync(me, key.Id);
+        return null;
+    });
+
+    private Task MakeKey() => Do(async me =>
+    {
+        await Keys.MakeKeyAsync(me);
+        return "Key made. Register its public half at the CA, then verify.";
+    });
+
+    private Task UseKey(CaCallKeyView key) => Do(async me =>
+    {
+        await Keys.UseKeyAsync(me, key.Id);
+        return "That key now signs every call to the CA.";
+    });
+
+    private Task RemoveKey(CaCallKeyView key) => Do(async me =>
+    {
+        await Keys.RemoveKeyAsync(me, key.Id);
+        return "Key deleted.";
+    });
+
+    private async Task Do(Func<System.Security.Claims.ClaimsPrincipal, Task<string?>> work)
+    {
+        _busy = true;
+        _message = _error = null;
+        try
+        {
+            _message = await work(await Me());
+        }
+        catch (CaCallKeyException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _view = await Keys.GetAsync(await Me());
+            _busy = false;
+        }
+    }
+}

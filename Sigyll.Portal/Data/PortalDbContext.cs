@@ -60,6 +60,7 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
     // The sign-in provider set up by a portal admin (V11__sign_in_provider.sql).
     public DbSet<SignInProviderSettings> SignInProviderSettings => Set<SignInProviderSettings>();
     public DbSet<SignInProviderKey> SignInProviderKeys => Set<SignInProviderKey>();
+    public DbSet<CaCallKey> CaCallKeys => Set<CaCallKey>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -220,6 +221,16 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
             e.HasIndex(k => k.KeyId).IsUnique();
             e.Property(k => k.KeyId).HasMaxLength(64).IsRequired();
             e.Property(k => k.Algorithm).HasMaxLength(16).IsRequired();
+            e.Property(k => k.PublicJwk).IsRequired();
+            e.Property(k => k.PublicPem).IsRequired();
+            e.Property(k => k.ProtectedPrivateKey).IsRequired();
+            e.Property(k => k.CreatedBy).HasMaxLength(256).IsRequired();
+        });
+
+        builder.Entity<CaCallKey>(e =>
+        {
+            e.HasIndex(k => k.KeyId).IsUnique();
+            e.Property(k => k.KeyId).HasMaxLength(64).IsRequired();
             e.Property(k => k.PublicJwk).IsRequired();
             e.Property(k => k.PublicPem).IsRequired();
             e.Property(k => k.ProtectedPrivateKey).IsRequired();

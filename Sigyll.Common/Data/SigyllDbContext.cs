@@ -41,6 +41,7 @@ public class SigyllDbContext : DbContext
     public DbSet<ExternalCertificateRequest> ExternalCertificateRequests => Set<ExternalCertificateRequest>();
     public DbSet<VaultExportSettings> VaultExportSettings => Set<VaultExportSettings>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
+    public DbSet<RaCallerKey> RaCallerKeys => Set<RaCallerKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -116,6 +117,18 @@ public class SigyllDbContext : DbContext
             entity.HasIndex(e => e.Name).IsUnique();
             entity.Property(e => e.VaultNamespace).HasMaxLength(200);
             entity.Property(e => e.VaultLastBackupBy).HasMaxLength(256);
+        });
+
+        // RaCallerKey: the public half of a key the portal signs its calls to the RA API with
+        modelBuilder.Entity<RaCallerKey>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Name).HasMaxLength(100).IsRequired();
+            entity.Property(e => e.KeyId).HasMaxLength(64).IsRequired();
+            entity.HasIndex(e => e.KeyId).IsUnique();
+            entity.Property(e => e.PublicKeyPem).IsRequired();
+            entity.Property(e => e.CreatedBy).HasMaxLength(256).IsRequired();
+            entity.Property(e => e.RevokedBy).HasMaxLength(256);
         });
 
         // CertificateRecipe: a set of test certificates made in one go, and the trust domains that offer it

@@ -235,6 +235,10 @@ try
         throw new InvalidOperationException(jobTriggerProblem);
     if (jobTrigger.IsConfigured)
         builder.Services.AddSingleton(new Sigyll.Services.JobTriggerAuth(jobTrigger));
+    // Signed calls from the portal to the RA API: the keys an Admin registered, and any the settings name.
+    builder.Services.AddScoped<RaCallerKeyService>();
+    builder.Services.AddSingleton(RaAuth.CallerSettings(builder.Configuration));
+    builder.Services.AddSingleton<RaCallAuthenticator>();
 
     // Blazor Server + Fluent UI
     builder.Services.AddRazorComponents()
@@ -459,16 +463,31 @@ try
     // ── RA portal internal API (true RA/CA split) ────────────────────────────────
     // The isolated request portal calls these endpoints to read the issuance catalog and to
     // submit CSR-based issuance requests. The portal never holds CA keys; only the CA signs.
-    // Authentication is mTLS (production) or a shared API key (dev), see RaAuth/RaOptions below.
+    // The portal signs each call with its own key (X-RA-Token), checked against the keys an Admin registered or
+    // the settings name. The shared key of earlier releases (X-RA-ApiKey) is still taken while Ra:ApiKey is set.
+    // See RaAuth/RaOptions below.
     var raOptions = builder.Configuration.GetSection("Ra").Get<RaOptions>() ?? new RaOptions();
     if (!raOptions.UseMtls)
     {
-        if (RaApiKey.Problem(raOptions.ApiKey, app.Environment.IsDevelopment()) is { } raKeyProblem)
+        var raCallers = app.Services.GetRequiredService<RaCallerSettings>();
+        if (raCallers.SharedKeyAccepted && RaApiKey.Problem(raOptions.ApiKey, app.Environment.IsDevelopment()) is { } raKeyProblem)
             throw new InvalidOperationException(raKeyProblem);
-        if (string.IsNullOrEmpty(raOptions.ApiKey))
-            Log.Information("RA API is off: no Ra:ApiKey and Ra:UseMtls is false");
+        Log.Information("RA API takes calls signed with a registered key{Configured}",
+            raCallers.ConfiguredKeys.Count > 0 ? $", or with one of {raCallers.ConfiguredKeys.Count} from Ra:CallerKeys" : "");
+        if (!raCallers.SharedKeyAccepted)
+            Log.Information("RA API takes no shared key");
         else if (raOptions.ApiKey == RaApiKey.DevelopmentPlaceholder)
-            Log.Warning("RA API accepts the development placeholder key; this is refused outside Development");
+            Log.Warning("RA API also accepts the development placeholder key; this is refused outside Development");
+        else
+            Log.Warning("RA API also accepts the shared key (Ra:ApiKey). Remove it once the portal's signed calls are verified");
+
+        // A signed call is checked before its endpoint runs, while the body can still be read as it arrived.
+        app.Use(async (http, next) =>
+        {
+            if (http.Request.Path.StartsWithSegments("/api/ra") && http.Request.Headers.TryGetValue(RaCallToken.Header, out var raToken))
+                await RaAuth.CheckTokenAsync(http, raToken.ToString());
+            await next(http);
+        });
     }
 
     // The RA can only ask for issuance (from a CSR, or for an API client) and for revocation of end-entity
@@ -1124,21 +1143,68 @@ class RaOptions
     /// the dev API key instead. Always set true in production.</summary>
     public bool UseMtls { get; set; }
 
-    /// <summary>Shared secret expected in the <c>X-RA-ApiKey</c> header when mTLS is off. Unset turns the RA API
-    /// off; outside Development it must be a random key of at least <see cref="RaApiKey.MinimumLength"/>
-    /// characters (checked at startup).</summary>
+    /// <summary>The shared secret of earlier releases, expected in the <c>X-RA-ApiKey</c> header. Taken beside
+    /// signed calls while it is set, so a deployment can move over without a gap; remove it afterwards. Outside
+    /// Development it must be a random key of at least <see cref="RaApiKey.MinimumLength"/> characters (checked
+    /// at startup).</summary>
     public string? ApiKey { get; set; }
+
+    /// <summary>True takes signed calls alone, whatever <see cref="ApiKey"/> holds.</summary>
+    public bool SignedCallsOnly { get; set; }
+
+    /// <summary>Who a call token must be made out to (<c>aud</c>). Unset: <see cref="RaCallToken.DefaultAudience"/>.</summary>
+    public string? Audience { get; set; }
+
+    /// <summary>Keys the portal may sign calls with, named here and not registered on the Portal keys page: for a
+    /// deployment or the AppHost that sets the link up without a person.</summary>
+    public List<RaConfiguredCallerKey> CallerKeys { get; set; } = [];
 
     /// <summary>Allow-listed RA client-certificate thumbprints (mTLS mode).</summary>
     public string[] AllowedClientCertThumbprints { get; set; } = [];
 }
 
 /// <summary>
-/// Authorizes calls to the RA issuance API. mTLS path validates the negotiated client certificate
-/// thumbprint against the allow-list; dev path validates the shared API key header.
+/// Authorizes calls to the RA issuance API: a call the portal signed with a key the CA knows, or, while
+/// <c>Ra:ApiKey</c> is still set, the shared key of earlier releases. With <c>Ra:UseMtls</c> the negotiated client
+/// certificate's thumbprint is checked against the allow-list and nothing else is taken.
 /// </summary>
 static class RaAuth
 {
+    private const string CheckItem = "Sigyll.RaCallerCheck";
+
+    public static RaCallerSettings CallerSettings(IConfiguration configuration)
+    {
+        var opts = configuration.GetSection("Ra").Get<RaOptions>() ?? new RaOptions();
+        return RaCallerSettings.From(opts.Audience, opts.CallerKeys,
+            sharedKeyAccepted: RaCallerSettings.TakesSharedKey(opts.UseMtls, opts.SignedCallsOnly, opts.ApiKey));
+    }
+
+    /// <summary>
+    /// Checks the call token against the request as it arrived, body included, and leaves the answer for
+    /// <see cref="IsAuthorized"/>. Runs before the endpoint, which reads the body after it.
+    /// </summary>
+    public static async Task CheckTokenAsync(HttpContext http, string token)
+    {
+        http.Request.EnableBuffering();
+        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(16 * 1024);
+        try
+        {
+            int read;
+            while ((read = await http.Request.Body.ReadAsync(buffer, http.RequestAborted)) > 0)
+                hash.AppendData(buffer, 0, read);
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+        }
+        http.Request.Body.Position = 0;
+
+        http.Items[CheckItem] = await http.RequestServices.GetRequiredService<RaCallAuthenticator>().AuthenticateAsync(
+            token, http.Request.Method, http.Request.Path + http.Request.QueryString,
+            System.Buffers.Text.Base64Url.EncodeToString(hash.GetHashAndReset()), http.RequestAborted);
+    }
+
     public static bool IsAuthorized(HttpContext http, RaOptions opts)
     {
         if (opts.UseMtls)
@@ -1149,9 +1215,27 @@ static class RaAuth
                 .Any(tp => string.Equals(tp, clientCert.Thumbprint, StringComparison.OrdinalIgnoreCase));
         }
 
-        // Shared API key; no configured key refuses every call.
-        return http.Request.Headers.TryGetValue("X-RA-ApiKey", out var provided)
-            && RaApiKey.Matches(provided.ToString(), opts.ApiKey);
+        var check = http.Items.TryGetValue(CheckItem, out var found) ? found as RaCallerCheck : null;
+        var admission = http.RequestServices.GetRequiredService<RaCallerSettings>().Admit(check,
+            http.Request.Headers.TryGetValue("X-RA-ApiKey", out var provided) ? provided.ToString() : null, opts.ApiKey);
+
+        if (admission.TokenProblem is not null)
+            Log.Warning("RA call {Method} {Path} carried a token that was refused: {Problem} (key {KeyId})",
+                http.Request.Method, http.Request.Path, admission.TokenProblem, check?.KeyId);
+        if (!admission.Admitted)
+            return false;
+
+        if (admission.By == RaCallToken.BySignedCall)
+            Log.Information("RA call {Method} {Path} taken as a signed call from {Caller} (key {KeyId})",
+                http.Request.Method, http.Request.Path, check?.CallerName, check?.KeyId);
+        else
+            Log.Information("RA call {Method} {Path} taken with the shared key", http.Request.Method, http.Request.Path);
+        http.Response.Headers[RaCallToken.AcceptedByHeader] = admission.By;
+        // Only a caller that holds the shared key is told why its token was not taken.
+        if (admission.TokenProblem is not null)
+            http.Response.Headers[RaCallToken.TokenProblemHeader] =
+                System.Text.RegularExpressions.Regex.Replace(admission.TokenProblem, @"[^\x20-\x7E]", "?");
+        return true;
     }
 }
 
