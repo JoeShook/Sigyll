@@ -1,0 +1,455 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//                    Joseph.Shook@Surescripts.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
+using Sigyll.Common.Data;
+using Sigyll.Common.Data.Entities;
+using Sigyll.Common.Security;
+using Sigyll.Common.Services;
+using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Jobs;
+using Sigyll.Common.Services.Recipes;
+using Sigyll.Common.Services.Signing;
+using Sigyll.Common.ViewModels;
+using Sigyll.Contracts;
+using Xunit;
+
+namespace Sigyll.Signing.Tests;
+
+/// <summary>
+/// The rules the issuance core decides for every caller: the CRL and issuer addresses, which CA may sign, how long a
+/// requester's certificate may live, and the last check that a certificate carries what its profile calls for.
+/// </summary>
+public class IssuanceRulesTests
+{
+    private const string Password = "rules-test-pw";
+    private const string TrustDomainName = "Rules TD";
+    private const string SanUri = "https://fhir.example.test/client/1";
+    private const string CrlAddress = "http://pki.example.test/crls/Rules%20Intermediate%20CA.crl";
+    private const string IssuerAddress = "http://pki.example.test/certs/Rules%20Intermediate%20CA.cer";
+
+    // Every extension the profile decides. The key identifiers and the names differ from one certificate to the next.
+    private static readonly string[] ProfileExtensions =
+        ["2.5.29.19", "2.5.29.15", "2.5.29.37", "2.5.29.32", "2.5.29.31", "1.3.6.1.5.5.7.1.1"];
+
+    private readonly TestDbContextFactory _dbFactory = new();
+    private int _trustDomainId, _profileId, _caId;
+
+    private CertificateIssuanceService Core(IOperatorContext? operatorContext = null) =>
+        new(_dbFactory, operatorContext ?? TestOperators.Full, NullLogger<CertificateIssuanceService>.Instance);
+
+    private ClientIssuanceService Orders() => new(_dbFactory, TestOperators.Full, Core());
+
+    [Fact]
+    public async Task EveryWayIn_WritesTheSameExtensions_FromTheSameProfile()
+    {
+        await SeedAsync();
+        var made = new Dictionary<string, X509Certificate2>();
+        try
+        {
+            // An operator on the admin page, who leaves the addresses alone.
+            var byOperator = await Core().IssueCertificateAsync(OperatorRequest());
+            byOperator.Success.ShouldBeTrue(byOperator.Error);
+            made["operator"] = await StoredAsync(byOperator.EntityId!.Value);
+
+            // A CSR, as the RA API passes one on.
+            var fromCsr = await Core().IssueCertificateFromCsrAsync(CsrRequest());
+            fromCsr.Success.ShouldBeTrue(fromCsr.Error);
+            made["csr"] = X509Certificate2.CreateFromPem(fromCsr.CertificatePem!);
+
+            // An API client's order, with its own CSR and with a key made here.
+            var orderWithCsr = Order();
+            orderWithCsr.CsrPem = NewCsr();
+            var ordered = await Orders().IssueAsync(orderWithCsr);
+            ordered.Success.ShouldBeTrue(ordered.Error);
+            made["order with a csr"] = X509Certificate2.CreateFromPem(ordered.CertificatePem!);
+
+            var orderWithKey = Order();
+            orderWithKey.KeyAlgorithm = "ECDSA-P256";
+            orderWithKey.P12Password = Password;
+            var orderedWithKey = await Orders().IssueAsync(orderWithKey);
+            orderedWithKey.Success.ShouldBeTrue(orderedWithKey.Error);
+            made["order with a made key"] = X509Certificate2.CreateFromPem(orderedWithKey.CertificatePem!);
+
+            // A recipe.
+            var recipe = await RunRecipeAsync();
+            recipe.Success.ShouldBeTrue(recipe.Error);
+            recipe.Entries.Single().Certificate.Success.ShouldBeTrue(recipe.Entries.Single().Certificate.Error);
+            made["recipe"] = X509Certificate2.CreateFromPem(recipe.Entries.Single().Certificate.CertificatePem!);
+
+            var expected = Shape(made["operator"]);
+            foreach (var (how, certificate) in made)
+                Shape(certificate).ShouldBe(expected, $"issued by: {how}");
+
+            Ascii(made["operator"], "2.5.29.31").ShouldContain(CrlAddress);
+            Ascii(made["operator"], "1.3.6.1.5.5.7.1.1").ShouldContain(IssuerAddress);
+            ProfileExtensions.ShouldAllBe(oid => made["operator"].Extensions[oid] != null);
+        }
+        finally
+        {
+            foreach (var certificate in made.Values)
+                certificate.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task WithNoBaseUrl_NothingIsIssued_ByAnyWayIn()
+    {
+        await SeedAsync(baseUrl: null);
+        const string refusal = "Certificate Profile 'Client' writes a CRL or issuer address built from a base URL, and " +
+            "trust domain 'Rules TD' has none. Add one in the trust domain's settings.";
+
+        (await Core().IssueCertificateAsync(OperatorRequest())).Error.ShouldBe(refusal);
+        (await Core().IssueCertificateFromCsrAsync(CsrRequest())).Error.ShouldBe(refusal);
+        var order = Order();
+        order.CsrPem = NewCsr();
+        (await Orders().IssueAsync(order)).Error.ShouldBe(refusal);
+
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task AddressesAnOperatorTypes_ReplaceTheDerivedOnes_AndAreRecorded()
+    {
+        await SeedAsync(baseUrl: null);
+        var request = OperatorRequest();
+        request.AddressOverride = new IssuanceAddressOverride
+        {
+            CdpUrls = ["http://elsewhere.example.test/typed.crl", " "],
+            AiaUrls = ["http://elsewhere.example.test/typed.cer"],
+        };
+
+        var result = await Core().IssueCertificateAsync(request);
+
+        result.Success.ShouldBeTrue(result.Error);
+        using var certificate = await StoredAsync(result.EntityId!.Value);
+        Ascii(certificate, "2.5.29.31").ShouldContain("http://elsewhere.example.test/typed.crl");
+        Ascii(certificate, "1.3.6.1.5.5.7.1.1").ShouldContain("http://elsewhere.example.test/typed.cer");
+
+        await using var db = _dbFactory.CreateDbContext();
+        var recorded = db.AuditEvents.Where(e => e.Action == AuditActions.CertificateIssued).OrderBy(e => e.Id).Last();
+        recorded.Detail!.ShouldContain("CRL and issuer addresses set by hand (CRL: http://elsewhere.example.test/typed.crl; " +
+            "issuer: http://elsewhere.example.test/typed.cer)");
+    }
+
+    [Theory]
+    [InlineData("", "http://elsewhere.example.test/typed.cer", "includes a CRL address and none was given")]
+    [InlineData("http://elsewhere.example.test/typed.crl", "", "includes an issuer address and none was given")]
+    [InlineData("typed.crl", "http://elsewhere.example.test/typed.cer", "'typed.crl' is not a full address")]
+    [InlineData("{BaseUrl}/crls/x.crl", "http://elsewhere.example.test/typed.cer", "still holds {BaseUrl}")]
+    public async Task AddressesAnOperatorTypes_MustStillBeWhatTheProfileIncludes(string crl, string issuer, string refusal)
+    {
+        await SeedAsync();
+        var request = OperatorRequest();
+        request.AddressOverride = new IssuanceAddressOverride { CdpUrls = [crl], AiaUrls = [issuer] };
+
+        var result = await Core().IssueCertificateAsync(request);
+
+        result.Success.ShouldBeFalse();
+        result.Error!.ShouldContain(refusal);
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("revoked", "Issuing CA 'Rules Intermediate CA' is revoked and cannot issue.")]
+    [InlineData("archived", "Issuing CA 'Rules Intermediate CA' is archived and cannot issue.")]
+    [InlineData("disabled", "Issuing CA 'Rules Intermediate CA' is disabled and cannot issue.")]
+    [InlineData("expired", "Issuing CA 'Rules Intermediate CA' expired on 2020-01-01 and cannot issue.")]
+    public async Task ACaOutOfUse_CannotIssue_WhoeverNamesIt(string state, string refusal)
+    {
+        await SeedAsync();
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var ca = await db.CaCertificates.SingleAsync(c => c.Id == _caId);
+            switch (state)
+            {
+                case "revoked": ca.IsRevoked = true; break;
+                case "archived": ca.IsArchived = true; break;
+                case "disabled": ca.Enabled = false; break;
+                case "expired": ca.NotAfter = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc); break;
+            }
+            await db.SaveChangesAsync();
+        }
+
+        (await Core().IssueCertificateAsync(OperatorRequest())).Error.ShouldBe(refusal);
+        (await Core().IssueCertificateFromCsrAsync(CsrRequest())).Error.ShouldBe(refusal);
+    }
+
+    [Fact]
+    public async Task ACsr_IsNotIssuedForLongerThanTheProfile_NorWithASmallRsaKey()
+    {
+        await SeedAsync();
+        var now = DateTimeOffset.UtcNow;
+
+        var tooLong = CsrRequest();
+        tooLong.NotBefore = now;
+        tooLong.NotAfter = now.AddDays(366);
+        (await Core().IssueCertificateFromCsrAsync(tooLong)).Error
+            .ShouldBe("The certificate would be valid for longer than the 365 days Certificate Profile 'Client' allows.");
+
+        var backwards = CsrRequest();
+        backwards.NotBefore = now;
+        backwards.NotAfter = now.AddDays(-1);
+        (await Core().IssueCertificateFromCsrAsync(backwards)).Error.ShouldBe("The certificate would end before it starts.");
+
+        // Back-dated and short is the requester's to ask for (an expired test certificate, for one).
+        var expired = CsrRequest();
+        expired.NotBefore = now.AddDays(-30);
+        expired.NotAfter = now.AddDays(-1);
+        (await Core().IssueCertificateFromCsrAsync(expired)).Success.ShouldBeTrue();
+
+        using var small = RSA.Create(1024);
+        var weak = CsrRequest();
+        weak.CsrPem = new CertificateRequest("CN=small key", small, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSigningRequestPem();
+        (await Core().IssueCertificateFromCsrAsync(weak)).Error
+            .ShouldBe("The CSR's RSA key is 1024 bits. The smallest accepted is 2048.");
+    }
+
+    [Fact]
+    public async Task TheLastCheck_NamesWhatACertificateLacks()
+    {
+        await SeedAsync();
+        await using var db = _dbFactory.CreateDbContext();
+        var profile = await db.CertificateProfiles.SingleAsync(p => p.Id == _profileId);
+        var ca = await db.CaCertificates.SingleAsync(c => c.Id == _caId);
+        using var issuer = X509CertificateLoader.LoadPkcs12(ca.EncryptedPfxBytes!, ca.PfxPassword);
+
+        var good = await Core().IssueCertificateFromCsrAsync(CsrRequest());
+        using var asProfile = X509Certificate2.CreateFromPem(good.CertificatePem!);
+        ProfileConformance.Check(asProfile, profile, issuer).ShouldBeEmpty();
+        ProfileConformance.Describe([]).ShouldBeNull();
+
+        // What went out before the core decided the addresses: right in every other way, with neither address.
+        using var bare = BareCertificate(issuer, clientAuth: true);
+        ProfileConformance.Check(bare, profile, issuer).ShouldBe([
+            "lacks certificate policy 1.3.6.1.4.1.99999.1",
+            "has no CRL address (CRL Distribution Point)",
+            "has no issuer address (Authority Information Access)",
+        ]);
+
+        using var wrongUse = BareCertificate(issuer, clientAuth: false);
+        var findings = ProfileConformance.Check(wrongUse, profile, issuer);
+        findings.ShouldContain("lacks extended key usage 1.3.6.1.5.5.7.3.2");
+        findings.ShouldContain("has extended key usage 1.3.6.1.5.5.7.3.1 that the profile does not list");
+        ProfileConformance.Describe(findings)!.ShouldStartWith("The certificate lacks extended key usage");
+
+        using var other = RSA.Create(2048);
+        var stranger = new CertificateRequest("CN=Someone Else", other, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        stranger.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var strangerCa = stranger.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        ProfileConformance.Check(asProfile, profile, strangerCa)
+            .ShouldContain(f => f.StartsWith("names 'CN=Rules Intermediate CA' as its issuer") || f == "outlives its issuer");
+    }
+
+    [Fact]
+    public async Task TheReport_FindsCertificatesAlreadyIssuedThatDifferFromTheirProfile_AndChangesNothing()
+    {
+        await SeedAsync();
+        (await Core().IssueCertificateFromCsrAsync(CsrRequest())).Success.ShouldBeTrue();
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var ca = await db.CaCertificates.SingleAsync(c => c.Id == _caId);
+            using var issuer = X509CertificateLoader.LoadPkcs12(ca.EncryptedPfxBytes!, ca.PfxPassword);
+            using var bare = BareCertificate(issuer, clientAuth: true);
+            db.IssuedCertificates.Add(Row(bare, "Issued earlier", _profileId));
+            db.IssuedCertificates.Add(Row(bare, "Imported", profileId: null, serial: "IMPORTED"));
+            await db.SaveChangesAsync();
+        }
+
+        var report = await new ProfileConformanceReportService(_dbFactory, TestOperators.With(Permission.View)).FindMismatchesAsync();
+
+        report.Checked.ShouldBe(2);
+        report.WithoutProfile.ShouldBe(1);
+        var mismatch = report.Mismatches.ShouldHaveSingleItem();
+        mismatch.Name.ShouldBe("Issued earlier");
+        mismatch.TrustDomain.ShouldBe(TrustDomainName);
+        mismatch.Profile.ShouldBe("Client");
+        mismatch.IssuingCa.ShouldBe("Rules Intermediate CA");
+        mismatch.Findings.ShouldContain("has no CRL address (CRL Distribution Point)");
+        mismatch.Findings.ShouldContain("has no issuer address (Authority Information Access)");
+
+        await Should.ThrowAsync<OperatorAccessDeniedException>(
+            () => new ProfileConformanceReportService(_dbFactory, TestOperators.With(Permission.IssueFromRa)).FindMismatchesAsync());
+
+        await using var after = _dbFactory.CreateDbContext();
+        after.IssuedCertificates.Count().ShouldBe(3);
+        after.AuditEvents.Count(e => e.Action == AuditActions.CertificateIssued).ShouldBe(1);
+
+        IssuedCertificate Row(X509Certificate2 certificate, string name, int? profileId, string? serial = null) => new()
+        {
+            IssuingCaCertificateId = _caId, ProfileId = profileId, Name = name, Subject = certificate.Subject,
+            X509CertificatePem = certificate.ExportCertificatePem(), Thumbprint = certificate.Thumbprint + (serial ?? ""),
+            SerialNumber = serial ?? certificate.SerialNumber, KeyAlgorithm = "RSA", KeySize = 2048,
+            NotBefore = certificate.NotBefore.ToUniversalTime(), NotAfter = certificate.NotAfter.ToUniversalTime(),
+        };
+    }
+
+    // ---- requests ----
+
+    private CertificateIssuanceRequest OperatorRequest() => new()
+    {
+        IssuingCaCertificateId = _caId, ProfileId = _profileId, TrustDomainId = _trustDomainId,
+        SubjectDn = "CN=issued by an operator", SubjectAltNames = [new SanEntry(SanType.Uri, SanUri)],
+        PfxPassword = Password, SigningProviderOverride = "local",
+    };
+
+    private CsrIssuanceRequest CsrRequest() => new()
+    {
+        IssuingCaCertificateId = _caId, ProfileId = _profileId, TrustDomainId = _trustDomainId,
+        CsrPem = NewCsr(), SubjectAltNames = [new SanEntry(SanType.Uri, SanUri)],
+    };
+
+    private static ClientIssuanceApiRequest Order() => new()
+    {
+        TrustDomainName = TrustDomainName, ProfileName = "Client", ClientRef = "client-1",
+        RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
+    };
+
+    private static string NewCsr()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        return new CertificateRequest("CN=from a csr", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+    }
+
+    private async Task<RecipeRunApiResult> RunRecipeAsync()
+    {
+        var recipes = new CertificateRecipeService(_dbFactory, TestOperators.Full);
+        var recipe = await recipes.SaveAsync(new CertificateRecipe
+        {
+            Name = "One client",
+            Entries = [new CertificateRecipeEntry
+            {
+                Label = "client", Description = "The client certificate", CertificateProfileId = _profileId, KeyAlgorithm = "ECDSA-P256",
+            }],
+        });
+        await recipes.SetOfferedAsync(_trustDomainId, [recipe.Id]);
+
+        var ra = TestOperators.With(Permission.IssueFromRa, Permission.RevokeFromRa);
+        var runner = new RecipeRunService(_dbFactory, ra,
+            new ClientIssuanceService(_dbFactory, ra, Core(ra)),
+            new CertificateManagementService(_dbFactory, ra, NullLogger<CertificateManagementService>.Instance,
+                new ChainValidationService(_dbFactory, ra, new NoHttpClientFactory(), NullLogger<ChainValidationService>.Instance),
+                new CrlGenerationService(_dbFactory, ra, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider())));
+        return await runner.RunAsync(new RecipeRunApiRequest
+        {
+            TrustDomainName = TrustDomainName, RecipeName = "One client", ClientRef = "client-1", P12Password = Password,
+            RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
+        });
+    }
+
+    private sealed class NoHttpClientFactory : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new();
+    }
+
+    // ---- reading certificates ----
+
+    private async Task<X509Certificate2> StoredAsync(int issuedCertificateId)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        return X509Certificate2.CreateFromPem((await db.IssuedCertificates.SingleAsync(c => c.Id == issuedCertificateId)).X509CertificatePem);
+    }
+
+    private static string Shape(X509Certificate2 certificate) => string.Join("\n", ProfileExtensions.Select(oid =>
+        certificate.Extensions[oid] is { } extension
+            ? $"{oid} critical={extension.Critical} {Convert.ToHexString(extension.RawData)}"
+            : $"{oid} absent"));
+
+    private static string Ascii(X509Certificate2 certificate, string oid) =>
+        Encoding.ASCII.GetString(certificate.Extensions[oid].ShouldNotBeNull().RawData);
+
+    /// <summary>A client certificate from the CA with the profile's key usage and no addresses or policies.</summary>
+    private static X509Certificate2 BareCertificate(X509Certificate2 issuer, bool clientAuth)
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=issued earlier", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+            [new Oid(clientAuth ? "1.3.6.1.5.5.7.3.2" : "1.3.6.1.5.5.7.3.1")], false));
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddUri(new Uri(SanUri));
+        request.CertificateExtensions.Add(names.Build());
+        return request.Create(issuer, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(30), RandomNumberGenerator.GetBytes(12));
+    }
+
+    // ---- seed ----
+
+    private async Task SeedAsync(string? baseUrl = "http://pki.example.test/")
+    {
+        await using var db = _dbFactory.CreateDbContext();
+
+        var trustDomain = new TrustDomain { Name = TrustDomainName, Enabled = true, ApiSoftwareP12 = true };
+        db.TrustDomains.Add(trustDomain);
+        var profile = new CertificateProfile
+        {
+            Name = "Client",
+            CertificateType = CertificateType.EndEntityClient,
+            KeyAlgorithm = "RSA",
+            KeySize = 2048,
+            ValidityDays = 365,
+            KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature,
+            IsKeyUsageCritical = true,
+            ExtendedKeyUsageOids = "1.3.6.1.5.5.7.3.2",
+            CertificatePolicyOids = "1.3.6.1.4.1.99999.1",
+            HashAlgorithm = "SHA256",
+            SubjectAltNameTypes = "URI",
+            IncludeCdp = true,
+            IncludeAia = true,
+        };
+        db.CertificateProfiles.Add(profile);
+        await db.SaveChangesAsync();
+        if (baseUrl != null)
+            db.TrustDomainBaseUrls.Add(new TrustDomainBaseUrl { TrustDomainId = trustDomain.Id, Url = baseUrl });
+
+        using var rootKey = RSA.Create(2048);
+        var rootRequest = new CertificateRequest("CN=Rules Root CA", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        rootRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(rootRequest.PublicKey, false));
+        using var rootCert = rootRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-2), DateTimeOffset.UtcNow.AddYears(10));
+
+        using var caKey = RSA.Create(2048);
+        var caRequest = new CertificateRequest("CN=Rules Intermediate CA", caKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        caRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        caRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        caRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(caRequest.PublicKey, false));
+        using var caPublic = caRequest.Create(rootCert, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(5),
+            RandomNumberGenerator.GetBytes(12));
+        using var caCert = caPublic.CopyWithPrivateKey(caKey);
+
+        var root = Ca(rootCert, "Rules Root CA", trustDomain.Id, null, withKey: false);
+        db.CaCertificates.Add(root);
+        await db.SaveChangesAsync();
+        var ca = Ca(caCert, "Rules Intermediate CA", trustDomain.Id, root.Id, withKey: true);
+        db.CaCertificates.Add(ca);
+        await db.SaveChangesAsync();
+
+        (_trustDomainId, _profileId, _caId) = (trustDomain.Id, profile.Id, ca.Id);
+
+        static CaCertificate Ca(X509Certificate2 certificate, string name, int trustDomainId, int? parentId, bool withKey) => new()
+        {
+            TrustDomainId = trustDomainId, ParentId = parentId, Name = name, Subject = certificate.Subject,
+            X509CertificatePem = certificate.ExportCertificatePem(),
+            EncryptedPfxBytes = withKey ? certificate.Export(X509ContentType.Pkcs12, "test") : null,
+            PfxPassword = withKey ? "test" : null,
+            Thumbprint = certificate.Thumbprint, SerialNumber = certificate.SerialNumber, KeyAlgorithm = "RSA", KeySize = 2048,
+            NotBefore = certificate.NotBefore.ToUniversalTime(), NotAfter = certificate.NotAfter.ToUniversalTime(),
+        };
+    }
+}

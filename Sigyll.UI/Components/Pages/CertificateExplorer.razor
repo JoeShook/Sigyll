@@ -543,6 +543,12 @@
                                 Add AIA URL
                             </FluentButton>
                         }
+                        @if (AddressesSetByHand)
+                        {
+                            <FluentText id="addresses-set-by-hand" Block="true" Style="color: var(--colorNeutralForeground3);">
+                                These addresses differ from the ones the profile and trust domain give. The audit trail will record them as set by hand.
+                            </FluentText>
+                        }
                         <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.25rem;">Subject Alternative Names</FluentText>
                         @if (IdentityLocked)
                         {

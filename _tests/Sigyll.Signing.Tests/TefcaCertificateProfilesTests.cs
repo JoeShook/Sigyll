@@ -110,8 +110,6 @@ public class TefcaCertificateProfilesTests
                 TrustDomainId = trustDomainId,
                 CsrPem = csr,
                 SubjectAltNames = [new SanEntry(SanType.Uri, uri), new SanEntry(SanType.Npi, "1234567893")],
-                CdpUrls = ["http://crl.example.org/tefca.crl"],
-                AiaUrls = ["http://crl.example.org/tefca.cer"],
             });
 
         result.Success.ShouldBeTrue(result.Error);
@@ -167,6 +165,7 @@ public class TefcaCertificateProfilesTests
 
         var trustDomain = new TrustDomain { Name = "TEFCA TD", Enabled = true };
         db.TrustDomains.Add(trustDomain);
+        db.TrustDomainBaseUrls.Add(new TrustDomainBaseUrl { TrustDomain = trustDomain, Url = "http://crl.example.org" });
         db.CertificateProfiles.Add(profile);
 
         using var caKey = RSA.Create(2048);

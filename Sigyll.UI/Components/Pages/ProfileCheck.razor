@@ -1,0 +1,134 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+   See LICENSE in the project root for license information. *@
+
+@* Profile check: issued certificates that do not carry what their certificate profile calls for, found with the
+   same check the issuance core applies to every new certificate (ProfileConformance). Read-only. *@
+
+@page "/profile-check"
+@using Microsoft.JSInterop
+@using Sigyll.Common.Services
+@inject ProfileConformanceReportService Report
+@inject IToastService ToastService
+@inject IJSRuntime JS
+
+<PageTitle>Sigyll - Profile check</PageTitle>
+
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">Profile check</FluentText>
+
+<FluentCard Style="margin-top: 1rem;">
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Issued certificates that differ from their profile</FluentText>
+    <div style="font-size: 0.85rem; opacity: 0.75; margin-top: 0.25rem; max-width: 46rem;">
+        Each issued certificate is compared with its certificate profile as the profile is now: key usage, extended
+        key usage, basic constraints, policies, the kinds of name, and the CRL and issuer addresses. Sigyll refuses to
+        issue a certificate that fails this check, so anything listed was issued before that, or its profile has
+        changed since. Nothing here changes a certificate. To replace one, open it and renew or re-key it.
+    </div>
+</FluentCard>
+
+@if (failure != null)
+{
+    <FluentMessageBar Id="profile-check-failed" Intent="@MessageBarIntent.Error" Style="margin-top: 1rem;">@failure</FluentMessageBar>
+}
+else if (report is null)
+{
+    <div style="margin-top: 1rem; opacity: 0.7;">Checking the issued certificates…</div>
+}
+else
+{
+    <FluentCard Id="profile-check-summary" Style="margin-top: 1rem;">
+        @if (report.Mismatches.Count == 0)
+        {
+            <span>All @report.Checked issued @(report.Checked == 1 ? "certificate matches its" : "certificates match their") profile. </span>
+        }
+        else
+        {
+            <span>@report.Mismatches.Count of @report.Checked issued certificates @(report.Mismatches.Count == 1 ? "differs" : "differ") from the profile. </span>
+        }
+        @if (report.WithoutProfile > 0)
+        {
+            <span style="opacity: 0.75;"> @report.WithoutProfile more @(report.WithoutProfile == 1 ? "has" : "have") no profile on record and @(report.WithoutProfile == 1 ? "was" : "were") not checked.</span>
+        }
+    </FluentCard>
+
+    @if (report.Mismatches.Count > 0)
+    {
+        <FluentCard Style="margin-top: 1rem;">
+            <div style="overflow-x: auto;">
+                <table class="sg-table" id="profile-mismatches">
+                    <thead>
+                        <tr>
+                            <th>Certificate and what differs</th>
+                            <th>Trust domain</th>
+                            <th>Profile</th>
+                            <th>Issued by</th>
+                            <th>Serial</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in report.Mismatches)
+                        {
+                            <tr class="profile-mismatch">
+                                <td>
+                                    <a href="@($"/trust-domains/{row.TrustDomainId}?thumbprint={row.Thumbprint}")">@row.Name</a>
+                                    @if (row.IsRevoked)
+                                    {
+                                        <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Danger" Style="margin-left: 0.4rem;">Revoked</FluentBadge>
+                                    }
+                                    else if (row.NotAfter <= DateTime.UtcNow)
+                                    {
+                                        <FluentBadge Appearance="BadgeAppearance.Tint" Color="BadgeColor.Subtle" Style="margin-left: 0.4rem;">Expired</FluentBadge>
+                                    }
+                                    <div style="font-size: 0.8rem; opacity: 0.75; overflow-wrap: anywhere;">@row.Subject</div>
+                                    <ul class="profile-findings" style="margin: 0.25rem 0 0; padding-left: 1.1rem;">
+                                        @foreach (var finding in row.Findings)
+                                        {
+                                            <li>@Sentence(finding)</li>
+                                        }
+                                    </ul>
+                                </td>
+                                <td style="white-space: nowrap;">@row.TrustDomain</td>
+                                <td style="white-space: nowrap;">@row.Profile</td>
+                                <td style="white-space: nowrap;">@row.IssuingCa</td>
+                                <td style="white-space: nowrap;">
+                                    <code title="@row.SerialNumber">@Short(row.SerialNumber)</code>
+                                    <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Subtle" Class="copy-serial"
+                                                  IconStart="@(new Icons.Regular.Size16.Copy())" title="Copy the serial number"
+                                                  aria-label="@($"Copy the serial number of {row.Name}")"
+                                                  OnClick="@(() => CopySerialAsync(row))" />
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </FluentCard>
+    }
+}
+
+@code {
+    private ProfileMismatchReport? report;
+    private string? failure;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            report = await Report.FindMismatchesAsync();
+        }
+        catch (Exception ex)
+        {
+            failure = $"The check could not run: {ex.Message}";
+        }
+    }
+
+    private static string Sentence(string finding) => char.ToUpperInvariant(finding[0]) + finding[1..] + ".";
+
+    private static string Short(string serial) => serial.Length <= 16 ? serial : serial[..8] + "…" + serial[^6..];
+
+    private async Task CopySerialAsync(ProfileMismatch row)
+    {
+        await JS.InvokeVoidAsync("sigilCopyText", row.SerialNumber);
+        ToastService.ShowSuccess($"Serial number of '{row.Name}' copied");
+    }
+}
