@@ -20,6 +20,7 @@ using Sigyll.Common.Security;
 using Sigyll.Common.Services;
 using Sigyll.Common.Services.Audit;
 using Sigyll.Common.Services.Jobs;
+using Sigyll.Common.Services.Publishing;
 using Sigyll.Common.Services.Recipes;
 using Sigyll.Common.Services.Signing;
 using Sigyll.Common.ViewModels;
@@ -102,6 +103,83 @@ public class IssuanceRulesTests
             foreach (var certificate in made.Values)
                 certificate.Dispose();
         }
+    }
+
+    [Fact]
+    public async Task TheIssuersCertificateAndCrl_AreWhereANewCertificateSaysTheyAre_WhoeverOrdersIt()
+    {
+        await SeedAsync();
+        var store = await PublishToABucketAsync();
+        var files = new PublishedFiles(new PublishingPathPolicy(["gs://ca-files"], requireAllowedRoot: true), store);
+        var core = new CertificateIssuanceService(
+            _dbFactory, TestOperators.Full, NullLogger<CertificateIssuanceService>.Instance, publishedFiles: files);
+        const string certificateObject = "gs://ca-files/certs/Rules Intermediate CA.cer";
+        const string crlObject = "gs://ca-files/crls/Rules Intermediate CA.crl";
+
+        // An API client's order: no operator and no admin page are involved.
+        var order = Order();
+        order.CsrPem = NewCsr();
+        var ordered = await new ClientIssuanceService(_dbFactory, TestOperators.Full, core).IssueAsync(order);
+        ordered.Success.ShouldBeTrue(ordered.Error);
+
+        byte[] caDer;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            using var ca = X509Certificate2.CreateFromPem((await db.CaCertificates.SingleAsync(c => c.Id == _caId)).X509CertificatePem);
+            caDer = ca.RawData;
+        }
+        store.Objects[certificateObject].Bytes.ShouldBe(caDer);
+        // The CA has no CRL yet; the CRL job signs its first.
+        store.Objects.Keys.ShouldNotContain(crlObject);
+
+        // Once it has one, the next certificate finds the CRL missing and puts it there.
+        var crls = new CrlGenerationService(
+            _dbFactory, TestOperators.Full, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider(), publishedFiles: files);
+        (await crls.GenerateCrlAsync(_caId)).IsSuccess.ShouldBeTrue();
+        store.Objects.Clear();
+
+        var fromCsr = await core.IssueCertificateFromCsrAsync(CsrRequest());
+        fromCsr.Success.ShouldBeTrue(fromCsr.Error);
+        store.Objects.Keys.OrderBy(k => k).ShouldBe([certificateObject, crlObject]);
+
+        // Both are there now, so an operator's certificate writes nothing more.
+        var writes = store.Writes;
+        (await core.IssueCertificateAsync(OperatorRequest())).Success.ShouldBeTrue();
+        store.Writes.ShouldBe(writes);
+
+        // The certificate is lost from the bucket: the hourly run puts it back.
+        store.Objects.Remove(certificateObject);
+        await new CrlAutoRenewalJob(_dbFactory, TestOperators.Full, crls, NullLogger<CrlAutoRenewalJob>.Instance, files)
+            .ExecuteAsync(CancellationToken.None);
+        store.Objects[certificateObject].Bytes.ShouldBe(caDer);
+    }
+
+    [Fact]
+    public async Task WhenTheIssuersCertificateCannotBePublished_NothingIsIssued()
+    {
+        await SeedAsync();
+        var store = await PublishToABucketAsync();
+        store.RefuseWrites = new InvalidOperationException("the bucket refused the write");
+        var core = new CertificateIssuanceService(
+            _dbFactory, TestOperators.Full, NullLogger<CertificateIssuanceService>.Instance,
+            publishedFiles: new PublishedFiles(new PublishingPathPolicy(["gs://ca-files"], requireAllowedRoot: true), store));
+        const string refusal = "The certificate of CA 'Rules Intermediate CA' could not be published at " +
+            "certs/Rules Intermediate CA.cer under http://pki.example.test/, where the new certificate would say it is";
+
+        (await core.IssueCertificateFromCsrAsync(CsrRequest())).Error!.ShouldStartWith(refusal);
+        (await core.IssueCertificateAsync(OperatorRequest())).Error!.ShouldStartWith(refusal);
+
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.ShouldBeEmpty();
+    }
+
+    /// <summary>Gives the trust domain's base URL a bucket to publish to.</summary>
+    private async Task<FakeBucketStore> PublishToABucketAsync()
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.TrustDomainBaseUrls.SingleAsync(u => u.TrustDomainId == _trustDomainId)).PublishingBasePath = "gs://ca-files";
+        await db.SaveChangesAsync();
+        return new FakeBucketStore();
     }
 
     [Fact]
