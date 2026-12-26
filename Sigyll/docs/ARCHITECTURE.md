@@ -80,6 +80,10 @@ Every certificate Sigyll signs for a profile goes through one class, `Certificat
 - **The one override.** An operator who types different addresses in the issue dialog sends them as
   `AddressOverride`. They must be full http or https addresses and still satisfy the profile, and the audit entry
   records them. The portal's requests have no such field.
+- **The files behind the addresses.** Before signing, `IssuerPublishing` makes sure the issuing CA's certificate
+  and current CRL are at each of those addresses that lies under one of the trust domain's publishing locations.
+  A file that cannot be written stops the certificate. The hourly CRL job puts a missing CA certificate back, as it
+  does the CRL. An address outside every publishing location is not Sigyll's to publish and is not checked.
 - **The last check.** `ProfileConformance.Check` reads the signed certificate and compares it with the profile:
   basic constraints, key usage, extended key usage, policies, kinds of name, validity, the two addresses, and that
   the issuer is the CA that was chosen. A difference stops issuance before anything is stored or returned.

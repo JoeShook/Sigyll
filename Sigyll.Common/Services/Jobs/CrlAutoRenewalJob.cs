@@ -11,7 +11,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Sigyll.Common.Data;
+using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
+using Sigyll.Common.Services.Publishing;
 
 namespace Sigyll.Common.Services.Jobs;
 
@@ -33,13 +35,16 @@ public class CrlAutoRenewalJob : IRecurringJobDefinition
     public static readonly TimeSpan RenewalLead = TimeSpan.FromHours(24);
 
     private readonly ILogger<CrlAutoRenewalJob> _logger;
+    private readonly PublishedFiles _publishedFiles;
 
     public CrlAutoRenewalJob(
         IDbContextFactory<SigyllDbContext> dbFactory,
         IOperatorContext operatorContext,
         CrlGenerationService crlGenerationService,
-        ILogger<CrlAutoRenewalJob> logger)
+        ILogger<CrlAutoRenewalJob> logger,
+        PublishedFiles? publishedFiles = null)
     {
+        _publishedFiles = publishedFiles ?? PublishedFiles.Unrestricted;
         _dbFactory = dbFactory;
         _operator = operatorContext;
         _crlGenerationService = crlGenerationService;
@@ -59,6 +64,8 @@ public class CrlAutoRenewalJob : IRecurringJobDefinition
 
         foreach (var ca in cas)
         {
+            await RestoreCertificateAsync(db, ca, ct);
+
             // Only generate CRLs for CAs that have a private key available
             if (ca.EncryptedPfxBytes == null && string.IsNullOrEmpty(ca.StoreProviderHint))
                 continue;
@@ -94,6 +101,23 @@ public class CrlAutoRenewalJob : IRecurringJobDefinition
                     "CRL auto-renewal failed for CA '{CaName}': {Error}. Republishing existing CRL if available.", ca.Name, result.Error);
                 await _crlGenerationService.PublishCrlAsync(ca.Id, ct);
             }
+        }
+    }
+
+    /// <summary>
+    /// Puts the CA's certificate back wherever the certificates it issued say it is and it is missing. Relying
+    /// parties follow that address to build a chain, so it is kept up like the CRL.
+    /// </summary>
+    private async Task RestoreCertificateAsync(SigyllDbContext db, CaCertificate ca, CancellationToken ct)
+    {
+        try
+        {
+            var issued = await PublishedLocations.IssuedAddressesAsync(db, ca.Id, ct);
+            await IssuerPublishing.EnsureAsync(db, _publishedFiles, ca, [], issued.Certificate, _logger, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Could not check the published certificate of CA '{CaName}'", ca.Name);
         }
     }
 }

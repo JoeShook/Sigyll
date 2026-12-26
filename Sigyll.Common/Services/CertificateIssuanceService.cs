@@ -272,6 +272,11 @@ public class CertificateIssuanceService
         if (pqcChainError != null)
             return CertificateIssuanceResult.Failure(pqcChainError);
 
+        // The issuer's certificate and CRL are where this certificate will say they are before it is signed.
+        if (issuingCaEntity != null
+            && await IssuerPublishing.EnsureAsync(db, _publishedFiles, issuingCaEntity, addresses.Cdp, addresses.Aia, _logger) is { } notPublished)
+            return CertificateIssuanceResult.Failure(notPublished);
+
         // Route to appropriate signing path:
         // 1. Full remote: new cert key AND signing both in remote provider
         // 2. Hybrid: new cert key is LOCAL (PFX), but issuer signs via remote provider (Vault Transit)
@@ -789,6 +794,11 @@ public class CertificateIssuanceService
             DescribeRequestKey(csr));
         if (pqcChainError != null)
             return CsrIssuanceResult.Failure(pqcChainError);
+
+        // The issuer's certificate and CRL are where this certificate will say they are before it is signed.
+        if (issuingCaEntity != null
+            && await IssuerPublishing.EnsureAsync(db, _publishedFiles, issuingCaEntity, addresses.Cdp, addresses.Aia, _logger) is { } notPublished)
+            return CsrIssuanceResult.Failure(notPublished);
 
         X509Certificate2? issuingCert = null;
         SigningKeyReference? issuerKeyRef = null;
