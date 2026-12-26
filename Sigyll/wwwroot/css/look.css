@@ -637,6 +637,19 @@ th[aria-sort="descending"] .sg-sort::after { content: " \2193"; }
     .sg-issued-search { flex: 1 1 100%; }
     .sg-table th:nth-child(3), .sg-table td:nth-child(3) { display: none; }
 }
+/* A table whose rows become cards on a phone: each cell on its own line, named by its data-label. */
+@media (max-width: 640px) {
+    .sg-table.sg-table-stack, .sg-table.sg-table-stack tbody, .sg-table.sg-table-stack tr, .sg-table.sg-table-stack td { display: block; }
+    .sg-table.sg-table-stack thead { display: none; }
+    .sg-table.sg-table-stack tr { padding: 0.75rem 0; border-bottom: 1px solid var(--sg-line); }
+    .sg-table.sg-table-stack tr:last-child { border-bottom: 0; }
+    .sg-table.sg-table-stack td, .sg-table.sg-table-stack td:nth-child(3) {
+        display: block; width: auto; padding: 0.15rem 0; border-bottom: 0; white-space: normal !important; overflow-wrap: anywhere;
+    }
+    .sg-table.sg-table-stack td[data-label]::before {
+        content: attr(data-label) ": "; color: inherit; opacity: 0.7;
+    }
+}
 /* While the table is being searched, the CA's own details below it are out of the way. */
 .sg-issued-searching ~ fluent-accordion { display: none; }
 

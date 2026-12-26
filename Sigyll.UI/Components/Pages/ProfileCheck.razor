@@ -55,7 +55,7 @@ else
     {
         <FluentCard Style="margin-top: 1rem;">
             <div style="overflow-x: auto;">
-                <table class="sg-table" id="profile-mismatches">
+                <table class="sg-table sg-table-stack" id="profile-mismatches">
                     <thead>
                         <tr>
                             <th>Certificate and what differs</th>
@@ -87,10 +87,10 @@ else
                                         }
                                     </ul>
                                 </td>
-                                <td style="white-space: nowrap;">@row.TrustDomain</td>
-                                <td style="white-space: nowrap;">@row.Profile</td>
-                                <td style="white-space: nowrap;">@row.IssuingCa</td>
-                                <td style="white-space: nowrap;">
+                                <td data-label="Trust domain" style="white-space: nowrap;">@row.TrustDomain</td>
+                                <td data-label="Profile" style="white-space: nowrap;">@row.Profile</td>
+                                <td data-label="Issued by" style="white-space: nowrap;">@row.IssuingCa</td>
+                                <td data-label="Serial" style="white-space: nowrap;">
                                     <code title="@row.SerialNumber">@Short(row.SerialNumber)</code>
                                     <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Subtle" Class="copy-serial"
                                                   IconStart="@(new Icons.Regular.Size16.Copy())" title="Copy the serial number"
