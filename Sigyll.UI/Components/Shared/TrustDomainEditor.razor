@@ -14,21 +14,6 @@
         <FluentTextInput @bind-Value="newTrustDomainDescription" Label="Description" Style="width: 100%; margin-top: 0.5rem;" />
         <SgNumberInput @bind-Value="newTrustDomainExpiry" Label="CRL Validity (Days)" Min="1" Max="365"
                            Style="width: 100%; margin-top: 0.5rem;" />
-        <FluentSwitch @bind-Value="editApiSoftwareP12" Disabled="@(!Access.CanAdminister)"
-                      Label="Make keys for the portal's API clients" Style="margin-top: 0.75rem;" />
-        <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
-            An app approved in the portal may then ask for a certificate without sending a CSR: Sigyll makes the key
-            and returns it with the certificate as a P12, protected by the password the app sends, and keeps neither.
-            Meant for test communities. Off, an app must send a CSR.
-        </div>
-        @if (editApiSoftwareP12)
-        {
-            <FluentCheckbox @bind-Value="editApiP12IncludesRoot" Disabled="@(!Access.CanAdminister)"
-                            Label="Put the root certificate in that P12 too" Style="margin-top: 0.25rem;" />
-            <div style="font-size: 0.8rem; opacity: 0.7; margin: 0.25rem 0 0 1.75rem;">
-                On unless you switch it off. Off, the P12 holds the certificate, its key and the intermediate CAs only.
-            </div>
-        }
         <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Certificate Server Base URLs</FluentText>
         @foreach (var url in newTrustDomainBaseUrls)
         {
@@ -118,6 +103,21 @@
             }
         }
         <TrustDomainProfilesSection @ref="offeredProfiles" TrustDomainId="@editTrustDomainId" Open="@(!editDialogHidden)" />
+        <FluentSwitch Id="makes-keys" @bind-Value="editApiSoftwareP12" Disabled="@(!Access.CanAdminister)"
+                      Label="Make keys for the portal's API clients" Style="margin-top: 0.75rem;" />
+        <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
+            An app approved in the portal may then ask for a certificate without sending a CSR: Sigyll makes the key
+            and returns it with the certificate as a P12, protected by the password the app sends, and keeps neither.
+            Meant for test communities. Off, an app must send a CSR.
+        </div>
+        @if (editApiSoftwareP12)
+        {
+            <FluentCheckbox @bind-Value="editApiP12IncludesRoot" Disabled="@(!Access.CanAdminister)"
+                            Label="Put the root certificate in that P12 too" Style="margin-top: 0.25rem;" />
+            <div style="font-size: 0.8rem; opacity: 0.7; margin: 0.25rem 0 0 1.75rem;">
+                On unless you switch it off. Off, the P12 holds the certificate, its key and the intermediate CAs only.
+            </div>
+        }
         <TrustDomainRecipesSection @ref="offeredRecipes" TrustDomainId="@editTrustDomainId" Open="@(!editDialogHidden)"
                                    MakesKeys="@editApiSoftwareP12" />
         <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Certificate Server Base URLs</FluentText>

@@ -117,7 +117,7 @@
         _choices = [.. offered.Where(c => !Client.RecipeGrants.Any(g => g.TrustDomainName == c.TrustDomain && g.RecipeName == c.Recipe))];
         _adding = true;
         if (offered.Count == 0)
-            _error = "The CA offers no recipes right now. An Admin of the CA offers a recipe in a trust domain, and that trust domain must make keys for API clients.";
+            _error = "No trust domain offers a recipe yet. In the admin app, an Admin edits a trust domain, switches on \"Make keys for the portal's API clients\" and ticks the recipe under \"Recipes offered in this trust domain\".";
         else if (_choices.Count == 0)
             _error = "This app already has every recipe the CA offers.";
         if (_choices.Count == 1)

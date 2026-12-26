@@ -1146,3 +1146,12 @@ fluent-textarea {
     overflow: hidden;
     min-height: 3.5rem;
 }
+
+/* A choice in a list keeps its height when the list is taller than the screen allows, and the list scrolls.
+   Safari otherwise squeezes the rows into each other, so a tap lands on the row above and the last one cannot
+   be picked. A name too long for one line gets the lines it needs. */
+fluent-option {
+    flex-shrink: 0;
+    height: auto;
+    min-height: 32px;
+}
