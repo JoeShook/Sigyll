@@ -1095,6 +1095,87 @@ Per app, set under `ApiAccess:Limits` in the portal's configuration; 0 turns one
 
 ---
 
+## Portal to CA: signed calls
+
+The portal proves each call to the CA's RA API (`/api/ra/*`) is its own by signing it. The portal holds an EC
+P-256 key pair; the CA holds only the public half. Nothing that lets a caller in is shared between the two apps,
+and the set-up is the same wherever they run: one copy and one paste.
+
+### The token
+- Sent in the `X-RA-Token` header, one for each request (`Sigyll.Contracts/RaCallToken.cs`, used by both sides)
+- A compact JWS: header `alg` ES256, `typ` `sigyll-ra+jwt`, `kid` the key's id; claims `iss`, `aud`, `iat`, `exp`
+  (60 seconds), `jti`, `htm` (method), `path` (path and query) and `bsh` (SHA-256 of the body, base64url)
+- The CA refuses a token whose signature is not a known key's, that is for another audience, past its time or
+  dated ahead (30 seconds of clock difference allowed), longer-lived than 120 seconds, for another method, path or
+  body, or whose id it has taken before
+- The key id is the key's RFC 7638 thumbprint, worked out from the key itself on both sides, never taken from
+  what was pasted
+- Used ids are held in the CA instance's memory until they expire: with several instances a token could be taken
+  once by each (see SECURITY-ARCHITECTURE.md, "Separation of duties")
+
+### The portal: CA Connection page (`/ra/ca-connection`, portal admins)
+- Progress at the top, a status for each step: key made, registered at the CA, verified, in use, shared key
+- **Make a key**: EC P-256, good for 365 days. The private half is stored encrypted with the portal's data
+  protection keys (`CaCallKeys` table) and never shown
+- **Register at the CA**: a table of what the CA's page asks for and the value to give, each with a copy button:
+  a suggested name, the key as a certificate it signed itself (PEM), the same key as a JSON Web Key (with `exp`),
+  its expiry and its key id
+- **Verify**: one call to the CA's catalog signed with the key and nothing else to get in by, with the outcome in
+  words: taken, refused (not registered, revoked, expired or clocks apart), let in another way, or not reached
+- **Start using this key**: from then on every call is signed with it
+- **Replacing a key**: *Make a new key* keeps the new one waiting beside the one in use; register it, verify it,
+  then *Switch to the new key*, which deletes the old one. The page says when the key in use expires within 30
+  days or has expired
+- A key waiting can be deleted; the key in use is only ever replaced
+- Each change is in the portal's audit trail (`ca-call-key.made`, `ca-call-key.in-use`, `ca-call-key.removed`)
+
+### The CA: Portal Keys page (`/admin/portal-keys`, Admins)
+- **Register a key** by pasting it and naming it: a PEM certificate the key signed itself, a JSON Web Key (or a
+  key set holding one), with or without the BEGIN and END lines. A private key is refused with a warning
+- The key must say when it expires (the certificate's end date or the JWK's `exp`), in the future and at most
+  366 days away; a longer one is refused, not shortened
+- Several keys can stand at once. Each shows its state (can sign, expires soon, expired, revoked), who registered
+  it, its expiry, when it last signed a call (noted at most every five minutes) and its key id with a copy button
+- **Revoke** takes effect from the next call. A revoked key stays on record and cannot be registered again
+- Registering and revoking are in the audit trail (`ra-caller-key.registered`, `ra-caller-key.revoked`); the
+  server log names the key that signed each call
+- The top of the page says whether signed calls are on and whether the shared key is still taken
+
+### Settings
+| Setting | App | Meaning |
+|---|---|---|
+| `Ra:CallerKeys:<n>:Name`, `:PublicKey` | CA | A key taken without being registered on the page, for a deployment that sets the link up without a person. Any form the page reads, or a bare public key (base64 or PEM) |
+| `Ra:Audience` | CA | Who a token must be made out to. Default `sigyll-ca` |
+| `Ra:SignedCallsOnly` | CA | True takes signed calls alone, whatever `Ra:ApiKey` holds |
+| `Ra:ApiKey` | CA | The shared key of earlier releases. Taken beside signed calls while set; remove it once the portal signs |
+| `Portal:CaCall:PrivateKey` | Portal | A private key (PKCS #8, PEM or base64) to sign with instead of one made on the page; the page then only shows it |
+| `Portal:CaCall:Issuer`, `:Audience` | Portal | The token's `iss` (default `sigyll-portal`) and `aud` (default `sigyll-ca`) |
+| `Portal:CaCall:SignedOnly` | Portal | True sends no shared key, whatever `Portal:RaApiKey` holds |
+| `Portal:RaApiKey` | Portal | The shared key of earlier releases, sent beside the token while set |
+
+### Moving a deployment over
+1. Deploy both apps with the shared key still set. Nothing changes yet: the CA's log says `taken with the shared key`
+2. Portal, CA Connection: *Make a key*, copy the certificate
+3. CA, Portal Keys: paste it, name it, *Register*
+4. Portal, CA Connection: *Verify*, then *Start using this key*. The CA's log now says `taken as a signed call`
+5. Remove `Ra:ApiKey` from the CA and `Portal:RaApiKey` from the portal
+
+Each answer from the RA API says how the call got in (`X-RA-Accepted-By`: `signed-call` or `shared-key`).
+
+### Under the AppHost
+`Sigyll.AppHost` makes a key pair for each run and hands the private half to the portal (`Portal:CaCall:PrivateKey`,
+a secret parameter) and the public half to the CA (`Ra:CallerKeys:0`), with `SignedCallsOnly` on both: no shared
+key, and nothing kept between runs. Two apps started on their own with `dotnet run` still use the Development
+shared key until a key is made on the page.
+
+### Tests
+- `_tests/Sigyll.Signing.Tests/RaSignedCallTests.cs`: the token (wrong key, expired, dated ahead, audience, body,
+  path, method, forged claim), reading a key from each form, registering and revoking, replay, expiry, two keys
+  at once, keys from settings, the shared key taken only while configured, and the portal's own `CaApiClient`
+  signing against the CA's check
+- `_tests/Sigyll.Integration.Tests/RaSignedCallPostgresTests.cs`: signed calls against the CA host over PostgreSQL
+- `_tests/Sigyll.Portal.Integration.Tests/CaConnection/CaCallKeyTests.cs`: make, verify, use and replace a key
+
 ## Architecture
 
 ### Project Structure

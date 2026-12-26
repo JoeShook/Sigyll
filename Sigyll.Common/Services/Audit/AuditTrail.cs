@@ -63,6 +63,8 @@ public static class AuditActions
     public const string CertificatesRevokedByExchangePurpose = "certificate.bulk-revoked";
     public const string Pkcs11TerminalLogin = "pkcs11.terminal-login";
     public const string Pkcs11SelfTest = "pkcs11.self-test";
+    public const string RaCallerKeyRegistered = "ra-caller-key.registered";
+    public const string RaCallerKeyRevoked = "ra-caller-key.revoked";
 
     public static readonly string[] All =
     [
@@ -73,6 +75,7 @@ public static class AuditActions
         OperatorDeleted, OperatorRolesChanged, OperatorPasswordSet, OperatorUnlocked, OperatorSecondFactorReset,
         OperatorSignedIn, OperatorSignInFailed, OperatorLockedOut, OperatorSignedOut, OperatorSecurityChanged,
         OperatorSetupAccountRetired, OperatorVerified, Pkcs11TerminalLogin, Pkcs11SelfTest,
+        RaCallerKeyRegistered, RaCallerKeyRevoked,
     ];
 }
 

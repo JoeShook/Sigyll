@@ -93,7 +93,7 @@
   <!-- stores -->
   <rect class="box" x="460" y="585" width="190" height="64" rx="4"/>
   <text class="t" x="472" y="609">Secret Manager</text>
-  <text class="m" x="472" y="627">master key, RA shared key</text>
+  <text class="m" x="472" y="627">master key, old RA key</text>
   <text class="m" x="472" y="642">read by both apps at start</text>
 
   <rect class="box" x="680" y="585" width="170" height="64" rx="4"/>
@@ -144,8 +144,9 @@
   <!-- portal to CA -->
   <path class="ln" d="M740 280 V194" marker-end="url(#a)"/>
   <text class="lbl" x="748" y="226">RA API: sign this</text>
-  <text class="lbl" x="748" y="241">request. Shared key;</text>
-  <text class="lbl" x="748" y="256">the only way in.</text>
+  <text class="lbl" x="748" y="241">request, signed with</text>
+  <text class="lbl" x="748" y="256">the portal's own key;</text>
+  <text class="lbl" x="748" y="271">the only way in.</text>
 
   <!-- databases -->
   <path class="ln" d="M850 170 H866 V617 H852" marker-end="url(#a)"/>

@@ -26,7 +26,29 @@ public class PortalOptions
     /// <summary>Dev fallback shared secret sent as <c>X-RA-ApiKey</c> to the CA.</summary>
     public string? RaApiKey { get; set; }
 
+    /// <summary>How the portal signs its calls to the CA (<c>Portal:CaCall</c>).</summary>
+    public CaCallOptions CaCall { get; set; } = new();
+
     public PasskeyOptions Passkey { get; set; } = new();
+
+    public class CaCallOptions
+    {
+        /// <summary>Who the portal says it is in a call token (<c>iss</c>). Unset: <c>sigyll-portal</c>.</summary>
+        public string? Issuer { get; set; }
+
+        /// <summary>Who a call token is made out to (<c>aud</c>): the CA's <c>Ra:Audience</c>. Unset: <c>sigyll-ca</c>.</summary>
+        public string? Audience { get; set; }
+
+        /// <summary>
+        /// The portal's signing key (EC P-256, PKCS #8, PEM with or without its BEGIN and END lines), for a
+        /// deployment or the AppHost that hands the key over itself. Set, the keys on the CA connection page are
+        /// not used and nothing there can be changed. Its public half goes in the CA's <c>Ra:CallerKeys</c>.
+        /// </summary>
+        public string? PrivateKey { get; set; }
+
+        /// <summary>True sends no shared key, whatever <see cref="PortalOptions.RaApiKey"/> holds.</summary>
+        public bool SignedOnly { get; set; }
+    }
 
     public class PasskeyOptions
     {

@@ -1,0 +1,231 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+   See LICENSE in the project root for license information. *@
+
+@* Portal keys: the public halves of the keys the request portal signs its calls to this CA with. An Admin pastes
+   one in from the portal's CA connection page, and revokes one that should no longer be taken. *@
+
+@page "/admin/portal-keys"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = SigyllRoles.Admin)]
+@using Sigyll.Common.Data.Entities
+@using Sigyll.Common.Services
+@using Microsoft.JSInterop
+@using Sigyll.Contracts
+@inject RaCallerKeyService Keys
+@inject RaCallerSettings CallerSettings
+@inject IToastService ToastService
+@inject IJSRuntime JS
+
+<PageTitle>Sigyll - Portal keys</PageTitle>
+
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">Portal keys</FluentText>
+
+<FluentCard Style="margin-top: 1rem;">
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">How the portal's calls are taken</FluentText>
+    <div class="pk-hint">
+        The request portal signs every call it makes to this CA with its own key: one signature for one request,
+        good for a minute. This CA keeps only the public half and takes a call when the signature fits a key that
+        stands here.
+    </div>
+    <ul class="pk-steps" id="portal-keys-status">
+        <li>
+            <span class="pk-state @(standing > 0 ? "pk-good" : "pk-warn")">@(standing > 0 ? "On" : "No key yet")</span>
+            <span>Signed calls@(standing > 0 ? $": {standing} key{(standing == 1 ? "" : "s")} can sign" : ". Register the portal's key below.")</span>
+        </li>
+        <li>
+            <span class="pk-state @(CallerSettings.SharedKeyAccepted ? "pk-warn" : "pk-good")">@(CallerSettings.SharedKeyAccepted ? "Still taken" : "Off")</span>
+            <span>
+                The shared key of earlier releases.
+                @if (CallerSettings.SharedKeyAccepted)
+                {
+                    <span>Once the portal's CA connection page says Verified, remove <code>Ra:ApiKey</code> from this deployment's settings.</span>
+                }
+            </span>
+        </li>
+    </ul>
+</FluentCard>
+
+<FluentCard Style="margin-top: 1rem;">
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Register a key</FluentText>
+    <ol class="pk-order">
+        <li>In the portal, a portal admin opens <strong>CA connection</strong> and copies the key: the certificate or the JSON Web Key.</li>
+        <li>Paste it here, name it after the portal it belongs to, and choose Register.</li>
+        <li>Back in the portal, choose Verify. It makes a signed call to this CA and says what came back.</li>
+    </ol>
+    <div style="display: grid; gap: 0.75rem; max-width: 46rem;">
+        <FluentTextInput @bind-Value="name" Label="Name" Id="portal-key-name" Placeholder="Request portal" AutoComplete="off"
+                         MaxLength="@RaCallerKeyService.MaxNameLength" Style="width: 100%;" Disabled="@busy" />
+        <FluentTextArea @bind-Value="pasted" Label="The portal's public key" Id="portal-key-pasted" Height="9rem" Disabled="@busy"
+                        Placeholder="-----BEGIN CERTIFICATE-----" Style="width: 100%; font-family: monospace; font-size: 0.8rem;" />
+        <div class="pk-hint" style="margin: 0;">
+            A PEM certificate the key signed itself, or a JSON Web Key, with or without the BEGIN and END lines. The key
+            must say when it expires, a year away at most. Only the public half is ever pasted here.
+        </div>
+        @if (error is not null)
+        {
+            <FluentMessageBar Id="portal-key-error" Intent="MessageBarIntent.Error" AllowDismiss="false">@error</FluentMessageBar>
+        }
+        <div>
+            <FluentButton Id="portal-key-register" Appearance="ButtonAppearance.Primary" OnClick="RegisterAsync" Disabled="@busy"
+                          IconStart="@(new Icons.Regular.Size16.Add())">Register</FluentButton>
+        </div>
+    </div>
+</FluentCard>
+
+<FluentCard Style="margin-top: 1rem;">
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Keys</FluentText>
+    @if (keys is null)
+    {
+        <div class="pk-hint">Reading the keys…</div>
+    }
+    else if (keys.Count == 0 && CallerSettings.ConfiguredKeys.Count == 0)
+    {
+        <div class="pk-hint" id="no-portal-keys">No key is registered yet.</div>
+    }
+    else
+    {
+        var now = DateTime.UtcNow;
+        @foreach (var configured in CallerSettings.ConfiguredKeys)
+        {
+            <div class="pk-key" data-portal-key="@configured.Key.KeyId">
+                <div style="min-width: 0;">
+                    <div><strong>@configured.Name</strong> <span class="pk-state pk-quiet">From settings</span></div>
+                    <div class="pk-fact">Named in this deployment's settings (<code>Ra:CallerKeys</code>) and changed there.
+                        @(configured.Key.ExpiresAt is { } end ? $"Expires {end:d MMM yyyy}." : "It carries no expiry.")</div>
+                    <div class="pk-fact pk-id">Key id @configured.Key.KeyId @CopyButton(configured.Key.KeyId, "Key id")</div>
+                </div>
+            </div>
+        }
+        @foreach (var key in keys)
+        {
+            var state = State(key, now);
+            <div class="pk-key" data-portal-key="@key.KeyId">
+                <div style="min-width: 0;">
+                    <div><strong>@key.Name</strong> <span class="pk-state @state.Tone">@state.Text</span></div>
+                    <div class="pk-fact">
+                        Registered @key.CreatedAt.ToString("d MMM yyyy") by @key.CreatedBy.
+                        @(key.RevokedAt is { } revoked ? $"Revoked {revoked:d MMM yyyy} by {key.RevokedBy}." : $"Expires {key.ExpiresAt:d MMM yyyy}.")
+                        @(key.LastUsedAt is { } used ? $"Last used {used:d MMM yyyy HH:mm} UTC." : "Never used.")
+                    </div>
+                    <div class="pk-fact pk-id">Key id @key.KeyId @CopyButton(key.KeyId, "Key id")</div>
+                </div>
+                @if (key.RevokedAt is null)
+                {
+                    <div style="white-space: nowrap;">
+                        @if (revoking == key.Id)
+                        {
+                            <span class="pk-fact" style="margin-right: 0.5rem;">Calls signed with it stop at once.</span>
+                            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@busy" OnClick="@(() => RevokeAsync(key))">Revoke it</FluentButton>
+                            <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@busy" Style="margin-left: 0.4rem;" OnClick="@(() => revoking = null)">Keep</FluentButton>
+                        }
+                        else
+                        {
+                            <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@busy" OnClick="@(() => revoking = key.Id)">Revoke</FluentButton>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    }
+    <div class="pk-hint" style="margin-bottom: 0;">
+        To change the portal's key: the portal makes a new one, you register it here beside the old one, the portal
+        switches to it, and then you revoke the old one. Calls are in the server log with the key that signed each.
+    </div>
+</FluentCard>
+
+<style>
+    .pk-hint { font-size: 0.88rem; opacity: 0.8; margin: 0.3rem 0 0.7rem; max-width: 60rem; }
+    .pk-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.45rem; font-size: 0.95rem; }
+    .pk-steps li { display: flex; gap: 0.6rem; align-items: baseline; }
+    .pk-steps li > :last-child { min-width: 0; }
+    .pk-order { margin: 0.4rem 0 1rem; padding-left: 1.3rem; display: grid; gap: 0.3rem; font-size: 0.92rem; max-width: 60rem; }
+    .pk-state { display: inline-block; min-width: 5.5rem; text-align: center; padding: 0.1rem 0.6rem; border-radius: 999px; font-size: 0.78rem;
+        font-weight: 600; white-space: nowrap; --pk: #6b7890;
+        background: color-mix(in srgb, var(--pk) 18%, transparent); color: color-mix(in srgb, var(--pk) 60%, var(--colorNeutralForeground1, #1a1a1a)); }
+    .pk-good { --pk: var(--sg-good, #2e9e6b); }
+    .pk-warn { --pk: var(--sg-warn, #d98a1f); }
+    .pk-bad { --pk: var(--sg-bad, #d64550); }
+    .pk-key { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; justify-content: space-between;
+        border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; padding: 0.75rem; margin: 0.6rem 0; }
+    .pk-fact { font-size: 0.86rem; opacity: 0.8; margin-top: 0.25rem; }
+    .pk-id { overflow-wrap: anywhere; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+</style>
+
+@code {
+    private List<RaCallerKey>? keys;
+    private string name = "";
+    private string pasted = "";
+    private string? error;
+    private bool busy;
+    private int? revoking;
+    private int standing;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        keys = await Keys.GetAllAsync();
+        var now = DateTime.UtcNow;
+        standing = keys.Count(k => k.RevokedAt is null && k.ExpiresAt > now)
+            + CallerSettings.ConfiguredKeys.Count(k => k.Key.ExpiresAt is not { } end || end > now);
+    }
+
+    private static (string Text, string Tone) State(RaCallerKey key, DateTime now) =>
+        key.RevokedAt is not null ? ("Revoked", "pk-quiet")
+        : key.ExpiresAt <= now ? ("Expired", "pk-bad")
+        : key.ExpiresAt - now <= TimeSpan.FromDays(30) ? ("Expires soon", "pk-warn")
+        : ("Can sign", "pk-good");
+
+    private RenderFragment CopyButton(string value, string what) =>
+        @<FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size16.Copy())"
+                       title="@($"Copy: {what}")" OnClick="@(() => CopyAsync(value, what))">Copy</FluentButton>;
+
+    private async Task CopyAsync(string value, string what)
+    {
+        if (await JS.InvokeAsync<bool>("sigilCopyText", value))
+            ToastService.ShowSuccess($"{what} copied");
+        else
+            ToastService.ShowError("The browser would not copy it. Select the text and copy it by hand.");
+    }
+
+    private async Task RegisterAsync()
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            var key = await Keys.RegisterAsync(name, pasted);
+            name = pasted = "";
+            ToastService.ShowSuccess($"Key registered as '{key.Name}'. In the portal, choose Verify.");
+            await LoadAsync();
+        }
+        catch (RaCallerKeyException ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task RevokeAsync(RaCallerKey key)
+    {
+        busy = true;
+        try
+        {
+            await Keys.RevokeAsync(key.Id);
+            revoking = null;
+            ToastService.ShowSuccess($"'{key.Name}' revoked.");
+            await LoadAsync();
+        }
+        catch (RaCallerKeyException ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

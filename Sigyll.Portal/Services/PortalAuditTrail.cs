@@ -39,6 +39,9 @@ public static class PortalAuditActions
     public const string SignInProviderKeyMade = "sign-in-provider.key-made";
     public const string SignInProviderKeyInUse = "sign-in-provider.key-in-use";
     public const string SignInProviderKeyRemoved = "sign-in-provider.key-removed";
+    public const string CaCallKeyMade = "ca-call-key.made";
+    public const string CaCallKeyInUse = "ca-call-key.in-use";
+    public const string CaCallKeyRemoved = "ca-call-key.removed";
     public const string StaffRoleGranted = "staff.role-granted";
     public const string StaffRoleRemoved = "staff.role-removed";
     public const string ApiClientGrantAdded = "api-client.grant-added";

@@ -59,6 +59,7 @@ public class PortalLookScreenshots(PortalApp app)
         ("staff", "/ra/staff"),
         ("system-status", "/ra/system-status"),
         ("sign-in-provider", "/ra/sign-in-provider"),
+        ("ca-connection", "/ra/ca-connection"),
         ("api-certificates", "/ra/api-certificates"),
         ("account", "/Account/Manage"),
     ];
@@ -100,6 +101,7 @@ public class PortalLookScreenshots(PortalApp app)
         var newcomer = $"new-{Guid.NewGuid():N}@example.test";
         await app.CreateUserAsync(newcomer);
         await MakeSignInKeyAsync(email);
+        await MakeCaCallKeyAsync(email);
 
         var port = FreePort();
         await using var factory = app.Factory.WithWebHostBuilder(builder =>
@@ -143,6 +145,15 @@ public class PortalLookScreenshots(PortalApp app)
                     await page.ReloadAsync();
                     await page.WaitForTimeoutAsync(2500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-{name}.png") });
+                    if (name == "ca-connection")
+                    {
+                        // The later steps are below the first screen.
+                        foreach (var step in new[] { "register", "use" })
+                        {
+                            await page.Locator($"#{step}").ScrollIntoViewIfNeededAsync();
+                            await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-{name}-{step}.png") });
+                        }
+                    }
                 }
 
                 var visitor = await OpenAsync(null);
@@ -530,6 +541,19 @@ public class PortalLookScreenshots(PortalApp app)
     }
 
     /// <summary>Two apps for the API access pages to show: one approved, one waiting.</summary>
+    /// <summary>A key for the portal's calls to the CA, waiting, so the CA Connection page is drawn with its public half to copy.</summary>
+    private async Task MakeCaCallKeyAsync(string email)
+    {
+        var me = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [
+                new(System.Security.Claims.ClaimTypes.Name, email),
+                new(System.Security.Claims.ClaimTypes.Role, "PortalAdmin"),
+            ],
+            "look", System.Security.Claims.ClaimTypes.Name, System.Security.Claims.ClaimTypes.Role));
+        using var scope = app.Factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Services.CaCall.CaCallKeyService>().MakeKeyAsync(me);
+    }
+
     /// <summary>A sign-in key, waiting, so the Sign-in Provider page is drawn with its public half to copy.</summary>
     private async Task MakeSignInKeyAsync(string email)
     {

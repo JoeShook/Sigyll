@@ -165,12 +165,18 @@ and Vault. *Changes how operators sign in — design to be agreed with Joe befor
 - [ ] Email notifications on request state changes
 - [ ] Account scoping: a logged-in user may only request under authorized communities/trust domains
 
-### 12a-sec: RA ↔ CA mutual TLS (replaces the shared RA API key)
-Today the portal proves itself to the CA's RA API (`/api/ra/catalog`, `/api/ra/issue`) with a shared key in the
-`X-RA-ApiKey` header. The mTLS mode in `RaAuth` can't work yet: Kestrel never requests a client certificate, the
-portal attaches none, nothing issues one, and in Development the portal accepts any server certificate. Goal: mTLS in
-every environment, Development included, so the shared key can be deleted. *Changes how the portal signs in to the
-CA and where a private key is held — design to be agreed with Joe before building.*
+### 12a-sec: RA ↔ CA authentication
+- [x] **Signed calls.** The portal signs every call to the RA API with its own EC P-256 key (ES256, one token for
+      one request: method, path, body hash, 60 seconds, taken once); the CA holds only public keys, registered on its
+      Portal Keys page or named in `Ra:CallerKeys`, with expiry, overlap for replacing a key, and revocation. The same
+      in every environment: the AppHost makes a key pair for each run. See FEATURES.md, "Portal to CA: signed calls"
+- [ ] Delete the shared key (`X-RA-ApiKey`, `Ra:ApiKey`, `Portal:RaApiKey`, `RaApiKey.cs`) once every deployment has
+      moved over; until then it is taken only where `Ra:ApiKey` is still set
+- [ ] One memory of used token ids for all CA instances (today each instance keeps its own)
+
+**Mutual TLS, if still wanted on top.** The mTLS mode in `RaAuth` can't work yet: Kestrel never requests a client
+certificate, the portal attaches none, nothing issues one, and in Development the portal accepts any server
+certificate. *Changes where a private key is held — design to be agreed with Joe before building.*
 - [ ] A dedicated HTTPS endpoint on Sigyll for the RA API (e.g. 7201) with `ClientCertificateMode.RequireCertificate`;
       `/api/ra/*` answers only there, so operators' browsers on 7200 are never asked for a certificate
 - [ ] Sigyll issues the portal's client certificate from an RA CA it holds; the RA API accepts a caller only if its
@@ -181,7 +187,6 @@ CA and where a private key is held — design to be agreed with Joe before build
 - [ ] The portal validates Sigyll's server certificate (drop `DangerousAcceptAnyServerCertificateValidator`); trust the
       Aspire development certificate in Development
 - [ ] Renewal before expiry, and revocation that takes effect without a restart
-- [ ] Delete `X-RA-ApiKey`, `Ra:ApiKey`, `Portal:RaApiKey` and `RaApiKey.cs`
 - [ ] Tests: no certificate, wrong CA, expired, revoked and wrong-EKU callers are refused; the portal's calls succeed
 
 ### 12b: ACME Server (RFC 8555)

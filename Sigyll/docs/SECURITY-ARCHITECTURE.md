@@ -48,10 +48,37 @@ For the same parts drawn as a running service, with the people and programs that
 
 **CA and RA are separate applications.** The RA vets requesters and requests; only the CA signs. The RA reaches
 the CA through two endpoints, `GET /api/ra/catalog` and `POST /api/ra/issue`, and acts as a system identity
-that holds a single permission, `IssueFromRa`: it can ask for CSR-based issuance and nothing else. The RA
-authenticates with a shared key, compared in constant time; outside Development Sigyll refuses to start with the
-published placeholder or a key shorter than 32 characters, and with no key configured the RA API refuses every
-call. Client-certificate (mutual TLS) authentication for the RA is planned ([AUDIT-READINESS.md](AUDIT-READINESS.md)).
+that holds a single permission, `IssueFromRa`: it can ask for CSR-based issuance and nothing else.
+
+**The RA signs every call it makes to the CA.** The portal holds an EC P-256 key pair of its own; the CA holds
+only the public half. Each call carries a token (ES256) made for that one request: it names the key, the CA it is
+for, the method, the path and a SHA-256 hash of the body, is good for 60 seconds, and has an id the CA takes
+once. The CA checks the signature against a key it knows, then the audience, the times (30 seconds of clock
+difference allowed), the method, the path and the body as it arrived, and refuses an id it has seen. A token
+lifted off the wire is therefore of no use for another request, and of no use for the same one twice. Nothing
+that lets a caller in is shared between the two apps, and nothing in the CA's database or settings can sign a call.
+
+- **The CA's side.** An Admin registers the portal's public key on the Portal Keys page by pasting it (a
+  certificate the key signed itself, or a JSON Web Key). A key must say when it expires and that may be a year
+  away at most; several keys can stand at once, so a key is replaced without a gap; a key is revoked on the same
+  page and refused from the next call. Registering and revoking are in the audit trail, each call's key is in the
+  server log, and the page shows when each key last signed. A deployment can name keys in its settings instead
+  (`Ra:CallerKeys`).
+- **The portal's side.** A portal admin makes the key on the CA Connection page. The private half is stored
+  encrypted with the portal's data protection keys, like its sign-in key, and is never shown. The page gives the
+  public half to copy, checks that the CA takes a call signed with it, and puts it in use; a new key waits beside
+  the one in use until the admin switches to it.
+- **What is remembered where.** The ids of the tokens a CA instance has taken are held in that instance's memory
+  until they expire. With several CA instances, a captured token could be replayed once against each other
+  instance within its 60 seconds, for the same method, path and body; a shared store would close that and is not
+  built.
+- **The shared key of earlier releases.** While `Ra:ApiKey` is still configured the CA also takes the
+  `X-RA-ApiKey` header, compared in constant time, so a deployment moves over without a gap; outside Development
+  Sigyll refuses to start with the published placeholder or a key shorter than 32 characters. Remove the setting,
+  or set `Ra:SignedCallsOnly`, and only signed calls get in. The log says which of the two let each call in.
+
+Client-certificate (mutual TLS) authentication for the RA API is not built: `Ra:UseMtls` exists, but nothing
+issues the certificate or asks for it ([AUDIT-READINESS.md](AUDIT-READINESS.md)).
 
 **Operators hold roles, and roles map to permissions in one place** (`Sigyll.Common/Security/SigyllRoles.cs`):
 

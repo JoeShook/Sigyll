@@ -214,6 +214,7 @@
             <AuthorizeView Roles="Admin">
                 <FluentNavItem Href="/admin/operators" IconRest="@(new Icons.Regular.Size20.PeopleSettings())">Operators</FluentNavItem>
                 <FluentNavItem Href="/admin/settings" IconRest="@(new Icons.Regular.Size20.Settings())" Tooltip="Sigyll-wide settings, such as export and backup to Vault">Settings</FluentNavItem>
+                <FluentNavItem Href="/admin/portal-keys" IconRest="@(new Icons.Regular.Size20.Key())" Tooltip="The keys the request portal signs its calls to this CA with">Portal Keys</FluentNavItem>
                 <FluentNavItem Href="/admin/pkcs11" IconRest="@(new Icons.Regular.Size20.WindowConsole())" Tooltip="See what an HSM or token offers and check that it signs">PKCS #11 Terminal</FluentNavItem>
             </AuthorizeView>
         </FluentNav>

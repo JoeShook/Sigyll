@@ -130,6 +130,19 @@ var hostMode = builder.Configuration["Sigyll:HostMode"]?.Trim().ToLowerInvariant
 // When "gcp-kms", Vault is still started (may be used for other keys) but Sigyll signs via GCP Cloud KMS.
 var signingProvider = builder.Configuration["Sigyll:SigningProvider"]?.ToLowerInvariant() ?? "vault-transit";
 
+// The portal signs its calls to the CA with its own key, as it does when deployed. Here a pair is made for each
+// run and handed to both sides through their settings: the private half to the portal, the public half to the CA.
+// Nothing is written down, and the shared key of earlier releases is switched off on both sides.
+using var portalCallKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+var portalCallPublicKey = Convert.ToBase64String(portalCallKey.ExportSubjectPublicKeyInfo());
+var portalCallPrivateKey = builder.AddParameter("portal-ca-call-key",
+    Convert.ToBase64String(portalCallKey.ExportPkcs8PrivateKey()), secret: true);
+
+IResourceBuilder<T> WithPortalCallKey<T>(IResourceBuilder<T> ca) where T : IResourceWithEnvironment => ca
+    .WithEnvironment("Ra__CallerKeys__0__Name", "Sigyll portal (this AppHost run)")
+    .WithEnvironment("Ra__CallerKeys__0__PublicKey", portalCallPublicKey)
+    .WithEnvironment("Ra__SignedCallsOnly", "true");
+
 IResourceBuilder<IResourceWithEndpoints> sigil;
 
 switch (hostMode)
@@ -163,6 +176,7 @@ switch (hostMode)
             .WithEnvironment("DOTNET_ENVIRONMENT", builder.Environment.EnvironmentName)
             .WithReference(sigilDb, connectionName: "SigyllDb");
         WithSigyllVault(dockerResource, signingProvider);
+        WithPortalCallKey(dockerResource);
         ContainerDevSettings.Apply(dockerResource, builder.Configuration,
             Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "Sigyll")));
 
@@ -193,6 +207,7 @@ switch (hostMode)
         var projectResource = builder.AddDotnetProject("Sigyll", "../Sigyll/Sigyll.csproj")
             .WithReference(sigilDb, connectionName: "SigyllDb");
         WithSigyllVault(projectResource, signingProvider);
+        WithPortalCallKey(projectResource);
 
         // GCP KMS configuration for project mode
         if (signingProvider == "gcp-kms")
@@ -220,12 +235,13 @@ switch (hostMode)
 
 // Certificate request portal (isolated RA). True RA/CA split: the portal holds no CA keys and
 // reaches the CA only via the internal RA API. CaBaseUrl is wired to the running CA endpoint;
-// the dev RA API key matches the CA's "Ra:ApiKey". The portal uses its own 'portal' database.
+// each call is signed with the key made above. The portal uses its own 'portal' database.
 var portal = builder.AddDotnetProject("Sigyll-Portal", "../Sigyll.Portal/Sigyll.Portal.csproj")
     .WithReference(portalDb, connectionName: "PortalDb")
     .WithEnvironment("Portal__CaBaseUrl", sigil.GetEndpoint("https"))
     .WithEnvironment("Portal__UseMtls", "false")
-    .WithEnvironment("Portal__RaApiKey", "dev-ra-key-change-me")
+    .WithEnvironment("Portal__CaCall__PrivateKey", portalCallPrivateKey)
+    .WithEnvironment("Portal__CaCall__SignedOnly", "true")
     .WaitForCompletion(portalFlyway)
     .WaitFor(sigil);
 WithDevHostName(portal, DevLocalhostDns.PortalHost);
