@@ -66,6 +66,9 @@ public class CertificateIssuanceService
 
     public IssuanceValidator Validator => _validator;
 
+    /// <summary>The smallest RSA key a requester's CSR may carry.</summary>
+    public const int MinimumRsaKeySize = 2048;
+
     /// <summary>
     /// Whether the active signing provider is remote (keys don't leave the provider).
     /// </summary>
@@ -81,8 +84,9 @@ public class CertificateIssuanceService
         var identity = await _operator.DemandAsync(Permission.Operate);
         var result = await IssueAsync(request);
         await RecordIssuanceAsync(identity, result.Success, result.EntityType, result.EntityId, result.SerialNumber,
-            request.IssuingCaCertificateId is int issuer ? $"Issued by CA #{issuer}" : "Self-signed", request.SubjectDn,
-            result.Error, result.Warnings);
+            (request.IssuingCaCertificateId is int issuer ? $"Issued by CA #{issuer}" : "Self-signed")
+                + AddressesSetByHandNote(request.AddressOverride),
+            request.SubjectDn, result.Error, result.Warnings);
         await AttachTefcaConformanceAsync(result, request.ProfileId);
         return result;
     }
@@ -146,11 +150,7 @@ public class CertificateIssuanceService
         if (string.IsNullOrWhiteSpace(request.SubjectDn))
             return CertificateIssuanceResult.Failure("Subject DN is required.");
 
-        // Validate AIA URLs and SAN URIs up front — they must be absolute URIs
-        var badAia = request.AiaUrls.FirstOrDefault(u => !Uri.TryCreate(u, UriKind.Absolute, out _));
-        if (badAia != null)
-            return CertificateIssuanceResult.Failure($"AIA URL is not a valid absolute URI: '{badAia}'. Use http:// or https://.");
-
+        // SAN URIs must be absolute
         var badSanUri = request.SubjectAltNames
             .FirstOrDefault(s => s.Type == SanType.Uri && !Uri.TryCreate(s.Value, UriKind.Absolute, out _));
         if (badSanUri != null)
@@ -247,10 +247,19 @@ public class CertificateIssuanceService
             }
         }
 
+        if (issuingCaEntity != null && IssuingCaRefusal(issuingCaEntity) is { } cannotIssue)
+            return CertificateIssuanceResult.Failure(cannotIssue);
+
         // A trust domain issues only from the profiles it offers.
         var notOffered = await TrustDomainProfiles.RefusalAsync(db, profile, trustDomain, issuingCaEntity);
         if (notOffered != null)
             return CertificateIssuanceResult.Failure(notOffered);
+
+        // The CRL and issuer addresses are decided here, never by the caller; an operator's own are an explicit override.
+        var (addresses, addressError) = await IssuanceAddressRules.ResolveAsync(
+            db, _validator, profile, trustDomain, issuingCaEntity, request.AddressOverride);
+        if (addresses == null)
+            return CertificateIssuanceResult.Failure(addressError!);
 
         var (hardwareKeysRequired, keyPolicyError) = await CheckHardwareKeyPolicyAsync(db, trustDomain, issuingCaEntity,
             issuesCaKey: profile.CertificateType is CertificateType.RootCa or CertificateType.IntermediateCa,
@@ -277,7 +286,7 @@ public class CertificateIssuanceService
         if (useRemoteSigning)
         {
             return await IssueCertificateRemoteAsync(
-                db, profile, request, isSelfSigned, issuingCert, issuingCaEntity, issuerKeyRef,
+                db, profile, request, addresses, isSelfSigned, issuingCert, issuingCaEntity, issuerKeyRef,
                 renewalVersion, renewalOfId, hardwareKeysRequired);
         }
 
@@ -285,7 +294,7 @@ public class CertificateIssuanceService
         {
             // Hybrid: local key + remote signing (e.g., end-entity with PFX, signed by Vault CA)
             return await IssueCertificateHybridAsync(
-                db, profile, request, issuingCert!, issuingCaEntity!, issuerKeyRef,
+                db, profile, request, addresses, issuingCert!, issuingCaEntity!, issuerKeyRef,
                 renewalVersion, renewalOfId);
         }
 
@@ -308,7 +317,7 @@ public class CertificateIssuanceService
             var certRequest = CreateCertificateRequest(profile, request.SubjectDn, keyHolder, isSelfSigned);
 
             // Add extensions
-            AddExtensions(certRequest, profile, request, issuingCert);
+            AddExtensions(certRequest, profile, request.SubjectAltNames, addresses, issuingCert);
             if (relatedCertificate != null)
                 certRequest.CertificateExtensions.Add(relatedCertificate);
 
@@ -360,6 +369,9 @@ public class CertificateIssuanceService
                         return CertificateIssuanceResult.Failure(issuerError);
                 }
 
+                if (NotAsProfile(cert, profile, issuingCert) is { } unfit)
+                    return CertificateIssuanceResult.Failure(unfit);
+
                 // Export
                 var pfxBytes = ExportPfx(cert, keyHolder, request.PfxPassword);
                 var pem = cert.ExportCertificatePem();
@@ -391,8 +403,8 @@ public class CertificateIssuanceService
                         KeySize = described.KeySize,
                         NotBefore = cert.NotBefore.ToUniversalTime(),
                         NotAfter = cert.NotAfter.ToUniversalTime(),
-                        CrlDistributionPoint = request.CdpUrls.Count > 0 ? string.Join(";", request.CdpUrls) : null,
-                        AuthorityInfoAccessUri = request.AiaUrls.Count > 0 ? string.Join(";", request.AiaUrls) : null,
+                        CrlDistributionPoint = addresses.CdpColumn,
+                        AuthorityInfoAccessUri = addresses.AiaColumn,
                         Version = renewalVersion,
                         RenewalOfId = renewalOfId,
                     };
@@ -474,6 +486,41 @@ public class CertificateIssuanceService
         if (hint == null || colon <= 0 || colon == hint.Length - 1)
             return null;
         return new SigningKeyReference(hint[..colon], hint[(colon + 1)..], ca.KeyAlgorithm, ca.KeySize);
+    }
+
+    /// <summary>Why this CA may not issue, or null when it may. The core asks, so no caller can pick a CA that is out of use.</summary>
+    private static string? IssuingCaRefusal(CaCertificate ca) =>
+        ca.IsRevoked ? $"Issuing CA '{ca.Name}' is revoked and cannot issue."
+        : ca.IsArchived ? $"Issuing CA '{ca.Name}' is archived and cannot issue."
+        : !ca.Enabled ? $"Issuing CA '{ca.Name}' is disabled and cannot issue."
+        : ca.NotAfter <= DateTime.UtcNow ? $"Issuing CA '{ca.Name}' expired on {ca.NotAfter:yyyy-MM-dd} and cannot issue."
+        : null;
+
+    /// <summary>
+    /// The last check before a certificate is stored or returned: it must carry what its profile calls for
+    /// (<see cref="ProfileConformance"/>). Returns the refusal, or null when the certificate is as its profile says.
+    /// </summary>
+    private string? NotAsProfile(X509Certificate2 certificate, CertificateProfile profile, X509Certificate2? issuer,
+        TimeSpan? longestLifetime = null)
+    {
+        var unfit = ProfileConformance.Describe(ProfileConformance.Check(certificate, profile, issuer, longestLifetime));
+        if (unfit == null)
+            return null;
+
+        _logger.LogError("A certificate built from Certificate Profile '{Profile}' was not issued: {Findings}", profile.Name, unfit);
+        return $"Not issued: the certificate built from Certificate Profile '{profile.Name}' does not match it. {unfit}";
+    }
+
+    /// <summary>For the audit trail: the addresses an operator typed in place of the profile's and trust domain's.</summary>
+    private static string AddressesSetByHandNote(IssuanceAddressOverride? setByHand)
+    {
+        if (setByHand == null)
+            return "";
+        return $"; CRL and issuer addresses set by hand (CRL: {Listed(setByHand.CdpUrls)}; issuer: {Listed(setByHand.AiaUrls)})";
+
+        static string Listed(IEnumerable<string> urls) =>
+            string.Join(", ", urls.Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u.Trim())) is { Length: > 0 } listed
+                ? listed : "none";
     }
 
     private const string HardwareKeysRequired = "This trust domain requires CA keys held in an HSM.";
@@ -713,10 +760,25 @@ public class CertificateIssuanceService
         if (issuingCaEntity == null)
             return CsrIssuanceResult.Failure("Issuing CA not found.");
 
+        if (IssuingCaRefusal(issuingCaEntity) is { } cannotIssue)
+            return CsrIssuanceResult.Failure(cannotIssue);
+
         // A trust domain issues only from the profiles it offers.
         var notOffered = await TrustDomainProfiles.RefusalAsync(db, profile, trustDomain, issuingCaEntity);
         if (notOffered != null)
             return CsrIssuanceResult.Failure(notOffered);
+
+        // The CRL and issuer addresses are decided here, never by the caller.
+        var (addresses, addressError) = await IssuanceAddressRules.ResolveAsync(db, _validator, profile, trustDomain, issuingCaEntity);
+        if (addresses == null)
+            return CsrIssuanceResult.Failure(addressError!);
+
+        using (var requestedRsa = csr.PublicKey.Oid.Value == "1.2.840.113549.1.1.1" ? csr.PublicKey.GetRSAPublicKey() : null)
+        {
+            if (requestedRsa is { KeySize: < MinimumRsaKeySize })
+                return CsrIssuanceResult.Failure(
+                    $"The CSR's RSA key is {requestedRsa.KeySize} bits. The smallest accepted is {MinimumRsaKeySize}.");
+        }
 
         var (_, keyPolicyError) = await CheckHardwareKeyPolicyAsync(db, trustDomain, issuingCaEntity,
             issuesCaKey: false, useRemoteSigning: false);
@@ -754,24 +816,15 @@ public class CertificateIssuanceService
                 _ => HashAlgorithmName.SHA256
             };
 
-            // Reuse the existing extension builders via an equivalent issuance request. Subject DN
-            // comes from the CSR; SANs are the authoritative set supplied by the caller (profile-driven).
-            var extReq = new CertificateIssuanceRequest
-            {
-                IssuingCaCertificateId = request.IssuingCaCertificateId,
-                ProfileId = request.ProfileId,
-                TrustDomainId = request.TrustDomainId,
-                SubjectDn = subjectName.Name,
-                CertificateName = request.CertificateName,
-                SubjectAltNames = request.SubjectAltNames,
-                CdpUrls = request.CdpUrls,
-                AiaUrls = request.AiaUrls,
-                NotBefore = request.NotBefore,
-                NotAfter = request.NotAfter,
-            };
-
+            // The profile's validity is the longest a requester may have; a shorter or back-dated one is theirs to ask for.
+            var longestLifetime = TimeSpan.FromDays(profile.ValidityDays);
             var notBefore = request.NotBefore ?? DateTimeOffset.UtcNow;
             var notAfter = request.NotAfter ?? notBefore.AddDays(profile.ValidityDays);
+            if (notAfter <= notBefore)
+                return CsrIssuanceResult.Failure("The certificate would end before it starts.");
+            if (notAfter - notBefore > longestLifetime)
+                return CsrIssuanceResult.Failure(
+                    $"The certificate would be valid for longer than the {profile.ValidityDays} days Certificate Profile '{profile.Name}' allows.");
             if (notAfter > issuingCert.NotAfter)
                 notAfter = new DateTimeOffset(issuingCert.NotAfter.ToUniversalTime(), TimeSpan.Zero);
 
@@ -795,7 +848,7 @@ public class CertificateIssuanceService
 
                 using (subjectPublicKey)
                 {
-                    var extensions = BuildExtensionsForRemote(profile, extReq, subjectPublicKey, issuingCert);
+                    var extensions = BuildExtensionsForRemote(profile, request.SubjectAltNames, addresses, subjectPublicKey, issuingCert);
                     cert = await RemoteCertificateBuilder.CreateSignedAsync(
                         _signingProvider, issuerKeyRef, issuingCert, subjectPublicKey,
                         subjectName.Name, notBefore, notAfter, extensions, hashAlg);
@@ -808,7 +861,7 @@ public class CertificateIssuanceService
                     subjectName, csr.PublicKey, hashAlg,
                     isRsaSubject ? RSASignaturePadding.Pkcs1 : null);
 
-                AddExtensions(certRequest, profile, extReq, issuingCert);
+                AddExtensions(certRequest, profile, request.SubjectAltNames, addresses, issuingCert);
 
                 var serialBytes = RandomNumberGenerator.GetBytes(16);
                 var (generator, ownedKey) = OpenSignatureGenerator(issuingCert);
@@ -826,6 +879,9 @@ public class CertificateIssuanceService
                 var issuerError = VerifyIssuedBy(cert, issuingCert);
                 if (issuerError != null)
                     return CsrIssuanceResult.Failure(issuerError);
+
+                if (NotAsProfile(cert, profile, issuingCert, longestLifetime) is { } unfit)
+                    return CsrIssuanceResult.Failure(unfit);
 
                 var pem = cert.ExportCertificatePem();
                 var chainPem = await BuildChainPemAsync(db, issuingCaEntity);
@@ -1145,6 +1201,7 @@ public class CertificateIssuanceService
         SigyllDbContext db,
         CertificateProfile profile,
         CertificateIssuanceRequest request,
+        IssuanceAddresses addresses,
         bool isSelfSigned,
         X509Certificate2? issuingCert,
         CaCertificate? issuingCaEntity,
@@ -1187,7 +1244,7 @@ public class CertificateIssuanceService
             }
 
             // Build extensions using the same logic as local path
-            var extensions = BuildExtensionsForRemote(profile, request, publicKey, issuingCert);
+            var extensions = BuildExtensionsForRemote(profile, request.SubjectAltNames, addresses, publicKey, issuingCert);
 
             // Determine validity
             var notBefore = request.NotBefore ?? DateTimeOffset.UtcNow;
@@ -1223,6 +1280,9 @@ public class CertificateIssuanceService
                         return CertificateIssuanceResult.Failure(issuerError);
                 }
 
+                if (NotAsProfile(cert, profile, issuingCert) is { } unfit)
+                    return CertificateIssuanceResult.Failure(unfit);
+
                 var pem = cert.ExportCertificatePem();
                 var certName = string.IsNullOrWhiteSpace(request.CertificateName)
                     ? ExtractCnFromDn(request.SubjectDn) ?? request.SubjectDn
@@ -1248,8 +1308,8 @@ public class CertificateIssuanceService
                         KeySize = keySize,
                         NotBefore = cert.NotBefore.ToUniversalTime(),
                         NotAfter = cert.NotAfter.ToUniversalTime(),
-                        CrlDistributionPoint = request.CdpUrls.Count > 0 ? string.Join(";", request.CdpUrls) : null,
-                        AuthorityInfoAccessUri = request.AiaUrls.Count > 0 ? string.Join(";", request.AiaUrls) : null,
+                        CrlDistributionPoint = addresses.CdpColumn,
+                        AuthorityInfoAccessUri = addresses.AiaColumn,
                         CertSecurityLevel = newKeyLevel,
                         StoreProviderHint = $"{_signingProvider.ProviderName}:{newKeyRef.KeyIdentifier}",
                         Version = renewalVersion,
@@ -1338,6 +1398,7 @@ public class CertificateIssuanceService
         SigyllDbContext db,
         CertificateProfile profile,
         CertificateIssuanceRequest request,
+        IssuanceAddresses addresses,
         X509Certificate2 issuingCert,
         CaCertificate issuingCaEntity,
         SigningKeyReference issuerKeyRef,
@@ -1358,7 +1419,7 @@ public class CertificateIssuanceService
             AsymmetricAlgorithm localKey = (AsymmetricAlgorithm?)keyHolder.Ecdsa ?? keyHolder.Rsa!;
 
             // Build extensions using local public key
-            var extensions = BuildExtensionsForRemote(profile, request, localKey, issuingCert);
+            var extensions = BuildExtensionsForRemote(profile, request.SubjectAltNames, addresses, localKey, issuingCert);
 
             // Determine validity
             var notBefore = request.NotBefore ?? DateTimeOffset.UtcNow;
@@ -1387,6 +1448,9 @@ public class CertificateIssuanceService
                 if (issuerError != null)
                     return CertificateIssuanceResult.Failure(issuerError);
 
+                if (NotAsProfile(certWithKey, profile, issuingCert) is { } unfit)
+                    return CertificateIssuanceResult.Failure(unfit);
+
                 var pfxBytes = Pkcs12Writer.Write(certWithKey, request.PfxPassword);
                 var pem = certWithKey.ExportCertificatePem();
 
@@ -1414,8 +1478,8 @@ public class CertificateIssuanceService
                         KeySize = keySize,
                         NotBefore = certWithKey.NotBefore.ToUniversalTime(),
                         NotAfter = certWithKey.NotAfter.ToUniversalTime(),
-                        CrlDistributionPoint = request.CdpUrls.Count > 0 ? string.Join(";", request.CdpUrls) : null,
-                        AuthorityInfoAccessUri = request.AiaUrls.Count > 0 ? string.Join(";", request.AiaUrls) : null,
+                        CrlDistributionPoint = addresses.CdpColumn,
+                        AuthorityInfoAccessUri = addresses.AiaColumn,
                         Version = renewalVersion,
                         RenewalOfId = renewalOfId,
                         // Local key — standard software level, no provider hint
@@ -1499,7 +1563,8 @@ public class CertificateIssuanceService
     /// </summary>
     private static X509Extension[] BuildExtensionsForRemote(
         CertificateProfile profile,
-        CertificateIssuanceRequest request,
+        IReadOnlyCollection<SanEntry> subjectAltNames,
+        IssuanceAddresses addresses,
         AsymmetricAlgorithm subjectPublicKey,
         X509Certificate2? issuingCert)
     {
@@ -1545,19 +1610,17 @@ public class CertificateIssuanceService
         if (policies != null)
             extensions.Add(policies);
 
-        // CDP
-        if (profile.IncludeCdp && request.CdpUrls.Count > 0)
-            extensions.Add(CertificateExtensionHelpers.MakeCdp(request.CdpUrls));
-
-        // AIA
-        if (profile.IncludeAia && request.AiaUrls.Count > 0)
+        // CDP and AIA: the addresses were decided by IssuanceAddressRules, which honours the profile
+        if (addresses.Cdp.Count > 0)
+            extensions.Add(CertificateExtensionHelpers.MakeCdp(addresses.Cdp));
+        if (addresses.Aia.Count > 0)
             extensions.Add(CertificateExtensionHelpers.BuildAiaExtension(
-                request.AiaUrls.Select(u => new Uri(u)).ToList()));
+                addresses.Aia.Select(u => new Uri(u)).ToList()));
 
         // SANs — built via BouncyCastle so URI text is preserved exactly (no trailing-slash normalisation)
-        if (request.SubjectAltNames.Count > 0)
+        if (subjectAltNames.Count > 0)
         {
-            var sanExtension = SanExtensionBuilder.Build(request.SubjectAltNames);
+            var sanExtension = SanExtensionBuilder.Build(subjectAltNames);
             if (sanExtension != null)
                 extensions.Add(sanExtension);
         }
@@ -1669,7 +1732,8 @@ public class CertificateIssuanceService
     private static void AddExtensions(
         CertificateRequest certRequest,
         CertificateProfile profile,
-        CertificateIssuanceRequest request,
+        IReadOnlyCollection<SanEntry> subjectAltNames,
+        IssuanceAddresses addresses,
         X509Certificate2? issuingCert)
     {
         // Basic Constraints
@@ -1717,25 +1781,21 @@ public class CertificateIssuanceService
         if (policies != null)
             certRequest.CertificateExtensions.Add(policies);
 
-        // CRL Distribution Points
-        if (profile.IncludeCdp && request.CdpUrls.Count > 0)
-        {
-            certRequest.CertificateExtensions.Add(
-                CertificateExtensionHelpers.MakeCdp(request.CdpUrls));
-        }
-
-        // Authority Information Access
-        if (profile.IncludeAia && request.AiaUrls.Count > 0)
+        // CRL Distribution Points and Authority Information Access: the addresses were decided by
+        // IssuanceAddressRules, which honours the profile
+        if (addresses.Cdp.Count > 0)
+            certRequest.CertificateExtensions.Add(CertificateExtensionHelpers.MakeCdp(addresses.Cdp));
+        if (addresses.Aia.Count > 0)
         {
             certRequest.CertificateExtensions.Add(
                 CertificateExtensionHelpers.BuildAiaExtension(
-                    request.AiaUrls.Select(u => new Uri(u)).ToList()));
+                    addresses.Aia.Select(u => new Uri(u)).ToList()));
         }
 
         // Subject Alternative Names — built via BouncyCastle so URI text is preserved exactly
-        if (request.SubjectAltNames.Count > 0)
+        if (subjectAltNames.Count > 0)
         {
-            var sanExtension = SanExtensionBuilder.Build(request.SubjectAltNames);
+            var sanExtension = SanExtensionBuilder.Build(subjectAltNames);
             if (sanExtension != null)
                 certRequest.CertificateExtensions.Add(sanExtension);
         }

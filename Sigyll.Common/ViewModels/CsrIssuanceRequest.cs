@@ -44,9 +44,6 @@ public class CsrIssuanceRequest
     /// <summary>Authoritative SAN set to place on the certificate (profile/portal-driven).</summary>
     public List<SanEntry> SubjectAltNames { get; set; } = [];
 
-    public List<string> CdpUrls { get; set; } = [];
-    public List<string> AiaUrls { get; set; } = [];
-
     public DateTimeOffset? NotBefore { get; set; }
     public DateTimeOffset? NotAfter { get; set; }
 

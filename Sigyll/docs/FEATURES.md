@@ -288,6 +288,24 @@ included. Some can be wrong on purpose, to show software that should refuse them
 - **Extension helpers** (`CertificateExtensionHelpers`): AddAuthorityKeyIdentifier, MakeCdp, BuildAiaExtension — extracted from Udap.PKI.Generator for reuse
 - Serial numbers: `RandomNumberGenerator.GetBytes(16)`
 - **Validity clamping**: NotAfter automatically clamped to issuing CA's NotAfter
+- **Rules decided in the core** (1.54.0; drawing and reasons in [ARCHITECTURE.md](ARCHITECTURE.md#issuance)):
+  - CRL and issuer addresses are built by the core (`IssuanceAddressRules`) from the profile's templates, the
+    trust domain's base URLs and the issuing CA's name. Requests carry no address lists. A profile that includes an
+    address that cannot be built is refused: "Certificate Profile '…' writes a CRL or issuer address built from a
+    base URL, and trust domain '…' has none."
+  - The operator's dialog may send `AddressOverride` (addresses typed by hand). They must be http or https, must
+    still satisfy the profile, and are written to the audit entry
+  - An issuing CA that is revoked, archived, disabled or expired cannot issue
+  - A request with a CSR cannot ask for more days than the profile's validity, or for an end before its start, and
+    an RSA key in a CSR must be at least 2048 bits
+  - `ProfileConformance.Check` compares the finished certificate with its profile (basic constraints, key usage,
+    extended key usage, policies, kinds of name, validity, CRL and issuer addresses, issuer) before it is stored
+    or returned; a difference refuses issuance
+- **Profile check page** (`/profile-check`, Certificate Profiles menu, View permission): the same check over the
+  certificates already issued (`ProfileConformanceReportService`). Lists each one that differs with what differs,
+  its trust domain, profile, issuing CA and serial (with a copy button), and links to the certificate. Read only.
+  Certificates with no profile on record are counted, not checked
+- Tests: `IssuanceRulesTests` (every way in gives the same extensions), `IssuanceRulesPostgresTests` (the RA API)
 - PFX + PEM export and database storage
 
 ### Issue Certificate Flow (Trust Domains page)
@@ -298,7 +316,8 @@ included. Some can be wrong on purpose, to show software that should refuse them
   - Subject DN field
   - Display name field
   - Validity date pickers (auto-calculated from profile, clamped to issuer)
-  - CDP/AIA URL fields (conditional on profile flags)
+  - CDP/AIA URL fields (conditional on profile flags), filled with what the CA will write. Changing them sends an
+    override that the audit trail records; leaving one empty that the profile includes is an error
   - Dynamic SAN entries (add/remove, type selector: URI/DNS/Email/IP)
   - PFX password
   - Profile summary showing key params
@@ -1034,8 +1053,8 @@ Per app, set under `ApiAccess:Limits` in the portal's configuration; 0 turns one
   `POST /api/ra/revoke-for-client` (`Sigyll/Program.cs`, contracts in `Sigyll.Contracts/ClientIssuanceApi.cs`,
   `ClientIssuanceService`). The catalog now also carries each trust domain's two API settings and each profile's
   validity
-- An order names a trust domain and a profile, not a CA, so `OrderIssuer` answers what an operator would have picked
-  on the admin page. The CA that signs is the one chosen in the trust domain's settings ("CA that signs orders from
+- An order names a trust domain and a profile, not a CA, so `OrderIssuer` picks the CA an operator would have picked
+  on the admin page. The CRL and issuer addresses are built by the issuance core, as for every other request. The CA that signs is the one chosen in the trust domain's settings ("CA that signs orders from
   the portal and its API", `TrustDomains.OrderIssuingCaId`, `V21__order_issuing_ca.sql`), or the only CA there that
   can sign, an intermediate before a root. Where several can and none is chosen, or the chosen one can no longer
   sign, the order is refused with a message that says so; a trust domain that holds more than one hierarchy never

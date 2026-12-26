@@ -45,16 +45,17 @@ public partial class CertificateExplorer
     private (List<string> Cdp, List<string> Aia) directPairOldSigningUrls = ([], []);
     private (List<string> Cdp, List<string> Aia) directPairOldEncryptionUrls = ([], []);
 
-    /// <summary>CDP and AIA URLs both new certificates get: the signing profile's templates over the trust domain's base URLs.</summary>
+    /// <summary>
+    /// CDP and AIA URLs the new certificates get, for the re-key comparison only: the issuance core writes them, from
+    /// each profile's templates over the trust domain's base URLs.
+    /// </summary>
     private (List<string> Cdp, List<string> Aia) DirectPairUrls()
     {
         if (directSigningProfile == null) return ([], []);
         var baseUrls = (selectedTrustDomain?.BaseUrls ?? new()).Select(bu => bu.Url).ToList();
-        var validator = IssuanceService.Validator;
-        return (validator.ExpandCdpTemplates(directSigningProfile, baseUrls, directPairCaName)
-                    .Where(u => !u.Contains("{BaseUrl}", StringComparison.OrdinalIgnoreCase)).ToList(),
-                validator.ExpandAiaTemplates(directSigningProfile, baseUrls, directPairCaName)
-                    .Where(u => !u.Contains("{BaseUrl}", StringComparison.OrdinalIgnoreCase)).ToList());
+        var (cdp, aia) = IssuanceAddressRules.Expand(IssuanceService.Validator, directSigningProfile, baseUrls, directPairCaName);
+        return (cdp.Where(u => !IssuanceAddressRules.IsUnfinished([u])).ToList(),
+                aia.Where(u => !IssuanceAddressRules.IsUnfinished([u])).ToList());
     }
 
     /// <summary>
@@ -146,7 +147,6 @@ public partial class CertificateExplorer
         StateHasChanged();
         try
         {
-            var (cdpUrls, aiaUrls) = DirectPairUrls();
             directPairResult = await DirectPairService.IssuePairAsync(new DirectPairRequest
             {
                 TrustDomainId = TrustDomainId,
@@ -156,8 +156,6 @@ public partial class CertificateExplorer
                 SigningProfileId = directSigningProfile!.Id,
                 EncryptionProfileId = directEncryptionProfile!.Id,
                 PfxPassword = directPairPassword,
-                CdpUrls = cdpUrls,
-                AiaUrls = aiaUrls,
                 RenewalOfSigningId = directPairRekey?.SigningCertificateId,
                 RenewalOfEncryptionId = directPairRekey?.EncryptionCertificateId,
                 SigningName = directPairRekey != null ? directPairSigningName : null,

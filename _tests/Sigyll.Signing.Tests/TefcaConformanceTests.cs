@@ -519,8 +519,6 @@ public class TefcaConformanceTests
             TrustDomainId = seed.TrustDomainId,
             CsrPem = csr,
             SubjectAltNames = [new SanEntry(SanType.Uri, sanUri)],
-            CdpUrls = [Cdp],
-            AiaUrls = [Aia],
         });
     }
 

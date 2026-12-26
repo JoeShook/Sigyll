@@ -131,8 +131,6 @@ public class DirectPqcPairService
             SubjectDn = subjectDn,
             CertificateName = name,
             SubjectAltNames = [san],
-            CdpUrls = request.CdpUrls,
-            AiaUrls = request.AiaUrls,
             PfxPassword = request.PfxPassword,
             SigningProviderOverride = "local",
             RelatedCertificateId = relatedId,
@@ -418,8 +416,6 @@ public class DirectPairRequest
     public int SigningProfileId { get; set; }
     public int EncryptionProfileId { get; set; }
     public string PfxPassword { get; set; } = string.Empty;
-    public List<string> CdpUrls { get; set; } = [];
-    public List<string> AiaUrls { get; set; } = [];
 
     /// <summary>Set both to re-key an existing pair: each new certificate records the old one as its predecessor.</summary>
     public int? RenewalOfSigningId { get; set; }

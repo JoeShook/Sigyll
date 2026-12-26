@@ -47,14 +47,10 @@ public class CertificateIssuanceRequest
     public List<SanEntry> SubjectAltNames { get; set; } = [];
 
     /// <summary>
-    /// CRL Distribution Point URLs. Only used when the profile has IncludeCdp enabled.
+    /// Leave null: the issuance core writes the CRL and issuer addresses the profile and trust domain give. Set only
+    /// when an operator typed different addresses; they then replace the derived ones and go to the audit trail.
     /// </summary>
-    public List<string> CdpUrls { get; set; } = [];
-
-    /// <summary>
-    /// Authority Information Access URLs. Only used when the profile has IncludeAia enabled.
-    /// </summary>
-    public List<string> AiaUrls { get; set; } = [];
+    public Services.IssuanceAddressOverride? AddressOverride { get; set; }
 
     /// <summary>
     /// Certificate validity start. Defaults to UtcNow if not specified.

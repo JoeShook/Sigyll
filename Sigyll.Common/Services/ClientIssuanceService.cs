@@ -87,13 +87,10 @@ public sealed class ClientIssuanceService(
             return ClientIssuanceApiResult.Failure(
                 $"validityDays must be between 1 and {profile.ValidityDays}, the profile's own.");
 
-        // The CA and the addresses an operator would have picked and seen on the admin page (as for /api/ra/issue).
+        // The CA an operator would have picked on the admin page (as for /api/ra/issue).
         var (issuingCa, noIssuer) = await OrderIssuer.ChooseAsync(db, trustDomain, ct);
         if (issuingCa == null)
             return ClientIssuanceApiResult.Failure(noIssuer!);
-        var (cdpUrls, aiaUrls, noAddress) = await OrderIssuer.AddressesAsync(db, issuance.Validator, profile, trustDomain, issuingCa, ct);
-        if (noAddress != null)
-            return ClientIssuanceApiResult.Failure(noAddress);
 
         string? subjectDn;
         try
@@ -114,8 +111,6 @@ public sealed class ClientIssuanceService(
             ProfileId = profile.Id,
             TrustDomainId = trustDomain.Id,
             SubjectAltNames = sans,
-            CdpUrls = cdpUrls,
-            AiaUrls = aiaUrls,
             NotBefore = window?.NotBefore ?? now,
             NotAfter = window?.NotAfter ?? (request.ValidityDays is { } validity ? now.AddDays(validity) : null),
             AuditNote = wantsKey ? $"{note}, with a key made by Sigyll and returned as a P12" : note,
