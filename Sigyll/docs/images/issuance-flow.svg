@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" role="img" aria-label="Six ways to ask for a certificate on the left: the operator's issue dialog, the Direct pair dialog, an approved portal request, an ACME order, an API order and a recipe run. All of them end at the issuance core, which decides the issuing CA's state, the names, the dates and the CRL and issuer addresses, signs, and checks the finished certificate against its profile before it is stored.">
+  <style>
+    text { font-family: "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif; fill: #16212e; font-size: 12.5px; }
+    .t { font-weight: 600; font-size: 13.5px; }
+    .m { fill: #566577; font-size: 12px; }
+    .lbl { fill: #566577; font-size: 11.5px; }
+    .box { fill: #ffffff; stroke: #16212e; stroke-width: 1.2; }
+    .sig { fill: #e4eefa; stroke: #1f5fa8; stroke-width: 1.5; }
+    .door { fill: #ffffff; stroke: #1f5fa8; stroke-width: 1.2; }
+    .zone { fill: none; stroke: #c3ccd8; stroke-width: 1.2; stroke-dasharray: 6 5; }
+    .ln { fill: none; stroke: #16212e; stroke-width: 1.3; }
+    .dash { stroke-dasharray: 5 4; }
+    .rule.door { stroke: #a8540a; fill: #fbeedd; }
+    text.rule { fill: #a8540a; }
+    .ah { fill: #16212e; }
+  </style>
+  <rect x="0" y="0" width="1200" height="640" fill="#ffffff"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah"/></marker>
+  </defs>
+
+  <text class="lbl" x="20" y="30">Who asks</text>
+  <text class="lbl" x="260" y="30">What carries the request</text>
+  <text class="lbl" x="740" y="30">Where the rules are decided</text>
+
+  <!-- zones -->
+  <rect class="zone" x="10" y="44" width="690" height="156" rx="6"/>
+  <text class="lbl" x="520" y="62">Admin app, operator signed in</text>
+  <rect class="zone" x="10" y="212" width="690" height="316" rx="6"/>
+  <text class="lbl" x="520" y="230">Portal, over the RA API</text>
+
+  <!-- who asks -->
+  <rect class="box" x="20" y="60" width="200" height="56" rx="4"/>
+  <text class="t" x="32" y="84">Issue certificate dialog</text>
+  <text class="m" x="32" y="102">also renew and re-key</text>
+
+  <rect class="box" x="20" y="132" width="200" height="56" rx="4"/>
+  <text class="t" x="32" y="156">Direct pair dialog</text>
+  <text class="m" x="32" y="174">signing and encryption</text>
+
+  <rect class="box" x="20" y="240" width="200" height="56" rx="4"/>
+  <text class="t" x="32" y="264">Portal request</text>
+  <text class="m" x="32" y="282">approved by RA staff</text>
+
+  <rect class="box" x="20" y="312" width="200" height="56" rx="4"/>
+  <text class="t" x="32" y="336">ACME order</text>
+  <text class="m" x="32" y="354">finalized by an ACME client</text>
+
+  <rect class="box" x="20" y="384" width="200" height="56" rx="4"/>
+  <text class="t" x="32" y="408">API order</text>
+  <text class="m" x="32" y="426">an app with an API client</text>
+
+  <rect class="box" x="20" y="456" width="200" height="56" rx="4"/>
+  <text class="t" x="32" y="480">Recipe run</text>
+  <text class="m" x="32" y="498">several certificates at once</text>
+
+  <!-- carriers -->
+  <rect class="door" x="260" y="132" width="220" height="56" rx="4"/>
+  <text class="t" x="272" y="156">DirectPqcPairService</text>
+  <text class="m" x="272" y="174">one request for each half</text>
+
+  <rect class="door" x="260" y="276" width="220" height="56" rx="4"/>
+  <text class="t" x="272" y="300">POST /api/ra/issue</text>
+  <text class="m" x="272" y="318">certificate request (CSR)</text>
+
+  <rect class="door" x="260" y="384" width="220" height="56" rx="4"/>
+  <text class="t" x="272" y="408">POST /api/ra/issue-for-client</text>
+  <text class="m" x="272" y="426">CSR, or a key made by the CA</text>
+
+  <rect class="door" x="260" y="456" width="220" height="56" rx="4"/>
+  <text class="t" x="272" y="480">POST …/run-recipe-for-client</text>
+  <text class="m" x="272" y="498">RecipeRunService, one step each</text>
+
+  <rect class="door" x="520" y="420" width="170" height="56" rx="4"/>
+  <text class="t" x="532" y="444">ClientIssuanceService</text>
+  <text class="m" x="532" y="462">chooses the issuing CA</text>
+
+  <!-- lines to carriers -->
+  <path class="ln" d="M220 160 H258" marker-end="url(#a)"/>
+  <path class="ln" d="M220 268 H240 V296 H258" marker-end="url(#a)"/>
+  <path class="ln" d="M220 340 H240 V312 H258" marker-end="url(#a)"/>
+  <path class="ln" d="M220 412 H258" marker-end="url(#a)"/>
+  <path class="ln" d="M220 484 H258" marker-end="url(#a)"/>
+  <path class="ln" d="M480 412 H500 V440 H518" marker-end="url(#a)"/>
+  <path class="ln" d="M480 484 H500 V456 H518" marker-end="url(#a)"/>
+
+  <!-- lines to the core -->
+  <path class="ln" d="M220 88 H738" marker-end="url(#a)"/>
+  <path class="ln" d="M480 160 H738" marker-end="url(#a)"/>
+  <path class="ln" d="M480 304 H738" marker-end="url(#a)"/>
+  <path class="ln" d="M690 448 H738" marker-end="url(#a)"/>
+
+  <!-- the core -->
+  <rect class="sig" x="740" y="44" width="440" height="484" rx="6"/>
+  <text class="t" x="756" y="68">CertificateIssuanceService</text>
+  <text class="m" x="756" y="86">IssueCertificateAsync and IssueCertificateFromCsrAsync</text>
+
+  <rect class="door" x="756" y="100" width="408" height="40" rx="4"/>
+  <text x="768" y="125">1. The profile is one the trust domain offers</text>
+
+  <rect class="door" x="756" y="148" width="408" height="40" rx="4"/>
+  <text x="768" y="173">2. The issuing CA can issue: not revoked, archived, disabled, expired</text>
+
+  <rect class="door" x="756" y="196" width="408" height="40" rx="4"/>
+  <text x="768" y="221">3. Names, policies and key fit the profile and the trust domain</text>
+
+  <rect class="door" x="756" y="244" width="408" height="40" rx="4"/>
+  <text x="768" y="269">4. Dates fit the issuing CA and, for a CSR, the profile's days</text>
+
+  <rect class="door rule" x="756" y="292" width="408" height="56" rx="4"/>
+  <text class="rule" x="768" y="315">5. CRL and issuer addresses are built here</text>
+  <text class="m" x="768" y="333">profile + the trust domain's base URLs + the issuing CA's name</text>
+
+  <rect class="door" x="756" y="356" width="408" height="40" rx="4"/>
+  <text x="768" y="381">6. Build and sign: a key held here, a remote key, or both</text>
+
+  <rect class="door rule" x="756" y="404" width="408" height="56" rx="4"/>
+  <text class="rule" x="768" y="427">7. The finished certificate is checked against its profile</text>
+  <text class="m" x="768" y="445">ProfileConformance. A mismatch stops here: nothing is stored</text>
+
+  <rect class="door" x="756" y="468" width="408" height="40" rx="4"/>
+  <text x="768" y="493">8. Store, write the audit entry, return</text>
+
+  <!-- after -->
+  <rect class="box" x="740" y="566" width="200" height="56" rx="4"/>
+  <text class="t" x="752" y="590">Issued certificates</text>
+  <text class="m" x="752" y="608">and the audit trail</text>
+
+  <rect class="box" x="980" y="566" width="200" height="56" rx="4"/>
+  <text class="t" x="992" y="590">Profile check page</text>
+  <text class="m" x="992" y="608">the same check, read only</text>
+
+  <path class="ln" d="M840 528 V564" marker-end="url(#a)"/>
+  <path class="ln dash" d="M978 594 H942" marker-end="url(#a)"/>
+
+  <text class="m" x="20" y="566">An operator who types other addresses in the issue dialog sends them as an override.</text>
+  <text class="m" x="20" y="584">Step 5 uses them in place of its own, step 7 still applies, and the audit entry records them.</text>
+  <text class="m" x="20" y="608">No other way in can name an address.</text>
+</svg>

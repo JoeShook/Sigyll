@@ -298,6 +298,43 @@ public class DirectPqcPairServiceTests
         pair.Error!.ShouldContain("is not offered in Trust Domain 'PQC Direct'. Add it in the trust domain's settings.");
     }
 
+    [Fact]
+    public async Task IssuePair_WritesEachProfilesAddresses_AndIsRefusedWhenTheyCannotBeBuilt()
+    {
+        if (!MLKem.IsSupported || !MLDsa.IsSupported) return;
+        var seed = await SeedAsync();
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            foreach (var profile in await db.CertificateProfiles.Where(p => p.CertificateType == CertificateType.EndEntityClient).ToListAsync())
+                (profile.IncludeCdp, profile.IncludeAia) = (true, true);
+            await db.SaveChangesAsync();
+        }
+
+        // No base URL to build the addresses from: neither half is made.
+        var refused = await _service.IssuePairAsync(Request(seed, DirectBinding.Address, "bob@direct.example.org"));
+        refused.Success.ShouldBeFalse();
+        refused.Error!.ShouldContain("trust domain 'PQC Direct' has none");
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.IssuedCertificates.ShouldBeEmpty();
+            db.TrustDomainBaseUrls.Add(new TrustDomainBaseUrl { TrustDomainId = seed.TrustDomainId, Url = "http://pki.direct.example.org" });
+            await db.SaveChangesAsync();
+        }
+
+        var pair = await _service.IssuePairAsync(Request(seed, DirectBinding.Address, "bob@direct.example.org"));
+
+        pair.Success.ShouldBeTrue(pair.Error);
+        await using var after = _dbFactory.CreateDbContext();
+        foreach (var id in new[] { pair.SigningCertificateId, pair.EncryptionCertificateId })
+        {
+            using var certificate = X509Certificate2.CreateFromPem((await after.IssuedCertificates.FindAsync(id))!.X509CertificatePem);
+            System.Text.Encoding.ASCII.GetString(certificate.Extensions["2.5.29.31"].ShouldNotBeNull().RawData)
+                .ShouldContain("http://pki.direct.example.org/crls/PQC%20Direct%20Root.crl");
+            System.Text.Encoding.ASCII.GetString(certificate.Extensions["1.3.6.1.5.5.7.1.1"].ShouldNotBeNull().RawData)
+                .ShouldContain("http://pki.direct.example.org/certs/PQC%20Direct%20Root.cer");
+        }
+    }
+
     private static DirectPairRequest Request(Seed seed, DirectBinding binding, string identifier) => new()
     {
         TrustDomainId = seed.TrustDomainId,

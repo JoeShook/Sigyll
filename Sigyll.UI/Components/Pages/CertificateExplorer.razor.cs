@@ -261,6 +261,19 @@ public partial class CertificateExplorer : IDisposable
     private List<string> urlChangeWarnings = new();
     private bool noBaseUrlsWarning;
 
+    // What the issuance core will write if the operator leaves the addresses alone. Different lists are sent as an
+    // override, which the core records as set by hand.
+    private List<string> derivedCdpUrls = new();
+    private List<string> derivedAiaUrls = new();
+
+    private bool AddressesSetByHand => selectedProfile != null
+        && !(ListedAddresses(selectedProfile.IncludeCdp, issuanceCdpUrls).SequenceEqual(derivedCdpUrls)
+             && ListedAddresses(selectedProfile.IncludeAia, issuanceAiaUrls).SequenceEqual(derivedAiaUrls));
+
+    private static List<string> ListedAddresses(bool included, List<IssuanceUrlEntry> entries) => included
+        ? entries.Where(u => !string.IsNullOrWhiteSpace(u.Value)).Select(u => u.Value).ToList()
+        : new List<string>();
+
     // Impact confirmation dialog (shared by delete / revoke flows)
     private bool impactDialogHidden = true;
     private string impactDialogTitle = "Confirm";
@@ -2942,15 +2955,17 @@ public partial class CertificateExplorer : IDisposable
         var baseUrls = (selectedTrustDomain?.BaseUrls ?? new())
             .Select(bu => bu.Url).ToList();
         var validator = IssuanceService.Validator;
-        var newCdpUrls = validator.ExpandCdpTemplates(profile, baseUrls, issuingCaNameForIssuance);
-        var newAiaUrls = validator.ExpandAiaTemplates(profile, baseUrls, issuingCaNameForIssuance);
+        // The same rule the issuance core applies; a self-signed certificate has no issuer to point at.
+        var (newCdpUrls, newAiaUrls) = issuingCaIdForIssuance.HasValue
+            ? IssuanceAddressRules.Expand(validator, profile, baseUrls, issuingCaNameForIssuance)
+            : (new List<string>(), new List<string>());
+        derivedCdpUrls = newCdpUrls;
+        derivedAiaUrls = newAiaUrls;
 
         urlChangeWarnings.Clear();
 
-        // Detect unsubstituted {BaseUrl} placeholders in any final URL — this catches the
-        // case where the trustDomain has no base URLs, an empty base URL string, etc.
-        noBaseUrlsWarning = newCdpUrls.Any(u => u.Contains("{BaseUrl}", StringComparison.OrdinalIgnoreCase))
-            || newAiaUrls.Any(u => u.Contains("{BaseUrl}", StringComparison.OrdinalIgnoreCase));
+        // An address still holding {BaseUrl} could not be finished: the trust domain has no base URL.
+        noBaseUrlsWarning = IssuanceAddressRules.IsUnfinished(newCdpUrls.Concat(newAiaUrls));
 
         if (isRenewMode && renewalOriginalCdpUrls.Count + renewalOriginalAiaUrls.Count > 0)
         {
@@ -3101,12 +3116,8 @@ public partial class CertificateExplorer : IDisposable
 
         try
         {
-            var cdpUrls = selectedProfile.IncludeCdp
-                ? issuanceCdpUrls.Where(u => !string.IsNullOrWhiteSpace(u.Value)).Select(u => u.Value).ToList()
-                : new List<string>();
-            var aiaUrls = selectedProfile.IncludeAia
-                ? issuanceAiaUrls.Where(u => !string.IsNullOrWhiteSpace(u.Value)).Select(u => u.Value).ToList()
-                : new List<string>();
+            var cdpUrls = ListedAddresses(selectedProfile.IncludeCdp, issuanceCdpUrls);
+            var aiaUrls = ListedAddresses(selectedProfile.IncludeAia, issuanceAiaUrls);
 
             // Ensure the issuing CA's cert and CRL are published before validating URLs
             if (issuingCaIdForIssuance.HasValue)
@@ -3114,12 +3125,26 @@ public partial class CertificateExplorer : IDisposable
                 await EnsureIssuerPublishedAsync(issuingCaIdForIssuance.Value);
             }
 
-            // Warn about missing CDP/AIA when the profile expects them
+            // A certificate signed by a CA carries every address its profile includes; the issuance core refuses otherwise.
+            if (issuingCaIdForIssuance.HasValue)
+            {
+                var missing = selectedProfile.IncludeCdp && cdpUrls.Count == 0 ? "a CRL Distribution Point (CDP) URL"
+                    : selectedProfile.IncludeAia && aiaUrls.Count == 0 ? "an Authority Information Access (AIA) URL"
+                    : null;
+                if (missing != null)
+                {
+                    ToastService.ShowCopyableError(
+                        $"Profile '{selectedProfile.Name}' includes {missing} and none is listed. Add one under Extensions, or choose a profile without it.");
+                    return;
+                }
+            }
+
+            // Addresses the operator changed are sent as an override; untouched ones are left to the issuance core.
+            var addressOverride = AddressesSetByHand
+                ? new IssuanceAddressOverride { CdpUrls = cdpUrls, AiaUrls = aiaUrls }
+                : null;
+
             var warnings = new List<string>();
-            if (selectedProfile.IncludeCdp && cdpUrls.Count == 0)
-                warnings.Add("CRL Distribution Point (CDP) URLs are empty but the profile has CDP enabled.");
-            if (selectedProfile.IncludeAia && aiaUrls.Count == 0)
-                warnings.Add("Authority Information Access (AIA) URLs are empty but the profile has AIA enabled.");
 
             // Validate that provided CDP and AIA URLs resolve
             var unreachableUrls = await ValidateEndpointUrlsAsync(cdpUrls, aiaUrls);
@@ -3149,8 +3174,7 @@ public partial class CertificateExplorer : IDisposable
                     .Where(s => !string.IsNullOrWhiteSpace(s.Value))
                     .Select(s => new SanEntry(s.Type, s.Value))
                     .ToList(),
-                CdpUrls = cdpUrls,
-                AiaUrls = aiaUrls,
+                AddressOverride = addressOverride,
                 NotBefore = issuanceNotBeforeNullable.HasValue ? new DateTimeOffset(issuanceNotBeforeNullable.Value, TimeSpan.Zero) : null,
                 NotAfter = issuanceNotAfterNullable.HasValue ? new DateTimeOffset(issuanceNotAfterNullable.Value, TimeSpan.Zero) : null,
                 PfxPassword = issuancePfxPassword,

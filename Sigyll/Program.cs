@@ -111,6 +111,7 @@ try
     builder.Services.Configure<Sigyll.Common.Services.Tefca.TefcaConformanceSettings>(
         builder.Configuration.GetSection(Sigyll.Common.Services.Tefca.TefcaConformanceSettings.SectionName));
     builder.Services.AddScoped<Sigyll.Common.Services.Tefca.TefcaConformanceService>();
+    builder.Services.AddScoped<ProfileConformanceReportService>();
     builder.Services.AddScoped<CertificateExportService>();
     builder.Services.AddScoped<Sigyll.Common.Services.Transfer.TreeExportService>();
     builder.Services.AddScoped<Sigyll.Common.Services.Transfer.TreeImportService>();
@@ -615,13 +616,10 @@ try
                     statusCode: StatusCodes.Status403Forbidden);
         }
 
-        // The CA and the addresses an operator would have picked and seen on the admin page.
+        // The CA an operator would have picked on the admin page.
         var (issuingCa, noIssuer) = await OrderIssuer.ChooseAsync(db, trustDomain);
         if (issuingCa == null)
             return Results.BadRequest(IssuanceApiResult.Failure(noIssuer!));
-        var (cdpUrls, aiaUrls, noAddress) = await OrderIssuer.AddressesAsync(db, issuanceService.Validator, profile, trustDomain, issuingCa);
-        if (noAddress != null)
-            return Results.BadRequest(IssuanceApiResult.Failure(noAddress));
 
         var csrRequest = new CsrIssuanceRequest
         {
@@ -630,8 +628,6 @@ try
             TrustDomainId = trustDomain.Id,
             CsrPem = apiRequest.CsrPem,
             SubjectAltNames = apiRequest.RequestedSans.Select(MapSan).ToList(),
-            CdpUrls = cdpUrls,
-            AiaUrls = aiaUrls,
         };
 
         var result = await issuanceService.IssueCertificateFromCsrAsync(csrRequest);

@@ -58,6 +58,44 @@ The ACME path once it is finished:
 6. The client downloads the certificate and chain and installs them.
 7. Before expiry the client repeats steps 4 to 6 on its own schedule.
 
+## Issuance
+
+Every certificate Sigyll signs for a profile goes through one class, `CertificateIssuanceService`
+(`Sigyll.Common/Services`). The drawing shows each way a request arrives and what the class decides on its own.
+
+![Six ways to ask for a certificate all end at the issuance core, which decides the issuing CA's state, the names, the dates and the CRL and issuer addresses, signs, and checks the finished certificate against its profile before it is stored.](images/issuance-flow.svg)
+
+### Who decides what
+
+| Decided by | What |
+|---|---|
+| The caller | Trust domain, certificate profile, subject, names, key or CSR, and the dates asked for. The operator's dialog also picks the issuing CA; for portal orders `OrderIssuer` picks it from the trust domain's settings |
+| The caller's own rules | What only that way in knows: the RA's proof of each name, an API client's allowed names and trust domains, ACME's validated identifiers |
+| The core | Whether the profile is offered in the trust domain, whether the issuing CA can still issue, whether names, policies and key fit, whether the dates fit, the CRL and issuer addresses, and whether the finished certificate matches its profile |
+
+- **Addresses.** `IssuanceAddressRules` builds the CRL Distribution Point and Authority Information Access
+  addresses from the profile's templates, the trust domain's base URLs and the issuing CA's name. A request has no
+  field for them. A profile that includes an address the core cannot build (no base URL in the trust domain) is
+  refused, with a message that names the setting to fill in.
+- **The one override.** An operator who types different addresses in the issue dialog sends them as
+  `AddressOverride`. They must be full http or https addresses and still satisfy the profile, and the audit entry
+  records them. The portal's requests have no such field.
+- **The last check.** `ProfileConformance.Check` reads the signed certificate and compares it with the profile:
+  basic constraints, key usage, extended key usage, policies, kinds of name, validity, the two addresses, and that
+  the issuer is the CA that was chosen. A difference stops issuance before anything is stored or returned.
+- **The same check, later.** The Profile check page (`/profile-check`) runs `ProfileConformance` over the
+  certificates already issued and lists the ones that differ, so certificates from before the check can be found and
+  replaced.
+
+### Why certificates without addresses were possible before
+
+Until version 1.54.0 the CRL and issuer addresses were two lists on the request. Each caller expanded the
+profile's templates itself, and the core wrote the extensions only when the profile asked for them and the list
+was not empty. A caller that left the list empty, or a trust domain with no base URL, gave a certificate without
+the extension and no error. The admin dialog filled the lists; the paths added later for the portal each had to
+repeat that work, and one that did not still issued. Nothing looked at the finished certificate. The rule now
+lives in the one place every path shares, an empty result is a refusal, and the finished certificate is checked.
+
 ## What exists today
 
 As of December 2026. [FEATURES.md](FEATURES.md) and [ROADMAP.md](../../ROADMAP.md) are the record; this table
@@ -77,5 +115,5 @@ only says which lines of the map to trust.
 
 ## Changing the drawing
 
-`images/deployment-map.svg` is written by hand: plain shapes and text on a 1200 by 690 grid, with the colours in
+`images/deployment-map.svg` and `images/issuance-flow.svg` are written by hand: plain shapes and text on a grid 1200 wide, with the colours in
 the `<style>` block at the top. Edit it in a text editor and look at it in a browser.

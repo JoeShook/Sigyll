@@ -56,6 +56,7 @@ public class LookScreenshots
         ("trust-domain", "/trust-domains/{id}"),
         ("certificate-profiles", "/certificate-profiles"),
         ("recipes", "/recipes"),
+        ("profile-check", "/profile-check"),
         ("san-lists", "/san-lists"),
         ("dids", "/dids"),
         ("jobs", "/jobs"),
@@ -356,6 +357,9 @@ public class LookScreenshots
         // A recipe over one of the profiles Sigyll starts with, offered in the first trust domain.
         var clientProfile = await db.CertificateProfiles.OrderBy(p => p.Id)
             .FirstAsync(p => p.CertificateType == CertificateType.EndEntityClient);
+        // Two certificates on record as issued from that profile, which they do not match: rows for the profile check.
+        foreach (var leaf in db.IssuedCertificates.Local.Where(c => c.Name.StartsWith("udap-client") || c.Name.StartsWith("retired-gateway")))
+            leaf.ProfileId = clientProfile.Id;
         db.CertificateRecipes.Add(new CertificateRecipe
         {
             Name = "Client test set",
