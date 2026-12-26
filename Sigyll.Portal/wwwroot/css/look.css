@@ -1273,3 +1273,12 @@ fluent-textarea {
 .portal-main .app-name h1 { margin: 0; overflow-wrap: anywhere; }
 .portal-main .app-grants h2 { margin: 0 0 0.6rem; font-size: 1.05rem; }
 .sg-item-detail code { color: inherit; font-size: 0.82rem; }
+
+/* A choice in a list keeps its height when the list is taller than the screen allows, and the list scrolls.
+   Safari otherwise squeezes the rows into each other, so a tap lands on the row above and the last one cannot
+   be picked. A name too long for one line gets the lines it needs. */
+fluent-option {
+    flex-shrink: 0;
+    height: auto;
+    min-height: 32px;
+}

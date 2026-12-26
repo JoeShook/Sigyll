@@ -61,9 +61,18 @@ else
                         <div style="font-size: 0.9rem; margin-top: 0.15rem;">@recipe.Description</div>
                     }
                     <div class="recipe-offered" style="font-size: 0.8rem; opacity: 0.75; margin-top: 0.25rem;">
-                        @(listing.OfferedIn.Count == 0
-                            ? "No trust domain offers it yet, so it can't be run."
-                            : $"Offered in {string.Join(", ", listing.OfferedIn)}.")
+                        @if (listing.OfferedIn.Count == 0)
+                        {
+                            <span>
+                                No trust domain offers it yet, so it can't be run. Next: open a
+                                <a href="/trust-domains">trust domain</a>, choose Edit, switch on "Make keys for the
+                                portal's API clients" and tick this recipe under "Recipes offered in this trust domain".
+                            </span>
+                        }
+                        else
+                        {
+                            @($"Offered in {string.Join(", ", listing.OfferedIn)}.")
+                        }
                     </div>
                 </div>
                 <div style="display: flex; gap: 0.25rem; flex-shrink: 0;">
