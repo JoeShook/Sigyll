@@ -28,11 +28,39 @@ public class TrustDomainViewModel
     public bool ApiSoftwareP12 { get; set; }
     public bool ApiP12IncludesRoot { get; set; } = true;
 
+    /// <summary>The CA chosen to sign orders from the portal and its API, if one is.</summary>
+    public int? OrderIssuingCaId { get; set; }
+
+    /// <summary>The CAs here that can sign, for choosing which signs orders: intermediates first, then by name.</summary>
+    public List<OrderIssuerChoice> OrderIssuers { get; set; } = [];
+
+    /// <summary>
+    /// Whether an order would be refused for want of a choice: several CAs could sign and none is chosen, or the
+    /// chosen one can no longer sign.
+    /// </summary>
+    public bool OrdersNeedAnIssuer
+    {
+        get
+        {
+            if (OrderIssuingCaId is { } chosen) return OrderIssuers.All(c => c.Id != chosen);
+            var intermediates = OrderIssuers.Count(c => c.IsIntermediate);
+            return intermediates > 1 || (intermediates == 0 && OrderIssuers.Count > 1);
+        }
+    }
+
     /// <summary>What happens when a post-quantum certificate would be issued under a classical CA.</summary>
     public Sigyll.Common.Data.Entities.PqcChainPolicy PqcChainPolicy { get; set; }
 
     /// <summary>CAs in this trust domain that hold a private key outside an HSM.</summary>
     public int NonHardwareCaKeyCount { get; set; }
+}
+
+/// <summary>A CA that can sign, as offered when choosing which signs a trust domain's orders.</summary>
+public sealed class OrderIssuerChoice
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public bool IsIntermediate { get; set; }
 }
 
 public class BaseUrlViewModel

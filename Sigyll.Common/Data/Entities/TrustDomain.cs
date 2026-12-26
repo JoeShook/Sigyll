@@ -62,6 +62,13 @@ public class TrustDomain
     public bool ApiP12IncludesRoot { get; set; } = true;
 
     /// <summary>
+    /// The CA in this trust domain that signs orders from the portal and its API. Not set, the only CA that can
+    /// sign does (an intermediate before a root); where several can, orders are refused until an Admin chooses
+    /// (see <see cref="Services.OrderIssuer"/>).
+    /// </summary>
+    public int? OrderIssuingCaId { get; set; }
+
+    /// <summary>
     /// The certificate profiles this trust domain offers; certificates are issued in it from these only. A new
     /// trust domain starts with every profile (see <see cref="Services.TrustDomainProfiles"/>).
     /// </summary>

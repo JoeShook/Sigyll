@@ -16,6 +16,7 @@ using Shouldly;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services;
+using Sigyll.Common.Services.Audit;
 using Sigyll.Common.Services.Jobs;
 using Sigyll.Common.Services.Signing;
 using Sigyll.Contracts;
@@ -360,6 +361,98 @@ public class ClientIssuanceServiceTests
         (await after.IssuedCertificates.CountAsync()).ShouldBe(0);
     }
 
+    [Fact]
+    public async Task WithTwoHierarchies_AnOrderIsRefused_UntilOneCaIsChosen_AndThenThatCaSigns()
+    {
+        await SeedAsync(softwareP12: true);
+        int firstIntermediate;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var trustDomain = await db.TrustDomains.SingleAsync();
+            firstIntermediate = await db.CaCertificates.Where(c => c.ParentId != null).Select(c => c.Id).SingleAsync();
+            // Added later, so the newer of the two: the one that used to sign without anyone having said so.
+            await AddHierarchyAsync(db, trustDomain.Id, "Other");
+        }
+
+        var refused = await Service().IssueAsync(P12Request("ECDSA-P256"));
+        refused.Success.ShouldBeFalse();
+        refused.Error.ShouldBe("More than one CA in trust domain 'Test TD' can sign and none is chosen to sign orders. " +
+            "Choose one in the trust domain's settings.");
+        await using (var db = _dbFactory.CreateDbContext())
+            (await db.IssuedCertificates.CountAsync()).ShouldBe(0);
+
+        var trustDomains = new TrustDomainService(_dbFactory, TestOperators.Full, NullLogger<TrustDomainService>.Instance);
+        int trustDomainId;
+        await using (var db = _dbFactory.CreateDbContext())
+            trustDomainId = await db.TrustDomains.Select(t => t.Id).SingleAsync();
+        (await trustDomains.GetAsync(trustDomainId))!.OrdersNeedAnIssuer.ShouldBeTrue();
+
+        await Should.ThrowAsync<OperatorAccessDeniedException>(() =>
+            new TrustDomainService(_dbFactory, TestOperators.With(Permission.View, Permission.Operate), NullLogger<TrustDomainService>.Instance)
+                .SetOrderIssuingCaAsync(trustDomainId, firstIntermediate));
+        await trustDomains.SetOrderIssuingCaAsync(trustDomainId, firstIntermediate);
+
+        var view = (await trustDomains.GetAsync(trustDomainId))!;
+        view.OrdersNeedAnIssuer.ShouldBeFalse();
+        view.OrderIssuers.Select(c => c.Name).ShouldBe(["Other Intermediate CA", "Test Intermediate CA"]);
+
+        var issued = await Service().IssueAsync(P12Request("ECDSA-P256"));
+        issued.Success.ShouldBeTrue(issued.Error);
+        using var certificate = X509Certificate2.CreateFromPem(issued.CertificatePem!);
+        certificate.Issuer.ShouldBe("CN=Test Intermediate CA");
+
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.AuditEvents.SingleAsync(e => e.Action == AuditActions.TrustDomainOrderIssuerChanged))
+                .Detail!.ShouldContain("'Test Intermediate CA'");
+            // The chosen CA stops signing: orders are refused, not handed to the other one.
+            (await db.CaCertificates.SingleAsync(c => c.Id == firstIntermediate)).Enabled = false;
+            await db.SaveChangesAsync();
+        }
+        var afterwards = await Service().IssueAsync(P12Request("ECDSA-P256"));
+        afterwards.Success.ShouldBeFalse();
+        afterwards.Error.ShouldBe("The CA chosen to sign orders in trust domain 'Test TD' can no longer sign. " +
+            "Choose another in the trust domain's settings.");
+
+        // A CA from elsewhere, or one that cannot sign, is not a choice.
+        await Should.ThrowAsync<ArgumentException>(() => trustDomains.SetOrderIssuingCaAsync(trustDomainId, firstIntermediate + 1000));
+    }
+
+    [Fact]
+    public async Task AnOrder_CarriesTheCrlAndIssuerAddresses_TheProfileAsksFor()
+    {
+        await SeedAsync(softwareP12: true);
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var profile = await db.CertificateProfiles.SingleAsync(p => p.Name == "Client");
+            profile.IncludeCdp = true;
+            profile.IncludeAia = true;
+            await db.SaveChangesAsync();
+        }
+
+        // Nothing to build the addresses from: refused, where it used to go out with neither.
+        var refused = await Service().IssueAsync(P12Request("ECDSA-P256"));
+        refused.Success.ShouldBeFalse();
+        refused.Error.ShouldBe("Certificate Profile 'Client' writes a CRL or issuer address built from a base URL, and " +
+            "trust domain 'Test TD' has none. Add one in the trust domain's settings.");
+
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var trustDomain = await db.TrustDomains.SingleAsync();
+            db.TrustDomainBaseUrls.Add(new TrustDomainBaseUrl { TrustDomainId = trustDomain.Id, Url = "http://crl.example.test/" });
+            await db.SaveChangesAsync();
+        }
+
+        var issued = await Service().IssueAsync(P12Request("ECDSA-P256"));
+        issued.Success.ShouldBeTrue(issued.Error);
+        using var certificate = X509Certificate2.CreateFromPem(issued.CertificatePem!);
+        AddressIn(certificate, "2.5.29.31").ShouldContain("http://crl.example.test/crls/Test%20Intermediate%20CA.crl");
+        AddressIn(certificate, "1.3.6.1.5.5.7.1.1").ShouldContain("http://crl.example.test/certs/Test%20Intermediate%20CA.cer");
+
+        static string AddressIn(X509Certificate2 certificate, string oid) =>
+            System.Text.Encoding.ASCII.GetString(certificate.Extensions[oid].ShouldNotBeNull().RawData);
+    }
+
     private async Task SeedAsync(bool softwareP12, bool includesRoot = false)
     {
         await using var db = _dbFactory.CreateDbContext();
@@ -387,15 +480,21 @@ public class ClientIssuanceServiceTests
         });
         await db.SaveChangesAsync();
 
+        await AddHierarchyAsync(db, trustDomain.Id, "Test");
+    }
+
+    /// <summary>A root without a key and an intermediate with one, named "<paramref name="name"/> Root CA" and "… Intermediate CA".</summary>
+    private static async Task AddHierarchyAsync(Sigyll.Common.Data.SigyllDbContext db, int trustDomainId, string name)
+    {
         using var rootKey = RSA.Create(2048);
-        var rootRequest = new CertificateRequest("CN=Test Root CA", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var rootRequest = new CertificateRequest($"CN={name} Root CA", rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
         rootRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(rootRequest.PublicKey, false));
         using var rootCert = rootRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-2), DateTimeOffset.UtcNow.AddYears(10));
 
         using var intermediateKey = RSA.Create(2048);
-        var intermediateRequest = new CertificateRequest("CN=Test Intermediate CA", intermediateKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var intermediateRequest = new CertificateRequest($"CN={name} Intermediate CA", intermediateKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         intermediateRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         intermediateRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
         intermediateRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(intermediateRequest.PublicKey, false));
@@ -405,8 +504,8 @@ public class ClientIssuanceServiceTests
 
         var root = new CaCertificate
         {
-            TrustDomainId = trustDomain.Id,
-            Name = "Test Root CA",
+            TrustDomainId = trustDomainId,
+            Name = $"{name} Root CA",
             Subject = rootCert.Subject,
             X509CertificatePem = rootCert.ExportCertificatePem(),
             Thumbprint = rootCert.Thumbprint,
@@ -421,9 +520,9 @@ public class ClientIssuanceServiceTests
 
         db.CaCertificates.Add(new CaCertificate
         {
-            TrustDomainId = trustDomain.Id,
+            TrustDomainId = trustDomainId,
             ParentId = root.Id,
-            Name = "Test Intermediate CA",
+            Name = $"{name} Intermediate CA",
             Subject = intermediateCert.Subject,
             X509CertificatePem = intermediateCert.ExportCertificatePem(),
             EncryptedPfxBytes = intermediateCert.Export(X509ContentType.Pkcs12, "test"),

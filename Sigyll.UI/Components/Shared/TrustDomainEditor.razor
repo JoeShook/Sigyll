@@ -100,6 +100,23 @@
                 @PqcChainRule.HardwareConflict
             </FluentMessageBar>
         }
+        @if (showOrderIssuer)
+        {
+            <FluentSelect Id="order-issuer" TOption="OrderIssuerChoice" TValue="OrderIssuerChoice" Items="@orderIssuerChoices"
+                          Label="CA that signs orders from the portal and its API"
+                          OptionText="@(c => c.Name)" @bind-Value="editOrderIssuer"
+                          Disabled="@(!Access.CanAdminister)" Style="width: 100%; margin-top: 0.75rem;" />
+            <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
+                An order names a trust domain and a profile, not a CA. Certificates you issue from the tree are not
+                affected: there you pick the CA yourself.
+            </div>
+            @if (OrdersNeedAnIssuer)
+            {
+                <FluentMessageBar Id="order-issuer-warning" Intent="@MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.5rem;">
+                    More than one CA here can sign. Orders are refused until you choose one.
+                </FluentMessageBar>
+            }
+        }
         <TrustDomainProfilesSection @ref="offeredProfiles" TrustDomainId="@editTrustDomainId" Open="@(!editDialogHidden)" />
         <TrustDomainRecipesSection @ref="offeredRecipes" TrustDomainId="@editTrustDomainId" Open="@(!editDialogHidden)"
                                    MakesKeys="@editApiSoftwareP12" />

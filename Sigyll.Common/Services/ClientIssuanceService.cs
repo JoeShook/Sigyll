@@ -87,15 +87,13 @@ public sealed class ClientIssuanceService(
             return ClientIssuanceApiResult.Failure(
                 $"validityDays must be between 1 and {profile.ValidityDays}, the profile's own.");
 
-        // An issuing CA in this trust domain that can sign, an intermediate before a root (as for /api/ra/issue).
-        var issuingCa = await db.CaCertificates
-            .Where(c => c.TrustDomainId == trustDomain.Id && c.Enabled && !c.IsArchived && !c.IsRevoked
-                     && (c.EncryptedPfxBytes != null || c.StoreProviderHint != null))
-            .OrderByDescending(c => c.ParentId != null)
-            .ThenByDescending(c => c.Id)
-            .FirstOrDefaultAsync(ct);
+        // The CA and the addresses an operator would have picked and seen on the admin page (as for /api/ra/issue).
+        var (issuingCa, noIssuer) = await OrderIssuer.ChooseAsync(db, trustDomain, ct);
         if (issuingCa == null)
-            return ClientIssuanceApiResult.Failure($"No issuing CA with signing capability found in trust domain '{trustDomain.Name}'.");
+            return ClientIssuanceApiResult.Failure(noIssuer!);
+        var (cdpUrls, aiaUrls, noAddress) = await OrderIssuer.AddressesAsync(db, issuance.Validator, profile, trustDomain, issuingCa, ct);
+        if (noAddress != null)
+            return ClientIssuanceApiResult.Failure(noAddress);
 
         string? subjectDn;
         try
@@ -116,6 +114,8 @@ public sealed class ClientIssuanceService(
             ProfileId = profile.Id,
             TrustDomainId = trustDomain.Id,
             SubjectAltNames = sans,
+            CdpUrls = cdpUrls,
+            AiaUrls = aiaUrls,
             NotBefore = window?.NotBefore ?? now,
             NotAfter = window?.NotAfter ?? (request.ValidityDays is { } validity ? now.AddDays(validity) : null),
             AuditNote = wantsKey ? $"{note}, with a key made by Sigyll and returned as a P12" : note,
