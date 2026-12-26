@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 690" role="img" aria-label="People and programs on the left reach the Sigyll portal through three doors (web pages, REST API, ACME). Only the portal asks the Sigyll admin app, which is the CA, to sign. The CA publishes CRLs and CA certificates to a public bucket that relying parties read.">
+  <style>
+    text { font-family: "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif; fill: #16212e; font-size: 12.5px; }
+    .t { font-weight: 600; font-size: 13.5px; }
+    .m { fill: #566577; font-size: 12px; }
+    .lbl { fill: #566577; font-size: 11.5px; }
+    .box { fill: #ffffff; stroke: #16212e; stroke-width: 1.2; }
+    .sig { fill: #e4eefa; stroke: #1f5fa8; stroke-width: 1.5; }
+    .door { fill: #ffffff; stroke: #1f5fa8; stroke-width: 1.2; }
+    .zone { fill: none; stroke: #c3ccd8; stroke-width: 1.2; stroke-dasharray: 6 5; }
+    .ln { fill: none; stroke: #16212e; stroke-width: 1.3; }
+    .dash { stroke-dasharray: 5 4; }
+    .acme.box, .acme.door { stroke: #a8540a; fill: #fbeedd; }
+    .acme.ln { stroke: #a8540a; }
+    text.acme { fill: #a8540a; }
+    .ah { fill: #16212e; }
+    .ah.acme { fill: #a8540a; }
+  </style>
+  <rect x="0" y="0" width="1200" height="690" fill="#ffffff"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ah acme"/></marker>
+  </defs>
+
+  <!-- zone -->
+  <rect class="zone" x="440" y="40" width="440" height="630" rx="6"/>
+  <text class="lbl" x="452" y="60">Example hosting: Google Cloud Run</text>
+
+  <!-- actors -->
+  <rect class="box" x="20" y="105" width="200" height="60" rx="4"/>
+  <text class="t" x="32" y="130">CA operator</text>
+  <text class="m" x="32" y="148">Admin, CA operator, auditor</text>
+
+  <rect class="box" x="20" y="300" width="200" height="60" rx="4"/>
+  <text class="t" x="32" y="325">Requesters and RA staff</text>
+  <text class="m" x="32" y="343">people, in a browser</text>
+
+  <rect class="box" x="20" y="380" width="200" height="60" rx="4"/>
+  <text class="t" x="32" y="405">UdapEd</text>
+  <text class="m" x="32" y="423">an app with an API client</text>
+
+  <rect class="box acme" x="20" y="448" width="200" height="60" rx="4"/>
+  <text class="t" x="32" y="473">EHR client</text>
+  <text class="m" x="32" y="491">runs an ACME client</text>
+
+  <rect class="box acme" x="20" y="530" width="200" height="70" rx="4"/>
+  <text class="t" x="32" y="555">FHIR server</text>
+  <text class="m" x="32" y="573">runs an ACME client</text>
+
+  <!-- accounts -->
+  <rect class="box" x="250" y="200" width="170" height="56" rx="4"/>
+  <text class="t" x="262" y="223">Accounts service</text>
+  <text class="m" x="262" y="241">OpenID Connect sign-in</text>
+
+  <!-- IAP -->
+  <rect class="box" x="460" y="100" width="130" height="70" rx="4"/>
+  <text class="t" x="472" y="128">Identity-Aware</text>
+  <text class="t" x="472" y="145">Proxy</text>
+  <text class="m" x="472" y="162">Google sign-in</text>
+
+  <!-- admin / CA -->
+  <rect class="sig" x="630" y="80" width="220" height="112" rx="4"/>
+  <text class="t" x="642" y="104">Sigyll admin: the CA</text>
+  <text class="m" x="642" y="123">issues, renews, revokes</text>
+  <text class="m" x="642" y="140">signs CRLs every hour</text>
+  <text class="m" x="642" y="157">trust domains, profiles, recipes</text>
+  <text class="m" x="642" y="174">audit trail</text>
+
+  <!-- portal / RA -->
+  <rect class="sig" x="460" y="280" width="390" height="260" rx="4"/>
+  <text class="t" x="672" y="318">Sigyll portal: the RA</text>
+  <text class="m" x="672" y="338">holds no CA keys</text>
+  <text class="m" x="672" y="366">requests and approval</text>
+  <text class="m" x="672" y="383">queue</text>
+  <text class="m" x="672" y="409">API clients, grants,</text>
+  <text class="m" x="672" y="426">recipes</text>
+  <text class="m acme" x="672" y="452">ACME accounts bound to</text>
+  <text class="m acme" x="672" y="469">vetted portal accounts,</text>
+  <text class="m acme" x="672" y="486">orders, domain checks</text>
+
+  <rect class="door" x="475" y="308" width="175" height="44" rx="3"/>
+  <text class="t" x="487" y="327">Web pages</text>
+  <text class="m" x="487" y="343">request, approve, manage</text>
+
+  <rect class="door" x="475" y="388" width="175" height="44" rx="3"/>
+  <text class="t" x="487" y="407">REST API  /api/v1</text>
+  <text class="m" x="487" y="423">orders and recipes</text>
+
+  <rect class="door acme" x="475" y="468" width="175" height="44" rx="3"/>
+  <text class="t" x="487" y="487">ACME server  /acme</text>
+  <text class="m" x="487" y="503">RFC 8555</text>
+
+  <!-- stores -->
+  <rect class="box" x="460" y="585" width="190" height="64" rx="4"/>
+  <text class="t" x="472" y="609">Secret Manager</text>
+  <text class="m" x="472" y="627">master key, RA shared key</text>
+  <text class="m" x="472" y="642">read by both apps at start</text>
+
+  <rect class="box" x="680" y="585" width="170" height="64" rx="4"/>
+  <text class="t" x="692" y="609">Cloud SQL PostgreSQL</text>
+  <text class="m" x="692" y="627">CA database</text>
+  <text class="m" x="692" y="642">portal database</text>
+
+  <!-- right -->
+  <rect class="box" x="940" y="80" width="230" height="76" rx="4"/>
+  <text class="t" x="952" y="105">Publication point</text>
+  <text class="m" x="952" y="123">public storage bucket:</text>
+  <text class="m" x="952" y="140">CRLs and CA certificates</text>
+
+  <rect class="box" x="940" y="270" width="230" height="110" rx="4"/>
+  <text class="t" x="952" y="295">Relying parties</text>
+  <text class="m" x="952" y="315">whatever checks a UDAP</text>
+  <text class="m" x="952" y="332">certificate: authorization</text>
+  <text class="m" x="952" y="349">servers, FHIR servers,</text>
+  <text class="m" x="952" y="366">identity providers, UdapEd</text>
+
+  <!-- arrows: operator -->
+  <path class="ln" d="M220 135 H458" marker-end="url(#a)"/>
+  <text class="lbl" x="230" y="128">browser</text>
+  <path class="ln" d="M590 135 H628" marker-end="url(#a)"/>
+
+  <!-- requester -->
+  <path class="ln" d="M220 330 H473" marker-end="url(#a)"/>
+  <text class="lbl" x="230" y="323">browser</text>
+  <path class="ln" d="M500 280 V228 H422" marker-end="url(#a)"/>
+  <text class="lbl" x="508" y="250">sign-in is handed to the</text>
+  <text class="lbl" x="508" y="265">accounts service</text>
+
+  <!-- UdapEd -->
+  <path class="ln" d="M220 410 H473" marker-end="url(#a)"/>
+  <text class="lbl" x="230" y="403">signed key, sender-bound token</text>
+
+  <!-- ACME clients -->
+  <path class="ln acme" d="M220 486 H473" marker-end="url(#b)"/>
+  <path class="ln acme" d="M220 428 H450 V474 H473" marker-end="url(#b)"/>
+  <text class="lbl acme" x="230" y="442">ACME, once UdapEd registers</text>
+  <text class="lbl acme" x="230" y="479">ACME: order, then renew unattended</text>
+  <path class="ln acme" d="M220 552 H400 V498 H473" marker-end="url(#b)"/>
+  <text class="lbl acme" x="230" y="545">ACME: order, renew</text>
+  <path class="ln acme dash" d="M475 508 H420 V582 H222" marker-end="url(#b)"/>
+  <text class="lbl acme" x="230" y="616">portal fetches the challenge file</text>
+  <text class="lbl acme" x="230" y="631">to prove the domain (http-01)</text>
+
+  <!-- portal to CA -->
+  <path class="ln" d="M740 280 V194" marker-end="url(#a)"/>
+  <text class="lbl" x="748" y="226">RA API: sign this</text>
+  <text class="lbl" x="748" y="241">request. Shared key;</text>
+  <text class="lbl" x="748" y="256">the only way in.</text>
+
+  <!-- databases -->
+  <path class="ln" d="M850 170 H866 V617 H852" marker-end="url(#a)"/>
+  <path class="ln" d="M765 540 V583" marker-end="url(#a)"/>
+
+  <!-- publish, read -->
+  <path class="ln" d="M850 112 H938" marker-end="url(#a)"/>
+  <text class="lbl" x="884" y="104">publishes</text>
+  <path class="ln" d="M1055 270 V158" marker-end="url(#a)"/>
+  <text class="lbl" x="1063" y="205">fetch CRL and issuer</text>
+  <text class="lbl" x="1063" y="220">certificate over HTTP</text>
+
+  <!-- certs in use -->
+  <path class="ln dash" d="M1055 600 V382" marker-end="url(#a)"/>
+  <text class="lbl" x="905" y="620">EHR client and FHIR server present their</text>
+  <text class="lbl" x="905" y="635">UDAP certificates here; Sigyll is not in this call</text>
+</svg>

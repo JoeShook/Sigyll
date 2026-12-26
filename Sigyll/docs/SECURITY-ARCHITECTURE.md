@@ -7,6 +7,9 @@ the record of who did what. For how these controls line up with the criteria CA 
 
 ## Components
 
+For the same parts drawn as a running service, with the people and programs that reach them, see
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
 ```
                  requesters                                  relying parties
                      |                                              |
