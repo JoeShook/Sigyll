@@ -82,6 +82,13 @@ public class TrustDomainService
         RequireHardwareKeys = c.RequireHardwareKeys,
         ApiSoftwareP12 = c.ApiSoftwareP12,
         ApiP12IncludesRoot = c.ApiP12IncludesRoot,
+        OrderIssuingCaId = c.OrderIssuingCaId,
+        OrderIssuers = c.CaCertificates
+            .Where(ca => ca.Enabled && !ca.IsArchived && !ca.IsRevoked
+                && (ca.EncryptedPfxBytes != null || ca.StoreProviderHint != null))
+            .OrderByDescending(ca => ca.ParentId != null).ThenBy(ca => ca.Name)
+            .Select(ca => new OrderIssuerChoice { Id = ca.Id, Name = ca.Name, IsIntermediate = ca.ParentId != null })
+            .ToList(),
         PqcChainPolicy = c.PqcChainPolicy,
         NonHardwareCaKeyCount = c.CaCertificates.Count(ca =>
             (ca.EncryptedPfxBytes != null || ca.StoreProviderHint != null)
@@ -231,6 +238,34 @@ public class TrustDomainService
             allowed
                 ? $"API clients may now be given a key made by Sigyll, as a P12 {(includesRoot ? "with" : "without")} the root certificate."
                 : "API clients must now send a CSR; Sigyll no longer makes keys for them.", ct: ct);
+    }
+
+    /// <summary>
+    /// Sets the CA that signs orders from the portal and its API in this trust domain, or with <c>null</c> leaves
+    /// it to the only CA that can sign.
+    /// </summary>
+    public async Task SetOrderIssuingCaAsync(int id, int? caCertificateId, CancellationToken ct = default)
+    {
+        var identity = await _operator.DemandAsync(Permission.Administer);
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var entity = await db.TrustDomains.FindAsync([id], ct)
+            ?? throw new ArgumentException("Trust domain not found.");
+        if (entity.OrderIssuingCaId == caCertificateId) return;
+
+        string? name = null;
+        if (caCertificateId is { } caId)
+        {
+            name = await OrderIssuer.Candidates(db, id).Where(c => c.Id == caId).Select(c => c.Name).FirstOrDefaultAsync(ct)
+                ?? throw new ArgumentException("That CA is not in this trust domain or cannot sign.");
+        }
+
+        entity.OrderIssuingCaId = caCertificateId;
+        await db.SaveChangesAsync(ct);
+        await _audit.RecordAsync(identity, AuditActions.TrustDomainOrderIssuerChanged, AuditTarget.Of(entity),
+            name != null
+                ? $"Orders from the portal and its API are now signed by '{name}'."
+                : "No CA is chosen to sign orders from the portal and its API; the only CA that can sign does.", ct: ct);
     }
 
     /// <summary>

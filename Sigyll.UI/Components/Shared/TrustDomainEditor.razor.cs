@@ -63,6 +63,26 @@ public partial class TrustDomainEditor
     private PqcChainPolicy editOriginalPqcChainPolicy;
     private bool editApiSoftwareP12;
     private bool editApiP12IncludesRoot = true;
+
+    /// <summary>Stands for "no CA chosen" in the list; a real CA never has id 0.</summary>
+    private static readonly OrderIssuerChoice NoOrderIssuer = new() { Name = "Not chosen" };
+    private List<OrderIssuerChoice> orderIssuerChoices = [];
+    private OrderIssuerChoice editOrderIssuer = NoOrderIssuer;
+    private int? editOriginalOrderIssuerId;
+
+    /// <summary>The choice is shown only where there is one to make, or one was made.</summary>
+    private bool showOrderIssuer;
+
+    /// <summary>With nothing chosen, whether orders would be refused: see <see cref="TrustDomainViewModel.OrdersNeedAnIssuer"/>.</summary>
+    private bool OrdersNeedAnIssuer
+    {
+        get
+        {
+            if (editOrderIssuer != NoOrderIssuer) return false;
+            var intermediates = orderIssuerChoices.Count(c => c.IsIntermediate);
+            return intermediates > 1 || (intermediates == 0 && orderIssuerChoices.Count > 2);
+        }
+    }
     private TrustDomainProfilesSection offeredProfiles = null!;
     private TrustDomainRecipesSection offeredRecipes = null!;
 
@@ -145,6 +165,11 @@ public partial class TrustDomainEditor
         editPqcChainPolicy = editOriginalPqcChainPolicy = trustDomain.PqcChainPolicy;
         editApiSoftwareP12 = trustDomain.ApiSoftwareP12;
         editApiP12IncludesRoot = trustDomain.ApiP12IncludesRoot;
+        // A chosen CA that can no longer sign is not in the list, so the list falls back to "Not chosen".
+        orderIssuerChoices = [NoOrderIssuer, .. trustDomain.OrderIssuers];
+        editOriginalOrderIssuerId = trustDomain.OrderIssuingCaId;
+        showOrderIssuer = trustDomain.OrdersNeedAnIssuer || trustDomain.OrderIssuingCaId != null;
+        editOrderIssuer = trustDomain.OrderIssuers.FirstOrDefault(c => c.Id == trustDomain.OrderIssuingCaId) ?? NoOrderIssuer;
         publishingError = null;
         editDialogHidden = false;
         StateHasChanged();
@@ -174,6 +199,9 @@ public partial class TrustDomainEditor
         if (Access.CanAdminister)
             await TrustDomainService.SetApiSoftwareP12Async(
                 editTrustDomainId, editApiSoftwareP12, editApiP12IncludesRoot);
+        var orderIssuerId = editOrderIssuer == NoOrderIssuer ? (int?)null : editOrderIssuer.Id;
+        if (Access.CanAdminister && orderIssuerId != editOriginalOrderIssuerId)
+            await TrustDomainService.SetOrderIssuingCaAsync(editTrustDomainId, orderIssuerId);
         if (Access.CanAdminister)
         {
             await offeredProfiles.SaveAsync();

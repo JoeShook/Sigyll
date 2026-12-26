@@ -615,16 +615,13 @@ try
                     statusCode: StatusCodes.Status403Forbidden);
         }
 
-        // Select an issuing CA in this trust domain with signing capability (prefer an intermediate).
-        var issuingCa = await db.CaCertificates
-            .Where(c => c.TrustDomainId == trustDomain.Id && c.Enabled && !c.IsArchived && !c.IsRevoked
-                     && (c.EncryptedPfxBytes != null || c.StoreProviderHint != null))
-            .OrderByDescending(c => c.ParentId != null) // intermediates before root
-            .ThenByDescending(c => c.Id)
-            .FirstOrDefaultAsync();
+        // The CA and the addresses an operator would have picked and seen on the admin page.
+        var (issuingCa, noIssuer) = await OrderIssuer.ChooseAsync(db, trustDomain);
         if (issuingCa == null)
-            return Results.BadRequest(IssuanceApiResult.Failure(
-                $"No issuing CA with signing capability found in trust domain '{trustDomain.Name}'."));
+            return Results.BadRequest(IssuanceApiResult.Failure(noIssuer!));
+        var (cdpUrls, aiaUrls, noAddress) = await OrderIssuer.AddressesAsync(db, issuanceService.Validator, profile, trustDomain, issuingCa);
+        if (noAddress != null)
+            return Results.BadRequest(IssuanceApiResult.Failure(noAddress));
 
         var csrRequest = new CsrIssuanceRequest
         {
@@ -633,6 +630,8 @@ try
             TrustDomainId = trustDomain.Id,
             CsrPem = apiRequest.CsrPem,
             SubjectAltNames = apiRequest.RequestedSans.Select(MapSan).ToList(),
+            CdpUrls = cdpUrls,
+            AiaUrls = aiaUrls,
         };
 
         var result = await issuanceService.IssueCertificateFromCsrAsync(csrRequest);

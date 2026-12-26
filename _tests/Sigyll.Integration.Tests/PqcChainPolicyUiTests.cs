@@ -88,6 +88,21 @@ public class PqcChainPolicyUiTests
         var refuse = await SeedTrustDomainAsync(factory.Services, "PQC UI Refuse", PqcChainPolicy.Off);
         var warn = await SeedTrustDomainAsync(factory.Services, "PQC UI Warn", PqcChainPolicy.Warn);
 
+        // A third with two roots that can both sign, so an order has no CA until an Admin chooses one.
+        var two = await SeedTrustDomainAsync(factory.Services, "PQC UI Two", PqcChainPolicy.Off);
+        int twoRootProfileId;
+        await using (var db = await factory.Services.GetRequiredService<IDbContextFactory<SigyllDbContext>>().CreateDbContextAsync())
+            twoRootProfileId = (await db.CertificateProfiles.SingleAsync(p => p.Name == "PQC UI Two RSA Root")).Id;
+        var secondRoot = await RunAsOperatorAsync<CertificateIssuanceService, CertificateIssuanceResult>(factory.Services, issuance => issuance.IssueCertificateAsync(new CertificateIssuanceRequest
+        {
+            ProfileId = twoRootProfileId,
+            TrustDomainId = two.TrustDomainId,
+            SubjectDn = "CN=PQC UI Two Other Root",
+            CertificateName = "PQC UI Two Other Root",
+            PfxPassword = KeyPassword,
+        }));
+        secondRoot.Success.ShouldBeTrue(secondRoot.Error);
+
         // Under Warn the ML-DSA leaf is issued, with a warning naming the RSA root.
         var mixedLeaf = await IssueAsync(factory.Services, warn, warn.MlDsaLeafProfileId, warn.RsaRootId, "mixed-leaf.example.com");
         mixedLeaf.Success.ShouldBeTrue(mixedLeaf.Error);
@@ -205,7 +220,38 @@ public class PqcChainPolicyUiTests
             (await dialog.Locator("fluent-button", new() { HasText = "Save" }).GetAttributeAsync("disabled")).ShouldNotBeNull();
             await page.WaitForTimeoutAsync(1000);
             await Shot("4-hsm-conflict");
+            // One CA that can sign: nothing to choose, so the choice is not offered.
+            (await dialog.Locator("#order-issuer").CountAsync()).ShouldBe(0);
             await dialog.Locator("fluent-button", new() { HasText = "Cancel" }).ClickAsync();
+
+            // ---- Two CAs that can sign: the Admin chooses which signs orders ----
+            await page.GotoAsync($"/trust-domains/{two.TrustDomainId}");
+            await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
+            await details.Filter(new() { HasText = "PQC UI Two" }).WaitForAsync();
+            var orderIssuer = dialog.Locator("#order-issuer");
+            // The page is prerendered; click until the live circuit opens the dialog.
+            for (var attempt = 0; attempt < 10 && !await orderIssuer.IsVisibleAsync(); attempt++)
+            {
+                await details.Locator("fluent-button", new() { HasText = "Edit" }).ClickAsync();
+                try { await orderIssuer.WaitForAsync(new() { Timeout = 3000 }); }
+                catch (TimeoutException) { }
+            }
+            var needsChoice = page.Locator("#order-issuer-warning");
+            await needsChoice.WaitForAsync();
+            await orderIssuer.ClickAsync();
+            await page.WaitForTimeoutAsync(500);
+            await Shot("4a-order-issuer-choices");
+            await dialog.Locator("fluent-option", new() { HasText = "PQC UI Two Other Root" }).ClickAsync();
+            await needsChoice.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+            await page.WaitForTimeoutAsync(500);
+            await Shot("4b-order-issuer-chosen");
+            await dialog.Locator("fluent-button", new() { HasText = "Save" }).ClickAsync();
+            await orderIssuer.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+            await using (var db = await factory.Services.GetRequiredService<IDbContextFactory<SigyllDbContext>>().CreateDbContextAsync())
+                (await db.TrustDomains.SingleAsync(t => t.Id == two.TrustDomainId)).OrderIssuingCaId.ShouldBe(secondRoot.EntityId);
+            await page.GotoAsync($"/trust-domains/{refuse.TrustDomainId}");
+            await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
+            await details.Filter(new() { HasText = "PQC UI Refuse" }).WaitForAsync();
 
             // ---- Add Trust Domain, from the toolbar: the new one is selected ----
             await page.Locator("fluent-button", new() { HasText = "Add Trust Domain" }).ClickAsync();

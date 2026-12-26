@@ -1092,7 +1092,9 @@ body[data-theme="dark"] .state {
     margin: 0.1rem 0 0;
     overflow-wrap: anywhere;
 }
-.app-facts code { color: inherit; font-size: 0.88rem; }
+/* A long address breaks inside its card on a narrow screen; a grid cell and a flex item otherwise refuse to shrink. */
+.app-facts > div { min-width: 0; }
+.app-facts code { min-width: 0; color: inherit; font-size: 0.88rem; white-space: normal; overflow-wrap: anywhere; }
 .app-grants {
     margin-top: 1.1rem;
     padding-top: 1rem;

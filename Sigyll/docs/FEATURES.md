@@ -1034,6 +1034,17 @@ Per app, set under `ApiAccess:Limits` in the portal's configuration; 0 turns one
   `POST /api/ra/revoke-for-client` (`Sigyll/Program.cs`, contracts in `Sigyll.Contracts/ClientIssuanceApi.cs`,
   `ClientIssuanceService`). The catalog now also carries each trust domain's two API settings and each profile's
   validity
+- An order names a trust domain and a profile, not a CA, so `OrderIssuer` answers what an operator would have picked
+  on the admin page. The CA that signs is the one chosen in the trust domain's settings ("CA that signs orders from
+  the portal and its API", `TrustDomains.OrderIssuingCaId`, `V21__order_issuing_ca.sql`), or the only CA there that
+  can sign, an intermediate before a root. Where several can and none is chosen, or the chosen one can no longer
+  sign, the order is refused with a message that says so; a trust domain that holds more than one hierarchy never
+  issues from whichever CA is newest. The setting shows in the Edit dialog only where there is a choice to make.
+  Audit: `trust-domain.order-issuer-changed`. A trust domain export does not carry the choice
+- An order's certificate carries the CRL and issuer addresses its profile asks for, built from the trust domain's
+  base URLs and the CA's name exactly as the admin issuance page builds them. A profile that needs a base URL in a
+  trust domain that has none is refused, not issued without the address. The same holds for `POST /api/ra/issue`
+  and for every certificate of a recipe
 - The catalog (`GET /api/ra/catalog`) lists every end-entity profile and, on each trust domain, the names of the
   ones it offers (`profileNames`). The portal asks `CatalogResponse.Find` whether a pair is offered, for the request
   pages, grants, `GET /api/v1/profiles` and ACME alike. A catalog from a CA that sends no `profileNames` is read as
