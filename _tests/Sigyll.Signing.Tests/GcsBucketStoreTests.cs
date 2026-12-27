@@ -37,4 +37,16 @@ public class GcsBucketStoreTests
         (await store.ClientAsync()).ShouldBeSameAs(client);
         attempts.ShouldBe(2);
     }
+
+    [Theory]
+    [InlineData("sigyll", null, true)]
+    [InlineData("sigyll", "/secrets/key.json", false)]
+    [InlineData(null, null, false)]
+    [InlineData("", null, false)]
+    public void OnCloudRun_TheServicesOwnAccountIsUsed_UnlessACredentialsFileIsNamed(string? service, string? file, bool expected)
+    {
+        var environment = new Dictionary<string, string?> { ["K_SERVICE"] = service, ["GOOGLE_APPLICATION_CREDENTIALS"] = file };
+
+        GcsBucketStore.RunsOnCloudRun(name => environment.GetValueOrDefault(name)).ShouldBe(expected);
+    }
 }
