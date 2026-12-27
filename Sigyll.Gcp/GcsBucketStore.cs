@@ -11,6 +11,7 @@
 
 using System.Net;
 using Google;
+using Google.Apis.Auth.OAuth2;
 using Google.Cloud.Storage.V1;
 using Sigyll.Common.Services.Publishing;
 
@@ -28,9 +29,27 @@ public sealed class GcsBucketStore : IBucketStore
     private readonly object _gate = new();
     private Task<StorageClient>? _made;
 
-    public GcsBucketStore() : this(() => StorageClient.CreateAsync())
+    public GcsBucketStore() : this(CreateDefaultAsync)
     {
     }
+
+    /// <summary>
+    /// On Cloud Run the service's own account is asked for directly. Application Default Credentials would first
+    /// probe for the metadata server, and the library remembers a probe that timed out for the life of the process:
+    /// one slow moment while an instance starts would leave it without credentials until it is replaced.
+    /// </summary>
+    private static Task<StorageClient> CreateDefaultAsync() =>
+        RunsOnCloudRun(Environment.GetEnvironmentVariable)
+            ? new StorageClientBuilder { GoogleCredential = GoogleCredential.FromComputeCredential() }.BuildAsync()
+            : StorageClient.CreateAsync();
+
+    /// <summary>
+    /// Whether this is a Cloud Run service using the account it runs as: Cloud Run sets <c>K_SERVICE</c>, and a
+    /// credentials file named in <c>GOOGLE_APPLICATION_CREDENTIALS</c> still takes precedence.
+    /// </summary>
+    public static bool RunsOnCloudRun(Func<string, string?> environment) =>
+        !string.IsNullOrEmpty(environment("K_SERVICE"))
+        && string.IsNullOrEmpty(environment("GOOGLE_APPLICATION_CREDENTIALS"));
 
     /// <summary>For tests: makes the client with <paramref name="create"/>.</summary>
     public GcsBucketStore(Func<Task<StorageClient>> create) => _create = create;
