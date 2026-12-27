@@ -58,6 +58,13 @@
                                 <span class="sg-address-fact" title="An unexpired certificate from this CA names this address">In use</span>
                             }
                         </span>
+                        @if (Checked(address) is { } found)
+                        {
+                            <span class="sg-address-check" data-outcome="@found.Outcome">
+                                <span class="sg-address-outcome @OutcomeTone(found.Outcome)">@OutcomeLabel(found.Outcome)</span>
+                                <span>@found.Detail</span>
+                            </span>
+                        }
                     </li>
                 }
             </ul>
@@ -68,7 +75,26 @@
                           title="@(Access.CanAdminister ? "Change where this CA publishes" : "Only an Admin can change a CA's addresses")">
                 Edit addresses
             </FluentButton>
+            @if (view.Addresses.Count > 0)
+            {
+                <FluentButton Id="ca-addresses-check" Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" Loading="@checking"
+                              IconStart="@(new Icons.Regular.Size16.CheckmarkCircle())" OnClick="CheckAsync"
+                              title="Downloads each address and says whether this CA's certificate or CRL is there">
+                    Check the addresses
+                </FluentButton>
+            }
         </FluentStack>
+        @if (checkProblem != null)
+        {
+            <FluentMessageBar Intent="@MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@checkProblem</FluentMessageBar>
+        }
+        else if (checks is { Count: > 0 } && checks.Any(c => c.Outcome == CaAddressOutcome.NotListed))
+        {
+            <div class="sg-addresses-lede" style="margin-top: 0.75rem;">
+                An address marked "Not on the safe list" was not asked. An Admin lists its site under
+                <a href="/admin/safe-downloads">Safe download URLs</a>, then check again.
+            </div>
+        }
     }
     else
     {
@@ -124,6 +150,9 @@
     private bool editing;
     private bool saving;
     private List<Draft> draft = [];
+    private List<CaAddressCheck>? checks;
+    private string? checkProblem;
+    private bool checking;
     private int loadedFor;
 
     private sealed class Draft
@@ -138,6 +167,8 @@
         if (loadedFor == CaId) return;
         loadedFor = CaId;
         editing = false;
+        checks = null;
+        checkProblem = null;
         await Access.LoadAsync();
         await LoadAsync();
     }
@@ -162,8 +193,47 @@
         ? "The address is under a base URL of the trust domain that has a publishing location"
         : "No base URL of the trust domain with a publishing location covers this address";
 
+    private CaAddressCheck? Checked(CaAddressView address) =>
+        checks?.FirstOrDefault(c => c.Kind == address.Kind && c.Url == address.Url);
+
+    private static string OutcomeLabel(CaAddressOutcome outcome) => outcome switch
+    {
+        CaAddressOutcome.Right => "Answers",
+        CaAddressOutcome.SomethingElse => "Wrong file",
+        CaAddressOutcome.NoAnswer => "No answer",
+        _ => "Not on the safe list",
+    };
+
+    private static string OutcomeTone(CaAddressOutcome outcome) => outcome switch
+    {
+        CaAddressOutcome.Right => "good",
+        CaAddressOutcome.NotListed => "quiet",
+        _ => "bad",
+    };
+
+    private async Task CheckAsync()
+    {
+        if (checking) return;
+        checking = true;
+        checkProblem = null;
+        try
+        {
+            checks = await Addresses.CheckPublishedAsync(CaId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            checks = null;
+            checkProblem = $"The addresses could not be checked: {ex.Message}";
+        }
+        finally
+        {
+            checking = false;
+        }
+    }
+
     private void StartEdit()
     {
+        checks = null;
         draft = view!.Addresses.Select(a => new Draft { Kind = a.Kind, Url = a.Url, IsWritten = a.IsWritten }).ToList();
         error = null;
         editing = true;

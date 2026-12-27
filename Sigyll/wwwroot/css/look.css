@@ -1186,6 +1186,16 @@ fluent-option {
 .sg-address-url { overflow-wrap: anywhere; min-width: 0; flex: 0 1 auto; max-width: calc(100% - 2.6rem); }
 .sg-address-facts { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0.1rem 0.9rem; font-size: 0.8rem; color: var(--colorNeutralForeground3); }
 .sg-address-fact.strong { color: inherit; font-weight: 600; }
+/* What a download of the address found, under its facts. */
+.sg-address-check { flex-basis: 100%; display: flex; gap: 0.5rem; align-items: baseline; font-size: 0.82rem; min-width: 0; }
+.sg-address-check > :last-child { min-width: 0; overflow-wrap: anywhere; }
+.sg-address-outcome {
+    flex: none; padding: 0.05rem 0.55rem; border-radius: 999px; font-size: 0.74rem; font-weight: 600; white-space: nowrap; --tone: #6b7890;
+    background: color-mix(in srgb, var(--tone) 18%, transparent);
+    color: color-mix(in srgb, var(--tone) 60%, var(--colorNeutralForeground1, #1a1a1a));
+}
+.sg-address-outcome.good { --tone: var(--sg-good, #2e9e6b); }
+.sg-address-outcome.bad { --tone: var(--sg-bad, #d64550); }
 .sg-address-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.35rem 0; }
 /* The issue dialog shows the addresses a certificate will carry; they are the CA's, so they are read, not typed. */
 .sg-address-readout { list-style: none; margin: 0.15rem 0 0; padding: 0; }

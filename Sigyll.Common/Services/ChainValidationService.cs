@@ -18,6 +18,7 @@ using Org.BouncyCastle.X509;
 using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
+using Sigyll.Common.Services.Downloads;
 using Sigyll.Common.Services.Pqc;
 using BcX509Certificate = Org.BouncyCastle.X509.X509Certificate;
 
@@ -27,18 +28,20 @@ public class ChainValidationService
 {
     private readonly IDbContextFactory<SigyllDbContext> _dbFactory;
     private readonly IOperatorContext _operator;
-    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly SafeDownloader _downloader;
     private readonly ILogger<ChainValidationService> _logger;
 
     public ChainValidationService(
         IDbContextFactory<SigyllDbContext> dbFactory,
         IOperatorContext operatorContext,
         IHttpClientFactory httpClientFactory,
-        ILogger<ChainValidationService> logger)
+        ILogger<ChainValidationService> logger,
+        SafeDownloader? downloader = null)
     {
         _dbFactory = dbFactory;
         _operator = operatorContext;
-        _httpClientFactory = httpClientFactory;
+        _downloader = downloader ?? new SafeDownloader(
+            dbFactory, httpClientFactory, Microsoft.Extensions.Logging.Abstractions.NullLogger<SafeDownloader>.Instance);
         _logger = logger;
     }
 
@@ -63,7 +66,7 @@ public class ChainValidationService
     private static readonly TimeSpan CrlReuse = TimeSpan.FromMinutes(5);
 
     /// <summary>Recent CRL downloads by URL, shared across validations and circuits.</summary>
-    private static readonly ConcurrentDictionary<string, (DateTime At, Lazy<Task<byte[]?>> Download)> RecentCrls = new();
+    private static readonly ConcurrentDictionary<string, (DateTime At, Lazy<Task<SafeDownload>> Download)> RecentCrls = new();
 
     /// <summary>
     /// Validates all certificates in a trustDomain in one pass (parses CAs once).
@@ -708,12 +711,14 @@ public class ChainValidationService
             return;
         }
 
+        var downloads = new List<SafeDownload>();
         foreach (var url in cdpUrls)
         {
             try
             {
-                var crlBytes = await RecentCrlAsync(url, ct);
-                if (crlBytes == null) continue;
+                var download = await RecentCrlAsync(url, ct);
+                downloads.Add(download);
+                if (download.Bytes is not { } crlBytes) continue;
 
                 var crlParser = new X509CrlParser();
                 var downloadedCrl = crlParser.ReadCrl(crlBytes);
@@ -785,12 +790,12 @@ public class ChainValidationService
         {
             var expiredCrl = storedCrls[0];
             link.CrlStatus = CrlCheckStatus.CrlExpired;
-            link.Problems.Add($"CRL #{expiredCrl.CrlNumber} expired, online resolution from CDP failed");
+            link.Problems.Add(CrlNotDownloaded($"CRL #{expiredCrl.CrlNumber} expired, and no newer one came from", cdpUrls, downloads));
         }
         else
         {
             link.CrlStatus = CrlCheckStatus.CrlFetchFailed;
-            link.Problems.Add($"CRL download failed from {string.Join(", ", cdpUrls)}");
+            link.Problems.Add(CrlNotDownloaded("CRL download failed from", cdpUrls, downloads));
         }
     }
 
@@ -836,12 +841,14 @@ public class ChainValidationService
             return;
         }
 
+        var downloads = new List<SafeDownload>();
         foreach (var url in cdpUrls)
         {
             try
             {
-                var crlBytes = await DownloadCrlAsync(url, ct);
-                if (crlBytes == null) continue;
+                var download = await DownloadCrlAsync(url, ct);
+                downloads.Add(download);
+                if (download.Bytes is not { } crlBytes) continue;
 
                 var crlParser = new X509CrlParser();
                 var downloadedCrl = crlParser.ReadCrl(crlBytes);
@@ -901,7 +908,7 @@ public class ChainValidationService
         }
 
         link.CrlStatus = CrlCheckStatus.CrlFetchFailed;
-        link.Problems.Add($"CRL download failed from all CDP URLs: {string.Join(", ", cdpUrls)}");
+        link.Problems.Add(CrlNotDownloaded("CRL download failed from all CDP URLs:", cdpUrls, downloads));
     }
 
     /// <summary>
@@ -940,13 +947,15 @@ public class ChainValidationService
             {
                 try
                 {
-                    var client = _httpClientFactory.CreateClient("SigyllCrl");
-                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    cts.CancelAfter(TimeSpan.FromSeconds(5));
+                    var download = await _downloader.GetAsync(url, ct: ct);
+                    if (!download.Succeeded)
+                    {
+                        _logger.LogWarning("Did not get the issuer certificate from AIA URL {Url}: {Reason}", url, download.Problem);
+                        continue;
+                    }
 
-                    var certBytes = await client.GetByteArrayAsync(url, cts.Token);
                     var parser = new X509CertificateParser();
-                    var issuerBc = parser.ReadCertificate(certBytes);
+                    var issuerBc = parser.ReadCertificate(download.Bytes);
 
                     if (issuerBc != null)
                     {
@@ -998,45 +1007,41 @@ public class ChainValidationService
     /// The CRL at <paramref name="url"/>, downloaded at most once every <see cref="CrlReuse"/>; a failed download is
     /// reused too, so an unreachable CDP costs one attempt rather than one per certificate.
     /// </summary>
-    private Task<byte[]?> RecentCrlAsync(string url, CancellationToken ct)
+    private Task<SafeDownload> RecentCrlAsync(string url, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
         var entry = RecentCrls.AddOrUpdate(url,
-            _ => (now, new Lazy<Task<byte[]?>>(() => DownloadCrlAsync(url, CancellationToken.None))),
-            (_, existing) => now - existing.At < CrlReuse
+            _ => (now, new Lazy<Task<SafeDownload>>(() => DownloadCrlAsync(url, CancellationToken.None))),
+            (_, existing) => now - existing.At < CrlReuse && !WasRefused(existing.Download)
                 ? existing
-                : (now, new Lazy<Task<byte[]?>>(() => DownloadCrlAsync(url, CancellationToken.None))));
+                : (now, new Lazy<Task<SafeDownload>>(() => DownloadCrlAsync(url, CancellationToken.None))));
         return entry.Download.Value.WaitAsync(ct);
+
+        // A refusal is asked again at once: an Admin who has just listed the URL should not wait out the reuse.
+        static bool WasRefused(Lazy<Task<SafeDownload>> download) =>
+            download.IsValueCreated && download.Value.IsCompletedSuccessfully && download.Value.Result.Status == SafeDownloadStatus.NotListed;
     }
 
-    private async Task<byte[]?> DownloadCrlAsync(string url, CancellationToken ct)
+    /// <summary>The current CRL at <paramref name="url"/>, when the address is under a safe download URL and answers.</summary>
+    private async Task<SafeDownload> DownloadCrlAsync(string url, CancellationToken ct)
     {
-        try
-        {
-            var client = _httpClientFactory.CreateClient("SigyllCrl");
+        _logger.LogDebug("Downloading CRL from {Url}", url);
+        var download = await _downloader.GetAsync(url, fresh: true, ct);
+        if (!download.Succeeded)
+            _logger.LogWarning("CRL not downloaded from {Url}: {Reason}", url, download.Problem);
+        return download;
+    }
 
-            var separator = url.Contains('?') ? '&' : '?';
-            var bustUrl = $"{url}{separator}_t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
-
-            _logger.LogDebug("Downloading CRL from {Url}", bustUrl);
-
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(5));
-
-            var response = await client.GetAsync(bustUrl, cts.Token);
-            if (!response.IsSuccessStatusCode)
-            {
-                _logger.LogWarning("CRL download returned {StatusCode} from {Url}", response.StatusCode, url);
-                return null;
-            }
-
-            return await response.Content.ReadAsByteArrayAsync(cts.Token);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "CRL download failed from {Url}", url);
-            return null;
-        }
+    /// <summary>
+    /// Why no CRL came from any of the addresses. When none of them may be downloaded, that is said, with where an
+    /// Admin allows it: it is a setting to change, not a site that is down.
+    /// </summary>
+    private static string CrlNotDownloaded(string lead, List<string> cdpUrls, List<SafeDownload> downloads)
+    {
+        var listed = string.Join(", ", cdpUrls);
+        return downloads.Count > 0 && downloads.All(d => d.Status == SafeDownloadStatus.NotListed)
+            ? $"{lead} {listed}: not under a safe download URL, so not downloaded. {SafeDownloader.WhereToList}"
+            : $"{lead} {listed}";
     }
 
     private static List<string> ExtractCdpUrls(BcX509Certificate cert)

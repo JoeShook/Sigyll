@@ -68,6 +68,7 @@ public class LookScreenshots
         ("operators", "/admin/operators"),
         ("settings", "/admin/settings"),
         ("portal-keys", "/admin/portal-keys"),
+        ("safe-downloads", "/admin/safe-downloads"),
         ("account", "/Account/Manage"),
     ];
 
@@ -205,6 +206,16 @@ public class LookScreenshots
                         await page.WaitForTimeoutAsync(500);
                         await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-addresses.png") });
                     }
+                    if (name == "safe-downloads")
+                    {
+                        // Further down: the listed URL, and what trying an address says.
+                        await page.Locator("#safe-download-try input").FillAsync("http://crl.lakeside.test/crls/Lakeside Health Root CA.crl");
+                        await page.Locator("#safe-download-try-button").ClickAsync(new() { Force = true });
+                        await page.Locator("#safe-download-try-answer").WaitForAsync();
+                        await page.Locator("#safe-download-try-answer").ScrollIntoViewIfNeededAsync();
+                        await page.WaitForTimeoutAsync(400);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-try.png") });
+                    }
                     if (name == "portal-keys")
                     {
                         // The list of keys is below the form.
@@ -264,6 +275,13 @@ public class LookScreenshots
                         await page.EvaluateAsync("() => document.getElementById('ca-published-addresses').scrollIntoView({ block: 'start' })");
                         await page.WaitForTimeoutAsync(500);
                         await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-ca-addresses.png") });
+                        // What a download of each address finds. The CRL folder is listed as safe and nothing answers
+                        // there in a test; the rest is not listed.
+                        await page.Locator("#ca-addresses-check").ClickAsync(new() { Force = true });
+                        await page.Locator(".sg-address-check").First.WaitForAsync(new() { Timeout = 90_000 });
+                        await page.EvaluateAsync("() => document.getElementById('ca-published-addresses').scrollIntoView({ block: 'start' })");
+                        await page.WaitForTimeoutAsync(500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-ca-addresses-check.png") });
                         await page.Locator("#ca-addresses-edit").ClickAsync(new() { Force = true });
                         await page.Locator("#ca-addresses-save").WaitForAsync();
                         await page.EvaluateAsync("() => document.getElementById('ca-published-addresses').scrollIntoView({ block: 'start' })");
@@ -463,6 +481,8 @@ public class LookScreenshots
             ],
             OfferedIn = [new TrustDomainCertificateRecipe { TrustDomainId = lakeside.Id }],
         });
+        // One folder of the publishing site is listed as safe to download from; the site as a whole is still offered.
+        db.SafeDownloadUrls.Add(new SafeDownloadUrl { Url = "https://crl.lakeside.test/crls/", CreatedBy = "ada@lakeside.test", CreatedAt = DateTime.UtcNow.AddDays(-3) });
         await db.SaveChangesAsync();
         // Sigyll gives CAs their first addresses when it starts; these were added after that.
         await CaAddresses.FillAllAsync(db);

@@ -48,9 +48,13 @@ public static class OutboundFetch
     public const string SectionName = "OutboundFetch";
 
     /// <summary>Registers a named client that fetches under the <c>OutboundFetch</c> configuration.</summary>
-    public static IHttpClientBuilder AddOutboundFetchClient(this IServiceCollection services, string name, IConfiguration configuration)
+    /// <param name="followRedirects">False for a caller that decides about each redirect itself and so must see it.</param>
+    public static IHttpClientBuilder AddOutboundFetchClient(
+        this IServiceCollection services, string name, IConfiguration configuration, bool followRedirects = true)
     {
         var options = configuration.GetSection(SectionName).Get<OutboundFetchOptions>() ?? new OutboundFetchOptions();
+        if (!followRedirects)
+            options.MaxRedirects = 0;
         return services.AddHttpClient(name, client => client.MaxResponseContentBufferSize = options.MaxResponseBytes)
             .ConfigurePrimaryHttpMessageHandler(() => CreateHandler(options));
     }
