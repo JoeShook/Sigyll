@@ -337,6 +337,40 @@ public class ApiClientService(IServiceScopeFactory scopes)
         return rule;
     }
 
+    /// <summary>
+    /// Gives a client its own hourly and daily limit on requests for certificates, in place of the portal's
+    /// default: a number from 1, 0 for no limit, null for the default. Portal admins only.
+    /// </summary>
+    public async Task SetLimitsAsync(
+        ClaimsPrincipal admin, int id, int? certificatesPerHour, int? certificatesPerDay, CancellationToken ct = default)
+    {
+        if (admin.Identity?.IsAuthenticated != true || !admin.IsInRole("PortalAdmin"))
+            throw new UnauthorizedAccessException("Only a portal admin sets an app's limits.");
+        var actor = admin.Identity.Name ?? admin.FindFirstValue(ClaimTypes.NameIdentifier) ?? "(unknown account)";
+        foreach (var limit in new[] { certificatesPerHour, certificatesPerDay })
+            if (limit is < 0 or > EffectiveApiLimits.Max)
+                throw new ApiClientException($"A limit is a whole number from 0 to {EffectiveApiLimits.Max:N0}; 0 means no limit.");
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var client = await db.ApiClients.FirstOrDefaultAsync(c => c.Id == id, ct)
+            ?? throw new ApiClientException("That app no longer exists.");
+        if (client.CertificatesPerHour == certificatesPerHour && client.CertificatesPerDay == certificatesPerDay)
+            throw new ApiClientException("That is what the app already has.");
+
+        var before = $"{Words(client.CertificatesPerHour)} an hour, {Words(client.CertificatesPerDay)} in 24 hours";
+        client.CertificatesPerHour = certificatesPerHour;
+        client.CertificatesPerDay = certificatesPerDay;
+        client.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+
+        await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientLimitsChanged, await OwnerAsync(db, client, ct),
+            $"Limits on requests for certificates by API client {client.ClientId} ('{client.Name}') changed from {before} " +
+            $"to {Words(certificatesPerHour)} an hour, {Words(certificatesPerDay)} in 24 hours.");
+
+        static string Words(int? limit) => limit switch { null => "the default", 0 => "no limit", _ => limit.Value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) };
+    }
+
     private static Task<string?> OwnerAsync(PortalDbContext db, ApiClient client, CancellationToken ct) =>
         db.Users.AsNoTracking().Where(u => u.Id == client.OwnerUserId).Select(u => u.UserName).FirstOrDefaultAsync(ct);
 

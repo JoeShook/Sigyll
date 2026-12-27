@@ -20,10 +20,12 @@ namespace Sigyll.Portal.Services.ApiAccess;
 /// </summary>
 internal static class ApiLimitCheck
 {
-    /// <summary>Throws the <c>rate-limited</c> problem when the client is at a limit.</summary>
+    /// <summary>Throws the <c>rate-limited</c> problem when the client is at one of the limits that hold for it.</summary>
     public static async Task DemandAsync(
-        PortalDbContext db, ApiIssuanceLimits limits, int apiClientId, DateTime now, CancellationToken ct)
+        PortalDbContext db, ApiIssuanceLimits defaults, ApiClient client, DateTime now, CancellationToken ct)
     {
+        var limits = EffectiveApiLimits.Of(defaults, client);
+        var apiClientId = client.Id;
         foreach (var (limit, window, name) in new[]
                  {
                      (limits.CertificatesPerHour, TimeSpan.FromHours(1), "hour"),

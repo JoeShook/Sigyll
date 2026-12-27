@@ -62,7 +62,11 @@ public static class ApiCertificateEndpoints
         api.MapApiRecipes();
 
         api.MapGet("/profiles", async (HttpContext http, ApiIssuanceService issuance, CancellationToken ct) =>
-            Results.Ok(new { profiles = await issuance.ProfilesAsync(ClientId(http), ct) }));
+            Results.Ok(new
+            {
+                profiles = await issuance.ProfilesAsync(ClientId(http), ct),
+                limits = (await issuance.LimitsAsync(ClientId(http), ct))?.ToJson(),
+            }));
 
         api.MapPost("/certificates", async (HttpContext http, ApiIssuanceService issuance, CancellationToken ct) =>
         {
@@ -206,6 +210,7 @@ public static class ApiCertificateEndpoints
         createdAt = Utc(c.CreatedAt),
         revokedAt = Utc(c.RevokedAt),
         revocationReason = c.Status == ApiCertificateStatus.Revoked ? ApiIssuanceService.ReasonName(c.RevocationReason) : null,
+        revocable = ApiIssuanceService.Revocable(c),
         recipe = Recipe(c),
     };
 
@@ -232,6 +237,7 @@ public static class ApiCertificateEndpoints
         createdAt = Utc(c.CreatedAt),
         revokedAt = Utc(c.RevokedAt),
         revocationReason = c.Status == ApiCertificateStatus.Revoked ? ApiIssuanceService.ReasonName(c.RevocationReason) : null,
+        revocable = ApiIssuanceService.Revocable(c),
         recipe = Recipe(c),
         certificate = c.CertificatePem,
         chain = c.ChainPem,

@@ -19,6 +19,7 @@ namespace Sigyll.Common.Services.Audit;
 public static class AuditActions
 {
     public const string CertificateIssued = "certificate.issued";
+    public const string UntrustedCertificateMade = "certificate.untrusted-made";
     public const string CertificateImported = "certificate.imported";
     public const string CertificateRevoked = "certificate.revoked";
     public const string CertificateDeleted = "certificate.deleted";
@@ -72,7 +73,7 @@ public static class AuditActions
 
     public static readonly string[] All =
     [
-        CertificateIssued, CertificateImported, CertificateRevoked, CertificatesRevokedByExchangePurpose, CertificateDeleted, CertificateArchived,
+        CertificateIssued, UntrustedCertificateMade, CertificateImported, CertificateRevoked, CertificatesRevokedByExchangePurpose, CertificateDeleted, CertificateArchived,
         CertificateMoved, CrlGenerated, CrlImported, CrlDeleted, KeyExported, TreeExported, TreeImported, VaultExported, VaultBackedUp, VaultUpdated,
         VaultSecretsRemoved, RequestCreated, RequestFulfilled, RequestDeleted, TrustDomainDeleted, TrustDomainKeyPolicyChanged, TrustDomainPqcPolicyChanged, TrustDomainOrderIssuerChanged, TrustDomainProfilesChanged, TrustDomainRecipesChanged,
         RecipeCreated, RecipeChanged, RecipeDeleted, RecipeRun, OperatorCreated,

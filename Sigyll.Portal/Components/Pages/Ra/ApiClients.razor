@@ -157,6 +157,8 @@ else
             <ApiClientRecipes @key="@($"recipes-{client.Id}")" Client="client" CatalogNow="_catalog" Changed="NameRuleSaved" />
 
             <ApiClientNameRule @key="client.Id" Client="client" Saved="NameRuleSaved" />
+
+            <ApiClientLimits @key="@($"limits-{client.Id}")" Client="client" Saved="NameRuleSaved" />
         </section>
     }
 }

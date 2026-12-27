@@ -63,8 +63,10 @@ public class RecipesPostgresTests(SigyllApp app)
         var catalog = (await ra.GetFromJsonAsync<CatalogResponse>("/api/ra/catalog"))!;
         var (trustDomain, recipe) = catalog.FindRecipe(lab.TrustDomainName, lab.RecipeName).ShouldNotBeNull();
         trustDomain.ApiSoftwareP12.ShouldBeTrue();
-        recipe.Entries.Select(e => e.Label).ShouldBe(["good", "expired", "revoked", "other-name"]);
+        recipe.Entries.Select(e => e.Label).ShouldBe(["good", "expired", "revoked", "other-name", "untrusted"]);
         recipe.Entries.ShouldAllBe(e => e.ProfileName == lab.Client);
+        recipe.Entries[4].Fault.ShouldBe(RecipeFaultCodes.Untrusted);
+        recipe.Entries[4].FaultDescription.ShouldBe(RecipeFault.Untrusted.Description);
         recipe.Entries[0].ValidityDays.ShouldBe(365);   // the profile's
         recipe.Entries[1].ValidityDays.ShouldBe(30);
         recipe.Entries[0].Fault.ShouldBeNull();
@@ -76,7 +78,7 @@ public class RecipesPostgresTests(SigyllApp app)
         answer.Headers.CacheControl!.NoStore.ShouldBeTrue();
         var result = (await answer.Content.ReadFromJsonAsync<RecipeRunApiResult>())!;
         result.Success.ShouldBeTrue();
-        result.Entries.Select(e => e.Label).ShouldBe(["good", "expired", "revoked", "other-name"]);
+        result.Entries.Select(e => e.Label).ShouldBe(["good", "expired", "revoked", "other-name", "untrusted"]);
         result.Entries.ShouldAllBe(e => e.Certificate.Success);
 
         var now = DateTime.UtcNow;
@@ -102,14 +104,30 @@ public class RecipesPostgresTests(SigyllApp app)
         result.Entries[3].SubjectAltNames.Single().Value.ShouldBe(Name + "/other-name");
         result.Entries[3].RevokedAt.ShouldBeNull();
 
+        // The untrusted one comes back with the throwaway root that signed it, which is no CA of the trust domain.
+        var untrusted = result.Entries[4];
+        untrusted.SubjectAltNames.Single().Value.ShouldBe(Name + "/untrusted");
+        using var untrustedCertificate = X509Certificate2.CreateFromPem(untrusted.Certificate.CertificatePem!);
+        using var throwaway = X509Certificate2.CreateFromPem(untrusted.Certificate.ChainPem!);
+        throwaway.Subject.ShouldBe(throwaway.Issuer);
+        throwaway.Subject.ShouldContain("CN=Untrusted test CA ");
+        untrustedCertificate.Issuer.ShouldBe(throwaway.Subject);
+        using (var goodCertificate = X509Certificate2.CreateFromPem(good.Certificate.CertificatePem!))
+            untrustedCertificate.Issuer.ShouldNotBe(goodCertificate.Issuer);
+
         await lab.WithDbAsync(async db =>
         {
             var issued = await db.IssuedCertificates.Where(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId).ToListAsync();
+            // The untrusted one is not the CA's certificate, so it is not among them; the audit trail has it.
             issued.Count.ShouldBe(4);
+            issued.ShouldNotContain(c => c.Thumbprint == untrustedCertificate.Thumbprint);
+            (await db.CaCertificates.AnyAsync(c => c.Thumbprint == throwaway.Thumbprint)).ShouldBeFalse();
+            var made = await db.AuditEvents.Where(e => e.Action == AuditActions.UntrustedCertificateMade).OrderByDescending(e => e.Id).FirstAsync();
+            made.Detail!.ShouldContain(untrustedCertificate.SerialNumber);
             issued.Single(c => c.IsRevoked).SerialNumber.ShouldBe(revoked.Certificate.SerialNumber, StringCompareShould.IgnoreCase);
             var audit = await db.AuditEvents.Where(e => e.Action == AuditActions.RecipeRun).OrderByDescending(e => e.Id).FirstAsync();
             audit.Succeeded.ShouldBeTrue();
-            audit.Detail!.ShouldContain("Made 4 of 4");
+            audit.Detail!.ShouldContain("Made 5 of 5");
             audit.Detail.ShouldNotContain(Password);
         });
 
@@ -244,6 +262,7 @@ public class RecipesPostgresTests(SigyllApp app)
                 new CertificateRecipeEntry { Label = "expired", CertificateProfileId = _clientProfileId, KeyAlgorithm = "RSA-2048", ValidityDays = 30, Fault = "expired" },
                 new CertificateRecipeEntry { Label = "revoked", CertificateProfileId = _clientProfileId, KeyAlgorithm = "ECDSA-P256", Fault = "revoked" },
                 new CertificateRecipeEntry { Label = "other-name", CertificateProfileId = _clientProfileId, KeyAlgorithm = "ECDSA-P384", Fault = "wrongName" },
+                new CertificateRecipeEntry { Label = "untrusted", CertificateProfileId = _clientProfileId, KeyAlgorithm = "ECDSA-P256", Fault = "untrusted" },
             ],
         };
 

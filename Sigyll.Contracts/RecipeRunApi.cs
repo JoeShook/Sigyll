@@ -39,6 +39,16 @@ public class RecipeRunApiRequest
     public List<ApiSanEntry> RequestedSans { get; set; } = [];
 }
 
+/// <summary>The codes of recipe faults that the portal treats in a way of its own. The CA holds the full list.</summary>
+public static class RecipeFaultCodes
+{
+    /// <summary>
+    /// The certificate is signed by a CA made for it and thrown away. The CA keeps no record of it as one of its
+    /// own, so it cannot be revoked.
+    /// </summary>
+    public const string Untrusted = "untrusted";
+}
+
 /// <summary>Result of <see cref="RecipeRunApiRequest"/>.</summary>
 public class RecipeRunApiResult
 {

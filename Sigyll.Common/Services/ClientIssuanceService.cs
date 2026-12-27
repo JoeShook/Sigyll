@@ -36,16 +36,21 @@ public sealed class ClientIssuanceService(
     public const int MaxSans = 50;
 
     public Task<ClientIssuanceApiResult> IssueAsync(ClientIssuanceApiRequest request, CancellationToken ct = default) =>
-        IssueAsync(request, window: null, ct);
+        IssueAsync(request, window: null, untrustedIssuer: false, ct);
 
     /// <summary>
     /// As <see cref="IssueAsync(ClientIssuanceApiRequest, CancellationToken)"/>, with the validity set outright
-    /// when <paramref name="window"/> is given. Only a recipe sets one (<see cref="Recipes.RecipeRunService"/>);
-    /// nothing a caller of the RA API sends reaches it, so a request can't ask for dates of its own.
+    /// when <paramref name="window"/> is given, and with the certificate signed by a CA made for it and thrown
+    /// away when <paramref name="untrustedIssuer"/> is set (<see cref="CsrIssuanceRequest.UntrustedIssuer"/>).
+    /// Only a recipe sets either (<see cref="Recipes.RecipeRunService"/>); nothing a caller of the RA API sends
+    /// reaches them, so a request can't ask for dates or an issuer of its own.
     /// </summary>
     internal async Task<ClientIssuanceApiResult> IssueAsync(
-        ClientIssuanceApiRequest request, ValidityWindow? window, CancellationToken ct = default)
+        ClientIssuanceApiRequest request, ValidityWindow? window, bool untrustedIssuer = false, CancellationToken ct = default)
     {
+        if (untrustedIssuer && !string.IsNullOrWhiteSpace(request.CsrPem))
+            return ClientIssuanceApiResult.Failure("A certificate signed by a throwaway CA is made with a key made here, not from a CSR.");
+
         await operatorContext.DemandAsync(Permission.Operate, Permission.IssueFromRa);
 
         var wantsCsr = !string.IsNullOrWhiteSpace(request.CsrPem);
@@ -114,6 +119,7 @@ public sealed class ClientIssuanceService(
             NotBefore = window?.NotBefore ?? now,
             NotAfter = window?.NotAfter ?? (request.ValidityDays is { } validity ? now.AddDays(validity) : null),
             AuditNote = wantsKey ? $"{note}, with a key made by Sigyll and returned as a P12" : note,
+            UntrustedIssuer = untrustedIssuer,
         };
 
         if (wantsCsr)
@@ -154,7 +160,8 @@ public sealed class ClientIssuanceService(
             {
                 if (!string.IsNullOrWhiteSpace(issued.ChainPem))
                     chain.ImportFromPem(issued.ChainPem);
-                var inP12 = chain.Where(c => trustDomain.ApiP12IncludesRoot || !IsSelfIssued(c)).ToList();
+                // A throwaway CA's certificate is the whole chain and exists nowhere else, so it always goes in.
+                var inP12 = chain.Where(c => untrustedIssuer || trustDomain.ApiP12IncludesRoot || !IsSelfIssued(c)).ToList();
                 var p12 = Pkcs12Writer.Write(withKey, request.P12Password!, inP12);
                 return ToResult(issued, Convert.ToBase64String(p12));
             }

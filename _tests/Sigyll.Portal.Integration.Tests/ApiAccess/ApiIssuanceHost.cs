@@ -78,6 +78,7 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
     }
 
     public static ClaimsPrincipal Staff { get; } = Principal("staff-id", "ra@example.test", "RA");
+    public static ClaimsPrincipal Admin { get; } = Principal("admin-id", "admin@example.test", "PortalAdmin");
 
     public static ClaimsPrincipal Principal(string id, string name, params string[] roles) => new(new ClaimsIdentity(
         [new Claim(ClaimTypes.NameIdentifier, id), new Claim(ClaimTypes.Name, name), .. roles.Select(r => new Claim(ClaimTypes.Role, r))],
@@ -242,6 +243,8 @@ public sealed class FakeIssuingCa : HttpMessageHandler
         $"Certificate Profile '{profile}' is not offered in Trust Domain '{trustDomain}'. Add it in the trust domain's settings.";
 
     public const string TestSet = "Client test set";
+    public const string UntrustedSet = "Untrusted issuer set";
+    public const string UntrustedDescription = "The certificate is signed by a CA made for it and thrown away.";
 
     /// <summary>The recipes the CA has. None is offered anywhere until a test puts it in <see cref="RecipeNames"/>.</summary>
     public List<CatalogRecipe> Recipes { get; } =
@@ -266,6 +269,21 @@ public sealed class FakeIssuingCa : HttpMessageHandler
             ],
         },
     ];
+
+    /// <summary>Added to <see cref="Recipes"/> by a test that wants a certificate no CA can revoke.</summary>
+    public static CatalogRecipe UntrustedRecipe() => new()
+    {
+        Name = UntrustedSet, Description = "One that works and one from a CA no one trusts.",
+        Entries =
+        [
+            new CatalogRecipeEntry { Label = "good", ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30 },
+            new CatalogRecipeEntry
+            {
+                Label = "untrusted", ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30,
+                Fault = RecipeFaultCodes.Untrusted, FaultDescription = UntrustedDescription,
+            },
+        ],
+    };
 
     /// <summary>The recipes each trust domain offers, by name.</summary>
     public ConcurrentDictionary<string, List<string>> RecipeNames { get; } = new();

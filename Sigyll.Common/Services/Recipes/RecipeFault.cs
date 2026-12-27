@@ -9,6 +9,7 @@
 
 using System.Security.Cryptography.X509Certificates;
 using Sigyll.Common.ViewModels;
+using Sigyll.Contracts;
 
 namespace Sigyll.Common.Services.Recipes;
 
@@ -35,6 +36,9 @@ public sealed class RecipeCertificatePlan(IReadOnlyList<SanEntry> subjectAltName
 
     /// <summary>Set to have the certificate revoked as soon as it is issued, with this reason.</summary>
     public X509RevocationReason? RevokeWith { get; set; }
+
+    /// <summary>Set to have the certificate signed by a CA made for it and thrown away, in place of the trust domain's.</summary>
+    public bool UntrustedIssuer { get; set; }
 }
 
 /// <summary>
@@ -87,8 +91,15 @@ public sealed class RecipeFault
         "The certificate is good in every way but one: its names are not the ones the client asked for.",
         _ => { });
 
+    public static readonly RecipeFault Untrusted = new(RecipeFaultCodes.Untrusted, "Untrusted issuer",
+        "The certificate is signed by a CA made for this one certificate and thrown away, so no one trusts it. " +
+        "That CA's certificate comes back as the chain and is in the P12. The CRL and issuer addresses in the " +
+        "certificate lead nowhere (untrusted-test-ca.invalid), and the certificate cannot be revoked: there is " +
+        "no CA left to revoke it.",
+        plan => plan.UntrustedIssuer = true);
+
     /// <summary>Every fault there is, in the order they are offered.</summary>
-    public static readonly IReadOnlyList<RecipeFault> All = [Expired, Revoked, WrongName];
+    public static readonly IReadOnlyList<RecipeFault> All = [Expired, Revoked, WrongName, Untrusted];
 
     /// <summary>The fault of that name, or null. Names are matched exactly.</summary>
     public static RecipeFault? Find(string? name) => All.FirstOrDefault(f => f.Name == name);

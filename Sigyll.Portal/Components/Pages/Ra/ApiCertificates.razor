@@ -103,7 +103,12 @@ else
                             }
                         </td>
                         <td style="padding: .6rem 0 .6rem .6rem; text-align: right;">
-                            @if (record.Status == ApiCertificateStatus.Issued)
+                            @if (record.Status == ApiCertificateStatus.Issued && !ApiIssuanceService.Revocable(record))
+                            {
+                                <span style="font-size: .85rem; opacity: .8;" data-testid="api-certificate-not-revocable"
+                                      title="@ApiIssuanceService.NotRevocableReason">Cannot be revoked: its issuer was thrown away</span>
+                            }
+                            else if (record.Status == ApiCertificateStatus.Issued)
                             {
                                 @if (_revoking == record.Id)
                                 {
@@ -136,7 +141,12 @@ else
 
 @code {
     /// <summary>A recipe's fault as it reads after "made": the CA's code, in words where it is not one already.</summary>
-    private static string FaultWords(string fault) => fault == "wrongName" ? "with another name" : fault;
+    private static string FaultWords(string fault) => fault switch
+    {
+        "wrongName" => "with another name",
+        Sigyll.Contracts.RecipeFaultCodes.Untrusted => "with an untrusted issuer",
+        _ => fault,
+    };
 
     private List<ApiCertificateListing>? _records;
     private string? _search;

@@ -55,6 +55,14 @@ public class CsrIssuanceRequest
     /// replaced. The new certificate records the lineage link and Version = predecessor + 1.
     /// </summary>
     public int? RenewalOfCertificateId { get; set; }
+
+    /// <summary>
+    /// Has the certificate signed by a CA made for it and thrown away (<see cref="Services.ThrowawayIssuer"/>) in
+    /// place of the issuing CA: everything else about it is what the profile calls for, and nobody trusts who
+    /// signed it. Only a recipe sets this (<see cref="Services.Recipes.RecipeFault.Untrusted"/>); nothing a caller
+    /// of the RA API sends reaches it.
+    /// </summary>
+    internal bool UntrustedIssuer { get; set; }
 }
 
 /// <summary>

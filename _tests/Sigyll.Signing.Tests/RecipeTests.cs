@@ -306,7 +306,7 @@ public class RecipeTests
         (await Should.ThrowAsync<RecipeException>(() => SaveAsync(Entry("same", "RSA-2048"), Entry("same", "RSA-2048")))).Message.ShouldContain("used once");
         (await Should.ThrowAsync<RecipeException>(() => SaveAsync(Entry("key", "RSA-1024")))).Message.ShouldContain("needs a key");
         (await Should.ThrowAsync<RecipeException>(() => SaveAsync(Entry("long", "RSA-2048", validityDays: 366)))).Message.ShouldContain("1 to 365 days");
-        (await Should.ThrowAsync<RecipeException>(() => SaveAsync(Entry("fault", "RSA-2048", fault: "untrusted")))).Message.ShouldContain("unknown fault");
+        (await Should.ThrowAsync<RecipeException>(() => SaveAsync(Entry("fault", "RSA-2048", fault: "selfSigned")))).Message.ShouldContain("unknown fault");
         var ca = Entry("ca", "RSA-2048");
         ca.CertificateProfileId = caProfileId;
         (await Should.ThrowAsync<RecipeException>(() => SaveAsync(ca))).Message.ShouldContain("end-entity");

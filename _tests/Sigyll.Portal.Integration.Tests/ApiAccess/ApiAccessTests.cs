@@ -53,7 +53,7 @@ public class ApiAccessTests(PortalApp app)
 
         var call = await CallAsync(http, token.AccessToken);
         call.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await call.Content.ReadAsStringAsync()).ShouldBe("""{"profiles":[]}""");
+        (await call.Content.ReadAsStringAsync()).ShouldBe("""{"profiles":[],"limits":{"certificatesPerHour":20,"certificatesPerDay":100,"requestsPerMinute":120}}""");
     }
 
     [Fact]
