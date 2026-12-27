@@ -74,13 +74,15 @@ jobs:
       - name: Fetch the test database image
         if: steps.database-image.outputs.cache-hit != 'true'
         run: |
-          for attempt in 1 2 3; do
-            docker pull public.ecr.aws/docker/library/postgres:18.7 && break
-            if [ "$attempt" = 3 ]; then exit 1; fi
-            sleep $((attempt * 20))
+          # The same official image from each place in turn: two public mirrors of Docker Hub, then Docker Hub.
+          for source in public.ecr.aws/docker/library/postgres:18.7 mirror.gcr.io/library/postgres:18.7 docker.io/library/postgres:18.7; do
+            if docker pull "$source"; then
+              docker tag "$source" postgres:18.7
+              docker save --output "$RUNNER_TEMP/postgres-18.7.tar" postgres:18.7
+              exit 0
+            fi
           done
-          docker tag public.ecr.aws/docker/library/postgres:18.7 postgres:18.7
-          docker save --output "$RUNNER_TEMP/postgres-18.7.tar" postgres:18.7
+          exit 1
 
       - name: Test
         env:
