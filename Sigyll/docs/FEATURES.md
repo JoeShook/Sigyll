@@ -93,10 +93,15 @@
   CA publishes. When that CRL is signed by the same CA and is ahead of the stored one (a CA brought in from another
   system that kept publishing), the new CRL takes the next number after it and keeps its revocations. Publishing
   never puts an older CRL over a newer one, and leaves a location alone when it can't read what is there
-- Where a CRL goes is read from the certificates the CA issued: each CRL Distribution Point under the trust
-  domain's base URL names a file, and the CRL is written to every one. All of the CA's sub-CA certificates and all
-  of its unexpired end-entity certificates count, so an address only old certificates carry keeps being published
-  after newer ones move to another. A CA with no such address publishes to `crls/<CA name>.crl`
+- Where a CRL goes is the CA's own list of published addresses (1.56.0): the CRL is written at every CRL address
+  on the list that lies under a publishing location of the trust domain, and the CA certificate at every
+  certificate address. An address only old certificates carry stays on the list as "also published at", so it
+  keeps being published after newer certificates name another. Nothing is written at a place no address names
+- **Published addresses** on a CA's page: the CRL and certificate addresses, each marked "Written into
+  certificates" or "Also published at", whether Sigyll writes the file there or someone else must, and whether a
+  certificate in use names it; a copy button on each. An Admin edits the list (add, remove, change which are
+  written, add the default layout); removing an address a certificate in use names asks first. Saving writes the
+  CA certificate and current CRL at any new address Sigyll publishes to
 - Revocation entry parsing with reason codes
 - CRL detail panel with revoked certificate list
 
@@ -289,12 +294,13 @@ included. Some can be wrong on purpose, to show software that should refuse them
 - Serial numbers: `RandomNumberGenerator.GetBytes(16)`
 - **Validity clamping**: NotAfter automatically clamped to issuing CA's NotAfter
 - **Rules decided in the core** (1.54.0; drawing and reasons in [ARCHITECTURE.md](ARCHITECTURE.md#issuance)):
-  - CRL and issuer addresses are built by the core (`IssuanceAddressRules`) from the profile's templates, the
-    trust domain's base URLs and the issuing CA's name. Requests carry no address lists. A profile that includes an
-    address that cannot be built is refused: "Certificate Profile '…' writes a CRL or issuer address built from a
-    base URL, and trust domain '…' has none."
-  - The operator's dialog may send `AddressOverride` (addresses typed by hand). They must be http or https, must
-    still satisfy the profile, and are written to the audit entry
+  - CRL and issuer addresses are the issuing CA's written addresses (1.56.0; `IssuanceAddressRules` reads
+    `CaAddresses`). The profile says only whether a certificate carries them, and requests carry no address lists.
+    A profile that includes an address the CA does not have is refused: "Certificate Profile '…' includes a CRL
+    address, and CA '…' has no CRL address to write into certificates. Set one under Published addresses on the
+    CA's page."
+  - The issue dialog shows the addresses and does not take others. When the profile makes a CA, it shows where
+    the new CA will publish (the default layout) and lets the operator change that before the CA exists
   - An issuing CA that is revoked, archived, disabled or expired cannot issue
   - A request with a CSR cannot ask for more days than the profile's validity, or for an end before its start, and
     an RSA key in a CSR must be at least 2048 bits
@@ -305,7 +311,14 @@ included. Some can be wrong on purpose, to show software that should refuse them
   certificates already issued (`ProfileConformanceReportService`). Lists each one that differs with what differs,
   its trust domain, profile, issuing CA and serial (with a copy button), and links to the certificate. Read only.
   Certificates with no profile on record are counted, not checked
-- Tests: `IssuanceRulesTests` (every way in gives the same extensions), `IssuanceRulesPostgresTests` (the RA API)
+- Below it, **Certificates that name other addresses** (`CaAddressService.FindMismatchesAsync`): certificates in
+  use whose CRL or issuer address is not the one their issuing CA writes now, with what each names and what the CA
+  writes. An end-entity certificate says "Renew it". A CA certificate whose key and issuer's key are both held in
+  P12 files has a **Re-sign** button (Operator): same key, subject, dates and extensions, a new serial number and
+  the issuer's current addresses, after a confirmation that says what changes. The certificate is replaced in
+  place and published over the old file
+- Tests: `IssuanceRulesTests` (every way in gives the same extensions), `CaAddressesTests` (a CA's first
+  addresses, changing them, where files go, re-signing), `IssuanceRulesPostgresTests` (the RA API and the table)
 - PFX + PEM export and database storage
 
 ### Issue Certificate Flow (Trust Domains page)

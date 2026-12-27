@@ -14,6 +14,7 @@ using Microsoft.FluentUI.AspNetCore.Components;
 using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Services;
+using Sigyll.Common.Services.Publishing;
 using Sigyll.UI.Services;
 
 namespace Sigyll.UI.Components.Pages;
@@ -45,17 +46,15 @@ public partial class CertificateExplorer
     private (List<string> Cdp, List<string> Aia) directPairOldSigningUrls = ([], []);
     private (List<string> Cdp, List<string> Aia) directPairOldEncryptionUrls = ([], []);
 
-    /// <summary>
-    /// CDP and AIA URLs the new certificates get, for the re-key comparison only: the issuance core writes them, from
-    /// each profile's templates over the trust domain's base URLs.
-    /// </summary>
+    // The issuing CA's own written addresses: what the issuance core puts into both halves.
+    private CaAddressSet directPairCaAddresses = CaAddressSet.None;
+
+    /// <summary>CDP and AIA URLs the new certificates get, for the re-key comparison only: the issuance core writes them.</summary>
     private (List<string> Cdp, List<string> Aia) DirectPairUrls()
     {
         if (directSigningProfile == null) return ([], []);
-        var baseUrls = (selectedTrustDomain?.BaseUrls ?? new()).Select(bu => bu.Url).ToList();
-        var (cdp, aia) = IssuanceAddressRules.Expand(IssuanceService.Validator, directSigningProfile, baseUrls, directPairCaName);
-        return (cdp.Where(u => !IssuanceAddressRules.IsUnfinished([u])).ToList(),
-                aia.Where(u => !IssuanceAddressRules.IsUnfinished([u])).ToList());
+        return (directSigningProfile.IncludeCdp ? directPairCaAddresses.Written(CaAddressKind.Crl).ToList() : [],
+                directSigningProfile.IncludeAia ? directPairCaAddresses.Written(CaAddressKind.Certificate).ToList() : []);
     }
 
     /// <summary>
@@ -97,6 +96,12 @@ public partial class CertificateExplorer
         directPairPassword = PasswordCache.Get(PasswordCacheKey(caId)) ?? string.Empty;
 
         await using var db = await DbFactory.CreateDbContextAsync();
+        directPairCaAddresses = CaAddressSet.None;
+        if (await db.CaCertificates.FindAsync(caId) is { } pairCa)
+        {
+            await CaAddresses.EnsureFilledAsync(db, pairCa);
+            directPairCaAddresses = await CaAddresses.OfAsync(db, caId);
+        }
         var profiles = await TrustDomainProfiles.OfferedIn(db, TrustDomainId).OrderBy(t => t.Name).ToListAsync();
         directSigningProfiles = profiles.Where(DirectPqcPairService.IsSigningProfile).ToList();
         directEncryptionProfiles = profiles.Where(DirectPqcPairService.IsEncryptionProfile).ToList();

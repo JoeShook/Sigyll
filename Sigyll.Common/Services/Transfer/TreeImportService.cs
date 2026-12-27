@@ -17,6 +17,7 @@ using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Publishing;
 
 namespace Sigyll.Common.Services.Transfer;
 
@@ -224,6 +225,23 @@ public class TreeImportService
                 ArchivedAt = Utc(entry.ArchivedAt),
                 CreatedAt = Utc(entry.CreatedAt)
             };
+            // An issuer that came without its key is not published from here, so its addresses are left to be set.
+            if (entry.PublishedAddresses != null && !entry.IssuerOnly)
+            {
+                var (addresses, _) = CaAddresses.Check(
+                    entry.PublishedAddresses.Select(a => new CaAddressEntry(a.Kind, a.Url, a.IsWritten)));
+                if (addresses != null)
+                {
+                    var order = 0;
+                    foreach (var address in addresses)
+                        row.PublishedAddresses.Add(new CaPublishedAddress
+                        {
+                            Kind = address.Kind, Url = address.Url, IsWritten = address.IsWritten, SortOrder = order++,
+                        });
+                    row.AddressesSetAt = DateTime.UtcNow;
+                }
+            }
+
             cas[entry.Thumbprint] = row;
             newCas.Add((entry, row));
             db.CaCertificates.Add(row);

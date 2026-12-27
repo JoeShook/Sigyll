@@ -19,6 +19,7 @@ using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Publishing;
 using Sigyll.Common.Services.Transfer;
 
 namespace Sigyll.Signing.Tests;
@@ -410,6 +411,41 @@ public class TreeExportImportTests
         await using var after = _destination.CreateDbContext();
         (await after.CertificateProfiles.CountAsync()).ShouldBe(1);
         (await OfferedNamesAsync(after, result.TrustDomainId)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task A_ca_arrives_with_the_addresses_it_publishes_at()
+    {
+        var seeded = await SeedAsync();
+        await using (var db = _source.CreateDbContext())
+        {
+            var intermediate = await db.CaCertificates.SingleAsync(c => c.Id == seeded.IntermediateId);
+            await CaAddresses.StoreAsync(db, intermediate,
+            [
+                new CaAddressEntry(CaAddressKind.Crl, "http://crl.example.test/crls/Intermediate.crl", true),
+                new CaAddressEntry(CaAddressKind.Crl, "http://crl.example.test/CRL/old.crl", false),
+                new CaAddressEntry(CaAddressKind.Certificate, "http://crl.example.test/certs/Intermediate.cer", true),
+            ]);
+        }
+
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        await Importer().ImportAsync(file.Bytes, null, null);
+
+        await using var after = _destination.CreateDbContext();
+        var arrived = await after.CaCertificates.SingleAsync(c => c.ParentId != null);
+        arrived.AddressesSetAt.ShouldNotBeNull();
+        (await CaAddresses.OfAsync(after, arrived.Id)).Entries.ShouldBe(
+        [
+            new CaAddressEntry(CaAddressKind.Crl, "http://crl.example.test/crls/Intermediate.crl", true),
+            new CaAddressEntry(CaAddressKind.Crl, "http://crl.example.test/CRL/old.crl", false),
+            new CaAddressEntry(CaAddressKind.Certificate, "http://crl.example.test/certs/Intermediate.cer", true),
+        ]);
+
+        // The root's addresses were never set where it came from, so it gets its first ones where it lands.
+        var root = await after.CaCertificates.SingleAsync(c => c.ParentId == null);
+        root.AddressesSetAt.ShouldBeNull();
+        (await CaAddresses.FillAllAsync(after)).ShouldBe(1);
+        (await CaAddresses.OfAsync(after, root.Id)).Written(CaAddressKind.Crl).ShouldBe(["http://crl.example.test/crls/Root.crl"]);
     }
 
     private static Task<List<string>> OfferedNamesAsync(SigyllDbContext db, int trustDomainId) =>

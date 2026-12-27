@@ -112,6 +112,7 @@ try
         builder.Configuration.GetSection(Sigyll.Common.Services.Tefca.TefcaConformanceSettings.SectionName));
     builder.Services.AddScoped<Sigyll.Common.Services.Tefca.TefcaConformanceService>();
     builder.Services.AddScoped<ProfileConformanceReportService>();
+    builder.Services.AddScoped<CaAddressService>();
     builder.Services.AddScoped<CertificateExportService>();
     builder.Services.AddScoped<Sigyll.Common.Services.Transfer.TreeExportService>();
     builder.Services.AddScoped<Sigyll.Common.Services.Transfer.TreeImportService>();
@@ -281,6 +282,11 @@ try
         await SeedCredentialSchemasAsync(db);
 
         await SeedOperatorAuthAsync(scope.ServiceProvider, builder.Configuration);
+
+        // A CA's CRL and certificate addresses belong to the CA; one from before that gets its first here.
+        var addressed = await Sigyll.Common.Services.Publishing.CaAddresses.FillAllAsync(db);
+        if (addressed > 0)
+            Log.Information("Gave {Count} CA(s) their published addresses; each is recorded in the audit trail", addressed);
     }
 
     app.UseSerilogRequestLogging(options =>

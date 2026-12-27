@@ -85,7 +85,7 @@ public class CertificateIssuanceService
         var result = await IssueAsync(request);
         await RecordIssuanceAsync(identity, result.Success, result.EntityType, result.EntityId, result.SerialNumber,
             (request.IssuingCaCertificateId is int issuer ? $"Issued by CA #{issuer}" : "Self-signed")
-                + AddressesSetByHandNote(request.AddressOverride),
+                + NewCaAddressesNote(result, request.NewCaAddresses),
             request.SubjectDn, result.Error, result.Warnings);
         await AttachTefcaConformanceAsync(result, request.ProfileId);
         return result;
@@ -255,11 +255,21 @@ public class CertificateIssuanceService
         if (notOffered != null)
             return CertificateIssuanceResult.Failure(notOffered);
 
-        // The CRL and issuer addresses are decided here, never by the caller; an operator's own are an explicit override.
-        var (addresses, addressError) = await IssuanceAddressRules.ResolveAsync(
-            db, _validator, profile, trustDomain, issuingCaEntity, request.AddressOverride);
+        // The CRL and issuer addresses are the issuing CA's own, never the caller's.
+        var (addresses, addressError) = await IssuanceAddressRules.ResolveAsync(db, profile, issuingCaEntity);
         if (addresses == null)
             return CertificateIssuanceResult.Failure(addressError!);
+
+        // A new CA's own addresses, when the operator chose them, are checked before anything is signed.
+        if (request.NewCaAddresses != null)
+        {
+            if (profile.CertificateType is not (CertificateType.RootCa or CertificateType.IntermediateCa))
+                return CertificateIssuanceResult.Failure("Published addresses are set for a CA, and this profile does not make one.");
+            var (checkedAddresses, newCaAddressError) = CaAddresses.Check(request.NewCaAddresses);
+            if (checkedAddresses == null)
+                return CertificateIssuanceResult.Failure(newCaAddressError!);
+            request.NewCaAddresses = checkedAddresses;
+        }
 
         var (hardwareKeysRequired, keyPolicyError) = await CheckHardwareKeyPolicyAsync(db, trustDomain, issuingCaEntity,
             issuesCaKey: profile.CertificateType is CertificateType.RootCa or CertificateType.IntermediateCa,
@@ -273,8 +283,8 @@ public class CertificateIssuanceService
             return CertificateIssuanceResult.Failure(pqcChainError);
 
         // The issuer's certificate and CRL are where this certificate will say they are before it is signed.
-        if (issuingCaEntity != null
-            && await IssuerPublishing.EnsureAsync(db, _publishedFiles, issuingCaEntity, addresses.Cdp, addresses.Aia, _logger) is { } notPublished)
+        if (issuingCaEntity != null && (addresses.Cdp.Count > 0 || addresses.Aia.Count > 0)
+            && await IssuerPublishing.EnsureAsync(db, _publishedFiles, issuingCaEntity, _logger) is { } notPublished)
             return CertificateIssuanceResult.Failure(notPublished);
 
         // Route to appropriate signing path:
@@ -417,7 +427,7 @@ public class CertificateIssuanceService
                     db.CaCertificates.Add(caEntity);
                     await db.SaveChangesAsync();
 
-                    await PublishCaCertAndCrlAsync(request.TrustDomainId, certName, cert.RawData);
+                    await StoreNewCaAddressesAsync(db, caEntity, request, cert.RawData);
 
                     return new CertificateIssuanceResult
                     {
@@ -516,17 +526,11 @@ public class CertificateIssuanceService
         return $"Not issued: the certificate built from Certificate Profile '{profile.Name}' does not match it. {unfit}";
     }
 
-    /// <summary>For the audit trail: the addresses an operator typed in place of the profile's and trust domain's.</summary>
-    private static string AddressesSetByHandNote(IssuanceAddressOverride? setByHand)
-    {
-        if (setByHand == null)
-            return "";
-        return $"; CRL and issuer addresses set by hand (CRL: {Listed(setByHand.CdpUrls)}; issuer: {Listed(setByHand.AiaUrls)})";
-
-        static string Listed(IEnumerable<string> urls) =>
-            string.Join(", ", urls.Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u.Trim())) is { Length: > 0 } listed
-                ? listed : "none";
-    }
+    /// <summary>For the audit trail: the published addresses an operator gave a new CA in place of the default layout.</summary>
+    private static string NewCaAddressesNote(CertificateIssuanceResult result, IReadOnlyList<CaAddressEntry>? chosen) =>
+        result.Success && result.EntityType == "CaCertificate" && chosen != null
+            ? "; published addresses chosen by the operator. " + CaAddresses.Describe(new CaAddressSet(chosen)).TrimEnd('.')
+            : "";
 
     private const string HardwareKeysRequired = "This trust domain requires CA keys held in an HSM.";
 
@@ -773,8 +777,8 @@ public class CertificateIssuanceService
         if (notOffered != null)
             return CsrIssuanceResult.Failure(notOffered);
 
-        // The CRL and issuer addresses are decided here, never by the caller.
-        var (addresses, addressError) = await IssuanceAddressRules.ResolveAsync(db, _validator, profile, trustDomain, issuingCaEntity);
+        // The CRL and issuer addresses are the issuing CA's own, never the caller's.
+        var (addresses, addressError) = await IssuanceAddressRules.ResolveAsync(db, profile, issuingCaEntity);
         if (addresses == null)
             return CsrIssuanceResult.Failure(addressError!);
 
@@ -796,8 +800,8 @@ public class CertificateIssuanceService
             return CsrIssuanceResult.Failure(pqcChainError);
 
         // The issuer's certificate and CRL are where this certificate will say they are before it is signed.
-        if (issuingCaEntity != null
-            && await IssuerPublishing.EnsureAsync(db, _publishedFiles, issuingCaEntity, addresses.Cdp, addresses.Aia, _logger) is { } notPublished)
+        if (issuingCaEntity != null && (addresses.Cdp.Count > 0 || addresses.Aia.Count > 0)
+            && await IssuerPublishing.EnsureAsync(db, _publishedFiles, issuingCaEntity, _logger) is { } notPublished)
             return CsrIssuanceResult.Failure(notPublished);
 
         X509Certificate2? issuingCert = null;
@@ -977,7 +981,8 @@ public class CertificateIssuanceService
         var identity = await _operator.DemandAsync(Permission.Operate);
         var result = await ResignAsync(request);
         await RecordIssuanceAsync(identity, result.Success, result.EntityType, result.EntityId, result.SerialNumber,
-            $"Re-signed {request.EntityType} #{request.ExistingCertificateId} with its existing key",
+            $"Re-signed {request.EntityType} #{request.ExistingCertificateId} with its existing key"
+                + (request.UseIssuerAddresses ? " and its issuing CA's current CRL and issuer addresses" : ""),
             $"{request.EntityType} #{request.ExistingCertificateId}", result.Error, result.Warnings);
         return result;
     }
@@ -985,7 +990,8 @@ public class CertificateIssuanceService
     private async Task<CertificateIssuanceResult> ResignAsync(CertificateResignRequest request)
     {
 
-        if (string.IsNullOrWhiteSpace(request.PfxPassword))
+        // A change of addresses alone keeps the password the key is already stored under.
+        if (string.IsNullOrWhiteSpace(request.PfxPassword) && !request.UseIssuerAddresses)
             return CertificateIssuanceResult.Failure("PFX password is required.");
 
         await using var db = await _dbFactory.CreateDbContextAsync();
@@ -1000,6 +1006,8 @@ public class CertificateIssuanceService
 
         if (caEntity.EncryptedPfxBytes == null || string.IsNullOrEmpty(caEntity.PfxPassword))
             return CertificateIssuanceResult.Failure("Certificate does not have a private key.");
+
+        var newPassword = string.IsNullOrWhiteSpace(request.PfxPassword) ? caEntity.PfxPassword : request.PfxPassword;
 
         // Re-signing works only with keys in P12 files, which a trust domain requiring HSM keys does not allow.
         var caTrustDomain = await db.TrustDomains.FindAsync(caEntity.TrustDomainId);
@@ -1034,6 +1042,13 @@ public class CertificateIssuanceService
         // Load parent CA for signing (if not self-signed root)
         X509Certificate2? parentCert = null;
         bool isSelfSigned = caEntity.ParentId == null;
+        ReaddressedExtensions? readdressed = null;
+
+        if (isSelfSigned && request.UseIssuerAddresses)
+        {
+            existingCert.Dispose();
+            return CertificateIssuanceResult.Failure("A self-signed certificate names no issuer, so it has no CRL or issuer address to change.");
+        }
 
         if (!isSelfSigned)
         {
@@ -1042,6 +1057,18 @@ public class CertificateIssuanceService
             {
                 existingCert.Dispose();
                 return CertificateIssuanceResult.Failure("Parent CA does not have a private key.");
+            }
+
+            if (request.UseIssuerAddresses)
+            {
+                (readdressed, var readdressError) = await ReaddressedExtensions.ForAsync(db, existingCert, parentEntity);
+                // The issuer's certificate and CRL are where the re-signed certificate will say they are.
+                readdressError ??= await IssuerPublishing.EnsureAsync(db, _publishedFiles, parentEntity, _logger);
+                if (readdressError != null)
+                {
+                    existingCert.Dispose();
+                    return CertificateIssuanceResult.Failure(readdressError);
+                }
             }
 
             try
@@ -1100,11 +1127,13 @@ public class CertificateIssuanceService
             // This preserves SKI, AKI, BasicConstraints, KeyUsage, SANs, CDP, AIA, etc.
             foreach (var ext in existingCert.Extensions)
             {
-                certRequest.CertificateExtensions.Add(ext);
+                certRequest.CertificateExtensions.Add(readdressed?.Replacing(ext) ?? ext);
             }
 
             // Determine validity
-            var notBefore = request.NotBefore ?? DateTimeOffset.UtcNow;
+            // A change of addresses alone keeps the dates the certificate has.
+            var notBefore = request.NotBefore
+                ?? (readdressed != null ? new DateTimeOffset(existingCert.NotBefore.ToUniversalTime(), TimeSpan.Zero) : DateTimeOffset.UtcNow);
             var originalDuration = existingCert.NotAfter - existingCert.NotBefore;
             var notAfter = request.NotAfter ?? notBefore.Add(originalDuration);
 
@@ -1157,7 +1186,14 @@ public class CertificateIssuanceService
                         return CertificateIssuanceResult.Failure(issuerError);
                 }
 
-                var pfxBytes = Pkcs12Writer.Write(newCert, request.PfxPassword);
+                // A re-signed certificate is the old one with a new serial, new dates and, when asked, new
+                // addresses. Anything else that differs means it was not rebuilt faithfully.
+                var changed = ResignCheck.Differences(existingCert, newCert, parentCert, readdressed != null);
+                if (changed.Count > 0)
+                    return CertificateIssuanceResult.Failure(
+                        "Not re-signed: the new certificate " + string.Join("; ", changed) + ".");
+
+                var pfxBytes = Pkcs12Writer.Write(newCert, newPassword);
                 var pem = newCert.ExportCertificatePem();
 
                 // Update the existing entity in-place so all child relationships
@@ -1167,11 +1203,16 @@ public class CertificateIssuanceService
 
                 caEntity.X509CertificatePem = pem;
                 caEntity.EncryptedPfxBytes = pfxBytes;
-                caEntity.PfxPassword = request.PfxPassword;
+                caEntity.PfxPassword = newPassword;
                 caEntity.Thumbprint = newCert.Thumbprint;
                 caEntity.SerialNumber = newCert.SerialNumber;
                 caEntity.NotBefore = newCert.NotBefore.ToUniversalTime();
                 caEntity.NotAfter = newCert.NotAfter.ToUniversalTime();
+                if (readdressed != null)
+                {
+                    caEntity.CrlDistributionPoint = readdressed.Addresses.CdpColumn ?? caEntity.CrlDistributionPoint;
+                    caEntity.AuthorityInfoAccessUri = readdressed.Addresses.AiaColumn ?? caEntity.AuthorityInfoAccessUri;
+                }
 
                 _logger.LogInformation("Re-sign: after property update EntityState={State}, NotAfter={NotAfter}",
                     db.Entry(caEntity).State, caEntity.NotAfter);
@@ -1179,6 +1220,9 @@ public class CertificateIssuanceService
                 await db.SaveChangesAsync();
 
                 _logger.LogInformation("Re-sign: SaveChanges complete for CA Id={Id}", caEntity.Id);
+
+                // The published copy is the old certificate until it is written again.
+                await PublishCaCertificateAsync(db, caEntity, newCert.RawData);
 
                 return new CertificateIssuanceResult
                 {
@@ -1329,7 +1373,7 @@ public class CertificateIssuanceService
                     db.CaCertificates.Add(caEntity);
                     await db.SaveChangesAsync();
 
-                    await PublishCaCertAndCrlAsync(request.TrustDomainId, certName, cert.RawData);
+                    await StoreNewCaAddressesAsync(db, caEntity, request, cert.RawData);
 
                     return new CertificateIssuanceResult
                     {
@@ -1498,7 +1542,7 @@ public class CertificateIssuanceService
                     db.CaCertificates.Add(caEntity);
                     await db.SaveChangesAsync();
 
-                    await PublishCaCertAndCrlAsync(request.TrustDomainId, certName, certWithKey.RawData);
+                    await StoreNewCaAddressesAsync(db, caEntity, request, certWithKey.RawData);
 
                     return new CertificateIssuanceResult
                     {
@@ -1863,29 +1907,44 @@ public class CertificateIssuanceService
             ? Pkcs12Writer.Write(cert, kem, password)
             : Pkcs12Writer.Write(cert, password);
 
-    private async Task PublishCaCertAndCrlAsync(
-        int trustDomainId, string certName, byte[] certDerBytes)
+    /// <summary>
+    /// Gives a CA just stored its published addresses (the operator's, or the default layout under its trust
+    /// domain's base URLs) and writes its certificate at each one Sigyll publishes to.
+    /// </summary>
+    private async Task StoreNewCaAddressesAsync(
+        SigyllDbContext db, CaCertificate caEntity, CertificateIssuanceRequest request, byte[] certDerBytes)
     {
-        await using var db = await _dbFactory.CreateDbContextAsync();
-        var baseUrls = await db.TrustDomainBaseUrls
-            .Where(bu => bu.TrustDomainId == trustDomainId && bu.PublishingBasePath != null)
-            .ToListAsync();
-
-        if (baseUrls.Count == 0) return;
-
-        foreach (var baseUrl in baseUrls)
+        try
         {
-            if (string.IsNullOrEmpty(baseUrl.PublishingBasePath)) continue;
+            // With no base URL there is no default yet: the CA stays unset and is given one when there is.
+            var addresses = request.NewCaAddresses
+                ?? CaAddresses.Defaults(await CaAddresses.BaseUrlsAsync(db, caEntity.TrustDomainId), caEntity.Name);
+            if (request.NewCaAddresses != null || addresses.Count > 0)
+                await CaAddresses.StoreAsync(db, caEntity, addresses);
 
+            await PublishCaCertificateAsync(db, caEntity, certDerBytes);
+        }
+        catch (Exception ex)
+        {
+            // The CA exists; its addresses can be set and its certificate published from its page.
+            _logger.LogError(ex, "CA '{CaName}' was created, but its published addresses could not be set or written", caEntity.Name);
+        }
+    }
+
+    /// <summary>Writes a CA's certificate at each of its certificate addresses Sigyll publishes to, over what is there.</summary>
+    private async Task PublishCaCertificateAsync(SigyllDbContext db, CaCertificate caEntity, byte[] certDerBytes)
+    {
+        foreach (var target in await CaAddresses.PublishTargetsAsync(db, caEntity, CaAddressKind.Certificate))
+        {
             try
             {
                 var certPath = await _publishedFiles.WriteAsync(
-                    baseUrl.PublishingBasePath, "certs", $"{certName}.cer", certDerBytes);
+                    target.BasePath, target.Location.Folder, target.Location.FileName, certDerBytes);
                 _logger.LogInformation("Published certificate to {Path} ({Bytes} bytes)", certPath, certDerBytes.Length);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to publish certificate for CA '{CertName}'", certName);
+                _logger.LogError(ex, "Failed to publish certificate for CA '{CertName}'", caEntity.Name);
             }
         }
     }

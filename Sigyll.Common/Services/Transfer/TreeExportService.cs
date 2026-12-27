@@ -124,6 +124,12 @@ public class TreeExportService
         var thumbprintById = tree.Issuers.Concat(tree.Cas).ToDictionary(c => c.Id, c => c.Thumbprint);
         var issuedThumbprintById = tree.Certificates.ToDictionary(c => c.Id, c => c.Thumbprint);
         var keysWritten = 0;
+        var caIds = tree.Cas.Select(c => c.Id).ToList();
+        var addressesByCa = (await db.CaPublishedAddresses.AsNoTracking()
+                .Where(a => caIds.Contains(a.CaCertificateId))
+                .OrderBy(a => a.Kind).ThenBy(a => a.SortOrder).ThenBy(a => a.Id)
+                .ToListAsync(ct))
+            .ToLookup(a => a.CaCertificateId, a => new ManifestCaAddress { Kind = a.Kind, Url = a.Url, IsWritten = a.IsWritten });
 
         bool WriteKey(string thumbprint, byte[]? pfx, string? pfxPassword)
         {
@@ -149,6 +155,7 @@ public class TreeExportService
                 KeySize = ca.KeySize,
                 CrlDistributionPoint = ca.CrlDistributionPoint,
                 AuthorityInfoAccessUri = ca.AuthorityInfoAccessUri,
+                PublishedAddresses = issuerOnly || ca.AddressesSetAt == null ? null : addressesByCa[ca.Id].ToList(),
                 CertSecurityLevel = issuerOnly ? CertSecurityLevel.Software : ca.CertSecurityLevel,
                 StoreProviderHint = issuerOnly ? null : ca.StoreProviderHint,
                 HasKey = !issuerOnly && WriteKey(ca.Thumbprint, ca.EncryptedPfxBytes, ca.PfxPassword),

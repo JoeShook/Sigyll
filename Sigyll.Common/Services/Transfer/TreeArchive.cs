@@ -213,6 +213,16 @@ public sealed class ManifestKeyProtection
     public string Check { get; set; } = string.Empty;
 }
 
+/// <summary>One of a CA's published addresses.</summary>
+public sealed class ManifestCaAddress
+{
+    public CaAddressKind Kind { get; set; }
+    public string Url { get; set; } = string.Empty;
+
+    /// <summary>Certificates the CA issues name it; otherwise it is only published at.</summary>
+    public bool IsWritten { get; set; }
+}
+
 public sealed class ManifestCa
 {
     public string Thumbprint { get; set; } = string.Empty;
@@ -231,6 +241,13 @@ public sealed class ManifestCa
     public int KeySize { get; set; }
     public string? CrlDistributionPoint { get; set; }
     public string? AuthorityInfoAccessUri { get; set; }
+
+    /// <summary>
+    /// Where the CA's CRL and certificate are published, and which of those its certificates name. Null in an
+    /// export made before addresses belonged to the CA: the CA then gets its first addresses where it lands.
+    /// </summary>
+    public List<ManifestCaAddress>? PublishedAddresses { get; set; }
+
     public CertSecurityLevel CertSecurityLevel { get; set; }
 
     /// <summary>For a key held outside Sigyll (Vault Transit, KMS, an HSM): which store and which key. Not key material.</summary>

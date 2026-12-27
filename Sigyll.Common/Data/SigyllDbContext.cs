@@ -42,6 +42,7 @@ public class SigyllDbContext : DbContext
     public DbSet<VaultExportSettings> VaultExportSettings => Set<VaultExportSettings>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<RaCallerKey> RaCallerKeys => Set<RaCallerKey>();
+    public DbSet<CaPublishedAddress> CaPublishedAddresses => Set<CaPublishedAddress>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -246,6 +247,19 @@ public class SigyllDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.RenewalOfId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // CaPublishedAddress: where a CA's CRL and certificate are published, and which of those its certificates name
+        modelBuilder.Entity<CaPublishedAddress>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Url).HasMaxLength(500).IsRequired();
+            entity.HasIndex(e => new { e.CaCertificateId, e.Kind, e.Url }).IsUnique();
+
+            entity.HasOne(e => e.CaCertificate)
+                .WithMany(c => c.PublishedAddresses)
+                .HasForeignKey(e => e.CaCertificateId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         // IssuedCertificate
