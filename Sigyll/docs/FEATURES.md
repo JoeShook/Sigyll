@@ -1161,31 +1161,45 @@ configuration; 0 turns one off:
 
 ## Portal to CA: signed calls
 
-The portal proves each call to the CA's RA API (`/api/ra/*`) is its own by signing it. The portal holds an EC
-P-256 key pair; the CA holds only the public half. Nothing that lets a caller in is shared between the two apps,
+The portal proves each call to the CA's RA API (`/api/ra/*`) is its own by signing it. The portal holds a key
+pair, EC P-256 or ML-DSA; the CA holds only the public half. Nothing that lets a caller in is shared between the two apps,
 and the set-up is the same wherever they run: one copy and one paste.
 
 ### The token
 - Sent in the `X-RA-Token` header, one for each request (`Sigyll.Contracts/RaCallToken.cs`, used by both sides)
-- A compact JWS: header `alg` ES256, `typ` `sigyll-ra+jwt`, `kid` the key's id; claims `iss`, `aud`, `iat`, `exp`
+- A compact JWS: header `alg` (`ES256`, or `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`), `typ` `sigyll-ra+jwt`, `kid`
+  the key's id; claims `iss`, `aud`, `iat`, `exp`
   (60 seconds), `jti`, `htm` (method), `path` (path and query) and `bsh` (SHA-256 of the body, base64url)
 - The CA refuses a token whose signature is not a known key's, that is for another audience, past its time or
   dated ahead (30 seconds of clock difference allowed), longer-lived than 120 seconds, for another method, path or
   body, or whose id it has taken before
 - The key id is the key's RFC 7638 thumbprint, worked out from the key itself on both sides, never taken from
   what was pasted
+- **One signature, one algorithm for each key.** A token carries a single signature. Each key is of one algorithm,
+  read from the key itself when it is registered and kept with it. The CA takes a token only when its `alg` is on
+  the CA's list (`Ra:CallAlgorithms`, by default `ES256` and `ML-DSA-65`), its `kid` names a key that stands, and
+  that key's own algorithm is the token's `alg`. So classical and post-quantum keys are taken side by side, a key is
+  never used under another algorithm, and leaving an algorithm off the list ends its use without a code change
+- An ML-DSA public key travels as a certificate the key signed itself or as a JSON Web Key with `kty` `AKP`, `alg`
+  and `pub`; its private half is kept as the 32-byte seed alone
+- ML-DSA comes from the machine's cryptography library (on Linux, OpenSSL 3.5 or later). Where it is missing, the
+  portal's page offers no ML-DSA key and says why, the CA refuses to register an ML-DSA key and says why, and the
+  CA's start-up log and Portal Keys page name each listed algorithm it cannot check. Nothing falls back to another
+  algorithm
 - Used ids are held in the CA instance's memory until they expire: with several instances a token could be taken
   once by each (see SECURITY-ARCHITECTURE.md, "Separation of duties")
 
 ### The portal: CA Connection page (`/ra/ca-connection`, portal admins)
 - Progress at the top, a status for each step: key made, registered at the CA, verified, in use, shared key
-- **Make a key**: EC P-256, good for 365 days. The private half is stored encrypted with the portal's data
+- **Make a key**: choose the algorithm, ES256 (EC P-256, the default) or ML-DSA-65, good for 365 days. Each key
+  shows its algorithm. The private half is stored encrypted with the portal's data
   protection keys (`CaCallKeys` table) and never shown
 - **Register at the CA**: a table of what the CA's page asks for and the value to give, each with a copy button:
   a suggested name, the key as a certificate it signed itself (PEM), the same key as a JSON Web Key (with `exp`),
   its expiry and its key id
 - **Verify**: one call to the CA's catalog signed with the key and nothing else to get in by, with the outcome in
-  words: taken, refused (not registered, revoked, expired or clocks apart), let in another way, or not reached
+  words: taken, refused (not registered, revoked, expired, clocks apart, or an algorithm the CA does not take), let
+  in another way, or not reached
 - **Start using this key**: from then on every call is signed with it
 - **Replacing a key**: *Make a new key* keeps the new one waiting beside the one in use; register it, verify it,
   then *Switch to the new key*, which deletes the old one. The page says when the key in use expires within 30
@@ -1195,24 +1209,27 @@ and the set-up is the same wherever they run: one copy and one paste.
 
 ### The CA: Portal Keys page (`/admin/portal-keys`, Admins)
 - **Register a key** by pasting it and naming it: a PEM certificate the key signed itself, a JSON Web Key (or a
-  key set holding one), with or without the BEGIN and END lines. A private key is refused with a warning
+  key set holding one), with or without the BEGIN and END lines. A private key is refused with a warning. The
+  key's algorithm is read from it; a key of an algorithm off the CA's list is refused
 - The key must say when it expires (the certificate's end date or the JWK's `exp`), in the future and at most
   366 days away; a longer one is refused, not shortened
-- Several keys can stand at once. Each shows its state (can sign, expires soon, expired, revoked), who registered
+- Several keys can stand at once. Each shows its algorithm, its state (can sign, expires soon, expired, revoked), who registered
   it, its expiry, when it last signed a call (noted at most every five minutes) and its key id with a copy button
 - **Revoke** takes effect from the next call. A revoked key stays on record and cannot be registered again
 - Registering and revoking are in the audit trail (`ra-caller-key.registered`, `ra-caller-key.revoked`); the
   server log names the key that signed each call
-- The top of the page says whether signed calls are on and whether the shared key is still taken
+- The top of the page says whether signed calls are on, which signature algorithms are taken, and whether the
+  shared key is still taken
 
 ### Settings
 | Setting | App | Meaning |
 |---|---|---|
 | `Ra:CallerKeys:<n>:Name`, `:PublicKey` | CA | A key taken without being registered on the page, for a deployment that sets the link up without a person. Any form the page reads, or a bare public key (base64 or PEM) |
+| `Ra:CallAlgorithms:<n>` | CA | The signature algorithms taken, by JOSE name. Default `ES256` and `ML-DSA-65`; `ML-DSA-44` and `ML-DSA-87` can be listed. A name it does not know stops the CA from starting |
 | `Ra:Audience` | CA | Who a token must be made out to. Default `sigyll-ca` |
 | `Ra:SignedCallsOnly` | CA | True takes signed calls alone, whatever `Ra:ApiKey` holds |
 | `Ra:ApiKey` | CA | The shared key of earlier releases. Taken beside signed calls while set; remove it once the portal signs |
-| `Portal:CaCall:PrivateKey` | Portal | A private key (PKCS #8, PEM or base64) to sign with instead of one made on the page; the page then only shows it |
+| `Portal:CaCall:PrivateKey` | Portal | A private key (EC P-256, or ML-DSA with its seed; PKCS #8, PEM or base64) to sign with instead of one made on the page; the page then only shows it |
 | `Portal:CaCall:Issuer`, `:Audience` | Portal | The token's `iss` (default `sigyll-portal`) and `aud` (default `sigyll-ca`) |
 | `Portal:CaCall:SignedOnly` | Portal | True sends no shared key, whatever `Portal:RaApiKey` holds |
 | `Portal:RaApiKey` | Portal | The shared key of earlier releases, sent beside the token while set |

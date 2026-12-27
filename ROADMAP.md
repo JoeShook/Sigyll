@@ -166,8 +166,8 @@ and Vault. *Changes how operators sign in — design to be agreed with Joe befor
 - [ ] Account scoping: a logged-in user may only request under authorized communities/trust domains
 
 ### 12a-sec: RA ↔ CA authentication
-- [x] **Signed calls.** The portal signs every call to the RA API with its own EC P-256 key (ES256, one token for
-      one request: method, path, body hash, 60 seconds, taken once); the CA holds only public keys, registered on its
+- [x] **Signed calls.** The portal signs every call to the RA API with its own key, EC P-256 (ES256) or ML-DSA-65,
+      each key under its one algorithm and the CA's list of algorithms a setting (one token for one request: method, path, body hash, 60 seconds, taken once); the CA holds only public keys, registered on its
       Portal Keys page or named in `Ra:CallerKeys`, with expiry, overlap for replacing a key, and revocation. The same
       in every environment: the AppHost makes a key pair for each run. See FEATURES.md, "Portal to CA: signed calls"
 - [ ] Delete the shared key (`X-RA-ApiKey`, `Ra:ApiKey`, `Portal:RaApiKey`, `RaApiKey.cs`) once every deployment has

@@ -20,17 +20,15 @@ namespace Sigyll.Contracts;
 /// <param name="PublicKeyPem">The key alone, as a PEM public key.</param>
 /// <param name="ExpiresAt">When the key expires (UTC), if what was pasted says: a certificate's end date, or a JWK's <c>exp</c>.</param>
 /// <param name="Form">What was pasted, in words: a certificate, a JSON Web Key or a public key.</param>
-public sealed record RaCallKey(string KeyId, string PublicKeyPem, DateTime? ExpiresAt, string Form)
+/// <param name="Algorithm">The one algorithm the key signs with (<see cref="RaCallAlgorithms"/>), read from the key itself.</param>
+public sealed record RaCallKey(string KeyId, string PublicKeyPem, DateTime? ExpiresAt, string Form, string Algorithm = RaCallAlgorithms.Es256)
 {
     private const string P256 = "1.2.840.10045.3.1.7";
+    private const string MlDsaOidPrefix = "2.16.840.1.101.3.4.3.";
 
     /// <summary>The key, ready to check a signature with.</summary>
-    public ECDsa Open()
-    {
-        var key = ECDsa.Create();
-        key.ImportFromPem(PublicKeyPem);
-        return key;
-    }
+    /// <exception cref="PlatformNotSupportedException">This machine has no such algorithm.</exception>
+    public RaCallSigningKey Open() => RaCallSigningKey.OpenPublic(Algorithm, PublicKeyPem);
 
     /// <summary>The key id of an EC P-256 key: the base64url SHA-256 of its JWK's required members (RFC 7638).</summary>
     public static string KeyIdOf(ECDsa key)
@@ -55,9 +53,12 @@ public sealed record RaCallKey(string KeyId, string PublicKeyPem, DateTime? Expi
     /// <summary>
     /// Reads a public key from any form it is handed over in: a JSON Web Key (or a key set holding one key), a PEM
     /// public key, or a PEM certificate the key signed itself. The PEM forms are taken with or without their
-    /// BEGIN and END lines.
+    /// BEGIN and END lines. The key is EC P-256 or ML-DSA, and says which itself.
     /// </summary>
-    /// <exception cref="FormatException">It is none of those, or not an EC P-256 key; the message says which.</exception>
+    /// <exception cref="FormatException">
+    /// It is none of those, not a key of those kinds, or an ML-DSA key on a machine that cannot read one; the
+    /// message says which.
+    /// </exception>
     public static RaCallKey Parse(string? pasted)
     {
         var text = pasted?.Trim() ?? "";
@@ -86,10 +87,29 @@ public sealed record RaCallKey(string KeyId, string PublicKeyPem, DateTime? Expi
                 throw new FormatException("That key set holds more or fewer than one key. Paste the one key.");
             jwk = keys[0];
         }
-        if (jwk.TryGetProperty("d", out _))
+        if (jwk.TryGetProperty("d", out _) || jwk.TryGetProperty("priv", out _))
             throw new FormatException("That JSON Web Key holds the private half. Paste the public key only, and treat that key as exposed.");
+        DateTime? expires = jwk.TryGetProperty("exp", out var exp) && exp.ValueKind == JsonValueKind.Number && exp.TryGetInt64(out var seconds)
+            ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime
+            : null;
+        if (Member(jwk, "kty") == "AKP")
+        {
+            if (Member(jwk, "alg") is not { } alg || !RaCallAlgorithms.IsMlDsa(alg) || Member(jwk, "pub") is not { } pub)
+                throw new FormatException("An AKP key must name its algorithm (alg ML-DSA-44, ML-DSA-65 or ML-DSA-87) and carry its public key (pub).");
+            if (RaCallAlgorithms.Unavailable(alg) is { } why)
+                throw new FormatException(why);
+            try
+            {
+                using var mlDsa = MLDsa.ImportMLDsaPublicKey(RaCallAlgorithms.MlDsa(alg), Base64Url.DecodeFromChars(pub));
+                return Of(mlDsa, expires, "JSON Web Key");
+            }
+            catch (Exception ex) when (ex is FormatException or CryptographicException or ArgumentException)
+            {
+                throw new FormatException($"That JSON Web Key's pub is not an {alg} public key.");
+            }
+        }
         if (Member(jwk, "kty") != "EC" || Member(jwk, "crv") != "P-256" || Member(jwk, "x") is not { } x || Member(jwk, "y") is not { } y)
-            throw new FormatException("The key must be an EC P-256 key (kty EC, crv P-256, with x and y).");
+            throw new FormatException("The key must be an EC P-256 key (kty EC, crv P-256, with x and y) or an ML-DSA key (kty AKP, with alg and pub).");
 
         using var key = ECDsa.Create();
         try
@@ -104,9 +124,6 @@ public sealed record RaCallKey(string KeyId, string PublicKeyPem, DateTime? Expi
         {
             throw new FormatException("That JSON Web Key's x and y are not a point on P-256.");
         }
-        DateTime? expires = jwk.TryGetProperty("exp", out var exp) && exp.ValueKind == JsonValueKind.Number && exp.TryGetInt64(out var seconds)
-            ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime
-            : null;
         return Of(key, expires, "JSON Web Key");
     }
 
@@ -140,9 +157,19 @@ public sealed record RaCallKey(string KeyId, string PublicKeyPem, DateTime? Expi
             try
             {
                 using var certificate = X509CertificateLoader.LoadCertificate(der);
+                var ends = certificate.NotAfter.ToUniversalTime();
+                if (certificate.PublicKey.Oid.Value?.StartsWith(MlDsaOidPrefix, StringComparison.Ordinal) == true)
+                {
+                    if (!MLDsa.IsSupported)
+                        throw new FormatException(
+                            "The certificate's key is an ML-DSA key, and this machine cannot read one: its cryptography library does not provide ML-DSA (on Linux that takes OpenSSL 3.5 or later).");
+                    using var mlDsa = certificate.GetMLDsaPublicKey()
+                        ?? throw new FormatException("The certificate's key must be an EC P-256 or ML-DSA key.");
+                    return Of(mlDsa, ends, "certificate");
+                }
                 using var certified = certificate.GetECDsaPublicKey()
-                    ?? throw new FormatException("The certificate's key must be an EC P-256 key.");
-                return Of(certified, certificate.NotAfter.ToUniversalTime(), "certificate");
+                    ?? throw new FormatException("The certificate's key must be an EC P-256 or ML-DSA key.");
+                return Of(certified, ends, "certificate");
             }
             catch (CryptographicException) when (label is null)
             {
@@ -162,14 +189,43 @@ public sealed record RaCallKey(string KeyId, string PublicKeyPem, DateTime? Expi
         try
         {
             key.ImportSubjectPublicKeyInfo(der, out _);
+            return Of(key, null, "public key");
         }
         catch (CryptographicException)
         {
-            throw new FormatException(label is null
-                ? "That is not a certificate, a JSON Web Key or a public key."
-                : "The key must be an EC P-256 key.");
+            // Not an EC key: an ML-DSA key, tried next where this machine reads one.
         }
-        return Of(key, null, "public key");
+        if (MLDsa.IsSupported)
+        {
+            try
+            {
+                using var mlDsa = MLDsa.ImportSubjectPublicKeyInfo(der);
+                return Of(mlDsa, null, "public key");
+            }
+            catch (CryptographicException)
+            {
+                // Neither kind.
+            }
+        }
+        throw new FormatException(
+            label is null ? "That is not a certificate, a JSON Web Key or a public key."
+            : MLDsa.IsSupported ? "The key must be an EC P-256 or ML-DSA key."
+            : "The key must be an EC P-256 key. If it is an ML-DSA key, this machine cannot read one: its cryptography library does not provide ML-DSA.");
+    }
+
+    private static RaCallKey Of(MLDsa key, DateTime? expires, string form)
+    {
+        string algorithm;
+        try
+        {
+            algorithm = RaCallAlgorithms.NameOf(key.Algorithm);
+        }
+        catch (ArgumentException)
+        {
+            throw new FormatException("The key must be an EC P-256 or ML-DSA key.");
+        }
+        using var held = RaCallSigningKey.Of(key);
+        return new RaCallKey(held.KeyId, held.PublicKeyPem(), expires, form, algorithm);
     }
 
     private static RaCallKey Of(ECDsa key, DateTime? expires, string form)

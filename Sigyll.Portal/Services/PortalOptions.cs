@@ -40,7 +40,7 @@ public class PortalOptions
         public string? Audience { get; set; }
 
         /// <summary>
-        /// The portal's signing key (EC P-256, PKCS #8, PEM with or without its BEGIN and END lines), for a
+        /// The portal's signing key (EC P-256, or ML-DSA with its seed; PKCS #8, PEM with or without its BEGIN and END lines), for a
         /// deployment or the AppHost that hands the key over itself. Set, the keys on the CA connection page are
         /// not used and nothing there can be changed. Its public half goes in the CA's <c>Ra:CallerKeys</c>.
         /// </summary>

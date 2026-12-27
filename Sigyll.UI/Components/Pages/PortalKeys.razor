@@ -32,6 +32,17 @@
             <span class="pk-state @(standing > 0 ? "pk-good" : "pk-warn")">@(standing > 0 ? "On" : "No key yet")</span>
             <span>Signed calls@(standing > 0 ? $": {standing} key{(standing == 1 ? "" : "s")} can sign" : ". Register the portal's key below.")</span>
         </li>
+        <li id="portal-keys-algorithms">
+            <span class="pk-state @(unavailable.Count == 0 ? "pk-good" : "pk-warn")">@(unavailable.Count == 0 ? "Taken" : "Check")</span>
+            <span>
+                Signature algorithms: @string.Join(", ", CallerSettings.AllowedAlgorithms) (<code>Ra:CallAlgorithms</code>). A key signs with one, and a call
+                signed any other way with that key is refused.
+                @foreach (var why in unavailable)
+                {
+                    <span> @why Calls signed that way are refused here.</span>
+                }
+            </span>
+        </li>
         <li>
             <span class="pk-state @(CallerSettings.SharedKeyAccepted ? "pk-warn" : "pk-good")">@(CallerSettings.SharedKeyAccepted ? "Still taken" : "Off")</span>
             <span>
@@ -59,7 +70,8 @@
                         Placeholder="-----BEGIN CERTIFICATE-----" Style="width: 100%; font-family: monospace; font-size: 0.8rem;" />
         <div class="pk-hint" style="margin: 0;">
             A PEM certificate the key signed itself, or a JSON Web Key, with or without the BEGIN and END lines. The key
-            must say when it expires, a year away at most. Only the public half is ever pasted here.
+            must say when it expires, a year away at most. Its algorithm is read from the key and must be one of those
+            taken above. Only the public half is ever pasted here.
         </div>
         @if (error is not null)
         {
@@ -89,7 +101,7 @@
         {
             <div class="pk-key" data-portal-key="@configured.Key.KeyId">
                 <div style="min-width: 0;">
-                    <div><strong>@configured.Name</strong> <span class="pk-state pk-quiet">From settings</span></div>
+                    <div><strong>@configured.Name</strong> <span class="pk-state pk-quiet">From settings</span> <span class="pk-alg" data-portal-key-algorithm>@configured.Key.Algorithm</span></div>
                     <div class="pk-fact">Named in this deployment's settings (<code>Ra:CallerKeys</code>) and changed there.
                         @(configured.Key.ExpiresAt is { } end ? $"Expires {end:d MMM yyyy}." : "It carries no expiry.")</div>
                     <div class="pk-fact pk-id">Key id @configured.Key.KeyId @CopyButton(configured.Key.KeyId, "Key id")</div>
@@ -101,7 +113,7 @@
             var state = State(key, now);
             <div class="pk-key" data-portal-key="@key.KeyId">
                 <div style="min-width: 0;">
-                    <div><strong>@key.Name</strong> <span class="pk-state @state.Tone">@state.Text</span></div>
+                    <div><strong>@key.Name</strong> <span class="pk-state @state.Tone">@state.Text</span> <span class="pk-alg" data-portal-key-algorithm>@key.Algorithm</span></div>
                     <div class="pk-fact">
                         Registered @key.CreatedAt.ToString("d MMM yyyy") by @key.CreatedBy.
                         @(key.RevokedAt is { } revoked ? $"Revoked {revoked:d MMM yyyy} by {key.RevokedBy}." : $"Expires {key.ExpiresAt:d MMM yyyy}.")
@@ -147,6 +159,7 @@
     .pk-bad { --pk: var(--sg-bad, #d64550); }
     .pk-key { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; justify-content: space-between;
         border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; padding: 0.75rem; margin: 0.6rem 0; }
+    .pk-alg { font-size: 0.8rem; font-weight: 600; opacity: 0.8; margin-left: 0.3rem; white-space: nowrap; }
     .pk-fact { font-size: 0.86rem; opacity: 0.8; margin-top: 0.25rem; }
     .pk-id { overflow-wrap: anywhere; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 </style>
@@ -159,12 +172,14 @@
     private bool busy;
     private int? revoking;
     private int standing;
+    private List<string> unavailable = [];
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
     private async Task LoadAsync()
     {
         keys = await Keys.GetAllAsync();
+        unavailable = [.. CallerSettings.AllowedAlgorithms.Select(RaCallAlgorithms.Unavailable).OfType<string>()];
         var now = DateTime.UtcNow;
         standing = keys.Count(k => k.RevokedAt is null && k.ExpiresAt > now)
             + CallerSettings.ConfiguredKeys.Count(k => k.Key.ExpiresAt is not { } end || end > now);
@@ -196,7 +211,7 @@
         {
             var key = await Keys.RegisterAsync(name, pasted);
             name = pasted = "";
-            ToastService.ShowSuccess($"Key registered as '{key.Name}'. In the portal, choose Verify.");
+            ToastService.ShowSuccess($"{key.Algorithm} key registered as '{key.Name}'. In the portal, choose Verify.");
             await LoadAsync();
         }
         catch (RaCallerKeyException ex)

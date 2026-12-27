@@ -23,7 +23,8 @@ public sealed record RaCallTokenCheck(bool Ok, string? Problem, string? Issuer =
 /// <summary>
 /// The token the portal signs for each call to the CA's RA API, and the CA's check of it. One token is good for
 /// one request: it names the method, the path and a hash of the body, lasts about a minute, and carries an id the
-/// CA takes once. The portal signs with its own EC P-256 key (ES256); the CA holds only the public half.
+/// CA takes once. The portal signs with its own key, EC P-256 (ES256) or ML-DSA; the CA holds only the public half.
+/// A token carries one signature, and its header names the algorithm and the key (<see cref="RaCallAlgorithms"/>).
 /// </summary>
 /// <remarks>
 /// A compact JWS written and read here, by both sides, so neither can drift from the other. The header's
@@ -48,7 +49,8 @@ public static class RaCallToken
     public const string ByClientCertificate = "client-certificate";
 
     public const string Type = "sigyll-ra+jwt";
-    public const string Algorithm = "ES256";
+    /// <summary>The algorithm of a key made before keys recorded theirs.</summary>
+    public const string Algorithm = RaCallAlgorithms.Es256;
     public const string DefaultAudience = "sigyll-ca";
     public const string DefaultIssuer = "sigyll-portal";
 
@@ -72,9 +74,19 @@ public static class RaCallToken
         ECDsa key, string keyId, string issuer, string audience, string method, string pathAndQuery, ReadOnlySpan<byte> body,
         DateTimeOffset now)
     {
+        using var held = RaCallSigningKey.Of(key);
+        return Create(held, keyId, issuer, audience, method, pathAndQuery, body, now);
+    }
+
+    /// <summary>Signs a token for one request with a key of either kind; the header names the key's own algorithm.</summary>
+    /// <param name="pathAndQuery">The path as the CA will see it, with the query string if there is one.</param>
+    public static string Create(
+        RaCallSigningKey key, string keyId, string issuer, string audience, string method, string pathAndQuery, ReadOnlySpan<byte> body,
+        DateTimeOffset now)
+    {
         var header = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object>
         {
-            ["alg"] = Algorithm, ["typ"] = Type, ["kid"] = keyId,
+            ["alg"] = key.Algorithm, ["typ"] = Type, ["kid"] = keyId,
         });
         var payload = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object>
         {
@@ -88,20 +100,27 @@ public static class RaCallToken
             ["bsh"] = HashBody(body),
         });
         var signed = $"{Base64Url.EncodeToString(header)}.{Base64Url.EncodeToString(payload)}";
-        var signature = key.SignData(Encoding.ASCII.GetBytes(signed), HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        var signature = key.Sign(Encoding.ASCII.GetBytes(signed));
         return $"{signed}.{Base64Url.EncodeToString(signature)}";
     }
 
     /// <summary>The key id a token names, so the CA can find the key to check it with. Null for anything that is not one of these tokens.</summary>
-    public static string? KeyIdOf(string token)
+    public static string? KeyIdOf(string token) => HeaderOf(token)?.KeyId;
+
+    /// <summary>
+    /// The algorithm and key id a token's header names. Null for anything that is not one of these tokens,
+    /// including one that names an algorithm this code does not know.
+    /// </summary>
+    public static (string Algorithm, string KeyId)? HeaderOf(string token)
     {
         var parts = token.Split('.');
         if (parts.Length != 3 || Json(parts[0]) is not { } header)
             return null;
         using (header)
         {
-            return Text(header, "alg") == Algorithm && Text(header, "typ") == Type && Text(header, "kid") is { Length: > 0 and <= 128 } kid
-                ? kid
+            return Text(header, "alg") is { } alg && RaCallAlgorithms.IsKnown(alg) && Text(header, "typ") == Type
+                && Text(header, "kid") is { Length: > 0 and <= 128 } kid
+                ? (alg, kid)
                 : null;
         }
     }
@@ -113,9 +132,22 @@ public static class RaCallToken
     public static RaCallTokenCheck Verify(
         string token, ECDsa key, string audience, string method, string pathAndQuery, string bodyHash, DateTimeOffset now)
     {
+        using var held = RaCallSigningKey.Of(key);
+        return Verify(token, held, audience, method, pathAndQuery, bodyHash, now);
+    }
+
+    /// <summary>
+    /// Checks a token against the request it came with, with a key of either kind. The token must name the key's
+    /// own algorithm: a key is never used under another.
+    /// </summary>
+    public static RaCallTokenCheck Verify(
+        string token, RaCallSigningKey key, string audience, string method, string pathAndQuery, string bodyHash, DateTimeOffset now)
+    {
         var parts = token.Split('.');
-        if (parts.Length != 3 || KeyIdOf(token) is null)
-            return RaCallTokenCheck.Refused("it is not a call token (ES256, typ " + Type + ")");
+        if (parts.Length != 3 || HeaderOf(token) is not { } named)
+            return RaCallTokenCheck.Refused("it is not a call token (typ " + Type + ", signed with one of " + string.Join(", ", RaCallAlgorithms.Known) + ")");
+        if (named.Algorithm != key.Algorithm)
+            return RaCallTokenCheck.Refused($"it says it is signed with {named.Algorithm}, and its key is an {key.Algorithm} key");
 
         byte[] signature;
         try
@@ -126,8 +158,7 @@ public static class RaCallToken
         {
             return RaCallTokenCheck.Refused("its signature is not base64url");
         }
-        if (!key.VerifyData(Encoding.ASCII.GetBytes($"{parts[0]}.{parts[1]}"), signature, HashAlgorithmName.SHA256,
-                DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+        if (!key.Verify(Encoding.ASCII.GetBytes($"{parts[0]}.{parts[1]}"), signature))
             return RaCallTokenCheck.Refused("its signature is not this key's");
 
         if (Json(parts[1]) is not { } payload)

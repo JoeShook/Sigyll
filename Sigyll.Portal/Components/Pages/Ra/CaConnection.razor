@@ -69,7 +69,8 @@ else
         <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">1. Make this portal's key</FluentText>
         <div class="ca-hint">
             The private half stays here, encrypted, and is never shown. A key is good for a year, and what you copy to
-            the CA says so: a certificate the key signed itself, or a JSON Web Key with an expiry.
+            the CA says so: a certificate the key signed itself, or a JSON Web Key with an expiry. A key signs with one
+            algorithm, chosen when it is made.
         </div>
         @if (_view.Keys.Count == 0)
         {
@@ -80,7 +81,7 @@ else
             <div data-testid="ca-key" class="ca-key">
                 <div style="min-width: 0; overflow-wrap: anywhere;">
                     @Badge(each.InUse, "In use", "Waiting")
-                    <span style="opacity: .7;"> ES256@(each.CreatedAt is { } made ? $", made {made:d MMM yyyy} by {each.CreatedBy}" : $", from {each.CreatedBy}")</span>
+                    <span style="opacity: .7;" data-testid="ca-key-algorithm"> @each.Algorithm@(each.CreatedAt is { } made ? $", made {made:d MMM yyyy} by {each.CreatedBy}" : $", from {each.CreatedBy}")</span>
                     <div style="overflow-wrap: anywhere; margin: .3rem 0;"><span style="opacity: .7;">Key id @each.KeyId</span></div>
                     <div style="margin: .3rem 0;" data-testid="ca-key-expiry">
                         @if (each.ExpiresAt is not { } expires)
@@ -118,12 +119,34 @@ else
         }
         @if (!_view.SetByDeployment)
         {
-            <FluentButton Id="ca-make-key" Appearance="@(_view.Keys.Count == 0 ? ButtonAppearance.Primary : ButtonAppearance.Outline)" Disabled="@locked" OnClick="MakeKey">
-                @(_view.Keys.Count == 0 ? "Make a key" : "Make a new key")
-            </FluentButton>
+            var chosen = _view.Algorithms.FirstOrDefault(a => a.Algorithm == _algorithm);
+            <div class="ca-make">
+                <label for="ca-key-algorithm">Algorithm</label>
+                <select id="ca-key-algorithm" class="ca-select" disabled="@locked" @bind="_algorithm">
+                    @foreach (var choice in _view.Algorithms)
+                    {
+                        <option value="@choice.Algorithm">@Describe(choice)</option>
+                    }
+                </select>
+                <FluentButton Id="ca-make-key" Appearance="@(_view.Keys.Count == 0 ? ButtonAppearance.Primary : ButtonAppearance.Outline)"
+                              Disabled="@(locked || chosen?.Unavailable is not null)" OnClick="MakeKey">
+                    @(_view.Keys.Count == 0 ? "Make a key" : "Make a new key")
+                </FluentButton>
+            </div>
+            @if (chosen?.Unavailable is { } why)
+            {
+                <div class="ca-hint" role="alert" data-testid="ca-algorithm-unavailable" style="opacity: 1; color: var(--warning, #b26a00);">@why Choose ES256, or run the portal where ML-DSA is available.</div>
+            }
+            else if (_algorithm != Sigyll.Contracts.RaCallAlgorithms.Es256)
+            {
+                <div class="ca-hint" data-testid="ca-algorithm-note">
+                    @_algorithm is a post-quantum signature. The CA must take it: an earlier release of the CA, or one whose settings
+                    leave it out, refuses the key. Step 3 says whether it does, before anything is switched.
+                </div>
+            }
             @if (inUse is not null)
             {
-                <span class="ca-hint" style="margin-left: .6rem;">A new key waits beside the one in use until you switch to it in step 4.</span>
+                <div class="ca-hint" style="margin-bottom: 0;">A new key waits beside the one in use until you switch to it in step 4.</div>
             }
         }
     </FluentCard>
@@ -141,6 +164,10 @@ else
                 </thead>
                 <tbody>
                     @Record("Name", SuggestedName, "ca-name")
+                    @if (shown is not null)
+                    {
+                        @Record("Algorithm, which the CA reads from the key itself", shown.Algorithm, "ca-algorithm", copy: false)
+                    }
                     @if (shown is null)
                     {
                         <tr><td>The portal's public key</td><td colspan="2" style="opacity: .7;">Make a key in step 1 first.</td></tr>
@@ -234,6 +261,11 @@ else
     .ca-badge.manual { color: var(--colorNeutralForeground3, #6b6b6b); }
     .ca-key { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; justify-content: space-between;
         border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; padding: .75rem; margin-bottom: .75rem; }
+    .ca-make { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin-bottom: .5rem; }
+    .ca-make label { font-size: .9rem; }
+    .ca-select { font: inherit; font-size: .92rem; padding: .3rem .5rem; border-radius: 4px; color: inherit;
+        background: var(--colorNeutralBackground1, transparent); border: 1px solid var(--colorNeutralStroke1); max-width: 100%; }
+    .ca-select:focus-visible { outline: 2px solid var(--colorBrandBackground); outline-offset: 2px; }
     .ca-records { width: 100%; border-collapse: collapse; font-size: .92rem; }
     .ca-records th { text-align: left; font-weight: 600; opacity: .7; padding: .35rem .6rem .35rem 0; }
     .ca-records td { padding: .5rem .6rem .5rem 0; border-top: 1px solid var(--colorNeutralStroke2); vertical-align: top; }
@@ -260,6 +292,11 @@ else
     private string? _message;
     private string? _error;
     private bool _busy;
+    private string _algorithm = Sigyll.Contracts.RaCallAlgorithms.Es256;
+
+    private static string Describe(CaCallAlgorithmChoice choice) =>
+        (choice.Algorithm == Sigyll.Contracts.RaCallAlgorithms.Es256 ? "ES256 (EC P-256), read by every CA release" : $"{choice.Algorithm}, post-quantum")
+        + (choice.Unavailable is null ? "" : " (not available on this machine)");
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -326,8 +363,8 @@ else
 
     private Task MakeKey() => Do(async me =>
     {
-        await Keys.MakeKeyAsync(me);
-        return "Key made. Register its public half at the CA, then verify.";
+        var made = await Keys.MakeKeyAsync(me, _algorithm);
+        return $"{made.Algorithm} key made. Register its public half at the CA, then verify.";
     });
 
     private Task UseKey(CaCallKeyView key) => Do(async me =>

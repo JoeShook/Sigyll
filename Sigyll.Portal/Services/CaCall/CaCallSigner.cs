@@ -49,8 +49,11 @@ public sealed class CaCallSigner(
     private readonly Lazy<Held?> _configured = new(() => FromSettings(options.Value.CaCall.PrivateKey));
     private volatile Loaded? _loaded;
 
-    /// <summary>A private key ready to sign with, and the id the CA knows its public half by.</summary>
-    private sealed record Held(byte[] Pkcs8, string KeyId);
+    /// <summary>
+    /// A private key ready to sign with (PKCS #8 for ES256, the seed for ML-DSA), its algorithm, and the id the
+    /// CA knows its public half by.
+    /// </summary>
+    private sealed record Held(byte[] Material, string KeyId, string Algorithm);
 
     private sealed record Loaded(Held? Key, DateTimeOffset At);
 
@@ -62,17 +65,39 @@ public sealed class CaCallSigner(
     public string Audience => string.IsNullOrWhiteSpace(_options.Audience) ? RaCallToken.DefaultAudience : _options.Audience.Trim();
 
     /// <summary>The public half of the key from the settings, for the page to show; null when the key is the portal's own.</summary>
-    public (string KeyId, string PublicPem, string PublicJwk)? ConfiguredPublicKey()
+    public (string KeyId, string PublicPem, string PublicJwk, string Algorithm)? ConfiguredPublicKey()
     {
         if (_configured.Value is not { } held)
             return null;
         using var key = Open(held);
-        return (held.KeyId, key.ExportSubjectPublicKeyInfoPem(), RaCallKey.PublicJwk(key));
+        return (held.KeyId, key.PublicKeyPem(), key.PublicJwk(), held.Algorithm);
     }
 
+    /// <summary>
+    /// A key's private half as the text that is stored (then encrypted): a PKCS #8 PEM for ES256, as every
+    /// release has kept it, and the base64 of the seed for ML-DSA.
+    /// </summary>
+    internal static string Stored(RaCallSigningKey key) => RaCallAlgorithms.IsMlDsa(key.Algorithm)
+        ? Convert.ToBase64String(key.ExportPrivate())
+        : PemEncoding.WriteString("PRIVATE KEY", key.ExportPrivate());
+
     /// <summary>The token for one call, or null when the portal has no key to sign with.</summary>
-    public async ValueTask<string?> TokenAsync(string method, string pathAndQuery, ReadOnlyMemory<byte> body, CancellationToken ct = default) =>
-        await CurrentAsync(ct) is { } held ? Sign(held, method, pathAndQuery, body) : null;
+    public async ValueTask<string?> TokenAsync(string method, string pathAndQuery, ReadOnlyMemory<byte> body, CancellationToken ct = default)
+    {
+        if (await CurrentAsync(ct) is not { } held)
+            return null;
+        try
+        {
+            return Sign(held, method, pathAndQuery, body);
+        }
+        catch (PlatformNotSupportedException ex)
+        {
+            // The key in use was made where its algorithm exists and this machine lacks it. No other key signs in
+            // its place: the call goes out unsigned, and the CA says what it makes of that.
+            logger.LogError(ex, "The portal's CA call key ({Algorithm}) cannot sign on this machine; calls to the CA go unsigned until it can", held.Algorithm);
+            return null;
+        }
+    }
 
     /// <summary>A token signed with one stored key, in use or waiting: how a waiting key is tried before it is put in use.</summary>
     public string TokenWith(CaCallKey key, string method, string pathAndQuery, ReadOnlyMemory<byte> body) =>
@@ -118,17 +143,16 @@ public sealed class CaCallSigner(
 
     private Held Unprotect(CaCallKey stored)
     {
+        var text = protector.Unprotect(stored.ProtectedPrivateKey);
+        if (RaCallAlgorithms.IsMlDsa(stored.Algorithm))
+            return new Held(Convert.FromBase64String(text), stored.KeyId, stored.Algorithm);
         using var key = ECDsa.Create();
-        key.ImportFromPem(protector.Unprotect(stored.ProtectedPrivateKey));
-        return new Held(key.ExportPkcs8PrivateKey(), stored.KeyId);
+        key.ImportFromPem(text);
+        return new Held(key.ExportPkcs8PrivateKey(), stored.KeyId, RaCallAlgorithms.Es256);
     }
 
-    private static ECDsa Open(Held held)
-    {
-        var key = ECDsa.Create();
-        key.ImportPkcs8PrivateKey(held.Pkcs8, out _);
-        return key;
-    }
+    /// <exception cref="PlatformNotSupportedException">The key is an ML-DSA key and this machine has no ML-DSA.</exception>
+    private static RaCallSigningKey Open(Held held) => RaCallSigningKey.OpenPrivate(held.Algorithm, held.Material);
 
     private static Held? FromSettings(string? configured)
     {
@@ -136,20 +160,14 @@ public sealed class CaCallSigner(
             return null;
         try
         {
-            using var key = ECDsa.Create();
-            var text = configured.Trim();
-            if (text.Contains("-----BEGIN", StringComparison.Ordinal))
-                key.ImportFromPem(text);
-            else
-                key.ImportPkcs8PrivateKey(Convert.FromBase64String(string.Concat(text.Where(c => !char.IsWhiteSpace(c)))), out _);
-            // Reading its public half back checks the curve too: only P-256 signs ES256.
-            var keyId = RaCallKey.Parse(key.ExportSubjectPublicKeyInfoPem()).KeyId;
-            return new Held(key.ExportPkcs8PrivateKey(), keyId);
+            using var key = RaCallSigningKey.ReadPrivate(configured);
+            return new Held(key.ExportPrivate(), key.KeyId, key.Algorithm);
         }
         catch (Exception ex) when (ex is FormatException or CryptographicException or ArgumentException)
         {
             throw new InvalidOperationException(
-                "Portal:CaCall:PrivateKey does not read as an EC P-256 private key (PKCS #8, PEM with or without its BEGIN and END lines).");
+                "Portal:CaCall:PrivateKey does not read as an EC P-256 or ML-DSA private key (PKCS #8, PEM with or without its BEGIN and END lines). " +
+                ex.Message);
         }
     }
 }

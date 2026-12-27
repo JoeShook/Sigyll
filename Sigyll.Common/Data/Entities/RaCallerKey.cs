@@ -27,6 +27,12 @@ public class RaCallerKey
     /// <summary>The key alone, as a PEM public key.</summary>
     public string PublicKeyPem { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The one signature algorithm the key is taken with, by its JOSE name (<c>ES256</c>, <c>ML-DSA-65</c>, …),
+    /// read from the key when it was registered. Keys registered before this was kept are ES256.
+    /// </summary>
+    public string Algorithm { get; set; } = "ES256";
+
     public string CreatedBy { get; set; } = string.Empty;
 
     public DateTime CreatedAt { get; set; }

@@ -32,9 +32,33 @@ public sealed record RaCallerSettings(string Audience, IReadOnlyList<RaCallerSet
 {
     public sealed record ConfiguredKey(string Name, RaCallKey Key);
 
+    /// <summary>
+    /// The signature algorithms a call token is taken with (<c>Ra:CallAlgorithms</c>). A token signed any other
+    /// way is refused whatever its key, and a key of any other algorithm is not registered. Taking an algorithm
+    /// off the list ends its use without a change to the code.
+    /// </summary>
+    public IReadOnlyList<string> AllowedAlgorithms { get; init; } = RaCallAlgorithms.DefaultAllowed;
+
+    /// <summary>Why a key of this algorithm is not taken here; null when it is.</summary>
+    public string? Refuses(string algorithm) =>
+        AllowedAlgorithms.Contains(algorithm)
+            ? null
+            : $"This CA takes calls signed with {string.Join(" or ", AllowedAlgorithms)}, not {algorithm} (Ra:CallAlgorithms).";
+
     /// <summary>Reads the keys the settings name. A key that does not read stops the app from starting, with the reason.</summary>
-    public static RaCallerSettings From(string? audience, IEnumerable<RaConfiguredCallerKey>? keys, bool sharedKeyAccepted)
+    /// <param name="algorithms">The algorithms taken; unset or empty gives <see cref="RaCallAlgorithms.DefaultAllowed"/>.</param>
+    public static RaCallerSettings From(
+        string? audience, IEnumerable<RaConfiguredCallerKey>? keys, bool sharedKeyAccepted, IEnumerable<string?>? algorithms = null)
     {
+        IReadOnlyList<string> allowed;
+        try
+        {
+            allowed = RaCallAlgorithms.Read(algorithms);
+        }
+        catch (FormatException ex)
+        {
+            throw new InvalidOperationException($"Ra:CallAlgorithms does not read. {ex.Message}");
+        }
         var read = new List<ConfiguredKey>();
         foreach (var (configured, index) in (keys ?? []).Select((k, i) => (k, i)))
         {
@@ -51,7 +75,13 @@ public sealed record RaCallerSettings(string Audience, IReadOnlyList<RaCallerSet
                 throw new InvalidOperationException($"Ra:CallerKeys:{index}:PublicKey does not read as a key. {ex.Message}");
             }
         }
-        return new RaCallerSettings(string.IsNullOrWhiteSpace(audience) ? RaCallToken.DefaultAudience : audience.Trim(), read, sharedKeyAccepted);
+        if (read.FirstOrDefault(k => !allowed.Contains(k.Key.Algorithm)) is { } unlisted)
+            throw new InvalidOperationException(
+                $"The key '{unlisted.Name}' in Ra:CallerKeys is an {unlisted.Key.Algorithm} key, and Ra:CallAlgorithms takes only {string.Join(", ", allowed)}.");
+        return new RaCallerSettings(string.IsNullOrWhiteSpace(audience) ? RaCallToken.DefaultAudience : audience.Trim(), read, sharedKeyAccepted)
+        {
+            AllowedAlgorithms = allowed,
+        };
     }
 
     /// <summary>
@@ -91,7 +121,9 @@ public sealed record RaCallerCheck(bool Accepted, string? CallerName, string? Ke
 /// <summary>
 /// Decides whether a call to the RA API was signed by a key the CA knows: one an Admin registered
 /// (<see cref="RaCallerKeyService"/>) or one the deployment's settings name. The key must stand (not revoked, not
-/// expired), the token must fit the request it came with, and its id must not have been taken before.
+/// expired), the token must fit the request it came with, and its id must not have been taken before. The token's
+/// algorithm must be one the CA takes (<see cref="RaCallerSettings.AllowedAlgorithms"/>) and the very one its key
+/// was registered with.
 /// </summary>
 /// <remarks>
 /// Token ids are remembered in this instance's memory for as long as the token could still be taken. Several
@@ -111,19 +143,22 @@ public sealed class RaCallAuthenticator(IDbContextFactory<SigyllDbContext> dbFac
     public async Task<RaCallerCheck> AuthenticateAsync(
         string token, string method, string pathAndQuery, string bodyHash, CancellationToken ct = default)
     {
-        if (RaCallToken.KeyIdOf(token) is not { } keyId)
+        if (RaCallToken.HeaderOf(token) is not var (algorithm, keyId))
             return RaCallerCheck.Refused("it is not a call token");
+        if (!settings.AllowedAlgorithms.Contains(algorithm))
+            return RaCallerCheck.Refused($"it is signed with {algorithm}, which this CA does not take (Ra:CallAlgorithms)", keyId);
 
         var now = _time.GetUtcNow();
         string name;
         string publicKeyPem;
+        string keyAlgorithm;
         int? registeredId = null;
         DateTime? lastUsed = null;
         if (settings.ConfiguredKeys.FirstOrDefault(k => k.Key.KeyId == keyId) is { } configured)
         {
             if (configured.Key.ExpiresAt <= now.UtcDateTime)
                 return RaCallerCheck.Refused($"the key '{configured.Name}' from the settings expired at {configured.Key.ExpiresAt:u}", keyId);
-            (name, publicKeyPem) = (configured.Name, configured.Key.PublicKeyPem);
+            (name, publicKeyPem, keyAlgorithm) = (configured.Name, configured.Key.PublicKeyPem, configured.Key.Algorithm);
         }
         else
         {
@@ -135,11 +170,16 @@ public sealed class RaCallAuthenticator(IDbContextFactory<SigyllDbContext> dbFac
                 return RaCallerCheck.Refused($"the key '{registered.Name}' was revoked at {revoked:u}", keyId);
             if (registered.ExpiresAt <= now.UtcDateTime)
                 return RaCallerCheck.Refused($"the key '{registered.Name}' expired at {registered.ExpiresAt:u}", keyId);
-            (name, publicKeyPem, registeredId, lastUsed) = (registered.Name, registered.PublicKeyPem, registered.Id, registered.LastUsedAt);
+            (name, publicKeyPem, keyAlgorithm, registeredId, lastUsed) =
+                (registered.Name, registered.PublicKeyPem, registered.Algorithm, registered.Id, registered.LastUsedAt);
         }
 
-        using var key = System.Security.Cryptography.ECDsa.Create();
-        key.ImportFromPem(publicKeyPem);
+        if (keyAlgorithm != algorithm)
+            return RaCallerCheck.Refused($"it says it is signed with {algorithm}, and the key '{name}' is an {keyAlgorithm} key", keyId);
+        if (RaCallAlgorithms.Unavailable(algorithm) is { } unavailable)
+            return RaCallerCheck.Refused($"the key '{name}' cannot be checked here. {unavailable}", keyId);
+
+        using var key = RaCallSigningKey.OpenPublic(keyAlgorithm, publicKeyPem);
         var check = RaCallToken.Verify(token, key, settings.Audience, method, pathAndQuery, bodyHash, now);
         if (!check.Ok)
             return RaCallerCheck.Refused(check.Problem!, keyId);
