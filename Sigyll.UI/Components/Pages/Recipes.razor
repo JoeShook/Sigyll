@@ -110,7 +110,7 @@ else
     }
 }
 
-<SgDialog @bind-Hidden="@dialogHidden" Style="min-width: min(860px, 96vw); max-height: 86vh; overflow: auto;" Resizable="true">
+<SgDialog @bind-Hidden="@dialogHidden" Style="min-width: min(860px, 96vw); max-height: 86vh;" Resizable="true">
     <Header>@(editingId is null ? "New recipe" : Access.CanAdminister ? "Edit recipe" : "Recipe")</Header>
     <Body>
         <FluentTextInput Id="recipe-name" @bind-Value="editName" Label="Name" Style="width: 100%;" Disabled="@(!Access.CanAdminister)"
