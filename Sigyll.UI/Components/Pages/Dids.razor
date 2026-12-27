@@ -60,7 +60,7 @@
 </FluentCard>
 
 <SgDialog @bind-Hidden="@mintDialogHidden"
-              Style="min-width: 600px; max-height: 80vh; overflow: auto;" Resizable="true">
+              Style="min-width: 600px; max-height: 80vh;" Resizable="true">
     <Header>Mint DID</Header>
     <Body>
         <FluentSelect TOption="TrustDomainOption" TValue="TrustDomainOption" Items="@trustDomainOptions"
@@ -99,7 +99,7 @@
 </SgDialog>
 
 <SgDialog @bind-Hidden="@detailDialogHidden"
-              Style="min-width: 800px; max-height: 85vh; overflow: auto;" Resizable="true">
+              Style="min-width: 800px; max-height: 85vh;" Resizable="true">
     <Header>DID Document</Header>
     <Body>
         @if (selectedDetail != null)
