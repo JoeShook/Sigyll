@@ -84,6 +84,51 @@ public class LookScreenshots
         ("dialog-new-operator", "/admin/operators", "New Operator"),
     ];
 
+    // Sizes of the open dialog: its panel, and inside it the header, the part that scrolls and the buttons.
+    private const string OpenDialogSizes = """
+        () => {
+            const dialog = [...document.querySelectorAll('fluent-dialog')].find(d => d.shadowRoot?.querySelector('dialog')?.open);
+            if (!dialog) return null;
+            const panel = dialog.shadowRoot.querySelector('dialog');
+            const body = dialog.querySelector('fluent-dialog-body');
+            const part = name => body.shadowRoot.querySelector('.' + name);
+            const box = panel.getBoundingClientRect();
+            return JSON.stringify({
+                width: box.width,
+                sideways: panel.scrollWidth - panel.clientWidth,
+                down: panel.scrollHeight - panel.clientHeight,
+                headerAbove: box.top - part('title').getBoundingClientRect().top,
+                buttonsBelow: part('actions').getBoundingClientRect().bottom - box.bottom,
+                belowScreen: box.bottom - innerHeight,
+            });
+        }
+        """;
+
+    private sealed record DialogSizes(double Width, double Sideways, double Down, double HeaderAbove, double ButtonsBelow, double BelowScreen);
+
+    private static async Task<DialogSizes?> DialogSizesAsync(IPage page) =>
+        await page.EvaluateAsync<string?>(OpenDialogSizes) is { } json
+            ? System.Text.Json.JsonSerializer.Deserialize<DialogSizes>(json, System.Text.Json.JsonSerializerOptions.Web)
+            : null;
+
+    private static async Task<double> DialogWidthAsync(IPage page) =>
+        (await DialogSizesAsync(page))!.Width;
+
+    /// <summary>
+    /// The open dialog's panel has nothing to scroll to, sideways or down: what is too tall for it scrolls
+    /// between the header and the buttons, which both stay inside the panel, and the panel is on the screen.
+    /// </summary>
+    private static async Task DialogFitsAsync(IPage page, string picture)
+    {
+        var sizes = await DialogSizesAsync(page);
+        sizes.ShouldNotBeNull($"{picture}: no dialog is open");
+        sizes.Sideways.ShouldBeLessThanOrEqualTo(0, $"{picture}: the panel scrolls sideways");
+        sizes.Down.ShouldBeLessThanOrEqualTo(1, $"{picture}: the panel itself scrolls down");
+        sizes.HeaderAbove.ShouldBeLessThanOrEqualTo(1, $"{picture}: the header is above the panel");
+        sizes.ButtonsBelow.ShouldBeLessThanOrEqualTo(1, $"{picture}: the buttons are below the panel");
+        sizes.BelowScreen.ShouldBeLessThanOrEqualTo(1, $"{picture}: the panel runs off the screen");
+    }
+
     // A row of the Trust Domains tree to select, for a picture of its details on a tall screen.
     private static readonly (string Name, string Row)[] Details =
     [
@@ -234,6 +279,21 @@ public class LookScreenshots
                     await page.Locator("fluent-button", new() { HasText = button }).First.ClickAsync();
                     await page.WaitForTimeoutAsync(1500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
+                    await DialogFitsAsync(page, $"{shape}-{theme}-{name}");
+                    if (name == "dialog-edit-recipe" && shape == "desktop")
+                    {
+                        // Dragged wider by its handle, it is wider and still has nothing to scroll sideways to.
+                        var before = await DialogWidthAsync(page);
+                        var handle = await page.Locator("fluent-dialog .sigil-resize-handle").Last.BoundingBoxAsync();
+                        handle.ShouldNotBeNull();
+                        await page.Mouse.MoveAsync(handle.X + handle.Width / 2, handle.Y + handle.Height / 2);
+                        await page.Mouse.DownAsync();
+                        await page.Mouse.MoveAsync(handle.X + handle.Width / 2 + 120, handle.Y + handle.Height / 2, new() { Steps = 6 });
+                        await page.Mouse.UpAsync();
+                        (await DialogWidthAsync(page)).ShouldBeGreaterThan(before + 200);
+                        await DialogFitsAsync(page, $"{shape}-{theme}-{name}, dragged wider");
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-wider.png") });
+                    }
                     if (name == "dialog-add-profile")
                     {
                         // Further down: the other keys the profile allows, with two ticked.
@@ -319,6 +379,7 @@ public class LookScreenshots
                     }
                     await page.WaitForTimeoutAsync(1500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
+                    await DialogFitsAsync(page, $"{shape}-{theme}-{name}");
                     if (name == "dialog-issue-certificate")
                     {
                         // Under Extensions: the addresses the certificate will carry, which are the issuing CA's.
