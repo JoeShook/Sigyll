@@ -105,15 +105,14 @@ public class CrlAutoRenewalJob : IRecurringJobDefinition
     }
 
     /// <summary>
-    /// Puts the CA's certificate back wherever the certificates it issued say it is and it is missing. Relying
+    /// Puts the CA's certificate back at each of its addresses where it is missing. Relying
     /// parties follow that address to build a chain, so it is kept up like the CRL.
     /// </summary>
     private async Task RestoreCertificateAsync(SigyllDbContext db, CaCertificate ca, CancellationToken ct)
     {
         try
         {
-            var issued = await PublishedLocations.IssuedAddressesAsync(db, ca.Id, ct);
-            await IssuerPublishing.EnsureAsync(db, _publishedFiles, ca, [], issued.Certificate, _logger, ct);
+            await IssuerPublishing.EnsureAsync(db, _publishedFiles, ca, _logger, crl: false, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

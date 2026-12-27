@@ -1,0 +1,241 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+   See LICENSE in the project root for license information. *@
+
+@* Where a CA's CRL and certificate are published. The addresses belong to the CA: every certificate it issues names
+   the written ones, and Sigyll publishes at all of them it can reach. An Admin changes them here and nowhere else. *@
+
+@using Microsoft.JSInterop
+@using Sigyll.Common.Services.Publishing
+@inject CaAddressService Addresses
+@inject OperatorAccess Access
+@inject IToastService ToastService
+@inject IDialogService DialogService
+@inject IJSRuntime JS
+
+<div class="sg-addresses" id="ca-published-addresses">
+    @if (failure != null)
+    {
+        <FluentMessageBar Intent="@MessageBarIntent.Error" AllowDismiss="false">@failure</FluentMessageBar>
+    }
+    else if (view == null)
+    {
+        <div style="opacity: 0.7;">Reading the addresses…</div>
+    }
+    else if (!editing)
+    {
+        <p class="sg-addresses-lede">
+            Every certificate this CA issues names the addresses marked "Written into certificates". Certificates
+            already issued keep the addresses they carry.
+        </p>
+        @if (view.Addresses.Count == 0)
+        {
+            <FluentMessageBar Id="ca-addresses-none" Intent="@MessageBarIntent.Warning" AllowDismiss="false">
+                This CA has no published addresses.
+                @(view.HasBaseUrl
+                    ? "A certificate profile that includes a CRL or issuer address cannot be issued from it until it has."
+                    : "Its trust domain has no base URL to build them from: add one in the trust domain's settings, or type full addresses here.")
+            </FluentMessageBar>
+        }
+        @foreach (var kind in Kinds)
+        {
+            var rows = view.Addresses.Where(a => a.Kind == kind).ToList();
+            if (rows.Count == 0) continue;
+            <div class="sg-addresses-kind">@Heading(kind)</div>
+            <ul class="sg-addresses-list">
+                @foreach (var address in rows)
+                {
+                    <li class="sg-address">
+                        <code class="sg-address-url">@address.Url</code>
+                        <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small" Class="copy-address"
+                                      IconStart="@(new Icons.Regular.Size16.Copy())" title="Copy the address"
+                                      aria-label="@($"Copy {address.Url}")" OnClick="@(() => CopyAsync(address.Url))" />
+                        <span class="sg-address-facts">
+                            <span class="@(address.IsWritten ? "sg-address-fact strong" : "sg-address-fact")">@(address.IsWritten ? "Written into certificates" : "Also published at")</span>
+                            <span class="sg-address-fact" title="@PublishTitle(address)">@(address.SigyllPublishes ? "Sigyll writes the file" : "Not under a publishing location: someone else must put the file there")</span>
+                            @if (address.InUse)
+                            {
+                                <span class="sg-address-fact" title="An unexpired certificate from this CA names this address">In use</span>
+                            }
+                        </span>
+                    </li>
+                }
+            </ul>
+        }
+        <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap;">
+            <FluentButton Id="ca-addresses-edit" Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
+                          IconStart="@(new Icons.Regular.Size16.Edit())" OnClick="StartEdit" Disabled="@(!Access.CanAdminister)"
+                          title="@(Access.CanAdminister ? "Change where this CA publishes" : "Only an Admin can change a CA's addresses")">
+                Edit addresses
+            </FluentButton>
+        </FluentStack>
+    }
+    else
+    {
+        <p class="sg-addresses-lede">
+            Type full addresses. One marked "Write into certificates" goes into every certificate this CA issues from now
+            on. One that is not is only published at, for certificates already in use that point there.
+        </p>
+        @foreach (var kind in Kinds)
+        {
+            <div class="sg-addresses-kind">@Heading(kind)</div>
+            @foreach (var row in draft.Where(r => r.Kind == kind).ToList())
+            {
+                <div class="sg-address-edit">
+                    <FluentTextInput @bind-Value="row.Url" Style="flex: 1 1 20rem; min-width: 0;" aria-label="@($"{Heading(kind)} address")"
+                                     Placeholder="@(kind == CaAddressKind.Crl ? "http://pki.example.com/crls/My CA.crl" : "http://pki.example.com/certs/My CA.cer")" />
+                    <FluentCheckbox @bind-Value="row.IsWritten" Label="Write into certificates" />
+                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size16.Delete())"
+                                  title="Remove this address" aria-label="@($"Remove {row.Url}")" OnClick="@(() => draft.Remove(row))" />
+                </div>
+            }
+            <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size16.Add())"
+                          OnClick="@(() => draft.Add(new Draft { Kind = kind, IsWritten = !draft.Any(r => r.Kind == kind && r.IsWritten) }))">
+                Add @(kind == CaAddressKind.Crl ? "a CRL address" : "a certificate address")
+            </FluentButton>
+        }
+        @if (error != null)
+        {
+            <FluentMessageBar Id="ca-addresses-error" Intent="@MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
+        }
+        <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap;">
+            <FluentButton Id="ca-addresses-save" Appearance="ButtonAppearance.Primary" Size="ButtonSize.Small" OnClick="SaveAsync" Loading="@saving">Save addresses</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" OnClick="@(() => editing = false)" Disabled="@saving">Cancel</FluentButton>
+            @if (view.Defaults.Count > 0)
+            {
+                <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small" OnClick="AddDefaults" Disabled="@saving"
+                              title="Adds crls/{name}.crl and certs/{name}.cer under each base URL of the trust domain">
+                    Add the default layout
+                </FluentButton>
+            }
+        </FluentStack>
+    }
+</div>
+
+@code {
+    private static readonly CaAddressKind[] Kinds = [CaAddressKind.Crl, CaAddressKind.Certificate];
+
+    /// <summary>The CA whose addresses are shown.</summary>
+    [Parameter, EditorRequired] public int CaId { get; set; }
+
+    private CaAddressesView? view;
+    private string? failure;
+    private string? error;
+    private bool editing;
+    private bool saving;
+    private List<Draft> draft = [];
+    private int loadedFor;
+
+    private sealed class Draft
+    {
+        public CaAddressKind Kind { get; set; }
+        public string Url { get; set; } = string.Empty;
+        public bool IsWritten { get; set; }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedFor == CaId) return;
+        loadedFor = CaId;
+        editing = false;
+        await Access.LoadAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            view = await Addresses.GetAsync(CaId);
+            failure = view == null ? "The CA was not found." : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            failure = $"The addresses could not be read: {ex.Message}";
+        }
+    }
+
+    private static string Heading(CaAddressKind kind) =>
+        kind == CaAddressKind.Crl ? "CRL (CRL Distribution Point)" : "CA certificate (Authority Information Access)";
+
+    private static string PublishTitle(CaAddressView address) => address.SigyllPublishes
+        ? "The address is under a base URL of the trust domain that has a publishing location"
+        : "No base URL of the trust domain with a publishing location covers this address";
+
+    private void StartEdit()
+    {
+        draft = view!.Addresses.Select(a => new Draft { Kind = a.Kind, Url = a.Url, IsWritten = a.IsWritten }).ToList();
+        error = null;
+        editing = true;
+    }
+
+    private void AddDefaults()
+    {
+        foreach (var entry in view!.Defaults.Where(d => !draft.Any(r => r.Kind == d.Kind && r.Url.Trim() == d.Url)))
+            draft.Add(new Draft { Kind = entry.Kind, Url = entry.Url, IsWritten = !draft.Any(r => r.Kind == entry.Kind && r.IsWritten) });
+    }
+
+    private async Task SaveAsync()
+    {
+        if (saving) return;
+        error = null;
+
+        var entries = draft.Where(r => !string.IsNullOrWhiteSpace(r.Url))
+            .OrderBy(r => r.Kind).ThenByDescending(r => r.IsWritten)
+            .Select(r => new CaAddressEntry(r.Kind, r.Url, r.IsWritten)).ToList();
+        var (checkedEntries, problem) = CaAddresses.Check(entries);
+        if (checkedEntries == null)
+        {
+            error = problem;
+            return;
+        }
+
+        // An address certificates in use still name: taking it away leaves them pointing at a file nobody keeps up.
+        var dropped = view!.Addresses
+            .Where(a => a.InUse && !checkedEntries.Any(e => e.Kind == a.Kind && e.Url == a.Url))
+            .Select(a => a.Url).ToList();
+        if (dropped.Count > 0)
+        {
+            var asked = await DialogService.ShowConfirmationAsync(
+                $"Unexpired certificates from this CA still name:\n\n{string.Join("\n", dropped.Select(u => $"  • {u}"))}\n\n" +
+                "If you remove it, Sigyll stops keeping the file there up to date, and those certificates will point at a CRL that goes stale or a certificate that is not replaced. Remove anyway?",
+                "Address still in use", "Remove", "Keep it");
+            if (asked.Cancelled)
+                return;
+        }
+
+        saving = true;
+        try
+        {
+            var result = await Addresses.SaveAsync(CaId, checkedEntries);
+            if (!result.Saved)
+            {
+                error = result.Error;
+                return;
+            }
+
+            editing = false;
+            await LoadAsync();
+            if (result.PublishProblem != null)
+                ToastService.ShowWarning($"The addresses were saved. {result.PublishProblem}");
+            else
+                ToastService.ShowSuccess("Published addresses saved. New certificates from this CA name them.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            error = $"The addresses were not saved: {ex.Message}";
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task CopyAsync(string value)
+    {
+        if (await JS.InvokeAsync<bool>("sigilCopyText", value))
+            ToastService.ShowSuccess("Address copied");
+        else
+            ToastService.ShowError("The browser would not copy it. Select the text and copy it by hand.");
+    }
+}

@@ -171,7 +171,7 @@ public class CrlGenerationServiceTests
     }
 
     [Fact]
-    public async Task TheCrlAndTheCaCertificate_ArePublishedWhereIssuedCertificatesPoint()
+    public async Task TheCrlAndTheCaCertificate_ArePublishedAtTheCasAddresses_AndWhereItsCertificatesAlreadyPoint()
     {
         var (caId, subCaCert) = await SeedImportedSubCaAsync("RSA");
         string caName;
@@ -184,7 +184,7 @@ public class CrlGenerationServiceTests
                 TrustDomainId = ca.TrustDomainId, Url = "http://ca.example.test", PublishingBasePath = "gs://ca-files"
             });
 
-            // A certificate this CA issued: it says where the CA's CRL and certificate are looked for.
+            // A certificate this CA issued before it had addresses of its own: relying parties look where it says.
             using var leafKey = RSA.Create(2048);
             var request = new CertificateRequest("CN=leaf", leafKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             request.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension(
@@ -215,15 +215,30 @@ public class CrlGenerationServiceTests
         (await crls.GenerateCrlAsync(caId)).IsSuccess.ShouldBeTrue();
         (await certificates.PublishAiaCertificateAsync(caId)).Success.ShouldBeTrue();
 
-        // Under the base URL, the addresses decide; the address on another host is not this trust domain's to publish.
-        store.Objects.Keys.OrderBy(k => k).ShouldBe(
-            ["gs://ca-files/certs/intermediates/Imported_Sub.cer", "gs://ca-files/crl/Imported Sub.crl"]);
+        // The CA's first addresses are the default layout, which new certificates will name, and the ones its
+        // certificate already names. The address on another host is not this trust domain's to publish.
+        store.Objects.Keys.OrderBy(k => k, StringComparer.Ordinal).ShouldBe(
+        [
+            $"gs://ca-files/certs/{caName}.cer", "gs://ca-files/certs/intermediates/Imported_Sub.cer",
+            "gs://ca-files/crl/Imported Sub.crl", $"gs://ca-files/crls/{caName}.crl",
+        ]);
         store.Objects["gs://ca-files/certs/intermediates/Imported_Sub.cer"].Bytes.ShouldBe(subCaCert.RawData);
-        store.Objects.Keys.ShouldNotContain($"gs://ca-files/crls/{caName}.crl");
+        store.Objects[$"gs://ca-files/certs/{caName}.cer"].Bytes.ShouldBe(subCaCert.RawData);
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await CaAddresses.OfAsync(db, caId)).Entries.ShouldBe(
+            [
+                new CaAddressEntry(CaAddressKind.Crl, $"http://ca.example.test/crls/{caName}.crl", true),
+                new CaAddressEntry(CaAddressKind.Crl, "http://ca.example.test/crl/Imported%20Sub.crl", false),
+                new CaAddressEntry(CaAddressKind.Crl, "http://elsewhere.example.test/crl/Other.crl", false),
+                new CaAddressEntry(CaAddressKind.Certificate, $"http://ca.example.test/certs/{caName}.cer", true),
+                new CaAddressEntry(CaAddressKind.Certificate, "http://ca.example.test/certs/intermediates/Imported_Sub.cer", false),
+            ]);
+        }
 
-        // Both are there already, so issuing again publishes nothing more.
+        // All four are there already, so issuing again publishes nothing more.
         await certificates.EnsureIssuerPublishedAsync(caId);
-        store.Writes.ShouldBe(2);
+        store.Writes.ShouldBe(4);
 
         // A lost CRL comes back at the same address, without a new CRL being signed.
         store.Objects.Remove("gs://ca-files/crl/Imported Sub.crl");
@@ -320,7 +335,7 @@ public class CrlGenerationServiceTests
     }
 
     [Fact]
-    public async Task EveryAddressAnUnexpiredCertificateNames_GetsTheCrl()
+    public async Task EveryAddressAnUnexpiredCertificateNamedWhenTheCaGotItsAddresses_GetsTheCrl()
     {
         var (caId, _) = await SeedImportedSubCaAsync("RSA");
         var (service, store, _) = await PublishingToABucketAsync(caId);
@@ -334,15 +349,16 @@ public class CrlGenerationServiceTests
 
         (await service.GenerateCrlAsync(caId)).IsSuccess.ShouldBeTrue();
 
-        store.Objects.Keys.Order().ShouldBe(
-            ["gs://ca-files/lab/crl/OldName.crl", "gs://ca-files/lab/crls/New Name.crl"]);
+        store.Objects.Keys.Order(StringComparer.Ordinal).ShouldBe(
+            ["gs://ca-files/lab/crl/OldName.crl", "gs://ca-files/lab/crls/New Name.crl", "gs://ca-files/lab/crls/imported-sub-ca.crl"]);
         store.Objects["gs://ca-files/lab/crl/OldName.crl"].Bytes
             .ShouldBe(store.Objects["gs://ca-files/lab/crls/New Name.crl"].Bytes);
 
-        // A certificate issued afterwards, naming a third address, is seen on the next publish.
+        // From then on the CA's addresses decide. A certificate that turns up naming a third address moves nothing:
+        // an operator adds the address on the CA's page if the CRL should be there too.
         await IssueNamingAsync(caId, subCaCert, "http://ca.example.test/crl/Third.crl", count: 1);
         await service.PublishCrlAsync(caId);
-        store.Objects.Keys.ShouldContain("gs://ca-files/lab/crl/Third.crl");
+        store.Objects.Keys.ShouldNotContain("gs://ca-files/lab/crl/Third.crl");
     }
 
     /// <summary>End-entity certificates from this CA whose CRL Distribution Point is <paramref name="crlAddress"/>.</summary>

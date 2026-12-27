@@ -19,6 +19,7 @@ using Microsoft.JSInterop;
 using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Services;
+using Sigyll.Common.Services.Publishing;
 using Sigyll.Common.Services.Export;
 using Sigyll.Common.Services.Pqc;
 using Sigyll.Common.Services.Jobs;
@@ -231,8 +232,6 @@ public partial class CertificateExplorer : IDisposable
     private string issuanceCertName = string.Empty;
     private DateTime? issuanceNotBeforeNullable = DateTime.UtcNow;
     private DateTime? issuanceNotAfterNullable = DateTime.UtcNow.AddYears(1);
-    private List<IssuanceUrlEntry> issuanceCdpUrls = new();
-    private List<IssuanceUrlEntry> issuanceAiaUrls = new();
     private List<IssuanceSanEntry> issuanceSans = new();
     private List<SanList> profileSanLists = new();
     private bool sanPickerDialogHidden = true;
@@ -259,20 +258,36 @@ public partial class CertificateExplorer : IDisposable
     private List<string> renewalOriginalCdpUrls = new();
     private List<string> renewalOriginalAiaUrls = new();
     private List<string> urlChangeWarnings = new();
-    private bool noBaseUrlsWarning;
+    // Why the selected profile can't be issued from this CA: it includes an address the CA has none of.
+    private string? missingCaAddress;
 
-    // What the issuance core will write if the operator leaves the addresses alone. Different lists are sent as an
-    // override, which the core records as set by hand.
+    // The issuing CA's own written addresses, and the ones of them the selected profile puts into the certificate.
+    // They are shown, not typed: the issuance core writes them, and they change on the CA's page.
+    private CaAddressSet issuerAddresses = CaAddressSet.None;
     private List<string> derivedCdpUrls = new();
     private List<string> derivedAiaUrls = new();
 
-    private bool AddressesSetByHand => selectedProfile != null
-        && !(ListedAddresses(selectedProfile.IncludeCdp, issuanceCdpUrls).SequenceEqual(derivedCdpUrls)
-             && ListedAddresses(selectedProfile.IncludeAia, issuanceAiaUrls).SequenceEqual(derivedAiaUrls));
+    // A profile that makes a CA: where the new CA will publish. The default layout unless the operator changes it.
+    private List<string> issuanceBaseUrls = new();
+    private bool newCaAddressesEdited;
+    private List<NewCaAddressEntry> newCaAddresses = new();
 
-    private static List<string> ListedAddresses(bool included, List<IssuanceUrlEntry> entries) => included
-        ? entries.Where(u => !string.IsNullOrWhiteSpace(u.Value)).Select(u => u.Value).ToList()
-        : new List<string>();
+    private bool SelectedProfileMakesCa =>
+        selectedProfile?.CertificateType is CertificateType.RootCa or CertificateType.IntermediateCa;
+
+    private string NewCaName => string.IsNullOrWhiteSpace(issuanceCertName)
+        ? ExtractCommonName(issuanceSubjectDn)
+        : issuanceCertName.Trim();
+
+    private List<CaAddressEntry> ProposedNewCaAddresses() =>
+        NewCaName.Length == 0 ? [] : CaAddresses.Defaults(issuanceBaseUrls, NewCaName);
+
+    private void EditNewCaAddresses()
+    {
+        newCaAddresses = ProposedNewCaAddresses()
+            .Select(a => new NewCaAddressEntry { Kind = a.Kind, Url = a.Url }).ToList();
+        newCaAddressesEdited = true;
+    }
 
     // Impact confirmation dialog (shared by delete / revoke flows)
     private bool impactDialogHidden = true;
@@ -2766,14 +2781,24 @@ public partial class CertificateExplorer : IDisposable
         issuingCaIdForIssuance = issuingCaId;
         issuingCaNameForIssuance = issuingCaName;
         issuingCaNotAfter = null;
+        issuerAddresses = CaAddressSet.None;
+        missingCaAddress = null;
+        newCaAddressesEdited = false;
+        newCaAddresses = new();
 
         await using var db = await DbFactory.CreateDbContextAsync();
+        issuanceBaseUrls = await CaAddresses.BaseUrlsAsync(db, TrustDomainId);
 
-        // Load issuing CA's NotAfter to clamp validity
+        // Load issuing CA's NotAfter to clamp validity, and the addresses its certificates name
         if (issuingCaId.HasValue)
         {
             var ca = await db.CaCertificates.FindAsync(issuingCaId.Value);
             issuingCaNotAfter = ca?.NotAfter;
+            if (ca != null)
+            {
+                await CaAddresses.EnsureFilledAsync(db, ca);
+                issuerAddresses = await CaAddresses.OfAsync(db, ca.Id);
+            }
         }
 
         // Only the profiles this trust domain offers: the CA refuses any other.
@@ -2952,20 +2977,24 @@ public partial class CertificateExplorer : IDisposable
             desiredNotAfter = issuingCaNotAfter.Value;
         issuanceNotAfterNullable = desiredNotAfter;
 
-        var baseUrls = (selectedTrustDomain?.BaseUrls ?? new())
-            .Select(bu => bu.Url).ToList();
         var validator = IssuanceService.Validator;
-        // The same rule the issuance core applies; a self-signed certificate has no issuer to point at.
-        var (newCdpUrls, newAiaUrls) = issuingCaIdForIssuance.HasValue
-            ? IssuanceAddressRules.Expand(validator, profile, baseUrls, issuingCaNameForIssuance)
-            : (new List<string>(), new List<string>());
+        // What the issuance core will write: the issuing CA's own addresses, where the profile includes them.
+        // A self-signed certificate has no issuer to point at.
+        var hasIssuer = issuingCaIdForIssuance.HasValue;
+        var newCdpUrls = hasIssuer && profile.IncludeCdp ? issuerAddresses.Written(CaAddressKind.Crl).ToList() : new List<string>();
+        var newAiaUrls = hasIssuer && profile.IncludeAia ? issuerAddresses.Written(CaAddressKind.Certificate).ToList() : new List<string>();
         derivedCdpUrls = newCdpUrls;
         derivedAiaUrls = newAiaUrls;
 
         urlChangeWarnings.Clear();
 
-        // An address still holding {BaseUrl} could not be finished: the trust domain has no base URL.
-        noBaseUrlsWarning = IssuanceAddressRules.IsUnfinished(newCdpUrls.Concat(newAiaUrls));
+        var lacking = !hasIssuer ? null
+            : profile.IncludeCdp && newCdpUrls.Count == 0 ? "a CRL address"
+            : profile.IncludeAia && newAiaUrls.Count == 0 ? "an issuer address"
+            : null;
+        missingCaAddress = lacking == null ? null
+            : $"Profile '{profile.Name}' includes {lacking}, and {issuingCaNameForIssuance} has none to write into certificates. " +
+              "Close this dialog, open that CA and set one under Published addresses, or choose a profile without it.";
 
         if (isRenewMode && renewalOriginalCdpUrls.Count + renewalOriginalAiaUrls.Count > 0)
         {
@@ -2974,9 +3003,6 @@ public partial class CertificateExplorer : IDisposable
                 newCdpUrls, newAiaUrls);
             urlChangeWarnings.AddRange(warnings.Select(w => w.Message));
         }
-
-        issuanceCdpUrls = newCdpUrls.Select(u => new IssuanceUrlEntry { Value = u }).ToList();
-        issuanceAiaUrls = newAiaUrls.Select(u => new IssuanceUrlEntry { Value = u }).ToList();
 
         if (isRenewMode)
         {
@@ -3116,8 +3142,28 @@ public partial class CertificateExplorer : IDisposable
 
         try
         {
-            var cdpUrls = ListedAddresses(selectedProfile.IncludeCdp, issuanceCdpUrls);
-            var aiaUrls = ListedAddresses(selectedProfile.IncludeAia, issuanceAiaUrls);
+            // A certificate signed by a CA carries every address its profile includes; the issuance core refuses otherwise.
+            if (missingCaAddress != null)
+            {
+                ToastService.ShowCopyableError(missingCaAddress);
+                return;
+            }
+
+            // The new CA's own addresses, when the operator changed them from the default layout.
+            List<CaAddressEntry>? chosenCaAddresses = null;
+            if (SelectedProfileMakesCa && newCaAddressesEdited)
+            {
+                var (checkedAddresses, addressError) = CaAddresses.Check(newCaAddresses
+                    .Where(a => !string.IsNullOrWhiteSpace(a.Url))
+                    .OrderBy(a => a.Kind)
+                    .Select(a => new CaAddressEntry(a.Kind, a.Url, true)));
+                if (checkedAddresses == null)
+                {
+                    ToastService.ShowCopyableError(addressError!);
+                    return;
+                }
+                chosenCaAddresses = checkedAddresses;
+            }
 
             // Ensure the issuing CA's cert and CRL are published before validating URLs
             if (issuingCaIdForIssuance.HasValue)
@@ -3125,24 +3171,8 @@ public partial class CertificateExplorer : IDisposable
                 await EnsureIssuerPublishedAsync(issuingCaIdForIssuance.Value);
             }
 
-            // A certificate signed by a CA carries every address its profile includes; the issuance core refuses otherwise.
-            if (issuingCaIdForIssuance.HasValue)
-            {
-                var missing = selectedProfile.IncludeCdp && cdpUrls.Count == 0 ? "a CRL Distribution Point (CDP) URL"
-                    : selectedProfile.IncludeAia && aiaUrls.Count == 0 ? "an Authority Information Access (AIA) URL"
-                    : null;
-                if (missing != null)
-                {
-                    ToastService.ShowCopyableError(
-                        $"Profile '{selectedProfile.Name}' includes {missing} and none is listed. Add one under Extensions, or choose a profile without it.");
-                    return;
-                }
-            }
-
-            // Addresses the operator changed are sent as an override; untouched ones are left to the issuance core.
-            var addressOverride = AddressesSetByHand
-                ? new IssuanceAddressOverride { CdpUrls = cdpUrls, AiaUrls = aiaUrls }
-                : null;
+            var cdpUrls = derivedCdpUrls;
+            var aiaUrls = derivedAiaUrls;
 
             var warnings = new List<string>();
 
@@ -3174,7 +3204,7 @@ public partial class CertificateExplorer : IDisposable
                     .Where(s => !string.IsNullOrWhiteSpace(s.Value))
                     .Select(s => new SanEntry(s.Type, s.Value))
                     .ToList(),
-                AddressOverride = addressOverride,
+                NewCaAddresses = chosenCaAddresses,
                 NotBefore = issuanceNotBeforeNullable.HasValue ? new DateTimeOffset(issuanceNotBeforeNullable.Value, TimeSpan.Zero) : null,
                 NotAfter = issuanceNotAfterNullable.HasValue ? new DateTimeOffset(issuanceNotAfterNullable.Value, TimeSpan.Zero) : null,
                 PfxPassword = issuancePfxPassword,
@@ -3340,14 +3370,6 @@ public partial class CertificateExplorer : IDisposable
             await EnsureProfileSanListsLoadedAsync(selectedProfile);
 
         issuanceCertName = selectedNode.Name;
-
-        var cdpUrls = ExtractExtensionUrls(selectedCert, "2.5.29.31");
-        if (cdpUrls.Count > 0)
-            issuanceCdpUrls = cdpUrls.Select(u => new IssuanceUrlEntry { Value = u }).ToList();
-
-        var aiaUrls = ExtractExtensionUrls(selectedCert, "1.3.6.1.5.5.7.1.1");
-        if (aiaUrls.Count > 0)
-            issuanceAiaUrls = aiaUrls.Select(u => new IssuanceUrlEntry { Value = u }).ToList();
 
         isRenewMode = false;
     }
@@ -3760,9 +3782,17 @@ public partial class CertificateExplorer : IDisposable
         public string Value { get; set; } = string.Empty;
     }
 
-    public class IssuanceUrlEntry
+    /// <summary>One address of a CA about to be created, as the operator types it.</summary>
+    public class NewCaAddressEntry
     {
-        public string Value { get; set; } = string.Empty;
+        public CaAddressKind Kind { get; set; }
+        public string Url { get; set; } = string.Empty;
+
+        public string KindValue
+        {
+            get => Kind.ToString();
+            set => Kind = Enum.Parse<CaAddressKind>(value);
+        }
     }
 
     public class SanListPickerItem
@@ -3846,9 +3876,9 @@ public partial class CertificateExplorer : IDisposable
     {
         var parts = new List<string>();
         if (selectedProfile?.IncludeCdp == true)
-            parts.Add($"{issuanceCdpUrls.Count(c => !string.IsNullOrWhiteSpace(c.Value))} CDP");
+            parts.Add($"{derivedCdpUrls.Count} CDP");
         if (selectedProfile?.IncludeAia == true)
-            parts.Add($"{issuanceAiaUrls.Count(a => !string.IsNullOrWhiteSpace(a.Value))} AIA");
+            parts.Add($"{derivedAiaUrls.Count} AIA");
         parts.Add($"{issuanceSans.Count(s => !string.IsNullOrWhiteSpace(s.Value))} SAN");
         return string.Join(" · ", parts);
     }

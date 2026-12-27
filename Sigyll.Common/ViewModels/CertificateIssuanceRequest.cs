@@ -47,10 +47,11 @@ public class CertificateIssuanceRequest
     public List<SanEntry> SubjectAltNames { get; set; } = [];
 
     /// <summary>
-    /// Leave null: the issuance core writes the CRL and issuer addresses the profile and trust domain give. Set only
-    /// when an operator typed different addresses; they then replace the derived ones and go to the audit trail.
+    /// For a profile that makes a CA: the new CA's own published addresses, as the operator confirmed them. Null
+    /// gives the default layout under the trust domain's base URLs. The addresses this certificate itself carries
+    /// are never a request's to choose: they are its issuing CA's.
     /// </summary>
-    public Services.IssuanceAddressOverride? AddressOverride { get; set; }
+    public IReadOnlyList<Services.Publishing.CaAddressEntry>? NewCaAddresses { get; set; }
 
     /// <summary>
     /// Certificate validity start. Defaults to UtcNow if not specified.
@@ -117,6 +118,12 @@ public class CertificateResignRequest
     /// New validity end. Defaults to NotBefore + original validity duration if not specified.
     /// </summary>
     public DateTimeOffset? NotAfter { get; set; }
+
+    /// <summary>
+    /// Replace the CRL and issuer addresses the certificate carries with its issuing CA's current written addresses.
+    /// Everything else stays as it is. Not for a self-signed certificate, which names no issuer.
+    /// </summary>
+    public bool UseIssuerAddresses { get; set; }
 
     /// <summary>
     /// Password for the exported PFX containing the (same) private key.

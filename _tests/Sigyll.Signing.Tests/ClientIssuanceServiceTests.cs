@@ -430,11 +430,11 @@ public class ClientIssuanceServiceTests
             await db.SaveChangesAsync();
         }
 
-        // Nothing to build the addresses from: refused, where it used to go out with neither.
+        // The CA has no address and no base URL to give it one: refused, where it used to go out with neither.
         var refused = await Service().IssueAsync(P12Request("ECDSA-P256"));
         refused.Success.ShouldBeFalse();
-        refused.Error.ShouldBe("Certificate Profile 'Client' writes a CRL or issuer address built from a base URL, and " +
-            "trust domain 'Test TD' has none. Add one in the trust domain's settings.");
+        refused.Error.ShouldBe("Certificate Profile 'Client' includes a CRL address, and CA 'Test Intermediate CA' has no CRL " +
+            "address to write into certificates. Set one under Published addresses on the CA's page.");
 
         await using (var db = _dbFactory.CreateDbContext())
         {

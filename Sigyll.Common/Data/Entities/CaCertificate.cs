@@ -87,9 +87,16 @@ public class CaCertificate
     public DateTime? ArchivedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+    /// <summary>
+    /// When this CA's published addresses were first set (UTC), by an operator or from the default layout. Null
+    /// until then: the addresses are filled in the first time they can be (see <c>CaAddresses.EnsureFilledAsync</c>).
+    /// </summary>
+    public DateTime? AddressesSetAt { get; set; }
+
     public bool IsRootCa => ParentId == null;
 
     public ICollection<CaCertificate> Children { get; set; } = new List<CaCertificate>();
     public ICollection<IssuedCertificate> IssuedCertificates { get; set; } = new List<IssuedCertificate>();
     public ICollection<Crl> Crls { get; set; } = new List<Crl>();
+    public ICollection<CaPublishedAddress> PublishedAddresses { get; set; } = new List<CaPublishedAddress>();
 }

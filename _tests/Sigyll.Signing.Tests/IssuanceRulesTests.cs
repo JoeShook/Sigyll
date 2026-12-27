@@ -164,7 +164,7 @@ public class IssuanceRulesTests
             _dbFactory, TestOperators.Full, NullLogger<CertificateIssuanceService>.Instance,
             publishedFiles: new PublishedFiles(new PublishingPathPolicy(["gs://ca-files"], requireAllowedRoot: true), store));
         const string refusal = "The certificate of CA 'Rules Intermediate CA' could not be published at " +
-            "certs/Rules Intermediate CA.cer under http://pki.example.test/, where the new certificate would say it is";
+            "certs/Rules Intermediate CA.cer under http://pki.example.test/, where its certificates say it is";
 
         (await core.IssueCertificateFromCsrAsync(CsrRequest())).Error!.ShouldStartWith(refusal);
         (await core.IssueCertificateAsync(OperatorRequest())).Error!.ShouldStartWith(refusal);
@@ -183,11 +183,11 @@ public class IssuanceRulesTests
     }
 
     [Fact]
-    public async Task WithNoBaseUrl_NothingIsIssued_ByAnyWayIn()
+    public async Task ACaWithNoAddress_IssuesNothing_ByAnyWayIn()
     {
         await SeedAsync(baseUrl: null);
-        const string refusal = "Certificate Profile 'Client' writes a CRL or issuer address built from a base URL, and " +
-            "trust domain 'Rules TD' has none. Add one in the trust domain's settings.";
+        const string refusal = "Certificate Profile 'Client' includes a CRL address, and CA 'Rules Intermediate CA' has no CRL " +
+            "address to write into certificates. Set one under Published addresses on the CA's page.";
 
         (await Core().IssueCertificateAsync(OperatorRequest())).Error.ShouldBe(refusal);
         (await Core().IssueCertificateFromCsrAsync(CsrRequest())).Error.ShouldBe(refusal);
@@ -197,49 +197,69 @@ public class IssuanceRulesTests
 
         await using var db = _dbFactory.CreateDbContext();
         db.IssuedCertificates.ShouldBeEmpty();
+        // A CA that could be given no address is not marked as set, so it gets the default once there is a base URL.
+        (await db.CaCertificates.SingleAsync(c => c.Id == _caId)).AddressesSetAt.ShouldBeNull();
     }
 
     [Fact]
-    public async Task AddressesAnOperatorTypes_ReplaceTheDerivedOnes_AndAreRecorded()
+    public async Task TheAddressesAreTheCas_WhateverTheProfileOnceSaid_AndWhoeverOrders()
     {
-        await SeedAsync(baseUrl: null);
-        var request = OperatorRequest();
-        request.AddressOverride = new IssuanceAddressOverride
+        await SeedAsync();
+        await using (var db = _dbFactory.CreateDbContext())
         {
-            CdpUrls = ["http://elsewhere.example.test/typed.crl", " "],
-            AiaUrls = ["http://elsewhere.example.test/typed.cer"],
-        };
+            // The CA's addresses were set before the profile was given a template of its own.
+            var ca = await db.CaCertificates.SingleAsync(c => c.Id == _caId);
+            await CaAddresses.StoreAsync(db, ca,
+            [
+                new CaAddressEntry(CaAddressKind.Crl, "http://elsewhere.example.test/ca.crl", true),
+                new CaAddressEntry(CaAddressKind.Crl, "http://old.example.test/CRL/ca.crl", false),
+                new CaAddressEntry(CaAddressKind.Certificate, "http://elsewhere.example.test/ca.cer", true),
+            ]);
+            var profile = await db.CertificateProfiles.SingleAsync(p => p.Id == _profileId);
+            profile.CdpUrlTemplate = "{BaseUrl}/from-the-profile/{CAName}.crl";
+            profile.AiaUrlTemplate = "{BaseUrl}/from-the-profile/{CAName}.cer";
+            await db.SaveChangesAsync();
+        }
 
-        var result = await Core().IssueCertificateAsync(request);
+        var byOperator = await Core().IssueCertificateAsync(OperatorRequest());
+        var fromCsr = await Core().IssueCertificateFromCsrAsync(CsrRequest());
+        var order = Order();
+        order.CsrPem = NewCsr();
+        var ordered = await Orders().IssueAsync(order);
+        ordered.Success.ShouldBeTrue(ordered.Error);
+
+        var certificates = new[]
+        {
+            await StoredAsync(byOperator.EntityId!.Value), await StoredAsync(fromCsr.EntityId!.Value),
+            X509Certificate2.CreateFromPem(ordered.CertificatePem!),
+        };
+        foreach (var certificate in certificates)
+        {
+            using var _ = certificate;
+            var named = PublishedLocations.Read(certificate);
+            // Only the written addresses: a place the CRL is also published at is not in the certificate.
+            named.Crl.ShouldBe(["http://elsewhere.example.test/ca.crl"]);
+            named.Certificate.ShouldBe(["http://elsewhere.example.test/ca.cer"]);
+        }
+    }
+
+    [Fact]
+    public async Task AProfileWithoutAnAddress_LeavesItOut()
+    {
+        await SeedAsync();
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.CertificateProfiles.SingleAsync(p => p.Id == _profileId)).IncludeCdp = false;
+            await db.SaveChangesAsync();
+        }
+
+        var result = await Core().IssueCertificateAsync(OperatorRequest());
 
         result.Success.ShouldBeTrue(result.Error);
         using var certificate = await StoredAsync(result.EntityId!.Value);
-        Ascii(certificate, "2.5.29.31").ShouldContain("http://elsewhere.example.test/typed.crl");
-        Ascii(certificate, "1.3.6.1.5.5.7.1.1").ShouldContain("http://elsewhere.example.test/typed.cer");
-
-        await using var db = _dbFactory.CreateDbContext();
-        var recorded = db.AuditEvents.Where(e => e.Action == AuditActions.CertificateIssued).OrderBy(e => e.Id).Last();
-        recorded.Detail!.ShouldContain("CRL and issuer addresses set by hand (CRL: http://elsewhere.example.test/typed.crl; " +
-            "issuer: http://elsewhere.example.test/typed.cer)");
-    }
-
-    [Theory]
-    [InlineData("", "http://elsewhere.example.test/typed.cer", "includes a CRL address and none was given")]
-    [InlineData("http://elsewhere.example.test/typed.crl", "", "includes an issuer address and none was given")]
-    [InlineData("typed.crl", "http://elsewhere.example.test/typed.cer", "'typed.crl' is not a full address")]
-    [InlineData("{BaseUrl}/crls/x.crl", "http://elsewhere.example.test/typed.cer", "still holds {BaseUrl}")]
-    public async Task AddressesAnOperatorTypes_MustStillBeWhatTheProfileIncludes(string crl, string issuer, string refusal)
-    {
-        await SeedAsync();
-        var request = OperatorRequest();
-        request.AddressOverride = new IssuanceAddressOverride { CdpUrls = [crl], AiaUrls = [issuer] };
-
-        var result = await Core().IssueCertificateAsync(request);
-
-        result.Success.ShouldBeFalse();
-        result.Error!.ShouldContain(refusal);
-        await using var db = _dbFactory.CreateDbContext();
-        db.IssuedCertificates.ShouldBeEmpty();
+        var named = PublishedLocations.Read(certificate);
+        named.Crl.ShouldBeEmpty();
+        named.Certificate.ShouldBe([IssuerAddress]);
     }
 
     [Theory]

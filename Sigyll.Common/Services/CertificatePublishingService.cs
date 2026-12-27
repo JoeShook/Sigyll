@@ -12,6 +12,7 @@ using System.Security.Cryptography.X509Certificates;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Sigyll.Common.Data;
+using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Jobs;
 using Sigyll.Common.Services.Publishing;
@@ -51,39 +52,37 @@ public class CertificatePublishingService
         if (ca == null)
             return new PublishResult(false, Error: "CA certificate not found.");
 
-        using var cert = X509Certificate2.CreateFromPem(ca.X509CertificatePem);
-        var baseUrls = await db.TrustDomainBaseUrls
-            .Where(bu => bu.TrustDomainId == ca.TrustDomainId && bu.PublishingBasePath != null)
-            .ToListAsync(ct);
-
-        if (baseUrls.Count == 0)
+        if (!await db.TrustDomainBaseUrls.AnyAsync(bu => bu.TrustDomainId == ca.TrustDomainId && bu.PublishingBasePath != null && bu.PublishingBasePath != "", ct))
             return new PublishResult(false, Error: "No publishing paths configured on this trust domain's base URLs.");
 
-        // The certificates this CA issued say where its own certificate is looked for.
-        var addresses = await PublishedLocations.IssuedAddressesAsync(db, ca.Id, ct);
+        // The CA's own certificate addresses say where it is looked for.
+        var targets = await CaAddresses.PublishTargetsAsync(db, ca, CaAddressKind.Certificate, ct);
+        if (targets.Count == 0)
+            return new PublishResult(false, Error:
+                $"CA '{ca.Name}' has no certificate address under a publishing location. Set one under Published addresses on the CA's page.");
 
+        using var cert = X509Certificate2.CreateFromPem(ca.X509CertificatePem);
         var published = 0;
-        foreach (var baseUrl in baseUrls)
+        foreach (var target in targets)
         {
-            if (string.IsNullOrEmpty(baseUrl.PublishingBasePath)) continue;
-
-            foreach (var location in PublishedLocations.Under(baseUrl.Url, addresses.Certificate, PublishedLocations.DefaultCertificate(ca.Name)))
+            try
             {
-                try
-                {
-                    await _publishedFiles.WriteAsync(baseUrl.PublishingBasePath, location.Folder, location.FileName, cert.RawData, ct);
-                }
-                catch (PublishingPathException ex)
-                {
-                    return new PublishResult(false, published, ex.Message);
-                }
-                published++;
+                await _publishedFiles.WriteAsync(target.BasePath, target.Location.Folder, target.Location.FileName, cert.RawData, ct);
             }
+            catch (PublishingPathException ex)
+            {
+                return new PublishResult(false, published, ex.Message);
+            }
+            published++;
         }
 
         return new PublishResult(true, published);
     }
 
+    /// <summary>
+    /// Puts the CA's certificate and current CRL wherever its addresses say and they are missing; a CA that has no
+    /// CRL yet gets its first.
+    /// </summary>
     public async Task EnsureIssuerPublishedAsync(int issuingCaId, CancellationToken ct = default)
     {
         await _operator.DemandAsync(Permission.Operate);
@@ -92,41 +91,10 @@ public class CertificatePublishingService
         var ca = await db.CaCertificates.FindAsync([issuingCaId], ct);
         if (ca == null) return;
 
-        var baseUrls = await db.TrustDomainBaseUrls
-            .Where(bu => bu.TrustDomainId == ca.TrustDomainId && bu.PublishingBasePath != null)
-            .ToListAsync(ct);
+        var crlTargets = await CaAddresses.PublishTargetsAsync(db, ca, CaAddressKind.Crl, ct);
+        if (crlTargets.Count > 0 && !await db.Crls.AnyAsync(c => c.CaCertificateId == issuingCaId && !c.IsArchived, ct))
+            await _crlGenService.GenerateCrlAsync(issuingCaId);
 
-        if (baseUrls.Count == 0) return;
-
-        using var cert = X509Certificate2.CreateFromPem(ca.X509CertificatePem);
-
-        var addresses = await PublishedLocations.IssuedAddressesAsync(db, ca.Id, ct);
-        var crlMissing = false;
-
-        foreach (var baseUrl in baseUrls)
-        {
-            if (string.IsNullOrEmpty(baseUrl.PublishingBasePath)) continue;
-
-            foreach (var location in PublishedLocations.Under(baseUrl.Url, addresses.Certificate, PublishedLocations.DefaultCertificate(ca.Name)))
-            {
-                if (!await _publishedFiles.ExistsAsync(baseUrl.PublishingBasePath, location.Folder, location.FileName, ct))
-                    await _publishedFiles.WriteAsync(baseUrl.PublishingBasePath, location.Folder, location.FileName, cert.RawData, ct);
-            }
-
-            foreach (var location in PublishedLocations.Under(baseUrl.Url, addresses.Crl, PublishedLocations.DefaultCrl(ca.Name)))
-            {
-                if (!await _publishedFiles.ExistsAsync(baseUrl.PublishingBasePath, location.Folder, location.FileName, ct))
-                    crlMissing = true;
-            }
-        }
-
-        // The current CRL goes wherever it is missing; a CA that has none yet gets its first.
-        if (crlMissing)
-        {
-            if (await db.Crls.AnyAsync(c => c.CaCertificateId == issuingCaId && !c.IsArchived, ct))
-                await _crlGenService.PublishCrlAsync(issuingCaId, ct);
-            else
-                await _crlGenService.GenerateCrlAsync(issuingCaId);
-        }
+        await IssuerPublishing.EnsureAsync(db, _publishedFiles, ca, _logger, ct: ct);
     }
 }

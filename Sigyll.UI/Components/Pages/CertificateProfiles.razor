@@ -192,17 +192,11 @@
             @* Distribution *@
             <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Distribution</FluentText>
             <FluentCheckbox @bind-Value="editIncludeCdp" Label="Include CRL Distribution Point" />
-            @if (editIncludeCdp)
-            {
-                <FluentTextInput @bind-Value="editCdpUrlTemplate" Label="CDP URL Template"
-                                 Placeholder="http://crl.example.com/{CAName}.crl" Style="width: 100%;" />
-            }
             <FluentCheckbox @bind-Value="editIncludeAia" Label="Include Authority Information Access" />
-            @if (editIncludeAia)
-            {
-                <FluentTextInput @bind-Value="editAiaUrlTemplate" Label="AIA URL Template"
-                                 Placeholder="http://crl.example.com/{CAName}.cer" Style="width: 100%;" />
-            }
+            <FluentText id="profile-address-note" Block="true" Style="color: var(--colorNeutralForeground3); font-size: 0.85rem;">
+                A profile says whether a certificate carries these addresses. The addresses themselves belong to the
+                issuing CA: see Published addresses on the CA's page.
+            </FluentText>
 
             @* SAN Types *@
             <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Subject Alternative Name Types</FluentText>
@@ -229,6 +223,16 @@
                                     Label="@($"{sl.Name} ({CountSanItems(sl.Items)} SANs)")"
                                     Style="display: block; margin-bottom: 0.15rem;" />
                 }
+            }
+            @if (saveError != null)
+            {
+                <FluentMessageBar id="profile-save-error" Intent="@MessageBarIntent.Error" AllowDismiss="false">@saveError</FluentMessageBar>
+            }
+            @if (!Access.CanAdminister)
+            {
+                <FluentText id="profile-read-only-note" Block="true" Style="color: var(--colorNeutralForeground3); font-size: 0.85rem;">
+                    Only an Admin can save changes to a certificate profile.
+                </FluentText>
             }
         </div>
     </Body>

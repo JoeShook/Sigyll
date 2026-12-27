@@ -73,15 +73,12 @@ Every certificate Sigyll signs for a profile goes through one class, `Certificat
 | The caller's own rules | What only that way in knows: the RA's proof of each name, an API client's allowed names and trust domains, ACME's validated identifiers |
 | The core | Whether the profile is offered in the trust domain, whether the issuing CA can still issue, whether names, policies and key fit, whether the dates fit, the CRL and issuer addresses, and whether the finished certificate matches its profile |
 
-- **Addresses.** `IssuanceAddressRules` builds the CRL Distribution Point and Authority Information Access
-  addresses from the profile's templates, the trust domain's base URLs and the issuing CA's name. A request has no
-  field for them. A profile that includes an address the core cannot build (no base URL in the trust domain) is
-  refused, with a message that names the setting to fill in.
-- **The one override.** An operator who types different addresses in the issue dialog sends them as
-  `AddressOverride`. They must be full http or https addresses and still satisfy the profile, and the audit entry
-  records them. The portal's requests have no such field.
+- **Addresses.** The CRL Distribution Point and Authority Information Access addresses belong to the issuing CA
+  (next section). `IssuanceAddressRules` reads the CA's written addresses; the profile says only whether a
+  certificate carries them. A request has no field for them and no caller can name others. A profile that includes
+  an address the CA does not have is refused, with a message that says where to set it.
 - **The files behind the addresses.** Before signing, `IssuerPublishing` makes sure the issuing CA's certificate
-  and current CRL are at each of those addresses that lies under one of the trust domain's publishing locations.
+  and current CRL are at each of the CA's addresses that lies under one of the trust domain's publishing locations.
   A file that cannot be written stops the certificate. The hourly CRL job puts a missing CA certificate back, as it
   does the CRL. An address outside every publishing location is not Sigyll's to publish and is not checked.
 - **The last check.** `ProfileConformance.Check` reads the signed certificate and compares it with the profile:
@@ -91,6 +88,40 @@ Every certificate Sigyll signs for a profile goes through one class, `Certificat
   certificates already issued and lists the ones that differ, so certificates from before the check can be found and
   replaced.
 
+### Published addresses belong to the CA
+
+Each CA has a list of published addresses (table `CaPublishedAddresses`, class `CaAddresses`), of two kinds: where
+its CRL is and where its certificate is. An address is either **written into certificates** (every certificate
+the CA issues names it) or only **also published at** (the file is kept there for certificates already in use
+that point there). Three things read the list and nothing else decides an address:
+
+| Reader | What it takes |
+|---|---|
+| Issuance | The written addresses, for every certificate the CA signs, whoever asked |
+| Publishing (the CRL job, Publish CRL, the issuer check before signing) | Every address under a publishing location of the trust domain: the file is written at each |
+| The CA's page, the issue dialog, the Profile check page | The list as it is |
+
+- **Where the list comes from.** A new CA gets the default layout under each base URL of its trust domain,
+  `crls/{CA name}.crl` and `certs/{CA name}.cer`, or the addresses the operator chose in the issue dialog. A CA
+  that never had a list (one from before version 1.56.0, an imported one) is given its first when Sigyll starts
+  and again whenever one is needed: the default layout as the written addresses, plus every other address its
+  unexpired certificates and its sub-CAs name as "also published at", so nothing in use stops resolving. Where
+  every profile the trust domain offers spelled out one and the same address template, that layout is kept in
+  place of the default. The fill is recorded in the audit trail (`ca.addresses-set`) and happens once: a CA whose
+  list was set, even to nothing, is left alone. A CA in a trust domain with no base URL gets none and is tried
+  again later.
+- **Who changes it.** An Admin, under Published addresses on the CA's page (`CaAddressService`, audited as
+  `ca.addresses-changed` with the list before and after). Addresses are full http or https addresses and are
+  stored percent-encoded, as a certificate carries them.
+- **Certificates issued earlier** keep the addresses inside them. The Profile check page lists the ones in use
+  that name something other than what their CA writes now. An end-entity certificate is brought up to date by
+  renewing it. A CA certificate can be re-signed there with the same key, subject, dates and extensions and its
+  issuer's current addresses (`ResignCheck` refuses a result that differs in anything else); this needs both
+  keys held in P12 files.
+- **What a profile still says.** `IncludeCdp` and `IncludeAia`. The profile's old address templates
+  (`CdpUrlTemplate`, `AiaUrlTemplate`) are read only when a CA is given its first list; the columns go in a
+  later release.
+
 ### Why certificates without addresses were possible before
 
 Until version 1.54.0 the CRL and issuer addresses were two lists on the request. Each caller expanded the
@@ -99,6 +130,11 @@ was not empty. A caller that left the list empty, or a trust domain with no base
 the extension and no error. The admin dialog filled the lists; the paths added later for the portal each had to
 repeat that work, and one that did not still issued. Nothing looked at the finished certificate. The rule now
 lives in the one place every path shares, an empty result is a refusal, and the finished certificate is checked.
+
+From 1.54.0 to 1.55.1 the core still worked the addresses out at each issuance, from the profile's templates,
+the trust domain's base URLs and the CA's name, and publishing followed whatever issued certificates named. Two
+profiles, a renamed CA or a hand-typed override could give one CA's certificates different addresses, and a file
+could be missing at the one a new certificate named. Since 1.56.0 the addresses are a property of the CA.
 
 ## What exists today
 

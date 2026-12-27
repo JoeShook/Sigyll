@@ -21,15 +21,13 @@ namespace Sigyll.Common.Services.Publishing;
 public sealed record PublishLocation(string Folder, string FileName);
 
 /// <summary>
-/// Where a CA's CRL and certificate are published. The certificates a CA has issued say where relying parties
-/// will look: their CRL distribution point names the CA's CRL, and their authority information access names the
-/// CA's certificate. Publishing follows those addresses, so a profile's address templates and the files Sigyll
-/// writes can't drift apart. A CA that has issued nothing yet uses the default layout.
+/// Reads the CRL and issuer addresses certificates carry, and turns an address into the file under a publishing
+/// location. Where a CA publishes is decided by the CA's own addresses (<see cref="CaAddresses"/>); what its issued
+/// certificates name is read here only to give a CA its first addresses and to report certificates that name
+/// something else.
 /// </summary>
 public static class PublishedLocations
 {
-    public static PublishLocation DefaultCrl(string caName) => new("crls", $"{caName}.crl");
-    public static PublishLocation DefaultCertificate(string caName) => new("certs", $"{caName}.cer");
 
     /// <summary>
     /// What a CA's unexpired end-entity certificates name, kept between calls. Reading every certificate on each
@@ -139,13 +137,13 @@ public static class PublishedLocations
     }
 
     /// <summary>
-    /// The files under one base URL that <paramref name="addresses"/> name, or <paramref name="fallback"/> when none
-    /// of them is under it. http and https addresses of the same host are the same site.
+    /// The files under one base URL that <paramref name="addresses"/> name; none when no address is under it.
+    /// http and https addresses of the same host are the same site.
     /// </summary>
-    public static IReadOnlyList<PublishLocation> Under(string baseUrl, IEnumerable<string> addresses, PublishLocation fallback)
+    public static IReadOnlyList<PublishLocation> Under(string baseUrl, IEnumerable<string> addresses)
     {
         if (!Uri.TryCreate(baseUrl.TrimEnd('/') + "/", UriKind.Absolute, out var site))
-            return [fallback];
+            return [];
 
         var found = new List<PublishLocation>();
         foreach (var address in addresses)
@@ -164,6 +162,9 @@ public static class PublishedLocations
                 found.Add(location);
         }
 
-        return found.Count > 0 ? found : [fallback];
+        return found;
     }
+
+    /// <summary>Whether the address lies under the base URL, so a publishing location there would hold its file.</summary>
+    public static bool IsUnder(string baseUrl, string address) => Under(baseUrl, [address]).Count > 0;
 }

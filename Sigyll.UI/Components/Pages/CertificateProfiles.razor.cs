@@ -61,6 +61,7 @@ public partial class CertificateProfiles
     private string editCdpUrlTemplate = string.Empty;
     private bool editIncludeAia;
     private string editAiaUrlTemplate = string.Empty;
+    private string? saveError;
     private bool editSanUri;
     private bool editSanDns;
     private bool editSanEmail;
@@ -120,6 +121,7 @@ public partial class CertificateProfiles
         editingId = null;
         ResetForm();
         availableSanLists = await SanListService.GetAllAsync();
+        saveError = null;
         dialogHidden = false;
     }
 
@@ -129,6 +131,7 @@ public partial class CertificateProfiles
         editingId = t.Id;
         PopulateForm(t);
         availableSanLists = await SanListService.GetAllAsync();
+        saveError = null;
         dialogHidden = false;
     }
 
@@ -303,23 +306,27 @@ public partial class CertificateProfiles
         ValidateCertificatePolicies();
         if (certificatePolicyError != null) return;
 
-        CertificateProfile entity;
+        var updating = isEditing && editingId.HasValue;
+        var entity = BuildEntityFromForm();
+        if (updating)
+            entity.Id = editingId!.Value;
 
-        if (isEditing && editingId.HasValue)
+        try
         {
-            entity = BuildEntityFromForm();
-            entity.Id = editingId.Value;
-            await CertificateProfileService.SaveAsync(entity);
-            await CertificateProfileService.UpdateSanListsAsync(entity.Id, editSelectedSanListIds);
-            ToastService.ShowCopyableSuccess($"Certificate profile '{entity.Name}' updated.");
-        }
-        else
-        {
-            entity = BuildEntityFromForm();
             entity = await CertificateProfileService.SaveAsync(entity);
             await CertificateProfileService.UpdateSanListsAsync(entity.Id, editSelectedSanListIds);
-            ToastService.ShowCopyableSuccess($"Certificate profile '{entity.Name}' created.");
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The dialog stays open with what was typed, and the reason is shown where it can be copied.
+            var reason = ex is Microsoft.EntityFrameworkCore.DbUpdateException { InnerException: { } inner } ? inner.Message : ex.Message;
+            saveError = $"The profile was not saved: {reason}";
+            ToastService.ShowCopyableError(saveError);
+            return;
+        }
+
+        saveError = null;
+        ToastService.ShowCopyableSuccess($"Certificate profile '{entity.Name}' {(updating ? "updated" : "created")}.");
 
         dialogHidden = true;
         await LoadProfilesAsync();
@@ -357,6 +364,7 @@ public partial class CertificateProfiles
         isEditing = false;
         editingId = null;
         PopulateForm(clone);
+        saveError = null;
         dialogHidden = false;
     }
 

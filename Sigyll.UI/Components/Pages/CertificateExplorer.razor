@@ -400,20 +400,12 @@
     </Header>
     <Body>
         <div style="max-width: 100%; min-width: 0; overflow-x: hidden;">
-        @if (noBaseUrlsWarning)
+        @if (missingCaAddress != null)
         {
-            <FluentMessageBar Title="Trust Domain has no Base URLs"
+            <FluentMessageBar Id="issue-missing-ca-address" Title="The issuing CA has no address to write"
                               Intent="@MessageBarIntent.Error"
                               Style="margin-bottom: 0.5rem;">
-                <p style="margin: 0.25rem 0;">
-                    The profile uses <code>{BaseUrl}</code> in CDP/AIA URLs but this trust domain has no Base URLs configured.
-                    Add one and reopen this dialog, or enter absolute URLs manually in the Extensions section.
-                </p>
-                <FluentButton Appearance="ButtonAppearance.Primary" Size="ButtonSize.Small"
-                              IconStart="@(new Icons.Regular.Size16.Edit())"
-                              OnClick="EditTrustDomainFromIssuance">
-                    Edit Trust Domain
-                </FluentButton>
+                <p style="margin: 0.25rem 0;">@missingCaAddress</p>
             </FluentMessageBar>
         }
         <FluentAccordion>
@@ -505,49 +497,97 @@
                 </HeaderTemplate>
                 <ChildContent>
                     <div style="display: flex; flex-direction: column; gap: 0.75rem; padding-top: 0.5rem;">
-                        @if (selectedProfile?.IncludeCdp == true)
+                        @if (issuingCaIdForIssuance.HasValue && (selectedProfile?.IncludeCdp == true || selectedProfile?.IncludeAia == true))
                         {
-                            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">CRL Distribution Point URLs</FluentText>
-                            @foreach (var cdp in issuanceCdpUrls)
-                            {
-                                <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end;">
-                                    <FluentTextInput @bind-Value="cdp.Value" Style="flex: 1;"
-                                                     Placeholder="http://crl.example.com/my.crl" />
-                                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
-                                                  IconStart="@(new Icons.Regular.Size16.Delete())"
-                                                  OnClick="@(() => issuanceCdpUrls.Remove(cdp))" />
-                                </FluentStack>
-                            }
-                            <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
-                                          IconStart="@(new Icons.Regular.Size16.Add())"
-                                          OnClick="@(() => issuanceCdpUrls.Add(new IssuanceUrlEntry()))">
-                                Add CDP URL
-                            </FluentButton>
+                            <div id="issue-addresses">
+                                @if (selectedProfile.IncludeCdp)
+                                {
+                                    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">CRL address</FluentText>
+                                    <ul class="sg-address-readout">
+                                        @foreach (var cdp in derivedCdpUrls)
+                                        {
+                                            <li><code>@cdp</code></li>
+                                        }
+                                        @if (derivedCdpUrls.Count == 0)
+                                        {
+                                            <li style="color: var(--sg-bad);">None: the issuing CA has no CRL address.</li>
+                                        }
+                                    </ul>
+                                }
+                                @if (selectedProfile.IncludeAia)
+                                {
+                                    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.25rem;">Issuer address</FluentText>
+                                    <ul class="sg-address-readout">
+                                        @foreach (var aia in derivedAiaUrls)
+                                        {
+                                            <li><code>@aia</code></li>
+                                        }
+                                        @if (derivedAiaUrls.Count == 0)
+                                        {
+                                            <li style="color: var(--sg-bad);">None: the issuing CA has no certificate address.</li>
+                                        }
+                                    </ul>
+                                }
+                                <FluentText Block="true" Style="color: var(--colorNeutralForeground3); font-size: 0.8rem;">
+                                    These are @issuingCaNameForIssuance's published addresses. To change them, open that CA and edit Published addresses.
+                                </FluentText>
+                            </div>
                         }
-                        @if (selectedProfile?.IncludeAia == true)
+                        @if (SelectedProfileMakesCa)
                         {
-                            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.25rem;">Authority Information Access URLs</FluentText>
-                            @foreach (var aia in issuanceAiaUrls)
-                            {
-                                <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end;">
-                                    <FluentTextInput @bind-Value="aia.Value" Style="flex: 1;"
-                                                     Placeholder="http://certs.example.com/ca.cer" />
-                                    <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
-                                                  IconStart="@(new Icons.Regular.Size16.Delete())"
-                                                  OnClick="@(() => issuanceAiaUrls.Remove(aia))" />
-                                </FluentStack>
-                            }
-                            <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
-                                          IconStart="@(new Icons.Regular.Size16.Add())"
-                                          OnClick="@(() => issuanceAiaUrls.Add(new IssuanceUrlEntry()))">
-                                Add AIA URL
-                            </FluentButton>
-                        }
-                        @if (AddressesSetByHand)
-                        {
-                            <FluentText id="addresses-set-by-hand" Block="true" Style="color: var(--colorNeutralForeground3);">
-                                These addresses differ from the ones the profile and trust domain give. The audit trail will record them as set by hand.
-                            </FluentText>
+                            <div id="issue-new-ca-addresses">
+                                <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.25rem;">Where the new CA will publish</FluentText>
+                                <FluentText Block="true" Style="color: var(--colorNeutralForeground3); font-size: 0.8rem;">
+                                    Certificates the new CA issues will name these addresses. They can be changed later on the CA's page.
+                                </FluentText>
+                                @if (!newCaAddressesEdited)
+                                {
+                                    var proposed = ProposedNewCaAddresses();
+                                    <ul class="sg-address-readout">
+                                        @foreach (var address in proposed)
+                                        {
+                                            <li>@(address.Kind == CaAddressKind.Crl ? "CRL" : "Certificate"): <code>@address.Url</code></li>
+                                        }
+                                        @if (proposed.Count == 0)
+                                        {
+                                            <li>@(issuanceBaseUrls.Count == 0
+                                                ? "None yet: the trust domain has no base URL to build them from."
+                                                : "The default layout under the trust domain's base URLs. It shows here once the certificate has a name.")</li>
+                                        }
+                                    </ul>
+                                    <FluentButton Id="issue-new-ca-addresses-change" Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
+                                                  IconStart="@(new Icons.Regular.Size16.Edit())" OnClick="EditNewCaAddresses">
+                                        Change
+                                    </FluentButton>
+                                }
+                                else
+                                {
+                                    @foreach (var address in newCaAddresses)
+                                    {
+                                        <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end; flex-wrap: wrap;">
+                                            <select class="sg-native-select" @bind="address.KindValue" aria-label="Which file the address is for">
+                                                <option value="Crl">CRL</option>
+                                                <option value="Certificate">Certificate</option>
+                                            </select>
+                                            <FluentTextInput @bind-Value="address.Url" Style="flex: 1 1 18rem; min-width: 0;" aria-label="Address"
+                                                             Placeholder="http://pki.example.com/crls/My CA.crl" />
+                                            <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
+                                                          IconStart="@(new Icons.Regular.Size16.Delete())" title="Remove this address"
+                                                          OnClick="@(() => newCaAddresses.Remove(address))" />
+                                        </FluentStack>
+                                    }
+                                    <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; flex-wrap: wrap;">
+                                        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
+                                                      IconStart="@(new Icons.Regular.Size16.Add())"
+                                                      OnClick="@(() => newCaAddresses.Add(new NewCaAddressEntry()))">
+                                            Add an address
+                                        </FluentButton>
+                                        <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small" OnClick="@(() => newCaAddressesEdited = false)">
+                                            Use the default layout
+                                        </FluentButton>
+                                    </FluentStack>
+                                }
+                            </div>
                         }
                         <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.25rem;">Subject Alternative Names</FluentText>
                         @if (IdentityLocked)
@@ -1541,6 +1581,13 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                 }
                             </div>
                         </FluentAccordionItem>
+
+                        @if (selectedNode is { } addressNode && IsCaNode(addressNode))
+                        {
+                            <FluentAccordionItem Header="Published addresses" Expanded="true">
+                                <CaPublishedAddresses @key="addressNode.Id" CaId="addressNode.Id" />
+                            </FluentAccordionItem>
+                        }
 
                         @if (subjectAltNames.Count > 0)
                         {

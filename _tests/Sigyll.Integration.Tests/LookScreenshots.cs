@@ -21,6 +21,7 @@ using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services;
+using Sigyll.Common.Services.Publishing;
 using Sigyll.Data;
 using Sigyll.Tests;
 using Testcontainers.PostgreSql;
@@ -196,6 +197,14 @@ public class LookScreenshots
                     catch (TimeoutException) { }
                     await page.WaitForTimeoutAsync(2500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
+                    if (name == "profile-check")
+                    {
+                        // Below the profile check: certificates that name other addresses than their CA writes.
+                        await page.Locator("#address-mismatches").First.WaitForAsync();
+                        await page.EvaluateAsync("() => document.getElementById('address-check-summary').scrollIntoView({ block: 'start' })");
+                        await page.WaitForTimeoutAsync(500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-addresses.png") });
+                    }
                     if (name == "portal-keys")
                     {
                         // The list of keys is below the form.
@@ -214,6 +223,13 @@ public class LookScreenshots
                     await page.Locator("fluent-button", new() { HasText = button }).First.ClickAsync();
                     await page.WaitForTimeoutAsync(1500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
+                    if (name == "dialog-add-profile")
+                    {
+                        // Further down: the note that says where the addresses come from.
+                        await page.EvaluateAsync("() => document.getElementById('profile-address-note')?.scrollIntoView({ block: 'center' })");
+                        await page.WaitForTimeoutAsync(500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-addresses.png") });
+                    }
                     if (name == "dialog-edit-trust-domain")
                     {
                         // Further down the same dialog: the certificate profiles the trust domain offers.
@@ -241,6 +257,19 @@ public class LookScreenshots
                     await page.WaitForTimeoutAsync(2000);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
                     await page.SetViewportSizeAsync(width, height);
+                    if (name == "detail-issuing-ca")
+                    {
+                        // The CA's published addresses, as shown and as an Admin edits them.
+                        await page.Locator("#ca-addresses-edit").WaitForAsync();
+                        await page.EvaluateAsync("() => document.getElementById('ca-published-addresses').scrollIntoView({ block: 'start' })");
+                        await page.WaitForTimeoutAsync(500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-ca-addresses.png") });
+                        await page.Locator("#ca-addresses-edit").ClickAsync(new() { Force = true });
+                        await page.Locator("#ca-addresses-save").WaitForAsync();
+                        await page.EvaluateAsync("() => document.getElementById('ca-published-addresses').scrollIntoView({ block: 'start' })");
+                        await page.WaitForTimeoutAsync(500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-ca-addresses-edit.png") });
+                    }
                 }
 
                 foreach (var (name, row, button) in RowDialogs)
@@ -266,6 +295,21 @@ public class LookScreenshots
                     }
                     await page.WaitForTimeoutAsync(1500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
+                    if (name == "dialog-issue-certificate")
+                    {
+                        // Under Extensions: the addresses the certificate will carry, which are the issuing CA's.
+                        var extensions = page.Locator("fluent-dialog").GetByText("Extensions", new() { Exact = true }).First;
+                        await extensions.ScrollIntoViewIfNeededAsync();
+                        await extensions.ClickAsync(new() { Force = true });
+                        await page.WaitForTimeoutAsync(800);
+                        foreach (var part in new[] { "issue-addresses", "issue-new-ca-addresses" })
+                        {
+                            if (await page.Locator($"#{part}").CountAsync() == 0) continue;
+                            await page.EvaluateAsync("id => document.getElementById(id).scrollIntoView({ block: 'center' })", part);
+                            await page.WaitForTimeoutAsync(500);
+                            await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-{part}.png") });
+                        }
+                    }
                 }
 
                 if (shape == "phone" && Wanted($"{shape}-{theme}-menu"))
@@ -334,6 +378,10 @@ public class LookScreenshots
         using var intKey = RSA.Create(2048);
         var intRequest = new CertificateRequest("CN=Lakeside Health Issuing CA 1, O=Lakeside Health, C=US", intKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         intRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
+        // Addresses from before the CAs had their own: rows for the address check.
+        intRequest.CertificateExtensions.Add(CertificateExtensionHelpers.MakeCdp("http://crl.lakeside.test/CRL/LakesideRoot.crl"));
+        intRequest.CertificateExtensions.Add(new X509AuthorityInformationAccessExtension(
+            [], ["http://crl.lakeside.test/certs/roots/LakesideRoot.cer"]));
         using var intPublic = intRequest.Create(rootCert.SubjectName, X509SignatureGenerator.CreateForRSA(rootKey, RSASignaturePadding.Pkcs1),
             now.AddDays(-300), now.AddYears(4), RandomNumberGenerator.GetBytes(12));
         using var intCert = intPublic.CopyWithPrivateKey(intKey);
@@ -358,7 +406,10 @@ public class LookScreenshots
         foreach (var (name, days, revoked) in leaves)
         {
             using var key = RSA.Create(2048);
-            using var cert = new CertificateRequest($"CN={name}, O=Lakeside Health, C=US", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            var leafRequest = new CertificateRequest($"CN={name}, O=Lakeside Health, C=US", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            if (name.StartsWith("fhir"))
+                leafRequest.CertificateExtensions.Add(CertificateExtensionHelpers.MakeCdp("http://crl.lakeside.test/CRL/issuing1.crl"));
+            using var cert = leafRequest
                 .Create(intCert.SubjectName, X509SignatureGenerator.CreateForRSA(intKey, RSASignaturePadding.Pkcs1),
                     now.AddDays(Math.Min(days, 0) - 200), now.AddDays(days), RandomNumberGenerator.GetBytes(12));
             db.IssuedCertificates.Add(new IssuedCertificate
@@ -413,6 +464,8 @@ public class LookScreenshots
             OfferedIn = [new TrustDomainCertificateRecipe { TrustDomainId = lakeside.Id }],
         });
         await db.SaveChangesAsync();
+        // Sigyll gives CAs their first addresses when it starts; these were added after that.
+        await CaAddresses.FillAllAsync(db);
         return lakeside.Id;
     }
 

@@ -208,18 +208,17 @@ public class PublishingPathPolicyTests
     [Fact]
     public void AddressesUnderTheBaseUrl_DecideTheFolderAndFile()
     {
-        var fallback = PublishedLocations.DefaultCrl("Lab CA");
-        fallback.ShouldBe(new PublishLocation("crls", "Lab CA.crl"));
-
         PublishedLocations.Under("http://ca.example.test",
-                ["http://ca.example.test/crl/Lab%20CA.crl", "https://CA.example.test/crl/Lab%20CA.crl", "http://ca.example.test/top.crl"],
-                fallback)
+                ["http://ca.example.test/crl/Lab%20CA.crl", "https://CA.example.test/crl/Lab%20CA.crl", "http://ca.example.test/top.crl"])
             .ShouldBe([new PublishLocation("crl", "Lab CA.crl"), new PublishLocation("", "top.crl")]);
 
         // A base URL with a path only owns what is under that path.
         PublishedLocations.Under("http://ca.example.test/pki/",
-                ["http://ca.example.test/pki/a/b/x.crl", "http://ca.example.test/other/y.crl"], fallback)
+                ["http://ca.example.test/pki/a/b/x.crl", "http://ca.example.test/other/y.crl"])
             .ShouldBe([new PublishLocation("a/b", "x.crl")]);
+
+        PublishedLocations.IsUnder("http://ca.example.test/pki/", "http://ca.example.test/pki/a/b/x.crl").ShouldBeTrue();
+        PublishedLocations.IsUnder("http://ca.example.test/pki/", "http://ca.example.test/other/y.crl").ShouldBeFalse();
     }
 
     [Theory]
@@ -228,12 +227,11 @@ public class PublishingPathPolicyTests
     [InlineData("ldap://ca.example.test/cn=x")]
     [InlineData("http://ca.example.test/crl/")]
     [InlineData("not an address")]
-    public void AddressesThatAreNotUnderTheBaseUrl_FallBackToTheDefault(string address)
+    public void AnAddressThatIsNotUnderTheBaseUrl_IsNotWritten(string address)
     {
-        var fallback = PublishedLocations.DefaultCertificate("Lab CA");
-
-        PublishedLocations.Under("http://ca.example.test", [address], fallback).ShouldBe([fallback]);
-        PublishedLocations.Under("http://ca.example.test", [], fallback).ShouldBe([fallback]);
+        // Nothing is written at a guessed place: the file goes where an address says, or nowhere.
+        PublishedLocations.Under("http://ca.example.test", [address]).ShouldBeEmpty();
+        PublishedLocations.Under("http://ca.example.test", []).ShouldBeEmpty();
     }
 
     [Theory]

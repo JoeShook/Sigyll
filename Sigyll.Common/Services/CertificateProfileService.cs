@@ -64,6 +64,11 @@ public class CertificateProfileService
             var existing = await db.CertificateProfiles.FindAsync([entity.Id], ct);
             if (existing != null)
             {
+                // The edit form does not carry these; a profile keeps them through an edit.
+                entity.IsPreset = existing.IsPreset;
+                entity.AllowAutoIssue = existing.AllowAutoIssue;
+                entity.RequiresRaApproval = existing.RequiresRaApproval;
+                entity.CreatedAt = existing.CreatedAt;
                 db.Entry(existing).CurrentValues.SetValues(entity);
                 await db.SaveChangesAsync(ct);
                 return existing;

@@ -309,31 +309,13 @@ public class CrlGenerationService
         }
     }
 
-    /// <summary>Every place this CA's CRL is published: each publishing location of its trust domain, under the names
-    /// the certificates it issued point to.</summary>
+    /// <summary>Every place this CA's CRL is published: each of the CA's CRL addresses under a publishing location
+    /// of its trust domain.</summary>
     private static async Task<List<(string BasePath, PublishLocation Location)>> CrlLocationsAsync(
-        SigyllDbContext db, CaCertificate ca, CancellationToken ct)
-    {
-        var locations = new List<(string, PublishLocation)>();
-        var baseUrls = await db.TrustDomainBaseUrls
-            .Where(bu => bu.TrustDomainId == ca.TrustDomainId && bu.PublishingBasePath != null)
-            .ToListAsync(ct);
-
-        if (baseUrls.Count == 0) return locations;
-
-        // The certificates this CA issued say where its CRL is looked for.
-        var addresses = await PublishedLocations.IssuedAddressesAsync(db, ca.Id, ct);
-
-        foreach (var baseUrl in baseUrls)
-        {
-            if (string.IsNullOrEmpty(baseUrl.PublishingBasePath)) continue;
-
-            foreach (var location in PublishedLocations.Under(baseUrl.Url, addresses.Crl, PublishedLocations.DefaultCrl(ca.Name)))
-                locations.Add((baseUrl.PublishingBasePath, location));
-        }
-
-        return locations;
-    }
+        SigyllDbContext db, CaCertificate ca, CancellationToken ct) =>
+        (await CaAddresses.PublishTargetsAsync(db, ca, CaAddressKind.Crl, ct))
+            .Select(target => (target.BasePath, target.Location))
+            .ToList();
 
     /// <summary>The highest-numbered CRL of this CA among those published now, or null when none is. A location that
     /// can't be read is passed over here; publishing then leaves it alone too.</summary>

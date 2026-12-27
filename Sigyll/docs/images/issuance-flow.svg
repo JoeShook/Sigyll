@@ -108,8 +108,8 @@
   <text x="768" y="269">4. Dates fit the issuing CA and, for a CSR, the profile's days</text>
 
   <rect class="door rule" x="756" y="292" width="408" height="56" rx="4"/>
-  <text class="rule" x="768" y="315">5. CRL and issuer addresses are built here</text>
-  <text class="m" x="768" y="333">profile + the trust domain's base URLs + the issuing CA's name</text>
+  <text class="rule" x="768" y="315">5. CRL and issuer addresses are read here</text>
+  <text class="m" x="768" y="333">the issuing CA's own published addresses; the profile says whether</text>
 
   <rect class="door" x="756" y="356" width="408" height="40" rx="4"/>
   <text x="768" y="381">6. Build and sign: a key held here, a remote key, or both</text>
@@ -133,7 +133,7 @@
   <path class="ln" d="M840 528 V564" marker-end="url(#a)"/>
   <path class="ln dash" d="M978 594 H942" marker-end="url(#a)"/>
 
-  <text class="m" x="20" y="566">An operator who types other addresses in the issue dialog sends them as an override.</text>
-  <text class="m" x="20" y="584">Step 5 uses them in place of its own, step 7 still applies, and the audit entry records them.</text>
-  <text class="m" x="20" y="608">No other way in can name an address.</text>
+  <text class="m" x="20" y="566">A CA is given its addresses once and an Admin changes them on the CA's page.</text>
+  <text class="m" x="20" y="584">Step 5 reads them for every way in, and step 7 checks the finished certificate carries them.</text>
+  <text class="m" x="20" y="608">No way in can name an address.</text>
 </svg>

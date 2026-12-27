@@ -65,6 +65,8 @@ public static class AuditActions
     public const string Pkcs11SelfTest = "pkcs11.self-test";
     public const string RaCallerKeyRegistered = "ra-caller-key.registered";
     public const string RaCallerKeyRevoked = "ra-caller-key.revoked";
+    public const string CaAddressesSet = "ca.addresses-set";
+    public const string CaAddressesChanged = "ca.addresses-changed";
 
     public static readonly string[] All =
     [
@@ -75,7 +77,7 @@ public static class AuditActions
         OperatorDeleted, OperatorRolesChanged, OperatorPasswordSet, OperatorUnlocked, OperatorSecondFactorReset,
         OperatorSignedIn, OperatorSignInFailed, OperatorLockedOut, OperatorSignedOut, OperatorSecurityChanged,
         OperatorSetupAccountRetired, OperatorVerified, Pkcs11TerminalLogin, Pkcs11SelfTest,
-        RaCallerKeyRegistered, RaCallerKeyRevoked,
+        RaCallerKeyRegistered, RaCallerKeyRevoked, CaAddressesSet, CaAddressesChanged,
     ];
 }
 

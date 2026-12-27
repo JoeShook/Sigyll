@@ -3,12 +3,18 @@
    See LICENSE in the project root for license information. *@
 
 @* Profile check: issued certificates that do not carry what their certificate profile calls for, found with the
-   same check the issuance core applies to every new certificate (ProfileConformance). Read-only. *@
+   same check the issuance core applies to every new certificate (ProfileConformance), and certificates whose CRL or
+   issuer address is not the one their issuing CA writes now. The first list is read-only; in the second, a CA
+   certificate can be re-signed with the current addresses. *@
 
 @page "/profile-check"
 @using Microsoft.JSInterop
 @using Sigyll.Common.Services
 @inject ProfileConformanceReportService Report
+@inject CaAddressService Addresses
+@inject CertificateIssuanceService Issuance
+@inject OperatorAccess Access
+@inject IDialogService DialogService
 @inject IToastService ToastService
 @inject IJSRuntime JS
 
@@ -106,12 +112,110 @@ else
     }
 }
 
+<FluentCard Style="margin-top: 1.5rem;">
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Certificates that name other addresses</FluentText>
+    <div style="font-size: 0.85rem; opacity: 0.75; margin-top: 0.25rem; max-width: 46rem;">
+        A CA's CRL and certificate addresses belong to the CA, and every certificate it issues now names them. A
+        certificate listed here was issued before the CA's addresses were set as they are, so it names somewhere else.
+        It keeps working while that address is still listed on the CA under "Also published at". A CA certificate can
+        be re-signed with the current addresses; an end-entity certificate is replaced by renewing it. Expired,
+        revoked and archived certificates are left out.
+    </div>
+</FluentCard>
+
+@if (addressFailure != null)
+{
+    <FluentMessageBar Id="address-check-failed" Intent="@MessageBarIntent.Error" Style="margin-top: 1rem;">@addressFailure</FluentMessageBar>
+}
+else if (addressReport is null)
+{
+    <div style="margin-top: 1rem; opacity: 0.7;">Checking the addresses…</div>
+}
+else
+{
+    <FluentCard Id="address-check-summary" Style="margin-top: 1rem;">
+        @if (addressReport.Mismatches.Count == 0)
+        {
+            <span>All @addressReport.Checked @(addressReport.Checked == 1 ? "certificate in use names its" : "certificates in use name their") issuing CA's current addresses.</span>
+        }
+        else
+        {
+            <span>@addressReport.Mismatches.Count of @addressReport.Checked certificates in use @(addressReport.Mismatches.Count == 1 ? "names" : "name") an address other than the issuing CA's current one.</span>
+        }
+    </FluentCard>
+
+    @if (addressReport.Mismatches.Count > 0)
+    {
+        <FluentCard Style="margin-top: 1rem;">
+            <div style="overflow-x: auto;">
+                <table class="sg-table sg-table-stack" id="address-mismatches">
+                    <thead>
+                        <tr>
+                            <th>Certificate and what it names</th>
+                            <th>Trust domain</th>
+                            <th>Issued by</th>
+                            <th>To bring it up to date</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in addressReport.Mismatches)
+                        {
+                            <tr class="address-mismatch">
+                                <td>
+                                    <strong>@row.Name</strong>
+                                    <FluentBadge Appearance="BadgeAppearance.Tint" Color="@(row.IsCa ? BadgeColor.Brand : BadgeColor.Subtle)" Style="margin-left: 0.4rem;">@(row.IsCa ? "CA certificate" : "End-entity")</FluentBadge>
+                                    <ul class="address-findings" style="margin: 0.25rem 0 0; padding-left: 1.1rem; overflow-wrap: anywhere;">
+                                        @if (Differs(row.NamesCrl, row.CaWritesCrl))
+                                        {
+                                            <li>CRL: names <code>@string.Join(", ", row.NamesCrl)</code>; the CA writes <code>@string.Join(", ", row.CaWritesCrl)</code></li>
+                                        }
+                                        @if (Differs(row.NamesCertificate, row.CaWritesCertificate))
+                                        {
+                                            <li>Issuer: names <code>@string.Join(", ", row.NamesCertificate)</code>; the CA writes <code>@string.Join(", ", row.CaWritesCertificate)</code></li>
+                                        }
+                                    </ul>
+                                </td>
+                                <td data-label="Trust domain" style="white-space: nowrap;">@row.TrustDomain</td>
+                                <td data-label="Issued by" style="white-space: nowrap;">@row.IssuingCa</td>
+                                <td data-label="To bring it up to date" style="white-space: nowrap;">
+                                    @if (!row.IsCa)
+                                    {
+                                        <span style="opacity: 0.8;">Renew it</span>
+                                    }
+                                    else if (!row.CanResign)
+                                    {
+                                        <span style="opacity: 0.8;" title="Re-signing needs this CA's key and its issuer's key held in P12 files here">Issue it again from its issuer</span>
+                                    }
+                                    else
+                                    {
+                                        <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline" Class="resign-with-addresses"
+                                                      IconStart="@(new Icons.Regular.Size16.ArrowSync())"
+                                                      Disabled="@(!Access.CanOperate || resigning != 0)" Loading="@(resigning == row.Id)"
+                                                      title="@(Access.CanOperate ? "Same key, subject and dates; new serial number and the issuing CA's current addresses" : "Only an Operator can re-sign a certificate")"
+                                                      OnClick="@(() => ResignAsync(row))">
+                                            Re-sign
+                                        </FluentButton>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </FluentCard>
+    }
+}
+
 @code {
     private ProfileMismatchReport? report;
     private string? failure;
+    private AddressMismatchReport? addressReport;
+    private string? addressFailure;
+    private int resigning;
 
     protected override async Task OnInitializedAsync()
     {
+        await Access.LoadAsync();
         try
         {
             report = await Report.FindMismatchesAsync();
@@ -119,6 +223,61 @@ else
         catch (Exception ex)
         {
             failure = $"The check could not run: {ex.Message}";
+        }
+
+        await LoadAddressesAsync();
+    }
+
+    private async Task LoadAddressesAsync()
+    {
+        try
+        {
+            addressReport = await Addresses.FindMismatchesAsync();
+            addressFailure = null;
+        }
+        catch (Exception ex)
+        {
+            addressFailure = $"The address check could not run: {ex.Message}";
+        }
+    }
+
+    private static bool Differs(IReadOnlyList<string> names, IReadOnlyList<string> caWrites) =>
+        names.Count > 0 && caWrites.Count > 0 && !names.ToHashSet().SetEquals(caWrites);
+
+    private async Task ResignAsync(AddressMismatch row)
+    {
+        if (resigning != 0) return;
+
+        var asked = await DialogService.ShowConfirmationAsync(
+            $"Re-sign '{row.Name}' so that it names the current addresses of '{row.IssuingCa}'?\n\n" +
+            "It keeps its key, subject, dates and every other extension, and certificates it has issued stay valid. " +
+            "It gets a new serial number, so its thumbprint changes: anyone who pinned or installed the old certificate needs the new one. " +
+            "The new certificate replaces the old one here and where this CA's certificate is published.",
+            "Re-sign CA certificate", "Re-sign", "Cancel");
+        if (asked.Cancelled) return;
+
+        resigning = row.Id;
+        try
+        {
+            var result = await Issuance.ResignCertificateAsync(new CertificateResignRequest
+            {
+                ExistingCertificateId = row.Id,
+                EntityType = "CaCertificate",
+                UseIssuerAddresses = true,
+            });
+            if (result.Success)
+                ToastService.ShowSuccess($"'{row.Name}' re-signed. It now names the current addresses of '{row.IssuingCa}'.");
+            else
+                ToastService.ShowCopyableError(result.Error ?? "The certificate was not re-signed.");
+            await LoadAddressesAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ToastService.ShowCopyableError($"The certificate was not re-signed: {ex.Message}");
+        }
+        finally
+        {
+            resigning = 0;
         }
     }
 

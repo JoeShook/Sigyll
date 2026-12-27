@@ -299,7 +299,7 @@ public class DirectPqcPairServiceTests
     }
 
     [Fact]
-    public async Task IssuePair_WritesEachProfilesAddresses_AndIsRefusedWhenTheyCannotBeBuilt()
+    public async Task IssuePair_WritesTheCasAddresses_AndIsRefusedWhenTheCaHasNone()
     {
         if (!MLKem.IsSupported || !MLDsa.IsSupported) return;
         var seed = await SeedAsync();
@@ -310,10 +310,10 @@ public class DirectPqcPairServiceTests
             await db.SaveChangesAsync();
         }
 
-        // No base URL to build the addresses from: neither half is made.
+        // The CA has no address yet and no base URL to give it one: neither half is made.
         var refused = await _service.IssuePairAsync(Request(seed, DirectBinding.Address, "bob@direct.example.org"));
         refused.Success.ShouldBeFalse();
-        refused.Error!.ShouldContain("trust domain 'PQC Direct' has none");
+        refused.Error!.ShouldContain("has no CRL address to write into certificates. Set one under Published addresses on the CA's page.");
         await using (var db = _dbFactory.CreateDbContext())
         {
             db.IssuedCertificates.ShouldBeEmpty();
