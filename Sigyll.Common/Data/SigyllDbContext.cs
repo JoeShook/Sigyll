@@ -232,6 +232,7 @@ public class SigyllDbContext : DbContext
             entity.Property(e => e.Thumbprint).HasMaxLength(64).IsRequired();
             entity.Property(e => e.SerialNumber).HasMaxLength(100).IsRequired();
             entity.Property(e => e.KeyAlgorithm).HasMaxLength(64);
+            entity.Property(e => e.SignatureHash).HasMaxLength(10);
             entity.Property(e => e.StoreProviderHint).HasMaxLength(200);
             entity.Ignore(e => e.IsRootCa);
 

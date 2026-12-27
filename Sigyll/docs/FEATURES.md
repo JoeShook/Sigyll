@@ -102,6 +102,17 @@
   certificate in use names it; a copy button on each. An Admin edits the list (add, remove, change which are
   written, add the default layout); removing an address a certificate in use names asks first. Saving writes the
   CA certificate and current CRL at any new address Sigyll publishes to
+- **Signature hash** on a CA's page (1.61.0): the hash the CA signs with belongs to the CA, so every certificate
+  and CRL one CA signs uses the same one, whatever Certificate Profile a certificate came from. A CA with none
+  chosen uses the hash that goes with its key (RSA and P-256: SHA-256, P-384: SHA-384, P-521: SHA-512); a
+  post-quantum CA uses none. An Admin can choose SHA-256, SHA-384 or SHA-512 after a confirmation, and the change
+  is in the audit trail (`ca.signature-hash-changed`); certificates and CRLs already signed stay as they are. A
+  certificate that signs itself (a new root) uses the hash that goes with its own key. On upgrade, each CA that
+  was already there is given, once at start-up, the hash its profiles used: where the profiles its trust domain
+  offers for certificates a CA signs all named one hash, the CA keeps it; where they named different ones, or
+  none, it gets the hash that goes with its key. Each is recorded (`ca.signature-hash-set`), and the record says
+  which profiles named which hash. Until then a CRL was always signed with SHA-256. A trust domain export
+  carries each CA's hash
 - **Check the addresses** (1.57.0), on the same section: downloads each published address the way a relying party
   would and says what is there: this CA's certificate or a CRL it signed (with its next update), another file, no
   answer, or "Not on the safe list" for an address under no safe download URL, which is not asked. On demand;
@@ -255,7 +266,8 @@
 - Configurable fields:
   - General: Name, Description, Certificate Type, Validity Days
   - Keys: a default key (RSA 2048/3072/4096, ECDSA P-256/P-384/P-521, or a post-quantum parameter set), the
-    other keys the profile allows, and for RSA and ECDSA the Hash Algorithm (SHA256/384/512)
+    other keys the profile allows. The hash a certificate is signed with is not the profile's: it is the
+    issuing CA's (see "Signature hash" on a CA's page)
   - Extensions: Key Usage (checkbox flags), Key Usage criticality, BasicConstraints (CA + path length), BasicConstraints criticality
   - **EKU picker**: Checkboxes for 10 common OIDs with friendly names (TLS Client/Server Auth, Code Signing, S/MIME, etc.) plus custom OID text field
   - Distribution: CDP URL template, AIA URL template

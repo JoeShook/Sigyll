@@ -17,6 +17,7 @@ using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Signing;
 using Sigyll.Common.Services.Publishing;
 
 namespace Sigyll.Common.Services.Transfer;
@@ -225,6 +226,11 @@ public class TreeImportService
                 ArchivedAt = Utc(entry.ArchivedAt),
                 CreatedAt = Utc(entry.CreatedAt)
             };
+            // An export from before the hash belonged to the CA names none: the next start gives the CA the hash
+            // its certificate profiles used, as it does for a CA that was here all along.
+            row.SignatureHash = CaSignatureHash.Normalize(entry.SignatureHash);
+            row.SignatureHashPending = row.SignatureHash == null && CaSignatureHash.Applies(row.KeyAlgorithm);
+
             // An issuer that came without its key is not published from here, so its addresses are left to be set.
             if (entry.PublishedAddresses != null && !entry.IssuerOnly)
             {

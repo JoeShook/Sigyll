@@ -248,6 +248,12 @@ public sealed class ManifestCa
     /// </summary>
     public List<ManifestCaAddress>? PublishedAddresses { get; set; }
 
+    /// <summary>
+    /// The hash the CA signs with (SHA256, SHA384, SHA512). Null for a post-quantum CA, and in an export made
+    /// before the hash belonged to the CA: the CA then gets the hash its certificate profiles used where it lands.
+    /// </summary>
+    public string? SignatureHash { get; set; }
+
     public CertSecurityLevel CertSecurityLevel { get; set; }
 
     /// <summary>For a key held outside Sigyll (Vault Transit, KMS, an HSM): which store and which key. Not key material.</summary>

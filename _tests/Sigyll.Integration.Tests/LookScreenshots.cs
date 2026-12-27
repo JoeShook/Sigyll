@@ -293,6 +293,16 @@ public class LookScreenshots
                         await page.EvaluateAsync("() => document.getElementById('ca-published-addresses').scrollIntoView({ block: 'start' })");
                         await page.WaitForTimeoutAsync(500);
                         await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-ca-addresses-edit.png") });
+                        // The hash the CA signs with, as shown and as an Admin changes it.
+                        await page.Locator("#ca-signature-hash-edit").WaitForAsync();
+                        await page.EvaluateAsync("() => document.getElementById('ca-signature-hash').scrollIntoView({ block: 'center' })");
+                        await page.WaitForTimeoutAsync(500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-ca-signature-hash.png") });
+                        await page.Locator("#ca-signature-hash-edit").ClickAsync(new() { Force = true });
+                        await page.Locator("#ca-signature-hash-save").WaitForAsync();
+                        await page.EvaluateAsync("() => document.getElementById('ca-signature-hash').scrollIntoView({ block: 'center' })");
+                        await page.WaitForTimeoutAsync(500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-ca-signature-hash-edit.png") });
                     }
                 }
 

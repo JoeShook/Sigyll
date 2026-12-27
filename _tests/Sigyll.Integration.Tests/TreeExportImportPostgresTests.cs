@@ -77,6 +77,7 @@ public class TreeExportImportPostgresTests(SigyllApp app)
                     SerialNumber = rootCert.SerialNumber,
                     KeyAlgorithm = "ECDSA",
                     KeySize = 256,
+                    SignatureHash = "SHA384",
                     NotBefore = rootCert.NotBefore.ToUniversalTime(),
                     NotAfter = rootCert.NotAfter.ToUniversalTime()
                 };
@@ -142,6 +143,7 @@ public class TreeExportImportPostgresTests(SigyllApp app)
 
                 var root = await db.CaCertificates.SingleAsync(c => c.TrustDomainId == imported.Id);
                 root.PfxPassword.ShouldBe(StoredPassword);
+                (root.SignatureHash, root.SignatureHashPending).ShouldBe(("SHA384", false), "the hash a CA signs with travels with it");
                 using (var opened = X509CertificateLoader.LoadPkcs12(root.EncryptedPfxBytes!, StoredPassword, Pkcs12KeyStorage.InMemory))
                     opened.HasPrivateKey.ShouldBeTrue();
 

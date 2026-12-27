@@ -93,6 +93,18 @@ public class CaCertificate
     /// </summary>
     public DateTime? AddressesSetAt { get; set; }
 
+    /// <summary>
+    /// The hash this CA signs certificates and CRLs with (SHA256, SHA384 or SHA512). Null means the one that goes
+    /// with its key; a post-quantum CA uses none. Read it through <c>CaSignatureHash</c>.
+    /// </summary>
+    public string? SignatureHash { get; set; }
+
+    /// <summary>
+    /// True for a CA from before the hash belonged to the CA, until it has been given the hash its certificate
+    /// profiles used (see <c>CaSignatureHash.FillAllAsync</c>). A new CA never has it set.
+    /// </summary>
+    public bool SignatureHashPending { get; set; }
+
     public bool IsRootCa => ParentId == null;
 
     public ICollection<CaCertificate> Children { get; set; } = new List<CaCertificate>();

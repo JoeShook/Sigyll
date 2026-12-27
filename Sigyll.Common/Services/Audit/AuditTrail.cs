@@ -68,6 +68,8 @@ public static class AuditActions
     public const string RaCallerKeyRevoked = "ra-caller-key.revoked";
     public const string CaAddressesSet = "ca.addresses-set";
     public const string CaAddressesChanged = "ca.addresses-changed";
+    public const string CaSignatureHashSet = "ca.signature-hash-set";
+    public const string CaSignatureHashChanged = "ca.signature-hash-changed";
     public const string SafeDownloadUrlAdded = "safe-download-url.added";
     public const string SafeDownloadUrlRemoved = "safe-download-url.removed";
 
@@ -80,7 +82,7 @@ public static class AuditActions
         OperatorDeleted, OperatorRolesChanged, OperatorPasswordSet, OperatorUnlocked, OperatorSecondFactorReset,
         OperatorSignedIn, OperatorSignInFailed, OperatorLockedOut, OperatorSignedOut, OperatorSecurityChanged,
         OperatorSetupAccountRetired, OperatorVerified, Pkcs11TerminalLogin, Pkcs11SelfTest,
-        RaCallerKeyRegistered, RaCallerKeyRevoked, CaAddressesSet, CaAddressesChanged,
+        RaCallerKeyRegistered, RaCallerKeyRevoked, CaAddressesSet, CaAddressesChanged, CaSignatureHashSet, CaSignatureHashChanged,
         SafeDownloadUrlAdded, SafeDownloadUrlRemoved,
     ];
 }
