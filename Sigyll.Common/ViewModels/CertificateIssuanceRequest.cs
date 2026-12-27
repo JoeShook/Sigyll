@@ -26,6 +26,12 @@ public class CertificateIssuanceRequest
     public int ProfileId { get; set; }
 
     /// <summary>
+    /// The key to make, by name (<c>RSA-3072</c>, <c>ECDSA-P384</c>, <c>ML-DSA-65</c>): one the profile allows.
+    /// Null makes the profile's default key.
+    /// </summary>
+    public string? KeyAlgorithm { get; set; }
+
+    /// <summary>
     /// The trustDomain this certificate belongs to.
     /// </summary>
     public int TrustDomainId { get; set; }

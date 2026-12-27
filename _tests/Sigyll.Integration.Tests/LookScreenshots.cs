@@ -236,6 +236,12 @@ public class LookScreenshots
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
                     if (name == "dialog-add-profile")
                     {
+                        // Further down: the other keys the profile allows, with two ticked.
+                        foreach (var key in new[] { "ECDSA-P256", "ML-DSA-65" })
+                            await page.Locator($"#allow-key-{key}").First.ClickAsync(new() { Force = true });
+                        await page.EvaluateAsync("() => document.getElementById('profile-other-keys')?.scrollIntoView({ block: 'center' })");
+                        await page.WaitForTimeoutAsync(500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-keys.png") });
                         // Further down: the note that says where the addresses come from.
                         await page.EvaluateAsync("() => document.getElementById('profile-address-note')?.scrollIntoView({ block: 'center' })");
                         await page.WaitForTimeoutAsync(500);

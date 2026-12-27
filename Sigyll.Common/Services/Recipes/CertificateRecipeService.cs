@@ -57,6 +57,13 @@ public sealed partial class CertificateRecipeService(
         return [.. recipes.Select(r => new RecipeListing(r, [.. offered[r.Id].Order(StringComparer.OrdinalIgnoreCase)]))];
     }
 
+    /// <summary>
+    /// The keys a recipe's certificate can have from <paramref name="profile"/>: those Sigyll makes for an API
+    /// client that the profile allows, the profile's default first when it is one of them.
+    /// </summary>
+    public static IReadOnlyList<string> KeysFor(CertificateProfile profile) =>
+        [.. ProfileKeys.AllowedBy(profile).Where(k => ClientKeyAlgorithms.All.Contains(k, StringComparer.OrdinalIgnoreCase))];
+
     /// <summary>The end-entity profiles a recipe's certificates can be issued from, by name.</summary>
     public async Task<List<CertificateProfile>> GetProfilesAsync(CancellationToken ct = default)
     {
@@ -107,6 +114,8 @@ public sealed partial class CertificateRecipeService(
                 throw new RecipeException($"{called} needs an end-entity certificate profile.");
             var algorithm = ClientKeyAlgorithms.All.FirstOrDefault(a => a.Equals(given.KeyAlgorithm?.Trim(), StringComparison.OrdinalIgnoreCase))
                 ?? throw new RecipeException($"{called} needs a key: one of {string.Join(", ", ClientKeyAlgorithms.All)}.");
+            if (ProfileKeys.Refusal(profile, algorithm) is { } keyNotAllowed)
+                throw new RecipeException($"{called} can't have a {algorithm} key. {keyNotAllowed}");
             if (given.ValidityDays is { } days && (days < 1 || days > profile.ValidityDays))
                 throw new RecipeException(
                     $"{called} can be valid for 1 to {profile.ValidityDays} days, the most profile '{profile.Name}' allows.");

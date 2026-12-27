@@ -84,8 +84,12 @@ Every certificate Sigyll signs for a profile goes through one class, `Certificat
 - **Whether the addresses answer.** Writing a file does not prove a relying party can read it. "Check the
   addresses" on a CA's page downloads each published address and says what is there. Like every download of a CRL
   or CA certificate, it asks only addresses under a safe download URL an Admin has listed.
+- **The key.** A profile lists the keys it allows, with one default (`ProfileKeys`). The core holds the key to
+  that list whoever made it: the key it makes itself for an operator, a CSR's key, and so every portal order and
+  recipe entry, which arrive as CSRs. Callers may say so sooner (the portal answers `key-not-allowed` from the
+  catalog; a recipe is checked when saved and before a run), but none of them decides.
 - **The last check.** `ProfileConformance.Check` reads the signed certificate and compares it with the profile:
-  basic constraints, key usage, extended key usage, policies, kinds of name, validity, the two addresses, and that
+  the key, basic constraints, key usage, extended key usage, policies, kinds of name, validity, the two addresses, and that
   the issuer is the CA that was chosen. A difference stops issuance before anything is stored or returned.
 - **The same check, later.** The Profile check page (`/profile-check`) runs `ProfileConformance` over the
   certificates already issued and lists the ones that differ, so certificates from before the check can be found and

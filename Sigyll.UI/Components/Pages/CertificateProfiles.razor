@@ -21,7 +21,7 @@
     </FluentStack>
 
     <FluentDataGrid Items="@profiles.AsQueryable()" Style="margin-top: 0.5rem;" ResizableColumns="true"
-                    GridTemplateColumns="minmax(200px, 2fr) minmax(140px, 1fr) 110px 100px 130px 90px auto">
+                    GridTemplateColumns="minmax(200px, 2fr) minmax(140px, 1fr) minmax(160px, 2fr) 130px 90px auto">
         <PropertyColumn Property="@(t => t.Name)" Title="Name" Sortable="true" IsDefaultSortColumn="true" />
         <TemplateColumn Title="Type">
             @{
@@ -29,16 +29,11 @@
             }
             <FluentBadge BackgroundColor="@bg" Style="color: white; font-size: 0.75rem;">@label</FluentBadge>
         </TemplateColumn>
-        <PropertyColumn Property="@(t => t.KeyAlgorithm)" Title="Algorithm" />
-        <TemplateColumn Title="Key Size">
-            @if (context.KeyAlgorithm == "ECDSA")
-            {
-                <span>@(context.EcdsaCurve ?? "P-384")</span>
+        <TemplateColumn Title="Keys" Class="multiline-text profile-keys">
+            @{
+                var allowed = ProfileKeys.AllowedBy(context);
             }
-            else
-            {
-                <span>@context.KeySize</span>
-            }
+            <span title="@($"Default: {allowed[0]}")"><strong>@allowed[0]</strong>@(allowed.Count > 1 ? ", " + string.Join(", ", allowed.Skip(1)) : "")</span>
         </TemplateColumn>
         <PropertyColumn Property="@(t => t.ValidityDays)" Title="Validity (days)" />
         <TemplateColumn Title="Preset">
@@ -87,9 +82,14 @@
             <SgNumberInput @bind-Value="editValidityDays" Label="Validity (days)" Min="1" Style="width: 100%;" />
 
             @* Key Parameters *@
-            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Key Parameters</FluentText>
+            <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Keys</FluentText>
+            <div id="profile-keys-note" style="font-size: 0.8rem; opacity: 0.7; margin-top: -0.25rem;">
+                A profile says what a certificate is for; more than one kind of key can serve that. The default is the
+                key Sigyll makes when nobody asks for another. A certificate from this profile is refused unless its key
+                is the default or one ticked under "Other keys allowed", whoever made the key.
+            </div>
             <FluentSelect TOption="string" TValue="string" Value="@editKeyAlgorithm"
-                          ValueChanged="OnKeyAlgorithmChanged" Label="Key Algorithm"
+                          ValueChanged="OnKeyAlgorithmChanged" Label="Default key"
                           Items="@keyAlgorithms" OptionText="@(a => PqcAlgorithms.FamilyLabel(a))"
                           Id="key-algorithm" Style="width: 100%;" />
             @if (KeyUsageMismatch is { } mismatch)
@@ -122,6 +122,55 @@
                 <div style="font-size: 0.8rem; opacity: 0.6; margin-top: -0.25rem;">
                     @PqcAlgorithms.ParameterHelp(editKeyAlgorithm)
                 </div>
+            }
+
+            <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-top: 0.25rem;">
+                Other keys allowed <span id="profile-allowed-summary" style="opacity: 0.7;">(@AllowedSummary)</span>
+            </FluentText>
+            <div id="profile-other-keys" style="display: flex; flex-direction: column; gap: 0.35rem;">
+                @foreach (var group in OtherKeyGroups)
+                {
+                    var names = group.Names;
+                    @if (names.Count <= 6)
+                    {
+                        <div style="display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; align-items: center;">
+                            <span style="min-width: 5.5rem; font-size: 0.85rem; opacity: 0.75;">@group.Family</span>
+                            @foreach (var name in names)
+                            {
+                                var key = name;
+                                <FluentCheckbox Id="@($"allow-key-{key}")" Label="@key" Value="@editOtherKeys.Contains(key)"
+                                                ValueChanged="@(v => ToggleOtherKey(key, v))" />
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <details open="@names.Any(editOtherKeys.Contains)">
+                            <summary style="cursor: pointer; font-size: 0.85rem; opacity: 0.75;">
+                                @group.Family (@names.Count(editOtherKeys.Contains) of @names.Count ticked)
+                            </summary>
+                            <div style="display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; margin-top: 0.25rem;">
+                                @foreach (var name in names)
+                                {
+                                    var key = name;
+                                    <FluentCheckbox Id="@($"allow-key-{key}")" Label="@key" Value="@editOtherKeys.Contains(key)"
+                                                    ValueChanged="@(v => ToggleOtherKey(key, v))" />
+                                }
+                            </div>
+                        </details>
+                    }
+                }
+            </div>
+            @if (DefaultIsKem)
+            {
+                <div style="font-size: 0.8rem; opacity: 0.6;">
+                    An ML-KEM key only encrypts, so a profile for it allows ML-KEM keys only. A key that signs makes a
+                    different certificate and has a profile of its own.
+                </div>
+            }
+            @if (KeyListProblem is { } keyProblem)
+            {
+                <FluentMessageBar Id="key-list-problem" Intent="MessageBarIntent.Error" AllowDismiss="false">@keyProblem</FluentMessageBar>
             }
 
             @* Extensions *@
@@ -238,7 +287,7 @@
     </Body>
     <Footer>
         <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveProfileAsync"
-                      Disabled="@(string.IsNullOrWhiteSpace(editName) || certificatePolicyError != null || !Access.CanAdminister)">
+                      Disabled="@(string.IsNullOrWhiteSpace(editName) || certificatePolicyError != null || KeyListProblem != null || !Access.CanAdminister)">
             @(isEditing ? "Save" : "Create")
         </FluentButton>
         <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => dialogHidden = true)">

@@ -586,6 +586,8 @@ try
                 AllowAutoIssue = t.AllowAutoIssue,
                 RequiresRaApproval = t.RequiresRaApproval,
                 ValidityDays = t.ValidityDays,
+                AllowedKeys = [.. ProfileKeys.AllowedBy(t)],
+                DefaultKey = ProfileKeys.DefaultOf(t),
             }).ToList(),
         };
         return Results.Ok(response);
@@ -878,6 +880,11 @@ static async Task SeedProfilesAsync(SigyllDbContext db)
     await db.SaveChangesAsync();
 }
 
+// The keys a new install's general-purpose profiles allow besides their default. A profile that asks for key
+// encipherment takes classical keys only: ML-DSA signs and does nothing else.
+const string SigningKeysAllowed = "RSA-3072;RSA-4096;ECDSA-P256;ECDSA-P384;ML-DSA-44;ML-DSA-65;ML-DSA-87";
+const string ClassicalKeysAllowed = "RSA-3072;RSA-4096;ECDSA-P256;ECDSA-P384";
+
 static IEnumerable<CertificateProfile> PresetProfiles()
 {
     yield return new CertificateProfile
@@ -922,6 +929,7 @@ static IEnumerable<CertificateProfile> PresetProfiles()
         CertificateType = CertificateType.EndEntityClient,
         KeyAlgorithm = "RSA",
         KeySize = 2048,
+        AllowedKeys = SigningKeysAllowed,
         ValidityDays = 730,
         KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature,
         IsKeyUsageCritical = true,
@@ -942,6 +950,7 @@ static IEnumerable<CertificateProfile> PresetProfiles()
         CertificateType = CertificateType.EndEntityServer,
         KeyAlgorithm = "RSA",
         KeySize = 2048,
+        AllowedKeys = SigningKeysAllowed,
         ValidityDays = 365,
         KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature,
         IsKeyUsageCritical = true,
@@ -964,6 +973,7 @@ static IEnumerable<CertificateProfile> PresetProfiles()
         CertificateType = CertificateType.EndEntityClient,
         KeyAlgorithm = "RSA",
         KeySize = 2048,
+        AllowedKeys = ClassicalKeysAllowed,
         ValidityDays = 730,
         KeyUsageFlags = (int)(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment),
         IsKeyUsageCritical = true,
@@ -985,6 +995,7 @@ static IEnumerable<CertificateProfile> PresetProfiles()
         CertificateType = CertificateType.EndEntityServer,
         KeyAlgorithm = "RSA",
         KeySize = 2048,
+        AllowedKeys = ClassicalKeysAllowed,
         ValidityDays = 730,
         KeyUsageFlags = (int)(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment),
         IsKeyUsageCritical = true,

@@ -40,6 +40,7 @@ public static class ProfileConformance
     {
         var findings = new List<string>();
 
+        CheckKey(certificate, profile, findings);
         CheckBasicConstraints(certificate, profile, findings);
         CheckKeyUsage(certificate, profile, findings);
         CheckExtendedKeyUsage(certificate, profile, findings);
@@ -111,6 +112,13 @@ public static class ProfileConformance
                 ? "does not mark basic constraints critical" : "marks basic constraints critical");
 
         static string Show(int? length) => length?.ToString() ?? "unlimited";
+    }
+
+    private static void CheckKey(X509Certificate2 certificate, CertificateProfile profile, List<string> findings)
+    {
+        var key = ProfileKeys.NameOf(certificate.PublicKey);
+        if (!ProfileKeys.Allows(profile, key))
+            findings.Add($"has a {key} key, and the profile allows {string.Join(", ", ProfileKeys.AllowedBy(profile))}");
     }
 
     private static void CheckKeyUsage(X509Certificate2 certificate, CertificateProfile profile, List<string> findings)

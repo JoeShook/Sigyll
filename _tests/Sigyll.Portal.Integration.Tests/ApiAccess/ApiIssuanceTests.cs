@@ -13,6 +13,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Sigyll.Contracts;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
 using Sigyll.Portal.Services;
@@ -91,6 +92,41 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         profiles[1].GetProperty("p12IncludesRoot").GetBoolean().ShouldBeTrue();
         profiles[2].GetProperty("p12IncludesRoot").GetBoolean().ShouldBeFalse();
         profiles[2].GetProperty("keyAlgorithms").EnumerateArray().Select(a => a.GetString()).ShouldContain("ML-DSA-87");
+    }
+
+    [Fact]
+    public async Task Profiles_SayWhichKeysEachProfileAllows_AndAnOrderForAnotherKeyIsRefusedBeforeTheCaIsAsked()
+    {
+        // A portal of its own: what its CA's profile allows changes here.
+        await using var host = new ApiIssuanceHost(app);
+        var client = await host.ClientAsync((Software, Client), (FakeIssuingCa.CsrTrust, Client));
+        async Task<List<JsonElement>> ListedAsync() =>
+            (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray().ToList();
+        static string?[] Strings(JsonElement entry, string name) =>
+            [.. entry.GetProperty(name).EnumerateArray().Select(k => k.GetString())];
+
+        // A CA from before profiles listed their keys: every key it makes is offered, and it decides.
+        var before = await ListedAsync();
+        Strings(before[1], "keyAlgorithms").ShouldBe([.. ClientKeyAlgorithms.All]);
+        before[1].GetProperty("allowedKeys").ValueKind.ShouldBe(JsonValueKind.Null);
+        before[1].GetProperty("defaultKey").ValueKind.ShouldBe(JsonValueKind.Null);
+
+        // ECDSA-P521 is a key a CSR may carry; the CA does not make one for an API client.
+        await host.CaAllowsKeysAsync("ECDSA-P384", "RSA-2048", "ECDSA-P521", "ML-DSA-65");
+        var listed = await ListedAsync();
+        listed[0].GetProperty("trustDomain").GetString().ShouldBe(FakeIssuingCa.CsrTrust);
+        Strings(listed[0], "keyAlgorithms").ShouldBeEmpty();
+        Strings(listed[0], "allowedKeys").ShouldBe(["ECDSA-P384", "RSA-2048", "ECDSA-P521", "ML-DSA-65"]);
+        Strings(listed[1], "keyAlgorithms").ShouldBe(["RSA-2048", "ECDSA-P384", "ML-DSA-65"]);
+        Strings(listed[1], "allowedKeys").ShouldBe(["ECDSA-P384", "RSA-2048", "ECDSA-P521", "ML-DSA-65"]);
+        listed[1].GetProperty("defaultKey").GetString().ShouldBe("ECDSA-P384");
+
+        var issuedBefore = host.Ca.Requests.Count;
+        var refused = (await client.OrderAsync(KeyOrder("ECDSA-P256"))).ShouldBeProblem(HttpStatusCode.BadRequest, "key-not-allowed");
+        refused.Text("detail")!.ShouldStartWith($"Profile '{Client}' allows: ECDSA-P384, RSA-2048, ECDSA-P521, ML-DSA-65.");
+        host.Ca.Requests.Count.ShouldBe(issuedBefore);
+
+        (await client.OrderAsync(KeyOrder("ecdsa-p384"))).Status.ShouldBe(HttpStatusCode.Created);
     }
 
     [Fact]

@@ -88,6 +88,11 @@ public sealed class ClientIssuanceService(
             return ClientIssuanceApiResult.Failure(
                 $"Trust domain '{trustDomain.Name}' does not make keys for API clients. Send a CSR.", refused: true);
 
+        // Said before a key is made; the issuance core holds a CSR's key to the same list.
+        if (wantsKey && ProfileKeys.Normalize(request.KeyAlgorithm) is { } wantedKey
+            && ProfileKeys.Refusal(profile, wantedKey) is { } keyNotAllowed)
+            return ClientIssuanceApiResult.Failure(keyNotAllowed);
+
         if (request.ValidityDays is { } days && (days < 1 || days > profile.ValidityDays))
             return ClientIssuanceApiResult.Failure(
                 $"validityDays must be between 1 and {profile.ValidityDays}, the profile's own.");

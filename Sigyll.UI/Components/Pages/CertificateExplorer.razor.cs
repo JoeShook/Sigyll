@@ -228,6 +228,8 @@ public partial class CertificateExplorer : IDisposable
     private DateTime? issuingCaNotAfter;
     private List<CertificateProfile> availableProfiles = new();
     private CertificateProfile? selectedProfile;
+    // The key to make, when the profile allows more than its default; null makes the default.
+    private string? issuanceKeyAlgorithm;
     private string issuanceSubjectDn = string.Empty;
     private string issuanceCertName = string.Empty;
     private DateTime? issuanceNotBeforeNullable = DateTime.UtcNow;
@@ -2969,6 +2971,7 @@ public partial class CertificateExplorer : IDisposable
     private void OnProfileSelected(CertificateProfile? profile)
     {
         selectedProfile = profile;
+        issuanceKeyAlgorithm = profile == null ? null : ProfileKeys.DefaultOf(profile);
         if (profile == null) return;
 
         issuanceNotBeforeNullable = DateTime.UtcNow;
@@ -3197,6 +3200,7 @@ public partial class CertificateExplorer : IDisposable
             {
                 IssuingCaCertificateId = issuingCaIdForIssuance,
                 ProfileId = selectedProfile.Id,
+                KeyAlgorithm = issuanceKeyAlgorithm,
                 TrustDomainId = TrustDomainId,
                 SubjectDn = issuanceSubjectDn,
                 CertificateName = issuanceCertName,

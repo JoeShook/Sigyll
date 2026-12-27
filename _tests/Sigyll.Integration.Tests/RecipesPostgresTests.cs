@@ -229,6 +229,7 @@ public class RecipesPostgresTests(SigyllApp app)
                     var root = Profile($"Recipe root {lab.Tag}", CertificateType.RootCa);
                     var client = Profile(lab.Client, CertificateType.EndEntityClient);
                     client.SubjectAltNameTypes = "URI";
+                    client.AllowedKeys = "RSA-2048;ECDSA-P384";
                     db.CertificateProfiles.AddRange(root, client);
                     var trustDomain = new TrustDomain { Name = lab.TrustDomainName, ApiSoftwareP12 = true };
                     db.TrustDomains.Add(trustDomain);

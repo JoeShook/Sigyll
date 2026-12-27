@@ -142,6 +142,17 @@ public class CertificateIssuanceService
         if (profile == null)
             return CertificateIssuanceResult.Failure("Profile not found.");
 
+        // The key Sigyll makes is the one asked for, when the profile allows it; otherwise the profile's default.
+        if (!string.IsNullOrWhiteSpace(request.KeyAlgorithm))
+        {
+            if (ProfileKeys.Parse(request.KeyAlgorithm) is not { } chosen)
+                return CertificateIssuanceResult.Failure(
+                    $"'{request.KeyAlgorithm}' is not a key Sigyll knows. Certificate Profile '{profile.Name}' allows: {string.Join(", ", ProfileKeys.AllowedBy(profile))}.");
+            if (ProfileKeys.Refusal(profile, ProfileKeys.NameOf(chosen)) is { } keyNotAllowed)
+                return CertificateIssuanceResult.Failure(keyNotAllowed);
+            profile = ProfileKeys.WithKey(profile, chosen);
+        }
+
         // Validate trustDomain exists
         var trustDomain = await db.TrustDomains.FindAsync(request.TrustDomainId);
         if (trustDomain == null)
@@ -822,6 +833,10 @@ public class CertificateIssuanceService
                 return CsrIssuanceResult.Failure(
                     $"The CSR's RSA key is {requestedRsa.KeySize} bits. The smallest accepted is {MinimumRsaKeySize}.");
         }
+
+        // The requester's key is held to the profile's list, like a key Sigyll makes.
+        if (ProfileKeys.Refusal(profile, ProfileKeys.NameOf(csr.PublicKey)) is { } keyNotAllowed)
+            return CsrIssuanceResult.Failure(keyNotAllowed);
 
         // The trust domain's rules about its CA's key and about chains say nothing of a CA that is not its own.
         string? pqcChainWarning = null;

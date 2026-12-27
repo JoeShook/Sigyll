@@ -83,7 +83,7 @@ public class TreeExportImportPostgresTests(SigyllApp app)
                 db.IssuedCertificates.Add(new IssuedCertificate
                 {
                     IssuingCaCertificate = root,
-                    Profile = new CertificateProfile { Name = profileName, CertificateType = CertificateType.EndEntityClient },
+                    Profile = new CertificateProfile { Name = profileName, CertificateType = CertificateType.EndEntityClient, AllowedKeys = "ECDSA-P256;ML-DSA-65" },
                     Name = "Export Leaf",
                     Subject = leafCert.Subject,
                     X509CertificatePem = leafCert.ExportCertificatePem(),
@@ -150,6 +150,7 @@ public class TreeExportImportPostgresTests(SigyllApp app)
                 leaf.RevocationReason.ShouldBe(4);
                 leaf.RevokedAt.ShouldNotBeNull().ShouldBe(DateTime.UtcNow.AddHours(-2), TimeSpan.FromMinutes(5));
                 leaf.Profile!.Name.ShouldBe(profileName);
+                leaf.Profile.AllowedKeys.ShouldBe("ECDSA-P256;ML-DSA-65", "the keys a profile allows travel with it");
 
                 var crl = await db.Crls.Include(c => c.Revocations).SingleAsync(c => c.CaCertificateId == root.Id);
                 crl.CrlNumber.ShouldBe(17);

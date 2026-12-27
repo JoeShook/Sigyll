@@ -544,6 +544,7 @@ public class PqcChainPolicyTests
         var mlKemLeaf = Profile("ML-KEM Leaf", CertificateType.EndEntityClient, "ML-KEM-1024", 1024, X509KeyUsageFlags.KeyEncipherment);
         var rsaLeaf = Profile("RSA Leaf", CertificateType.EndEntityClient, "RSA", 2048, X509KeyUsageFlags.DigitalSignature);
         var csrLeaf = Profile("CSR Leaf", CertificateType.EndEntityClient, "RSA", 2048, X509KeyUsageFlags.DigitalSignature);
+        csrLeaf.AllowedKeys = TestKeys.AnySigning;
         db.CertificateProfiles.AddRange(rsaRoot, mlDsaRoot, mlDsaIntermediate, compositeIntermediate, mlDsaLeaf, mlKemLeaf, rsaLeaf, csrLeaf);
         await db.SaveChangesAsync();
 

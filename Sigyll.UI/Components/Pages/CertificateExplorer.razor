@@ -429,6 +429,16 @@
                         {
                             <p style="font-size: 0.8rem; opacity: 0.6; margin: -0.25rem 0 0;">@selectedProfile.Description</p>
                         }
+                        @if (selectedProfile != null && ProfileKeys.AllowedBy(selectedProfile) is { Count: > 1 } allowedKeys)
+                        {
+                            <FluentSelect Id="issuance-key" TOption="string" TValue="string" Items="@allowedKeys"
+                                          OptionText="@(k => k == allowedKeys[0] ? $"{k} (the profile's default)" : k)"
+                                          Value="@issuanceKeyAlgorithm" ValueChanged="@(v => issuanceKeyAlgorithm = v)"
+                                          Label="Key" Style="width: 100%;" />
+                            <p style="font-size: 0.8rem; opacity: 0.6; margin: -0.25rem 0 0;">
+                                The keys this profile allows. Sigyll makes a new key of the kind chosen.
+                            </p>
+                        }
                         @if (noCompatibleRenewalProfile && IdentityLocked)
                         {
                             <FluentMessageBar Intent="@MessageBarIntent.Warning" AllowDismiss="false">

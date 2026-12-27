@@ -242,7 +242,7 @@ public class RecipeTests
         {
             var server = new CertificateProfile
             {
-                Name = "Server", CertificateType = CertificateType.EndEntityServer, KeyAlgorithm = "RSA", KeySize = 2048,
+                Name = "Server", CertificateType = CertificateType.EndEntityServer, KeyAlgorithm = "RSA", KeySize = 2048, AllowedKeys = TestKeys.AnySigning,
                 ValidityDays = 90, KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature, ExtendedKeyUsageOids = "1.3.6.1.5.5.7.3.1",
                 HashAlgorithm = "SHA256", SubjectAltNameTypes = "DNS",
             };
@@ -415,6 +415,7 @@ public class RecipeTests
             CertificateType = CertificateType.EndEntityClient,
             KeyAlgorithm = "RSA",
             KeySize = 2048,
+            AllowedKeys = TestKeys.AnySigning,
             ValidityDays = 365,
             KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature,
             IsKeyUsageCritical = true,

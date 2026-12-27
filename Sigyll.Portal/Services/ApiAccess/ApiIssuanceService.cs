@@ -203,7 +203,10 @@ public class ApiIssuanceService(
                 maxValidityDays = profile.ValidityDays,
                 serverMadeKey = trustDomain.ApiSoftwareP12,
                 p12IncludesRoot = trustDomain.ApiSoftwareP12 && trustDomain.ApiP12IncludesRoot,
-                keyAlgorithms = trustDomain.ApiSoftwareP12 ? ClientKeyAlgorithms.All : [],
+                keyAlgorithms = trustDomain.ApiSoftwareP12 ? profile.KeysTheCaMakes() : [],
+                // Null when the CA is too old to say: any key is then put to the CA.
+                allowedKeys = profile.AllowedKeys,
+                defaultKey = profile.DefaultKey,
                 uriPrefixes,
             });
         }
@@ -237,6 +240,14 @@ public class ApiIssuanceService(
         var nameRule = ApiNameRule.Of(client.UriPrefixes);
         if (nameRule.FirstRefused(sans.Select(s => (s.Type, s.Value))) is { } refused)
             throw new ApiProblemException(403, ApiNameRule.ProblemCode, "The client may not ask for that name.", nameRule.Refusal(refused));
+
+        // Said here, before a record is made, when the catalog knows; the CA holds every key to the list either way.
+        if (serverMadeKey
+            && (await catalog.GetCatalogAsync(ct)).Find(order.TrustDomain, order.Profile) is var (_, orderedProfile)
+            && !orderedProfile.AllowsKey(order.KeyAlgorithm!))
+            throw new ApiProblemException(400, "key-not-allowed", "The profile does not allow that key.",
+                $"Profile '{orderedProfile.Name}' allows: {string.Join(", ", orderedProfile.AllowedKeys!)}. " +
+                "GET /api/v1/profiles lists each profile's keyAlgorithms.");
 
         // A request that was cut off would otherwise hold its key and count toward the limits for a day.
         var abandoned = now - AbandonedAfter;
