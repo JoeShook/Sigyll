@@ -28,6 +28,7 @@ public class SigyllDbContext : DbContext
     public DbSet<RecurringJob> RecurringJobs => Set<RecurringJob>();
     public DbSet<CertificateRevocation> CertificateRevocations => Set<CertificateRevocation>();
     public DbSet<CertificateProfile> CertificateProfiles => Set<CertificateProfile>();
+    public DbSet<CertificateProfileFormerName> CertificateProfileFormerNames => Set<CertificateProfileFormerName>();
     public DbSet<TrustDomainCertificateProfile> TrustDomainCertificateProfiles => Set<TrustDomainCertificateProfile>();
     public DbSet<CertificateRecipe> CertificateRecipes => Set<CertificateRecipe>();
     public DbSet<CertificateRecipeEntry> CertificateRecipeEntries => Set<CertificateRecipeEntry>();
@@ -328,6 +329,18 @@ public class SigyllDbContext : DbContext
             entity.HasOne(e => e.Crl)
                 .WithMany(crl => crl.Revocations)
                 .HasForeignKey(e => e.CrlId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CertificateProfileFormerName>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Name).HasMaxLength(200).IsRequired();
+            entity.HasIndex(e => e.Name).IsUnique();
+            entity.Property(e => e.MergedBy).HasMaxLength(256);
+            entity.HasOne(e => e.CertificateProfile)
+                .WithMany(p => p.FormerNames)
+                .HasForeignKey(e => e.CertificateProfileId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

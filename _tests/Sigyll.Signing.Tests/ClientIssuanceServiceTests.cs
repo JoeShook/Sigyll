@@ -67,6 +67,33 @@ public class ClientIssuanceServiceTests
     }
 
     [Fact]
+    public async Task AnOrderThatNamesAProfileSinceMerged_GetsACertificateFromTheProfileItWasMergedInto()
+    {
+        await SeedAsync(softwareP12: true);
+        int oldId, clientId;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var client = await db.CertificateProfiles.SingleAsync(p => p.Name == "Client");
+            var old = client.Copy();
+            (old.Id, old.Name, old.AllowedKeys, old.KeyAlgorithm, old.KeySize, old.EcdsaCurve) = (0, "Client (ECDSA P-256)", null, "ECDSA", 0, "nistP256");
+            db.CertificateProfiles.Add(old);
+            await db.SaveChangesAsync();
+            (oldId, clientId) = (old.Id, client.Id);
+        }
+
+        var merged = await new CertificateProfileMergeService(_dbFactory, TestOperators.Full).MergeAsync(oldId, clientId, addKeys: true, acceptValidity: false);
+        merged.Merged.ShouldBeTrue(merged.Error);
+
+        var request = P12Request("ECDSA-P256");
+        request.ProfileName = "Client (ECDSA P-256)";
+        var result = await Service().IssueAsync(request);
+
+        result.Success.ShouldBeTrue(result.Error);
+        await using var after = _dbFactory.CreateDbContext();
+        (await after.IssuedCertificates.SingleAsync()).ProfileId.ShouldBe(clientId);
+    }
+
+    [Fact]
     public async Task AnMlDsa87Key_ComesBackAsAP12ThatLoads()
     {
         if (!MLDsa.IsSupported) return;   // not on this platform's crypto library

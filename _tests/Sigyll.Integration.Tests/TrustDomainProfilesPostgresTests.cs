@@ -72,6 +72,69 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
     }
 
     [Fact]
+    public async Task AProfileMergedIntoAnother_TakesItsRowsAlong_AndTheCatalogSaysTheNameItHad()
+    {
+        var lab = await Lab.CreateAsync(app);
+        var oldName = $"Old client {lab.Tag}";
+        int oldId = 0, clientId = 0;
+        await lab.WithDbAsync(async db =>
+        {
+            var client = await db.CertificateProfiles.SingleAsync(p => p.Name == lab.Client);
+            var old = client.Copy();
+            (old.Id, old.Name, old.IsPreset) = (0, oldName, true);
+            old.SanLists.Add(new SanList { Name = $"Names {lab.Tag}", Items = "uri:https://a.example.test" });
+            db.CertificateProfiles.Add(old);
+
+            var root = await db.CaCertificates.SingleAsync(c => c.TrustDomainId == lab.TrustDomainId);
+            for (var i = 0; i < 3; i++)
+            {
+                db.IssuedCertificates.Add(new IssuedCertificate
+                {
+                    IssuingCaCertificate = root, Profile = old, Name = $"leaf {i}", Subject = $"CN=leaf {i}",
+                    X509CertificatePem = root.X509CertificatePem, Thumbprint = $"{lab.Tag}{i}", SerialNumber = $"0{i}",
+                    NotBefore = DateTime.UtcNow, NotAfter = DateTime.UtcNow.AddDays(30),
+                });
+            }
+            db.CertificateRecipes.Add(new CertificateRecipe
+            {
+                Name = $"Set {lab.Tag}",
+                Entries = [new CertificateRecipeEntry { Label = "good", CertificateProfile = old, KeyAlgorithm = "ECDSA-P256" }],
+            });
+            await db.SaveChangesAsync();
+            (oldId, clientId) = (old.Id, client.Id);
+        });
+
+        await app.WithServicesAsync(async services =>
+        {
+            var operatorContext = new OperatorContext();
+            operatorContext.RunAs(OperatorIdentity.System("test", Enum.GetValues<Permission>()));
+            var merged = await new CertificateProfileMergeService(services.GetRequiredService<IDbContextFactory<SigyllDbContext>>(), operatorContext)
+                .MergeAsync(oldId, clientId, addKeys: true, acceptValidity: false);
+            merged.Merged.ShouldBeTrue(merged.Error);
+            return true;
+        });
+
+        await lab.WithDbAsync(async db =>
+        {
+            (await db.CertificateProfiles.AnyAsync(p => p.Id == oldId)).ShouldBeFalse();
+            (await db.IssuedCertificates.CountAsync(c => c.ProfileId == clientId && c.Thumbprint.StartsWith(lab.Tag))).ShouldBe(3);
+            (await db.CertificateRecipeEntries.SingleAsync(e => e.CertificateRecipe.Name == $"Set {lab.Tag}")).CertificateProfileId.ShouldBe(clientId);
+            (await db.CertificateProfiles.Include(p => p.SanLists).SingleAsync(p => p.Id == clientId)).SanLists.Single().Name.ShouldBe($"Names {lab.Tag}");
+            (await db.TrustDomainCertificateProfiles.CountAsync(o => o.CertificateProfileId == clientId && o.TrustDomainId == lab.TrustDomainId)).ShouldBe(1);
+            (await db.CertificateProfileFormerNames.SingleAsync(f => f.Name == oldName)).CertificateProfileId.ShouldBe(clientId);
+            (await CertificateProfileNames.FindAsync(db, oldName)).ShouldNotBeNull().Id.ShouldBe(clientId);
+        });
+
+        using var ra = app.RaClient();
+        var catalog = (await ra.GetFromJsonAsync<CatalogResponse>("/api/ra/catalog"))!;
+        catalog.Profiles.Select(p => p.Name).ShouldNotContain(oldName);
+        catalog.Profiles.Single(p => p.Name == lab.Client).FormerNames.ShouldBe([oldName]);
+        catalog.Find(lab.TrustDomainName, oldName).ShouldNotBeNull().Profile.Name.ShouldBe(lab.Client);
+        catalog.SameProfile(oldName, lab.Client).ShouldBeTrue();
+        catalog.SameProfile(oldName, lab.Server).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task TheUpgrade_GivesEveryTrustDomainEveryProfile()
     {
         var lab = await Lab.CreateAsync(app, withCa: false);

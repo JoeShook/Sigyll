@@ -112,12 +112,16 @@ public class CertificateProfile
     public ICollection<IssuedCertificate> IssuedCertificates { get; set; } = new List<IssuedCertificate>();
     public ICollection<SanList> SanLists { get; set; } = new List<SanList>();
 
+    /// <summary>The names of profiles merged into this one; it answers to each of them.</summary>
+    public ICollection<CertificateProfileFormerName> FormerNames { get; set; } = new List<CertificateProfileFormerName>();
+
     /// <summary>The profile's settings as a new object that no database context tracks and no row points at.</summary>
     public CertificateProfile Copy()
     {
         var copy = (CertificateProfile)MemberwiseClone();
         copy.IssuedCertificates = new List<IssuedCertificate>();
         copy.SanLists = new List<SanList>();
+        copy.FormerNames = new List<CertificateProfileFormerName>();
         return copy;
     }
 }

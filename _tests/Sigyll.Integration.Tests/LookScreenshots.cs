@@ -262,6 +262,24 @@ public class LookScreenshots
                     }
                 }
 
+                if (Wanted($"{shape}-{theme}-dialog-merge-profile"))
+                {
+                    // Merging the post-quantum UDAP client preset into the general one: what would move, and the choices.
+                    await page.GotoAsync("/certificate-profiles");
+                    try { await page.WaitForFunctionAsync("() => window.Blazor !== undefined", null, new() { Timeout = 15_000 }); }
+                    catch (TimeoutException) { }
+                    await page.WaitForTimeoutAsync(2500);
+                    var mergeRow = page.Locator("tr", new() { Has = page.GetByText("UDAP Client (ML-DSA-87)", new() { Exact = true }) }).First;
+                    await mergeRow.Locator(".profile-merge").ClickAsync(new() { Force = true });
+                    await page.Locator("#merge-into").WaitForAsync();
+                    await page.Locator("#merge-into").ClickAsync(new() { Force = true });
+                    await page.WaitForTimeoutAsync(500);
+                    await page.Locator("#profile-merge fluent-option").Filter(new() { HasTextRegex = new System.Text.RegularExpressions.Regex("^\\s*UDAP Client\\s*$") }).First.ClickAsync(new() { Force = true });
+                    await page.Locator("#merge-counts").WaitForAsync(new() { Timeout = 15_000 });
+                    await page.WaitForTimeoutAsync(500);
+                    await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-dialog-merge-profile.png") });
+                }
+
                 foreach (var (name, row) in Details)
                 {
                     if (!Wanted($"{shape}-{theme}-{name}")) continue;

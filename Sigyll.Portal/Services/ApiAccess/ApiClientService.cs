@@ -217,13 +217,15 @@ public class ApiClientService(IServiceScopeFactory scopes)
 
         await using var scope = scopes.CreateAsyncScope();
         var catalog = await scope.ServiceProvider.GetRequiredService<CatalogService>().GetCatalogAsync(ct);
-        if (!catalog.Offers(trustDomain, profile))
+        if (catalog.Find(trustDomain, profile) is not var (_, offered))
             throw new ApiClientException("The CA does not offer that trust domain and certificate profile.");
+        // Kept under the name the profile has now, should it be asked for by the name of one merged into it.
+        profile = offered.Name;
 
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         var client = await db.ApiClients.Include(c => c.Grants).FirstOrDefaultAsync(c => c.Id == id, ct)
             ?? throw new ApiClientException("That app no longer exists.");
-        if (client.Grants.Any(g => g.TrustDomainName == trustDomain && g.ProfileName == profile))
+        if (client.Grants.Any(g => g.TrustDomainName == trustDomain && catalog.SameProfile(g.ProfileName, profile)))
             throw new ApiClientException("The app already has that.");
 
         client.Grants.Add(new ApiClientGrant
