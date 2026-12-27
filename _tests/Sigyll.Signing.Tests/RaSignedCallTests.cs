@@ -210,7 +210,8 @@ public class RaCallKeyTests
         using var read = RaCallKey.Parse(CallKeys.CertificatePem(key, Expires)).Open();
         var data = "signed"u8.ToArray();
 
-        read.VerifyData(data, key.SignData(data, HashAlgorithmName.SHA256), HashAlgorithmName.SHA256).ShouldBeTrue();
+        read.Algorithm.ShouldBe(RaCallAlgorithms.Es256);
+        read.Verify(data, key.SignData(data, HashAlgorithmName.SHA256)).ShouldBeTrue();
     }
 
     [Fact]

@@ -230,6 +230,7 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
         builder.Entity<CaCallKey>(e =>
         {
             e.HasIndex(k => k.KeyId).IsUnique();
+            e.Property(k => k.Algorithm).HasMaxLength(16).IsRequired();
             e.Property(k => k.KeyId).HasMaxLength(64).IsRequired();
             e.Property(k => k.PublicJwk).IsRequired();
             e.Property(k => k.PublicPem).IsRequired();

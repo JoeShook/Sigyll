@@ -50,8 +50,10 @@ For the same parts drawn as a running service, with the people and programs that
 the CA through two endpoints, `GET /api/ra/catalog` and `POST /api/ra/issue`, and acts as a system identity
 that holds a single permission, `IssueFromRa`: it can ask for CSR-based issuance and nothing else.
 
-**The RA signs every call it makes to the CA.** The portal holds an EC P-256 key pair of its own; the CA holds
-only the public half. Each call carries a token (ES256) made for that one request: it names the key, the CA it is
+**The RA signs every call it makes to the CA.** The portal holds a key pair of its own, EC P-256 (ES256) or
+ML-DSA; the CA holds only the public half. A key is of one algorithm, kept with it when it is registered, and the
+CA takes a token only when its algorithm is on the CA's list (`Ra:CallAlgorithms`) and is the very one its key was
+registered with, so a key is never used under another. Each call carries a token made for that one request: it names the key, the CA it is
 for, the method, the path and a SHA-256 hash of the body, is good for 60 seconds, and has an id the CA takes
 once. The CA checks the signature against a key it knows, then the audience, the times (30 seconds of clock
 difference allowed), the method, the path and the body as it arrived, and refuses an id it has seen. A token

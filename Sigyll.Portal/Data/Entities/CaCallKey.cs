@@ -27,7 +27,13 @@ public class CaCallKey
     /// <summary>The public half as a certificate the key signed itself, ending when the key expires.</summary>
     public string PublicPem { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The private half, encrypted, as text: a PKCS #8 PEM for an ES256 key, the base64 of the seed for an ML-DSA key.
+    /// </summary>
     public string ProtectedPrivateKey { get; set; } = string.Empty;
+
+    /// <summary>The algorithm the key signs with, by its JOSE name. Keys made before this was kept are ES256.</summary>
+    public string Algorithm { get; set; } = "ES256";
 
     /// <summary>The one key the portal signs with. A key not in use is waiting to be registered at the CA.</summary>
     public bool InUse { get; set; }

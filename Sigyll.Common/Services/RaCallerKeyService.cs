@@ -25,7 +25,8 @@ public sealed class RaCallerKeyException(string message) : Exception(message);
 /// is in the audit trail.
 /// </summary>
 public sealed class RaCallerKeyService(
-    IDbContextFactory<SigyllDbContext> dbFactory, IOperatorContext operatorContext, AuditTrail? audit = null, TimeProvider? time = null)
+    IDbContextFactory<SigyllDbContext> dbFactory, IOperatorContext operatorContext, AuditTrail? audit = null, TimeProvider? time = null,
+    RaCallerSettings? settings = null)
 {
     public const int MaxNameLength = 100;
 
@@ -72,6 +73,12 @@ public sealed class RaCallerKeyService(
             throw new RaCallerKeyException(ex.Message);
         }
 
+        // A key that could never sign a call that is taken is not registered: the list of algorithms, then this machine.
+        if (settings?.Refuses(key.Algorithm) is { } refused)
+            throw new RaCallerKeyException($"That is an {key.Algorithm} key. {refused}");
+        if (RaCallAlgorithms.Unavailable(key.Algorithm) is { } unavailable)
+            throw new RaCallerKeyException($"That is an {key.Algorithm} key, and this CA could not check a call signed with it. {unavailable}");
+
         var now = _time.GetUtcNow().UtcDateTime;
         if (key.ExpiresAt is not { } expires)
             throw new RaCallerKeyException(
@@ -92,6 +99,7 @@ public sealed class RaCallerKeyService(
             Name = called,
             KeyId = key.KeyId,
             PublicKeyPem = key.PublicKeyPem,
+            Algorithm = key.Algorithm,
             CreatedBy = identity.Name,
             CreatedAt = now,
             ExpiresAt = expires,
@@ -99,7 +107,7 @@ public sealed class RaCallerKeyService(
         db.RaCallerKeys.Add(entity);
         await db.SaveChangesAsync(ct);
         await _audit.RecordAsync(identity, AuditActions.RaCallerKeyRegistered, Target(entity),
-            $"Key {entity.KeyId} registered from a {key.Form}, expiring {expires:u}. Calls to the RA API signed with it are now taken.", ct: ct);
+            $"Key {entity.KeyId} ({entity.Algorithm}) registered from a {key.Form}, expiring {expires:u}. Calls to the RA API signed with it are now taken.", ct: ct);
         return entity;
     }
 

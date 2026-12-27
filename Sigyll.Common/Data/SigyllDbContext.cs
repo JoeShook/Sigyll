@@ -129,6 +129,7 @@ public class SigyllDbContext : DbContext
             entity.Property(e => e.KeyId).HasMaxLength(64).IsRequired();
             entity.HasIndex(e => e.KeyId).IsUnique();
             entity.Property(e => e.PublicKeyPem).IsRequired();
+            entity.Property(e => e.Algorithm).HasMaxLength(16).IsRequired();
             entity.Property(e => e.CreatedBy).HasMaxLength(256).IsRequired();
             entity.Property(e => e.RevokedBy).HasMaxLength(256);
         });

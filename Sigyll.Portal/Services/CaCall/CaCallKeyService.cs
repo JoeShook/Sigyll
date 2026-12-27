@@ -25,8 +25,10 @@ public sealed class CaCallKeyException(string message) : Exception(message);
 /// <param name="Id">The stored key's id; 0 for the key from the deployment's settings.</param>
 /// <param name="PublicPem">A certificate the key signed itself; a bare public key for the key from the settings.</param>
 /// <param name="ExpiresAt">When the key expires (UTC); null for the key from the settings, which carries no date.</param>
+/// <param name="Algorithm">The algorithm the key signs with, by its JOSE name.</param>
 public sealed record CaCallKeyView(
-    int Id, string KeyId, string PublicJwk, string PublicPem, bool InUse, string CreatedBy, DateTime? CreatedAt, DateTime? ExpiresAt)
+    int Id, string KeyId, string PublicJwk, string PublicPem, bool InUse, string CreatedBy, DateTime? CreatedAt, DateTime? ExpiresAt,
+    string Algorithm = RaCallAlgorithms.Es256)
 {
     /// <summary>How long before its expiry a key is shown as needing a replacement.</summary>
     public static readonly TimeSpan SoonWindow = TimeSpan.FromDays(30);
@@ -36,18 +38,26 @@ public sealed record CaCallKeyView(
     public bool ExpiresSoon(DateTime now) => ExpiresAt is { } end && end > now && end - now <= SoonWindow;
 
     internal static CaCallKeyView Of(CaCallKey k) =>
-        new(k.Id, k.KeyId, k.PublicJwk, k.PublicPem, k.InUse, k.CreatedBy, k.CreatedAt, k.ExpiresAt);
+        new(k.Id, k.KeyId, k.PublicJwk, k.PublicPem, k.InUse, k.CreatedBy, k.CreatedAt, k.ExpiresAt, k.Algorithm);
 }
 
 /// <summary>Whether the CA takes a call signed with a key, in words for the page.</summary>
 public sealed record CaCallCheck(bool Ok, string Text);
+
+/// <summary>An algorithm a key can be made with, and why this machine cannot make one (null when it can).</summary>
+public sealed record CaCallAlgorithmChoice(string Algorithm, string? Unavailable);
 
 /// <summary>Everything the CA connection page shows.</summary>
 /// <param name="SetByDeployment">The deployment's settings hand the key over; nothing here can be changed.</param>
 /// <param name="CaAddress">Where the portal reaches the CA.</param>
 /// <param name="SharedKeySent">Whether the shared key of earlier releases still goes out beside the signature.</param>
 public sealed record CaConnectionView(
-    bool SetByDeployment, IReadOnlyList<CaCallKeyView> Keys, string CaAddress, bool SharedKeySent, bool UsesMutualTls);
+    bool SetByDeployment, IReadOnlyList<CaCallKeyView> Keys, string CaAddress, bool SharedKeySent, bool UsesMutualTls)
+{
+    /// <summary>The algorithms a key can be made with, the default first.</summary>
+    public IReadOnlyList<CaCallAlgorithmChoice> Algorithms { get; init; } =
+        [.. RaCallAlgorithms.Offered.Select(a => new CaCallAlgorithmChoice(a, RaCallAlgorithms.Unavailable(a)))];
+}
 
 /// <summary>
 /// The key the portal signs its calls to the CA with, as a portal admin keeps it: making one, trying it against
@@ -68,7 +78,8 @@ public class CaCallKeyService(
         IReadOnlyList<CaCallKeyView> keys;
         if (signer.ConfiguredPublicKey() is { } configured)
         {
-            keys = [new CaCallKeyView(0, configured.KeyId, configured.PublicJwk, configured.PublicPem, true, "the deployment's settings", null, null)];
+            keys = [new CaCallKeyView(0, configured.KeyId, configured.PublicJwk, configured.PublicPem, true, "the deployment's settings", null, null,
+                configured.Algorithm)];
         }
         else
         {
@@ -82,30 +93,37 @@ public class CaCallKeyService(
     }
 
     /// <summary>
-    /// Makes a key (EC P-256) and keeps it beside the one in use, waiting. Its public half goes to the CA; then
+    /// Makes a key and keeps it beside the one in use, waiting. Its public half goes to the CA; then
     /// <see cref="UseKeyAsync"/> puts it in use. A key that was already waiting is replaced.
     /// </summary>
+    /// <param name="algorithm">
+    /// One of <see cref="RaCallAlgorithms.Offered"/>: ES256 (EC P-256) unless said, or ML-DSA-65. An algorithm
+    /// this machine does not have is refused with the reason; another is never made in its place.
+    /// </param>
     /// <remarks>
     /// The key expires <see cref="KeyLifetime"/> from now, and both public forms say so: the PEM is a certificate
     /// the key signed itself ending on that date, and the JWK carries it as <c>exp</c>.
     /// </remarks>
-    public async Task<CaCallKeyView> MakeKeyAsync(ClaimsPrincipal admin, CancellationToken ct = default)
+    public async Task<CaCallKeyView> MakeKeyAsync(ClaimsPrincipal admin, string algorithm = RaCallAlgorithms.Es256, CancellationToken ct = default)
     {
         var actor = DemandAdmin(admin);
         DemandChangeable();
+        if (!RaCallAlgorithms.Offered.Contains(algorithm))
+            throw new CaCallKeyException($"A key is made as {string.Join(" or ", RaCallAlgorithms.Offered)}, not '{algorithm}'.");
+        if (RaCallAlgorithms.Unavailable(algorithm) is { } unavailable)
+            throw new CaCallKeyException($"{unavailable} No key was made.");
 
-        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var key = RaCallSigningKey.Generate(algorithm);
         // Whole seconds: a certificate and a JWK both keep time to the second, and the two must agree.
         var now = DateTimeOffset.FromUnixTimeSeconds(time.GetUtcNow().ToUnixTimeSeconds());
         var expires = now + KeyLifetime;
-        using var certificate = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=Sigyll portal CA call key", key, HashAlgorithmName.SHA256)
-            .CreateSelfSigned(now.AddMinutes(-5), expires);
         var made = new CaCallKey
         {
-            KeyId = RaCallKey.KeyIdOf(key),
-            PublicJwk = RaCallKey.PublicJwk(key, expires),
-            PublicPem = certificate.ExportCertificatePem(),
-            ProtectedPrivateKey = protector.Protect(key.ExportPkcs8PrivateKeyPem()),
+            KeyId = key.KeyId,
+            Algorithm = key.Algorithm,
+            PublicJwk = key.PublicJwk(expires),
+            PublicPem = key.SelfSignedCertificatePem("CN=Sigyll portal CA call key", now.AddMinutes(-5), expires),
+            ProtectedPrivateKey = protector.Protect(CaCallSigner.Stored(key)),
             CreatedBy = actor,
             CreatedAt = now.UtcDateTime,
             ExpiresAt = expires.UtcDateTime,
@@ -118,7 +136,7 @@ public class CaCallKeyService(
         await db.SaveChangesAsync(ct);
         await scope.ServiceProvider.GetRequiredService<PortalAuditTrail>()
             .RecordAsync(actor, PortalAuditActions.CaCallKeyMade, null,
-                $"Key {made.KeyId} ({RaCallToken.Algorithm}) made for calls to the CA, expiring {made.ExpiresAt:u}; not in use yet.");
+                $"Key {made.KeyId} ({made.Algorithm}) made for calls to the CA, expiring {made.ExpiresAt:u}; not in use yet.");
         return CaCallKeyView.Of(made);
     }
 
@@ -193,7 +211,8 @@ public class CaCallKeyService(
                 "The CA answered, but not by this key: it let the call in another way. It may be an earlier release, which does not read signed calls."),
             { Status: HttpStatusCode.Unauthorized } => new CaCallCheck(false,
                 "The CA answered and refused the call. Most often the key is not registered there yet: paste it on the CA's Portal keys page. " +
-                "It is also refused when the key was revoked there, has expired, or the two clocks are more than half a minute apart. The CA's log says which."),
+                "It is also refused when the key was revoked there, has expired, the two clocks are more than half a minute apart, " +
+                "or the CA does not take the key's algorithm. The CA's log says which."),
             _ => new CaCallCheck(false, $"The CA answered {(int)probe.Status!} to a signed call, which is neither yes nor no. Its log says more."),
         };
     }

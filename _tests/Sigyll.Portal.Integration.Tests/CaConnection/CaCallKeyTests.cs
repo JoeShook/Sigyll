@@ -41,6 +41,9 @@ public sealed class CaCallKeyTests : IAsyncLifetime
         /// <summary>The key id of each call, in order; null for a call that carried no token.</summary>
         public List<string?> Calls { get; } = [];
 
+        /// <summary>The token of each call, in order; null for a call that carried none.</summary>
+        public List<string?> Tokens { get; } = [];
+
         /// <summary>What an admin does on the CA's Portal keys page: pastes the public half.</summary>
         public RaCallKey Register(string pasted)
         {
@@ -55,6 +58,7 @@ public sealed class CaCallKeyTests : IAsyncLifetime
             var token = request.Headers.TryGetValues(RaCallToken.Header, out var t) ? t.Single() : null;
             var keyId = token is null ? null : RaCallToken.KeyIdOf(token);
             Calls.Add(keyId);
+            Tokens.Add(token);
             request.Headers.Contains("X-RA-ApiKey").ShouldBeFalse("this portal holds no shared key");
 
             if (keyId is null || !_registered.TryGetValue(keyId, out var registered))
@@ -191,6 +195,61 @@ public sealed class CaCallKeyTests : IAsyncLifetime
 
         (await Keys(s => s.GetAsync(Admin))).Keys.ShouldBeEmpty();
         (await CallCaAsync()).KeyId.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AnMlDsaKey_IsMade_Registered_Verified_AndSignsEveryCall()
+    {
+        var view = await Keys(s => s.GetAsync(Admin));
+        view.Algorithms.Select(a => a.Algorithm).ShouldBe([RaCallAlgorithms.Es256, RaCallAlgorithms.MlDsa65]);
+        (await Keys(s => s.MakeKeyAsync(Admin))).Algorithm.ShouldBe(RaCallAlgorithms.Es256);   // unless said
+
+        if (!System.Security.Cryptography.MLDsa.IsSupported)
+        {
+            // Said plainly, and no other kind of key made in its place.
+            view.Algorithms.Single(a => a.Algorithm == RaCallAlgorithms.MlDsa65).Unavailable.ShouldNotBeNull();
+            await ClearAsync();
+            (await Should.ThrowAsync<CaCallKeyException>(() => Keys(s => s.MakeKeyAsync(Admin, RaCallAlgorithms.MlDsa65))))
+                .Message.ShouldContain("No key was made");
+            (await Keys(s => s.GetAsync(Admin))).Keys.ShouldBeEmpty();
+            return;
+        }
+
+        var made = await Keys(s => s.MakeKeyAsync(Admin, RaCallAlgorithms.MlDsa65));
+        made.Algorithm.ShouldBe(RaCallAlgorithms.MlDsa65);
+        made.PublicPem.ShouldStartWith("-----BEGIN CERTIFICATE-----");
+        made.PublicJwk.ShouldContain("\"kty\":\"AKP\"");
+        made.PublicJwk.ShouldNotContain("priv");
+        foreach (var form in new[] { made.PublicPem, made.PublicJwk })
+        {
+            var read = RaCallKey.Parse(form);
+            read.KeyId.ShouldBe(made.KeyId);
+            read.Algorithm.ShouldBe(RaCallAlgorithms.MlDsa65);
+            (read.ExpiresAt!.Value - DateTime.UtcNow).ShouldBeInRange(TimeSpan.FromDays(364), TimeSpan.FromDays(365.1));
+        }
+
+        // Only the seed is kept, encrypted: neither a key nor a PEM as stored.
+        var stored = await WithAsync<Data.PortalDbContext, Data.Entities.CaCallKey>(db => Task.FromResult(db.CaCallKeys.Single(k => k.Id == made.Id)));
+        stored.Algorithm.ShouldBe(RaCallAlgorithms.MlDsa65);
+        stored.ProtectedPrivateKey.ShouldNotContain("PRIVATE KEY");
+        Should.Throw<FormatException>(() => RaCallKey.Parse(stored.ProtectedPrivateKey));
+
+        (await Keys(s => s.VerifyAsync(Admin, made.Id))).Ok.ShouldBeFalse();
+        _ca.Register(made.PublicJwk).Algorithm.ShouldBe(RaCallAlgorithms.MlDsa65);
+        (await Keys(s => s.VerifyAsync(Admin, made.Id))).ShouldBe(new CaCallCheck(true, "The CA took a call signed with this key."));
+
+        await Keys(s => s.UseKeyAsync(Admin, made.Id));
+        (await CallCaAsync()).ShouldBe((true, made.KeyId));
+        (await CallCaAsync()).ShouldBe((true, made.KeyId));
+        RaCallToken.HeaderOf(_ca.Tokens[^1]!)!.Value.Algorithm.ShouldBe(RaCallAlgorithms.MlDsa65);
+    }
+
+    [Fact]
+    public async Task AKeyIsMadeOnlyAsAnAlgorithmOnOffer()
+    {
+        await Should.ThrowAsync<CaCallKeyException>(() => Keys(s => s.MakeKeyAsync(Admin, "RS256")));
+        await Should.ThrowAsync<CaCallKeyException>(() => Keys(s => s.MakeKeyAsync(Admin, RaCallAlgorithms.MlDsa44)));
+        (await Keys(s => s.GetAsync(Admin))).Keys.ShouldBeEmpty();
     }
 
     [Fact]

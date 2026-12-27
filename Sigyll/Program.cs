@@ -487,8 +487,12 @@ try
         var raCallers = app.Services.GetRequiredService<RaCallerSettings>();
         if (raCallers.SharedKeyAccepted && RaApiKey.Problem(raOptions.ApiKey, app.Environment.IsDevelopment()) is { } raKeyProblem)
             throw new InvalidOperationException(raKeyProblem);
-        Log.Information("RA API takes calls signed with a registered key{Configured}",
-            raCallers.ConfiguredKeys.Count > 0 ? $", or with one of {raCallers.ConfiguredKeys.Count} from Ra:CallerKeys" : "");
+        Log.Information("RA API takes calls signed with a registered key{Configured}, signed with {Algorithms}",
+            raCallers.ConfiguredKeys.Count > 0 ? $", or with one of {raCallers.ConfiguredKeys.Count} from Ra:CallerKeys" : "",
+            string.Join(" or ", raCallers.AllowedAlgorithms));
+        foreach (var algorithm in raCallers.AllowedAlgorithms)
+            if (Sigyll.Contracts.RaCallAlgorithms.Unavailable(algorithm) is { } unavailable)
+                Log.Warning("RA API cannot check calls signed with {Algorithm} on this machine: {Why}", algorithm, unavailable);
         if (!raCallers.SharedKeyAccepted)
             Log.Information("RA API takes no shared key");
         else if (raOptions.ApiKey == RaApiKey.DevelopmentPlaceholder)
@@ -1169,6 +1173,12 @@ class RaOptions
     /// deployment or the AppHost that sets the link up without a person.</summary>
     public List<RaConfiguredCallerKey> CallerKeys { get; set; } = [];
 
+    /// <summary>
+    /// The signature algorithms a call token is taken with, by their JOSE names. Unset: <c>ES256</c> and
+    /// <c>ML-DSA-65</c>. <c>ML-DSA-44</c> and <c>ML-DSA-87</c> can be named too. Leaving one off ends its use.
+    /// </summary>
+    public string[]? CallAlgorithms { get; set; }
+
     /// <summary>Allow-listed RA client-certificate thumbprints (mTLS mode).</summary>
     public string[] AllowedClientCertThumbprints { get; set; } = [];
 }
@@ -1186,7 +1196,8 @@ static class RaAuth
     {
         var opts = configuration.GetSection("Ra").Get<RaOptions>() ?? new RaOptions();
         return RaCallerSettings.From(opts.Audience, opts.CallerKeys,
-            sharedKeyAccepted: RaCallerSettings.TakesSharedKey(opts.UseMtls, opts.SignedCallsOnly, opts.ApiKey));
+            sharedKeyAccepted: RaCallerSettings.TakesSharedKey(opts.UseMtls, opts.SignedCallsOnly, opts.ApiKey),
+            algorithms: opts.CallAlgorithms);
     }
 
     /// <summary>
