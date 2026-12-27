@@ -58,10 +58,29 @@ jobs:
       # The database tests start PostgreSQL in a container. Docker Hub limits anonymous pulls from the addresses
       # GitHub's runners share, and when it does every one of those tests fails before it starts. The same official
       # image is taken from Amazon's public mirror of Docker Hub and tagged with the name the tests ask for.
+      # The mirror limits anonymous downloads too, so the image is kept in this repository's cache and only
+      # downloaded when the cache has no copy (the tag changed, or nothing used the copy for a week).
+      - name: Restore the test database image
+        id: database-image
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/postgres-18.7.tar
+          key: test-database-image-postgres-18.7
+
+      - name: Load the test database image
+        if: steps.database-image.outputs.cache-hit == 'true'
+        run: docker load --input "$RUNNER_TEMP/postgres-18.7.tar"
+
       - name: Fetch the test database image
+        if: steps.database-image.outputs.cache-hit != 'true'
         run: |
-          docker pull public.ecr.aws/docker/library/postgres:18.7
+          for attempt in 1 2 3; do
+            docker pull public.ecr.aws/docker/library/postgres:18.7 && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt * 20))
+          done
           docker tag public.ecr.aws/docker/library/postgres:18.7 postgres:18.7
+          docker save --output "$RUNNER_TEMP/postgres-18.7.tar" postgres:18.7
 
       - name: Test
         env:
