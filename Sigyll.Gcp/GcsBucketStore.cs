@@ -19,15 +19,47 @@ namespace Sigyll.Gcp;
 /// <summary>
 /// Writes published CRLs and CA certificates to Google Cloud Storage, as whoever the deployment runs as (Application
 /// Default Credentials). The client is made on first use, so a deployment that publishes only to folders never needs
-/// Google credentials.
+/// Google credentials. A client that could not be made is not kept: credentials can be unavailable for a moment
+/// while an instance starts, and the next call tries again.
 /// </summary>
 public sealed class GcsBucketStore : IBucketStore
 {
-    private readonly Lazy<Task<StorageClient>> _client = new(() => StorageClient.CreateAsync());
+    private readonly Func<Task<StorageClient>> _create;
+    private readonly object _gate = new();
+    private Task<StorageClient>? _made;
+
+    public GcsBucketStore() : this(() => StorageClient.CreateAsync())
+    {
+    }
+
+    /// <summary>For tests: makes the client with <paramref name="create"/>.</summary>
+    public GcsBucketStore(Func<Task<StorageClient>> create) => _create = create;
+
+    /// <summary>The client, made once. Callers share one attempt; a failed attempt is forgotten.</summary>
+    public async Task<StorageClient> ClientAsync()
+    {
+        Task<StorageClient> attempt;
+        lock (_gate)
+            attempt = _made ??= _create();
+
+        try
+        {
+            return await attempt;
+        }
+        catch
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(_made, attempt))
+                    _made = null;
+            }
+            throw;
+        }
+    }
 
     public async Task<bool> ExistsAsync(BucketLocation location, CancellationToken ct = default)
     {
-        var client = await _client.Value;
+        var client = await ClientAsync();
         try
         {
             await client.GetObjectAsync(location.Bucket, location.ObjectName, cancellationToken: ct);
@@ -42,7 +74,7 @@ public sealed class GcsBucketStore : IBucketStore
     public async Task WriteAsync(BucketLocation location, byte[] bytes, string contentType, string cacheControl,
         CancellationToken ct = default)
     {
-        var client = await _client.Value;
+        var client = await ClientAsync();
         using var stream = new MemoryStream(bytes);
         await client.UploadObjectAsync(
             new Google.Apis.Storage.v1.Data.Object
@@ -58,13 +90,13 @@ public sealed class GcsBucketStore : IBucketStore
 
     public async Task DeleteAsync(BucketLocation location, CancellationToken ct = default)
     {
-        var client = await _client.Value;
+        var client = await ClientAsync();
         await client.DeleteObjectAsync(location.Bucket, location.ObjectName, cancellationToken: ct);
     }
 
     public async Task<byte[]?> ReadAsync(BucketLocation location, CancellationToken ct = default)
     {
-        var client = await _client.Value;
+        var client = await ClientAsync();
         using var stream = new MemoryStream();
         try
         {
