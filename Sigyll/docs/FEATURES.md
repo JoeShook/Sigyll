@@ -254,11 +254,37 @@
 - Clone preset profiles to customize
 - Configurable fields:
   - General: Name, Description, Certificate Type, Validity Days
-  - Key Parameters: Algorithm (RSA/ECDSA), Key Size (2048/3072/4096), ECDSA Curve (P-256/P-384/P-521), Hash Algorithm (SHA256/384/512)
+  - Keys: a default key (RSA 2048/3072/4096, ECDSA P-256/P-384/P-521, or a post-quantum parameter set), the
+    other keys the profile allows, and for RSA and ECDSA the Hash Algorithm (SHA256/384/512)
   - Extensions: Key Usage (checkbox flags), Key Usage criticality, BasicConstraints (CA + path length), BasicConstraints criticality
   - **EKU picker**: Checkboxes for 10 common OIDs with friendly names (TLS Client/Server Auth, Code Signing, S/MIME, etc.) plus custom OID text field
   - Distribution: CDP URL template, AIA URL template
   - SAN type hints: URI, DNS, Email, IP (guides issuance UI)
+
+### The keys a profile allows
+A profile says what a certificate is for (key usage, extended key usage, names, validity, policies). More than one
+kind of key can serve that purpose, so a profile is not tied to one algorithm.
+- A profile has a **default key**, the one Sigyll makes when nobody asks for another, and a list of **other keys
+  allowed**. Keys go by the names API clients send: `RSA-2048`, `RSA-3072`, `RSA-4096`, `ECDSA-P256`, `ECDSA-P384`,
+  `ECDSA-P521`, and a post-quantum parameter set by its own name (`ML-DSA-65`, `ML-KEM-1024`, `SLH-DSA-SHA2-128s`,
+  a composite's id). The Certificate Profiles grid shows each profile's keys, the default in bold
+- **Every way of issuing is held to the list** (`ProfileKeys`, called from `CertificateIssuanceService`): a key
+  Sigyll makes on the Issue dialog, a requester's CSR, an API client's order with a CSR or with a key made by the
+  CA, and a recipe's entry. A key not on the list is refused with the list in the message:
+  `Certificate Profile 'UDAP Client' does not allow a ECDSA-P256 key. It allows: RSA-2048, ECDSA-P384.`
+  The last check before a certificate is stored (`ProfileConformance`) looks at the key as well
+- **Issue dialog**: when the chosen profile allows more than one key, a **Key** picker appears, on the default
+- **One profile, one kind of certificate.** An ML-KEM key only encrypts, so a profile for it lists ML-KEM keys
+  only; a key that signs has a profile of its own. A key that cannot do what the profile's key usages ask (ML-DSA
+  with key encipherment, say) cannot be ticked. The form says so and the save is refused
+- **After an upgrade** every profile allows exactly the key it had, and nothing else until an Admin ticks more.
+  Before the list existed, a CSR or an API client's key was never compared with the profile, so an order that used
+  another key than the profile's own is now refused until that key is ticked. **Profile check** lists certificates
+  already issued whose key their profile does not allow
+- A new install's general profiles start with a list: UDAP Client and SSL Server allow RSA 2048/3072/4096, ECDSA
+  P-256/P-384 and ML-DSA-44/65/87; mTLS Client and mTLS Server, which ask for key encipherment, allow the RSA and
+  ECDSA ones. TEFCA profiles keep RSA-2048 only
+- A trust domain export carries each profile's list (`AllowedKeys`)
 
 ### Recipes
 A recipe is a named set of test certificates Sigyll makes in one go for an API client of the portal, keys
@@ -266,8 +292,9 @@ included. Some can be wrong on purpose, to show software that should refuse them
 - **Recipes** (`/recipes`, under Certificate Profiles in the menu) lists them; an Admin makes, changes and deletes
   them. A recipe has a name, a description and up to 25 certificates. Each certificate has a label (lowercase
   letters, digits and hyphens: it names the P12, as `<label>.p12`), a description, an end-entity certificate
-  profile, the key to make (the same list as for an API client's own key), how long it is valid (the profile's
-  when left out) and at most one fault
+  profile, the key to make (the keys the CA makes for an API client that the entry's profile allows), how long it is
+  valid (the profile's when left out) and at most one fault. A recipe is not saved with a key its profile does not
+  allow, and a recipe whose profile was narrowed afterwards is not run: the run is refused before anything is issued
 - Faults are a list in code (`RecipeFault.All`); one more is one more entry there:
 
   | Fault | What the certificate is |
@@ -918,8 +945,11 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
   offered** on the page; it counts again if the CA offers the pair again. Until then an order for it is answered
   `issuance-refused` with the CA's reason
 - `GET /api/v1/profiles` lists the app's grants whose trust domain still offers the profile:
-  `{"profiles":[{"trustDomain","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[],"uriPrefixes":[]}],"limits":{"certificatesPerHour","certificatesPerDay","requestsPerMinute"}}`.
-  `serverMadeKey` says whether the trust domain lets the CA make the key; `keyAlgorithms` is empty when it does not.
+  `{"profiles":[{"trustDomain","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[],"allowedKeys":[],"defaultKey","uriPrefixes":[]}],"limits":{"certificatesPerHour","certificatesPerDay","requestsPerMinute"}}`.
+  `serverMadeKey` says whether the trust domain lets the CA make the key; `keyAlgorithms` is empty when it does not,
+  and otherwise holds the keys the CA will make from this profile. `allowedKeys` is every key the profile allows,
+  the ones a CSR may carry, with the default first; `defaultKey` is that default. Both are null when the CA is too
+  old to say, and the CA then decides.
   `limits` are the ones that hold for this app now (see Limits); a number, or null for no limit
 - **Names an app may ask for**: staff can give an app URI prefixes on the same page, one per line, each an http or
   https address ending in a slash (such as `https://app.example.org/client/`; at most 10). Every subject alternative
@@ -936,12 +966,15 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
 | `trustDomain`, `profile` | required; a pair the app is granted |
 | `subjectAltNames` | required, 1 to 50 of `{"type","value"}`; `type` is `uri`, `dns`, `email`, `ip` or `npi`. Written to the certificate as sent and in the order sent |
 | `csr` | a PKCS #10 request in PEM. The app keeps its private key |
-| `keyAlgorithm`, `p12Password` | in place of `csr`: the CA makes the key and returns it once as a P12 under the app's password. `RSA-2048`, `RSA-3072`, `RSA-4096`, `ECDSA-P256`, `ECDSA-P384`, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87` |
+| `keyAlgorithm`, `p12Password` | in place of `csr`: the CA makes the key and returns it once as a P12 under the app's password. One of the profile's `keyAlgorithms`: `RSA-2048`, `RSA-3072`, `RSA-4096`, `ECDSA-P256`, `ECDSA-P384`, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, less what the profile does not allow |
 | `subject` | optional `{"commonName","organization","organizationalUnit","locality","stateOrProvince","country"}` |
 | `validityDays` | optional, 1 up to the profile's validity (`maxValidityDays`); the profile's validity when left out |
 | `requester` | optional, up to 256 characters: who the app is asking for. Recorded and shown to staff, not checked |
 
 - Send exactly one of `csr`, or `keyAlgorithm` with `p12Password`
+- **The key must be one the profile allows.** A `keyAlgorithm` the profile does not list is answered
+  `400 key-not-allowed` before the CA is asked, with the allowed keys in `detail`. A CSR's key is read by the CA:
+  one the profile does not allow is answered `400 issuance-refused` with the CA's sentence, which names the keys
 - **The password is always the app's.** `p12Password` is required on every call that asks for a key. Sigyll does not
   default, generate, store or log one
 - **A key made by the CA** is allowed only in a trust domain whose **Make keys for the portal's API clients** setting

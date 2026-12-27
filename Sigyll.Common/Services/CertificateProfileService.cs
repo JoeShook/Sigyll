@@ -57,6 +57,18 @@ public class CertificateProfileService
                 nameof(entity));
         entity.CertificatePolicyOids = CertificatePolicyExtension.Normalize(entity.CertificatePolicyOids);
 
+        // Written one way, and without the default: the default is always allowed.
+        var defaultKey = ProfileKeys.DefaultOf(entity);
+        var listed = (entity.AllowedKeys ?? string.Empty)
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (listed.FirstOrDefault(k => ProfileKeys.Parse(k) is null) is { } unknownKey)
+            throw new ArgumentException($"'{unknownKey}' is not a key Sigyll knows.", nameof(entity));
+        entity.AllowedKeys = ProfileKeys.Join(listed, defaultKey);
+        if (entity.AllowedKeys != null && ProfileKeys.ListProblem(
+                ProfileKeys.AllowedBy(entity), (System.Security.Cryptography.X509Certificates.X509KeyUsageFlags)entity.KeyUsageFlags,
+                entity.CertificateType is CertificateType.RootCa or CertificateType.IntermediateCa) is { } keyProblem)
+            throw new ArgumentException($"The profile's keys do not fit together. {keyProblem}", nameof(entity));
+
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         if (entity.Id > 0)

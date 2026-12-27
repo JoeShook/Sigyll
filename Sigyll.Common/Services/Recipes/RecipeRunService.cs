@@ -106,6 +106,11 @@ public sealed class RecipeRunService(
                     return RecipeRunApiResult.Failure(
                         $"Recipe '{recipe.Name}' can't be run: {TrustDomainProfiles.NotOffered(profile.Name, trustDomain.Name)}");
 
+                // Said before anything is issued, so a recipe is never left half made over a key.
+                if (ProfileKeys.Refusal(profile, entry.KeyAlgorithm) is { } keyNotAllowed)
+                    return RecipeRunApiResult.Failure(
+                        $"Recipe '{recipe.Name}' can't be run: '{entry.Label}' asks for a key its profile no longer allows. {keyNotAllowed}");
+
                 // Each certificate gets the names of the kinds its profile asks for.
                 var wanted = IssuanceValidator.ParseSanTypes(profile.SubjectAltNameTypes);
                 var own = wanted.Count == 0 ? sans : sans.Where(s => wanted.Contains(s.Type)).ToList();

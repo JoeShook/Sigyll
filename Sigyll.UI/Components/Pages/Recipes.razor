@@ -136,14 +136,15 @@ else
             var row = entry;
             var position = editEntries.IndexOf(row);
             var profile = profiles.FirstOrDefault(p => p.Id == row.ProfileId);
+            var keys = KeysOf(row);
             <div class="recipe-entry-editor" style="margin-top: 0.5rem; padding: 0.6rem; border: 1px solid var(--colorNeutralStroke1); border-radius: 4px;">
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.5rem; align-items: end;">
                     <FluentTextInput Class="entry-label" Value="@row.Label" ValueChanged="@(v => row.Label = v ?? "")" Label="Label"
                                      Disabled="@(!Access.CanAdminister)" Placeholder="rsa-valid" />
                     <FluentSelect Class="entry-profile" TOption="int" TValue="int" Items="@profiles.Select(p => p.Id)" Label="Certificate profile"
                                   OptionText="@(id => profiles.FirstOrDefault(p => p.Id == id)?.Name ?? "")"
-                                  Value="@row.ProfileId" ValueChanged="@(v => row.ProfileId = v)" Disabled="@(!Access.CanAdminister)" />
-                    <FluentSelect Class="entry-key" TOption="string" TValue="string" Items="@ClientKeyAlgorithms.All" Label="Key"
+                                  Value="@row.ProfileId" ValueChanged="@(v => ChangeProfile(row, v))" Disabled="@(!Access.CanAdminister)" />
+                    <FluentSelect Class="entry-key" TOption="string" TValue="string" Items="@keys" Label="Key"
                                   Value="@row.KeyAlgorithm" ValueChanged="@(v => row.KeyAlgorithm = v ?? row.KeyAlgorithm)"
                                   Disabled="@(!Access.CanAdminister)" />
                     <SgNumberInput TValue="int?" Value="@row.ValidityDays" ValueChanged="@(v => row.ValidityDays = v)" Label="Valid for (days)"
@@ -153,6 +154,20 @@ else
                                   OptionText="@FaultTitle" Value="@(row.Fault ?? "")"
                                   ValueChanged="@(v => row.Fault = string.IsNullOrEmpty(v) ? null : v)" Disabled="@(!Access.CanAdminister)" />
                 </div>
+                @if (profile is not null && !CertificateRecipeService.KeysFor(profile).Contains(row.KeyAlgorithm))
+                {
+                    <div class="entry-key-not-allowed" style="font-size: 0.8rem; color: var(--error); margin-top: 0.25rem;">
+                        @(CertificateRecipeService.KeysFor(profile).Count == 0
+                            ? $"Profile '{profile.Name}' allows no key Sigyll makes for an API client ({string.Join(", ", ProfileKeys.AllowedBy(profile))}). Pick another profile."
+                            : $"Profile '{profile.Name}' does not allow a {row.KeyAlgorithm} key. Pick one it allows, or add {row.KeyAlgorithm} to the profile's allowed keys.")
+                    </div>
+                }
+                else if (profile is not null)
+                {
+                    <div class="entry-key-says" style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
+                        The keys listed are the ones profile '@profile.Name' allows.
+                    </div>
+                }
                 @if (RecipeFault.Find(row.Fault) is { } fault)
                 {
                     <div class="entry-fault-says" style="font-size: 0.8rem; opacity: 0.8; margin-top: 0.25rem;">@fault.Description</div>
@@ -271,11 +286,28 @@ else
         if (profiles.Count == 0) return;
         // A new certificate starts like the one before it: a set is mostly the same profile with one thing changed.
         var last = editEntries.LastOrDefault();
-        editEntries.Add(new EntryRow
-        {
-            ProfileId = last?.ProfileId ?? profiles[0].Id,
-            KeyAlgorithm = last?.KeyAlgorithm ?? ClientKeyAlgorithms.All[0],
-        });
+        var row = new EntryRow { ProfileId = last?.ProfileId ?? profiles[0].Id };
+        row.KeyAlgorithm = last?.KeyAlgorithm ?? KeysOf(row).FirstOrDefault() ?? ClientKeyAlgorithms.All[0];
+        editEntries.Add(row);
+    }
+
+    // The keys the entry's profile allows; a key the entry already has stays listed, so it is not changed unseen.
+    private IReadOnlyList<string> KeysOf(EntryRow row)
+    {
+        var profile = profiles.FirstOrDefault(p => p.Id == row.ProfileId);
+        var keys = profile is null ? ClientKeyAlgorithms.All : CertificateRecipeService.KeysFor(profile);
+        return keys.Contains(row.KeyAlgorithm) || string.IsNullOrEmpty(row.KeyAlgorithm) ? keys : [.. keys, row.KeyAlgorithm];
+    }
+
+    // Another profile may not allow the key chosen for the last one; the entry then takes the new profile's first key.
+    private void ChangeProfile(EntryRow row, int profileId)
+    {
+        row.ProfileId = profileId;
+        var profile = profiles.FirstOrDefault(p => p.Id == profileId);
+        if (profile is null) return;
+        var keys = CertificateRecipeService.KeysFor(profile);
+        if (keys.Count > 0 && !keys.Contains(row.KeyAlgorithm))
+            row.KeyAlgorithm = keys[0];
     }
 
     private void Move(EntryRow row, int by)

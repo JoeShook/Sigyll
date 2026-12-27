@@ -45,6 +45,8 @@ public partial class CertificateProfiles
     private int editKeySize = 2048;
     private string editEcdsaCurve = "nistP384";
     private string editHashAlgorithm = "SHA256";
+    // The keys allowed besides the default, as ticked; one the default's kind rules out is ignored, not unticked.
+    private readonly HashSet<string> editOtherKeys = new(StringComparer.OrdinalIgnoreCase);
     private int editKeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature;
     private bool editIsKeyUsageCritical = true;
     private string editEkuOids = string.Empty;
@@ -146,6 +148,7 @@ public partial class CertificateProfiles
         editKeySize = 2048;
         editEcdsaCurve = "nistP384";
         editHashAlgorithm = "SHA256";
+        editOtherKeys.Clear();
         editKeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature;
         editIsKeyUsageCritical = true;
         editEkuOids = string.Empty;
@@ -197,6 +200,9 @@ public partial class CertificateProfiles
         editKeySize = t.KeySize > 0 ? t.KeySize : 2048;
         editEcdsaCurve = t.EcdsaCurve ?? "nistP384";
         editHashAlgorithm = t.HashAlgorithm;
+        editOtherKeys.Clear();
+        foreach (var key in ProfileKeys.AllowedBy(t).Skip(1))
+            editOtherKeys.Add(key);
         editKeyUsageFlags = t.KeyUsageFlags;
         editIsKeyUsageCritical = t.IsKeyUsageCritical;
         editEkuOids = t.ExtendedKeyUsageOids ?? string.Empty;
@@ -267,6 +273,7 @@ public partial class CertificateProfiles
             entity.EcdsaCurve = null;
             entity.HashAlgorithm = "Pure";
         }
+        entity.AllowedKeys = ProfileKeys.Join(OtherKeysTicked, EditDefaultKey);
         entity.KeyUsageFlags = editKeyUsageFlags;
         entity.IsKeyUsageCritical = editIsKeyUsageCritical;
         entity.ExtendedKeyUsageOids = string.IsNullOrWhiteSpace(editEkuOids) ? null : editEkuOids.Trim();
@@ -341,6 +348,7 @@ public partial class CertificateProfiles
             CertificateType = source.CertificateType,
             KeyAlgorithm = source.KeyAlgorithm,
             KeySize = source.KeySize,
+            AllowedKeys = source.AllowedKeys,
             ValidityDays = source.ValidityDays,
             KeyUsageFlags = source.KeyUsageFlags,
             IsKeyUsageCritical = source.IsKeyUsageCritical,
@@ -459,6 +467,51 @@ public partial class CertificateProfiles
 
         editEkuOids = all.Count > 0 ? string.Join(";", all) : string.Empty;
     }
+
+    // The default key by name, as the pickers now stand.
+    private string EditDefaultKey => editKeyAlgorithm switch
+    {
+        "RSA" => $"RSA-{editKeySize}",
+        "ECDSA" => ProfileKeys.NameOf("ECDSA", 0, editEcdsaCurve),
+        _ => editPqcId,
+    };
+
+    private bool DefaultIsKem => PqcAlgorithms.IsKem(EditDefaultKey);
+
+    // What can be ticked beside this default: every key of the default's kind (signing, or ML-KEM), by family.
+    private IEnumerable<(string Family, IReadOnlyList<string> Names)> OtherKeyGroups =>
+        ProfileKeys.All
+            .Where(k => PqcAlgorithms.IsKem(k) == DefaultIsKem && !k.Equals(EditDefaultKey, StringComparison.OrdinalIgnoreCase))
+            .GroupBy(k => PqcAlgorithms.TryGet(k, out var pqc) ? pqc.Family : k[..k.IndexOf('-')])
+            .Select(g => (g.Key, (IReadOnlyList<string>)g.ToList()));
+
+    private IEnumerable<string> OtherKeysTicked =>
+        OtherKeyGroups.SelectMany(g => g.Names).Where(editOtherKeys.Contains);
+
+    private string AllowedSummary
+    {
+        get
+        {
+            var others = OtherKeysTicked.ToList();
+            return others.Count == 0
+                ? $"none: only {EditDefaultKey}"
+                : $"{EditDefaultKey} and {others.Count} more";
+        }
+    }
+
+    private void ToggleOtherKey(string name, bool allowed)
+    {
+        if (allowed) editOtherKeys.Add(name);
+        else editOtherKeys.Remove(name);
+    }
+
+    // Stops a save: a ticked key that cannot do what the key usages ask.
+    private string? KeyListProblem => OtherKeysTicked.Any()
+        ? ProfileKeys.ListProblem(
+            [EditDefaultKey, .. OtherKeysTicked],
+            (X509KeyUsageFlags)editKeyUsageFlags,
+            editCertType is CertificateType.RootCa or CertificateType.IntermediateCa)
+        : null;
 
     // Shown under the picker as soon as the algorithm and the key usages disagree, not at issuance.
     private string? KeyUsageMismatch => PqcAlgorithms.KeyUsageMismatch(

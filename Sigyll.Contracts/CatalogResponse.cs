@@ -124,6 +124,23 @@ public class CatalogProfile
 
     /// <summary>How long a certificate from this profile is valid, in days.</summary>
     public int ValidityDays { get; set; }
+
+    /// <summary>
+    /// The keys a certificate from this profile may have, by name (<c>RSA-2048</c>, <c>ECDSA-P384</c>,
+    /// <c>ML-DSA-65</c>), the default first. Null from a CA that predates the list: the portal then leaves the
+    /// question to the CA.
+    /// </summary>
+    public List<string>? AllowedKeys { get; set; }
+
+    /// <summary>The key the CA makes when none is asked for: the first of <see cref="AllowedKeys"/>. Null from an older CA.</summary>
+    public string? DefaultKey { get; set; }
+
+    /// <summary>Whether a certificate from this profile may have a key of that name. An older CA's profile says yes to all.</summary>
+    public bool AllowsKey(string keyName) =>
+        AllowedKeys is null || AllowedKeys.Contains(keyName.Trim(), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The keys the CA will make for an API client from this profile: <see cref="ClientKeyAlgorithms.All"/>, less what the profile does not allow.</summary>
+    public IReadOnlyList<string> KeysTheCaMakes() => [.. ClientKeyAlgorithms.All.Where(AllowsKey)];
 }
 
 /// <summary>

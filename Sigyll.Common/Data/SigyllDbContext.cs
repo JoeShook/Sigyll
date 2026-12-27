@@ -337,6 +337,7 @@ public class SigyllDbContext : DbContext
             entity.Property(e => e.Name).HasMaxLength(200).IsRequired();
             entity.HasIndex(e => e.Name).IsUnique();
             entity.Property(e => e.KeyAlgorithm).HasMaxLength(64);
+            entity.Property(e => e.AllowedKeys).HasMaxLength(2000);
             entity.Property(e => e.SubjectTemplate).HasMaxLength(500);
             entity.Property(e => e.EcdsaCurve).HasMaxLength(20);
             entity.Property(e => e.HashAlgorithm).HasMaxLength(10);

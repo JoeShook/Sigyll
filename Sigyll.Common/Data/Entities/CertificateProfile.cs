@@ -26,8 +26,20 @@ public class CertificateProfile
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public CertificateType CertificateType { get; set; }
+    /// <summary>
+    /// With <see cref="KeySize"/> and <see cref="EcdsaCurve"/>, the profile's default key: the one Sigyll makes
+    /// when nobody asks for another.
+    /// </summary>
     public string KeyAlgorithm { get; set; } = "RSA";
     public int KeySize { get; set; } = 2048;
+
+    /// <summary>
+    /// The other keys the profile allows besides its default, by name and semicolon-delimited
+    /// (<c>RSA-3072;ECDSA-P384;ML-DSA-65</c>); null when the default is the only one. Read it through
+    /// <see cref="Services.ProfileKeys.AllowedBy"/>, which puts the default first.
+    /// </summary>
+    public string? AllowedKeys { get; set; }
+
     public int ValidityDays { get; set; } = 365;
     public int KeyUsageFlags { get; set; } = (int)X509KeyUsageFlags.DigitalSignature;
     public bool IsKeyUsageCritical { get; set; } = true;
@@ -99,4 +111,13 @@ public class CertificateProfile
 
     public ICollection<IssuedCertificate> IssuedCertificates { get; set; } = new List<IssuedCertificate>();
     public ICollection<SanList> SanLists { get; set; } = new List<SanList>();
+
+    /// <summary>The profile's settings as a new object that no database context tracks and no row points at.</summary>
+    public CertificateProfile Copy()
+    {
+        var copy = (CertificateProfile)MemberwiseClone();
+        copy.IssuedCertificates = new List<IssuedCertificate>();
+        copy.SanLists = new List<SanList>();
+        return copy;
+    }
 }

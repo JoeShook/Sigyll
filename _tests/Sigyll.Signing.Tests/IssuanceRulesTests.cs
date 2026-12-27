@@ -499,6 +499,179 @@ public class IssuanceRulesTests
         };
     }
 
+    // ---- the keys a profile allows ----
+
+    private const string OnlyRsa2048 = "Certificate Profile 'Client' does not allow a ECDSA-P256 key. It allows: RSA-2048.";
+
+    private async Task AllowKeysAsync(string? allowedKeys)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.CertificateProfiles.SingleAsync(p => p.Id == _profileId)).AllowedKeys = allowedKeys;
+        await db.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task AKeyTheProfileDoesNotAllow_IsRefused_ByEveryWayIn_AndNothingIsIssued()
+    {
+        await SeedAsync();
+        await AllowKeysAsync(null);   // as every profile is after an upgrade: its default key and no other
+
+        var byOperator = OperatorRequest();
+        byOperator.KeyAlgorithm = "ECDSA-P256";
+        (await Core().IssueCertificateAsync(byOperator)).Error.ShouldBe(OnlyRsa2048);
+
+        (await Core().IssueCertificateFromCsrAsync(CsrRequest())).Error.ShouldBe(OnlyRsa2048);
+
+        var orderWithCsr = Order();
+        orderWithCsr.CsrPem = NewCsr();
+        (await Orders().IssueAsync(orderWithCsr)).Error.ShouldBe(OnlyRsa2048);
+
+        var orderWithKey = Order();
+        orderWithKey.KeyAlgorithm = "ECDSA-P256";
+        orderWithKey.P12Password = Password;
+        (await Orders().IssueAsync(orderWithKey)).Error.ShouldBe(OnlyRsa2048);
+
+        var recipes = new CertificateRecipeService(_dbFactory, TestOperators.Full);
+        (await Should.ThrowAsync<RecipeException>(() => recipes.SaveAsync(new CertificateRecipe
+        {
+            Name = "Not saved",
+            Entries = [new CertificateRecipeEntry { Label = "client", CertificateProfileId = _profileId, KeyAlgorithm = "ECDSA-P256" }],
+        }))).Message.ShouldBe($"'client' can't have a ECDSA-P256 key. {OnlyRsa2048}");
+
+        var unknown = OperatorRequest();
+        unknown.KeyAlgorithm = "DSA-1024";
+        (await Core().IssueCertificateAsync(unknown)).Error
+            .ShouldBe("'DSA-1024' is not a key Sigyll knows. Certificate Profile 'Client' allows: RSA-2048.");
+
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.Count().ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ARecipeSavedBeforeItsProfileWasNarrowed_IsNotRun_AndMakesNothing()
+    {
+        await SeedAsync();
+        // Saved while the profile allowed the key, run after the profile stopped allowing it.
+        var recipes = new CertificateRecipeService(_dbFactory, TestOperators.Full);
+        var recipe = await recipes.SaveAsync(new CertificateRecipe
+        {
+            Name = "Two clients",
+            Entries =
+            [
+                new CertificateRecipeEntry { Label = "rsa", CertificateProfileId = _profileId, KeyAlgorithm = "RSA-2048" },
+                new CertificateRecipeEntry { Label = "ec", CertificateProfileId = _profileId, KeyAlgorithm = "ECDSA-P256" },
+            ],
+        });
+        await recipes.SetOfferedAsync(_trustDomainId, [recipe.Id]);
+        await AllowKeysAsync(null);
+
+        var ra = TestOperators.With(Permission.IssueFromRa, Permission.RevokeFromRa);
+        var runner = new RecipeRunService(_dbFactory, ra,
+            new ClientIssuanceService(_dbFactory, ra, Core(ra)),
+            new CertificateManagementService(_dbFactory, ra, NullLogger<CertificateManagementService>.Instance,
+                new ChainValidationService(_dbFactory, ra, new NoHttpClientFactory(), NullLogger<ChainValidationService>.Instance),
+                new CrlGenerationService(_dbFactory, ra, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider())));
+        var result = await runner.RunAsync(new RecipeRunApiRequest
+        {
+            TrustDomainName = TrustDomainName, RecipeName = "Two clients", ClientRef = "client-1", P12Password = Password,
+            RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
+        });
+
+        result.Success.ShouldBeFalse();
+        result.Error.ShouldBe($"Recipe 'Two clients' can't be run: 'ec' asks for a key its profile no longer allows. {OnlyRsa2048}");
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.Count().ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData(null, "RSA-2048")]          // nothing asked for: the profile's default
+    [InlineData("RSA-3072", "RSA-3072")]
+    [InlineData("ecdsa-p384", "ECDSA-P384")]
+    [InlineData("ECDSA-P521", "ECDSA-P521")]
+    public async Task AnOperator_GetsTheKeyAskedFor_WhenTheProfileAllowsIt_AndTheDefaultOtherwise(string? asked, string made)
+    {
+        await SeedAsync();
+        await AllowKeysAsync("RSA-3072;ECDSA-P384;ECDSA-P521");
+
+        var request = OperatorRequest();
+        request.KeyAlgorithm = asked;
+        var result = await Core().IssueCertificateAsync(request);
+
+        result.Success.ShouldBeTrue(result.Error);
+        using var certificate = await StoredAsync(result.EntityId!.Value);
+        ProfileKeys.NameOf(certificate.PublicKey).ShouldBe(made);
+
+        // The stored profile is as it was: the choice was this certificate's alone.
+        await using var db = _dbFactory.CreateDbContext();
+        var profile = await db.CertificateProfiles.SingleAsync(p => p.Id == _profileId);
+        ProfileKeys.DefaultOf(profile).ShouldBe("RSA-2048");
+        profile.AllowedKeys.ShouldBe("RSA-3072;ECDSA-P384;ECDSA-P521");
+    }
+
+    [Fact]
+    public async Task TheReport_NamesACertificateWhoseKeyItsProfileDoesNotAllow()
+    {
+        await SeedAsync();
+        (await Core().IssueCertificateFromCsrAsync(CsrRequest())).Success.ShouldBeTrue();   // an ECDSA P-256 key
+        await AllowKeysAsync("RSA-4096");
+
+        var report = await new ProfileConformanceReportService(_dbFactory, TestOperators.With(Permission.View)).FindMismatchesAsync();
+
+        report.Mismatches.ShouldHaveSingleItem().Findings
+            .ShouldBe(["has a ECDSA-P256 key, and the profile allows RSA-2048, RSA-4096"]);
+    }
+
+    [Fact]
+    public void AProfilesKeys_AreItsDefaultFirst_ThenItsList_AndNoListMeansTheDefaultOnly()
+    {
+        var profile = new CertificateProfile { Name = "P", KeyAlgorithm = "ECDSA", KeySize = 0, EcdsaCurve = "nistP256" };
+        ProfileKeys.AllowedBy(profile).ShouldBe(["ECDSA-P256"]);
+
+        profile.AllowedKeys = "rsa-2048; ML-DSA-65 ;ECDSA-P256;not-a-key";
+        ProfileKeys.AllowedBy(profile).ShouldBe(["ECDSA-P256", "RSA-2048", "ML-DSA-65"]);
+        ProfileKeys.Allows(profile, "ml-dsa-65").ShouldBeTrue();
+        ProfileKeys.Allows(profile, "ML-DSA-87").ShouldBeFalse();
+
+        // An ECDSA profile from before curves were stored makes P-384; a post-quantum one is named by its parameter set.
+        ProfileKeys.DefaultOf(new CertificateProfile { KeyAlgorithm = "ECDSA", KeySize = 0 }).ShouldBe("ECDSA-P384");
+        ProfileKeys.DefaultOf(new CertificateProfile { KeyAlgorithm = "ML-DSA", KeySize = 87 }).ShouldBe("ML-DSA-87");
+        ProfileKeys.DefaultOf(new CertificateProfile { KeyAlgorithm = "ML-KEM-1024", KeySize = 1024 }).ShouldBe("ML-KEM-1024");
+
+        // Every name the form offers reads back as itself, and as a key Sigyll can describe.
+        foreach (var name in ProfileKeys.All)
+            ProfileKeys.NameOf(ProfileKeys.Parse(name).ShouldNotBeNull()).ShouldBe(name);
+        ProfileKeys.Parse("RSA-1024").ShouldBeNull();
+        ProfileKeys.Parse("ECDSA-P224").ShouldBeNull();
+
+        // Stored without the default, in the order the form lists keys.
+        ProfileKeys.Join(["ML-DSA-65", "ECDSA-P256", "RSA-4096", "rsa-4096"], "ECDSA-P256").ShouldBe("RSA-4096;ML-DSA-65");
+        ProfileKeys.Join(["ECDSA-P256"], "ECDSA-P256").ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AProfile_CannotMixKeysThatSignWithOnesThatOnlyEncrypt_NorListAKeyItsKeyUsagesCannotUse()
+    {
+        var profiles = new CertificateProfileService(_dbFactory, TestOperators.Full, NullLogger<CertificateProfileService>.Instance);
+        CertificateProfile Signing(string allowed, X509KeyUsageFlags usage = X509KeyUsageFlags.DigitalSignature) => new()
+        {
+            Name = "Mixed " + Guid.NewGuid().ToString("N")[..6], CertificateType = CertificateType.EndEntityClient, KeyAlgorithm = "RSA", KeySize = 2048,
+            AllowedKeys = allowed, KeyUsageFlags = (int)usage,
+        };
+
+        (await Should.ThrowAsync<ArgumentException>(() => profiles.SaveAsync(Signing("ML-KEM-768")))).Message
+            .ShouldStartWith("The profile's keys do not fit together. ML-KEM-768 can only encrypt, and the other keys sign.");
+        (await Should.ThrowAsync<ArgumentException>(() => profiles.SaveAsync(
+                Signing("ML-DSA-65", X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment)))).Message
+            .ShouldStartWith("The profile's keys do not fit together. ML-DSA-65: ML-DSA only signs");
+        (await Should.ThrowAsync<ArgumentException>(() => profiles.SaveAsync(Signing("ECDSA-P384;ED-25519")))).Message
+            .ShouldStartWith("'ED-25519' is not a key Sigyll knows.");
+
+        // What is saved is written one way, without the default.
+        var saved = await profiles.SaveAsync(Signing("ml-dsa-65;RSA-2048; ecdsa-p384"));
+        saved.AllowedKeys.ShouldBe("ECDSA-P384;ML-DSA-65");
+        ProfileKeys.AllowedBy(saved).ShouldBe(["RSA-2048", "ECDSA-P384", "ML-DSA-65"]);
+    }
+
     // ---- requests ----
 
     private CertificateIssuanceRequest OperatorRequest() => new()
@@ -603,6 +776,7 @@ public class IssuanceRulesTests
             CertificateType = CertificateType.EndEntityClient,
             KeyAlgorithm = "RSA",
             KeySize = 2048,
+            AllowedKeys = TestKeys.AnySigning,
             ValidityDays = 365,
             KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature,
             IsKeyUsageCritical = true,

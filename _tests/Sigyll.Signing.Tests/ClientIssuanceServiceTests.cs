@@ -468,6 +468,7 @@ public class ClientIssuanceServiceTests
             CertificateType = CertificateType.EndEntityClient,
             KeyAlgorithm = "RSA",
             KeySize = 2048,
+            AllowedKeys = TestKeys.AnySigning,
             ValidityDays = 365,
             KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature,
             IsKeyUsageCritical = true,
