@@ -102,13 +102,23 @@
   certificate in use names it; a copy button on each. An Admin edits the list (add, remove, change which are
   written, add the default layout); removing an address a certificate in use names asks first. Saving writes the
   CA certificate and current CRL at any new address Sigyll publishes to
+- **Check the addresses** (1.57.0), on the same section: downloads each published address the way a relying party
+  would and says what is there: this CA's certificate or a CRL it signed (with its next update), another file, no
+  answer, or "Not on the safe list" for an address under no safe download URL, which is not asked. On demand;
+  nothing is stored
 - Revocation entry parsing with reason codes
 - CRL detail panel with revoked certificate list
 
 ### Chain Validation
 - Full chain validation with revocation checking
+- **Safe download URLs** (1.57.0; `/admin/safe-downloads`, Admin): the only places Sigyll downloads CRLs and CA
+  certificates from. Empty by default, and with nothing listed nothing is downloaded. An https URL also covers the
+  http addresses of its host, which are then fetched over https. The page lists a URL from what is typed or with one
+  click from a trust domain's base URL, removes one, copies one, and has a "Try an address" box that says whether
+  an address is covered and how it would be fetched, without downloading. A chain whose CRL address is not covered
+  says so and where to list it. Redirects are followed only to listed addresses; changes are in the audit trail
 - **Online CRL resolution** via CDP (CRL Distribution Points) extension
-- Parallel async CRL downloads with 5-second timeout per download
+- CRL downloads give up after 5 seconds and are reused for 5 minutes
 - Pre-computed validation results during tree load (batch validation)
 - On-demand revalidation button ("Revalidate" — uses stored CRLs from database)
 - **Online-only validation** ("Validate Online" — resolves intermediates via AIA, CRLs via CDP only, no database CRLs)

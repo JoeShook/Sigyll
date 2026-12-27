@@ -43,6 +43,7 @@ public class SigyllDbContext : DbContext
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<RaCallerKey> RaCallerKeys => Set<RaCallerKey>();
     public DbSet<CaPublishedAddress> CaPublishedAddresses => Set<CaPublishedAddress>();
+    public DbSet<SafeDownloadUrl> SafeDownloadUrls => Set<SafeDownloadUrl>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -260,6 +261,15 @@ public class SigyllDbContext : DbContext
                 .WithMany(c => c.PublishedAddresses)
                 .HasForeignKey(e => e.CaCertificateId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // SafeDownloadUrl: where CRLs and CA certificates may be downloaded from
+        modelBuilder.Entity<SafeDownloadUrl>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Url).HasMaxLength(500).IsRequired();
+            entity.Property(e => e.CreatedBy).HasMaxLength(256).IsRequired();
+            entity.HasIndex(e => e.Url).IsUnique();
         });
 
         // IssuedCertificate

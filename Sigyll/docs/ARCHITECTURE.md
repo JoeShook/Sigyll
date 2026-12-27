@@ -81,6 +81,9 @@ Every certificate Sigyll signs for a profile goes through one class, `Certificat
   and current CRL are at each of the CA's addresses that lies under one of the trust domain's publishing locations.
   A file that cannot be written stops the certificate. The hourly CRL job puts a missing CA certificate back, as it
   does the CRL. An address outside every publishing location is not Sigyll's to publish and is not checked.
+- **Whether the addresses answer.** Writing a file does not prove a relying party can read it. "Check the
+  addresses" on a CA's page downloads each published address and says what is there. Like every download of a CRL
+  or CA certificate, it asks only addresses under a safe download URL an Admin has listed.
 - **The last check.** `ProfileConformance.Check` reads the signed certificate and compares it with the profile:
   basic constraints, key usage, extended key usage, policies, kinds of name, validity, the two addresses, and that
   the issuer is the CA that was chosen. A difference stops issuance before anything is stored or returned.

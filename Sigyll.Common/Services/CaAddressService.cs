@@ -9,13 +9,18 @@
 
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Org.BouncyCastle.X509;
 using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Downloads;
+using Sigyll.Common.Services.Pqc;
 using Sigyll.Common.Services.Publishing;
+using BcX509Certificate = Org.BouncyCastle.X509.X509Certificate;
 
 namespace Sigyll.Common.Services;
 
@@ -42,6 +47,26 @@ public sealed record CaAddressSaveResult(string? Error, string? PublishProblem =
     public bool Saved => Error == null;
 }
 
+/// <summary>What was found at one of a CA's published addresses.</summary>
+public enum CaAddressOutcome
+{
+    /// <summary>The address answers with this CA's certificate, or with a CRL this CA signed.</summary>
+    Right,
+
+    /// <summary>The address answers with something else.</summary>
+    SomethingElse,
+
+    /// <summary>The address gave no file.</summary>
+    NoAnswer,
+
+    /// <summary>The address is under no safe download URL, so it was not asked.</summary>
+    NotListed,
+}
+
+/// <summary>One of a CA's published addresses as a download found it.</summary>
+/// <param name="Detail">What came back, in a sentence.</param>
+public sealed record CaAddressCheck(CaAddressKind Kind, string Url, bool IsWritten, CaAddressOutcome Outcome, string Detail);
+
 /// <summary>A certificate whose CRL or issuer address is not the one its issuing CA writes now.</summary>
 /// <param name="IsCa">A CA certificate, which can be re-signed with the current addresses; an end-entity certificate is replaced by renewing it.</param>
 /// <param name="CanResign">For a CA certificate: its key and its issuer's are both held in a P12 file here, which re-signing needs.</param>
@@ -62,7 +87,8 @@ public class CaAddressService(
     IOperatorContext operatorContext,
     AuditTrail audit,
     ILogger<CaAddressService> logger,
-    PublishedFiles? publishedFiles = null)
+    PublishedFiles? publishedFiles = null,
+    SafeDownloader? downloader = null)
 {
     private readonly PublishedFiles _publishedFiles = publishedFiles ?? PublishedFiles.Unrestricted;
 
@@ -131,6 +157,101 @@ public class CaAddressService(
 
         var publishProblem = await IssuerPublishing.EnsureAsync(db, _publishedFiles, ca, logger, ct: ct);
         return new CaAddressSaveResult(null, publishProblem);
+    }
+
+    /// <summary>
+    /// Downloads each of the CA's published addresses the way a relying party would and says what is there: this
+    /// CA's certificate or a CRL it signed, something else, nothing, or an address that is under no safe download
+    /// URL and so is not asked. It reads only.
+    /// </summary>
+    public async Task<List<CaAddressCheck>> CheckPublishedAsync(int caId, CancellationToken ct = default)
+    {
+        await operatorContext.DemandAsync(Permission.View);
+        if (downloader == null)
+            throw new InvalidOperationException("No downloader is configured, so published addresses can't be checked.");
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var ca = await db.CaCertificates.AsNoTracking().FirstOrDefaultAsync(c => c.Id == caId, ct);
+        if (ca == null)
+            return [];
+
+        var caCertificate = new X509CertificateParser().ReadCertificate(Encoding.UTF8.GetBytes(ca.X509CertificatePem));
+        var checks = new List<CaAddressCheck>();
+        foreach (var entry in (await CaAddresses.OfAsync(db, caId, ct)).Entries)
+        {
+            var download = await downloader.GetAsync(entry.Url, fresh: entry.Kind == CaAddressKind.Crl, ct);
+            var (outcome, detail) = download.Status switch
+            {
+                SafeDownloadStatus.NotListed => (CaAddressOutcome.NotListed, download.FetchedFrom == null
+                    ? "Not under a safe download URL, so it was not asked."
+                    : download.Problem!),
+                SafeDownloadStatus.NoAnswer => (CaAddressOutcome.NoAnswer, download.Problem!),
+                _ => entry.Kind == CaAddressKind.Crl ? ReadAsCrl(download.Bytes!, caCertificate, PqcAlgorithms.IsPqc(ca.KeyAlgorithm)) : ReadAsCertificate(download.Bytes!, caCertificate),
+            };
+            if (download.Succeeded && download.FetchedFrom is { } from && !string.Equals(from.Scheme, new Uri(entry.Url).Scheme, StringComparison.Ordinal))
+                detail += " Read over https.";
+            checks.Add(new CaAddressCheck(entry.Kind, entry.Url, entry.IsWritten, outcome, detail));
+        }
+
+        return checks;
+    }
+
+    private static (CaAddressOutcome, string) ReadAsCertificate(byte[] bytes, BcX509Certificate ca)
+    {
+        BcX509Certificate? found;
+        try
+        {
+            found = new X509CertificateParser().ReadCertificate(bytes);
+        }
+        catch (Exception ex) when (ex is Org.BouncyCastle.Security.Certificates.CertificateException or IOException or ArgumentException or InvalidCastException)
+        {
+            found = null;
+        }
+
+        if (found == null)
+            return (CaAddressOutcome.SomethingElse, $"The file there ({bytes.Length:N0} bytes) is not a certificate.");
+        return found.GetEncoded().AsSpan().SequenceEqual(ca.GetEncoded())
+            ? (CaAddressOutcome.Right, "This CA's certificate is there.")
+            : (CaAddressOutcome.SomethingElse,
+                $"Another certificate is there: {found.SubjectDN}, serial {found.SerialNumber.ToString(16).ToUpperInvariant()}.");
+    }
+
+    private static (CaAddressOutcome, string) ReadAsCrl(byte[] bytes, BcX509Certificate ca, bool postQuantum)
+    {
+        X509Crl? crl;
+        try
+        {
+            crl = new X509CrlParser().ReadCrl(bytes);
+        }
+        catch (Exception ex) when (ex is Org.BouncyCastle.Security.Certificates.CrlException or IOException or ArgumentException or InvalidCastException)
+        {
+            crl = null;
+        }
+
+        if (crl == null)
+            return (CaAddressOutcome.SomethingElse, $"The file there ({bytes.Length:N0} bytes) is not a CRL.");
+
+        var facts = crl.NextUpdate is { } next
+            ? next.ToUniversalTime() < DateTime.UtcNow
+                ? $" It lapsed on {next.ToUniversalTime():d MMM yyyy HH:mm} UTC."
+                : $" Next update {next.ToUniversalTime():d MMM yyyy HH:mm} UTC."
+            : string.Empty;
+        try
+        {
+            crl.Verify(ca.GetPublicKey());
+            return (CaAddressOutcome.Right, "A CRL this CA signed is there." + facts);
+        }
+        catch (Exception) when (postQuantum && crl.IssuerDN.Equivalent(ca.SubjectDN))
+        {
+            // No verifier here reads a post-quantum CRL signature; the issuer name is what can be compared.
+            return (CaAddressOutcome.Right, "A CRL naming this CA as its issuer is there; its post-quantum signature was not checked." + facts);
+        }
+        catch (Exception)
+        {
+            return (CaAddressOutcome.SomethingElse, crl.IssuerDN.Equivalent(ca.SubjectDN)
+                ? "A CRL naming this CA is there, but this CA's key did not sign it."
+                : $"A CRL of another issuer is there: {crl.IssuerDN}.");
+        }
     }
 
     /// <summary>

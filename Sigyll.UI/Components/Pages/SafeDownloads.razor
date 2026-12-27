@@ -1,0 +1,252 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+   See LICENSE in the project root for license information. *@
+
+@* Safe download URLs: the only places Sigyll downloads a CRL or a CA certificate from. An Admin lists them; with
+   none listed nothing is downloaded. *@
+
+@page "/admin/safe-downloads"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = SigyllRoles.Admin)]
+@using Sigyll.Common.Data.Entities
+@using Sigyll.Common.Services.Downloads
+@using Microsoft.JSInterop
+@inject SafeDownloadService Downloads
+@inject IToastService ToastService
+@inject IJSRuntime JS
+
+<PageTitle>Sigyll - Safe download URLs</PageTitle>
+
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">Safe download URLs</FluentText>
+
+<FluentCard Style="margin-top: 1rem;">
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">What Sigyll downloads</FluentText>
+    <div class="sd-hint">
+        A certificate says where its issuer's CRL and certificate are. Sigyll downloads from such an address only when
+        it lies under a URL listed here. That covers validating a chain online, the TEFCA conformance check, and
+        checking a CA's published addresses. Every other address is refused without being asked.
+    </div>
+    <div class="sd-status" id="safe-downloads-status">
+        @if (urls is null)
+        {
+            <span>Reading the list…</span>
+        }
+        else if (urls.Count == 0)
+        {
+            <span class="sd-state sd-warn">Nothing listed</span>
+            <span>Sigyll downloads no CRL and no CA certificate until a URL is listed below.</span>
+        }
+        else
+        {
+            <span class="sd-state sd-good">@urls.Count listed</span>
+            <span>Addresses under @(urls.Count == 1 ? "this URL" : "these URLs") are downloaded; all others are refused.</span>
+        }
+    </div>
+</FluentCard>
+
+<FluentCard Style="margin-top: 1rem;">
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">List a URL</FluentText>
+    <div class="sd-hint">
+        Type the scheme and host, and a folder if only part of the site is meant. An https URL also covers the http
+        addresses of the same host, and Sigyll then fetches them over https. An http URL covers http only.
+    </div>
+    <div class="sd-add">
+        <FluentTextInput @bind-Value="typed" Id="safe-download-url" Label="URL" Placeholder="https://pki.example.com/" AutoComplete="off"
+                         MaxLength="@SafeDownloadList.MaxUrlLength" Style="flex: 1 1 22rem; min-width: 0;" Disabled="@busy" />
+        <FluentButton Id="safe-download-add" Appearance="ButtonAppearance.Primary" OnClick="@(() => AddAsync(typed))" Disabled="@busy"
+                      IconStart="@(new Icons.Regular.Size16.Add())">List it</FluentButton>
+    </div>
+    @if (error is not null)
+    {
+        <FluentMessageBar Id="safe-download-error" Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
+    }
+    @if (suggestions is { Count: > 0 })
+    {
+        <div class="sd-subhead">From your trust domains' base URLs</div>
+        <div class="sd-hint" style="margin-top: 0;">Not listed yet. Nothing here is downloaded from until you list it.</div>
+        @foreach (var suggestion in suggestions)
+        {
+            <div class="sd-row" data-suggestion="@suggestion.Url">
+                <div style="min-width: 0;">
+                    <code class="sd-url">@suggestion.Url</code>
+                    <div class="sd-fact">Base URL of @string.Join(", ", suggestion.TrustDomains)</div>
+                </div>
+                <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@busy" IconStart="@(new Icons.Regular.Size16.Add())"
+                              OnClick="@(() => AddAsync(suggestion.Url))">List it</FluentButton>
+            </div>
+        }
+    }
+</FluentCard>
+
+<FluentCard Style="margin-top: 1rem;">
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Listed</FluentText>
+    @if (urls is null)
+    {
+        <div class="sd-hint">Reading the list…</div>
+    }
+    else if (urls.Count == 0)
+    {
+        <div class="sd-hint" id="no-safe-downloads">No URL is listed.</div>
+    }
+    else
+    {
+        @foreach (var url in urls)
+        {
+            <div class="sd-row" data-safe-download="@url.Url">
+                <div style="min-width: 0;">
+                    <div class="sd-line">
+                        <code class="sd-url">@url.Url</code>
+                        <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size16.Copy())"
+                                      title="Copy the URL" aria-label="@($"Copy {url.Url}")" OnClick="@(() => CopyAsync(url.Url))" />
+                    </div>
+                    <div class="sd-fact">
+                        Listed @url.CreatedAt.ToString("d MMM yyyy") by @url.CreatedBy.
+                        @(url.Url.StartsWith("https://", StringComparison.Ordinal) ? "Covers https and http addresses; http ones are fetched over https." : "Covers http addresses only.")
+                    </div>
+                </div>
+                <div style="white-space: nowrap;">
+                    @if (removing == url.Id)
+                    {
+                        <span class="sd-fact" style="margin-right: 0.5rem;">Downloads from it stop at once.</span>
+                        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@busy" OnClick="@(() => RemoveAsync(url))">Remove it</FluentButton>
+                        <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@busy" Style="margin-left: 0.4rem;" OnClick="@(() => removing = null)">Keep</FluentButton>
+                    }
+                    else
+                    {
+                        <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@busy" OnClick="@(() => removing = url.Id)">Remove</FluentButton>
+                    }
+                </div>
+            </div>
+        }
+    }
+</FluentCard>
+
+<FluentCard Style="margin-top: 1rem;">
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Try an address</FluentText>
+    <div class="sd-hint">Paste a CRL or certificate address to see whether the list covers it. Nothing is downloaded.</div>
+    <div class="sd-add">
+        <FluentTextInput @bind-Value="tried" @bind-Value:after="Try" Id="safe-download-try" Label="Address" AutoComplete="off"
+                         Placeholder="http://pki.example.com/crls/My CA.crl" Style="flex: 1 1 22rem; min-width: 0;" />
+        <FluentButton Id="safe-download-try-button" Appearance="ButtonAppearance.Outline" OnClick="Try">Try it</FluentButton>
+    </div>
+    @if (triedAnswer is not null)
+    {
+        <div class="sd-status" id="safe-download-try-answer" style="margin-top: 0.75rem;">
+            <span class="sd-state @(triedCovered ? "sd-good" : "sd-warn")">@(triedCovered ? "Covered" : "Not covered")</span>
+            <span style="overflow-wrap: anywhere;">@triedAnswer</span>
+        </div>
+    }
+</FluentCard>
+
+<style>
+    .sd-hint { font-size: 0.88rem; opacity: 0.8; margin: 0.3rem 0 0.7rem; max-width: 60rem; }
+    .sd-subhead { font-weight: 600; font-size: 0.92rem; margin: 1.1rem 0 0.2rem; }
+    .sd-status { display: flex; gap: 0.6rem; align-items: baseline; font-size: 0.95rem; }
+    .sd-status > :last-child { min-width: 0; }
+    .sd-state { display: inline-block; min-width: 5.5rem; text-align: center; padding: 0.1rem 0.6rem; border-radius: 999px; font-size: 0.78rem;
+        font-weight: 600; white-space: nowrap; --sd: #6b7890;
+        background: color-mix(in srgb, var(--sd) 18%, transparent); color: color-mix(in srgb, var(--sd) 60%, var(--colorNeutralForeground1, #1a1a1a)); }
+    .sd-good { --sd: var(--sg-good, #2e9e6b); }
+    .sd-warn { --sd: var(--sg-warn, #d98a1f); }
+    .sd-add { display: flex; gap: 0.6rem; align-items: flex-end; flex-wrap: wrap; max-width: 46rem; }
+    .sd-row { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; justify-content: space-between;
+        border: 1px solid var(--colorNeutralStroke2); border-radius: 6px; padding: 0.75rem; margin: 0.6rem 0; }
+    .sd-line { display: flex; gap: 0.4rem; align-items: center; }
+    .sd-url { overflow-wrap: anywhere; font-size: 0.9rem; min-width: 0; }
+    .sd-fact { font-size: 0.86rem; opacity: 0.8; margin-top: 0.25rem; }
+</style>
+
+@code {
+    private List<SafeDownloadUrl>? urls;
+    private List<SafeDownloadSuggestion>? suggestions;
+    private string typed = "";
+    private string tried = "";
+    private string? triedAnswer;
+    private bool triedCovered;
+    private string? error;
+    private bool busy;
+    private int? removing;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        urls = await Downloads.GetAllAsync();
+        suggestions = await Downloads.SuggestionsAsync();
+        if (triedAnswer is not null)
+            Try();
+    }
+
+    private async Task AddAsync(string url)
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            var result = await Downloads.AddAsync(url);
+            if (result.Listed is null)
+            {
+                error = result.Error;
+                return;
+            }
+
+            if (url == typed)
+                typed = "";
+            ToastService.ShowSuccess($"{result.Listed.Url} listed. Addresses under it are now downloaded.");
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            error = $"The URL was not listed: {ex.Message}";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task RemoveAsync(SafeDownloadUrl url)
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            await Downloads.RemoveAsync(url.Id);
+            removing = null;
+            ToastService.ShowSuccess($"{url.Url} taken off the list.");
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            error = $"The URL was not removed: {ex.Message}";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void Try()
+    {
+        var address = tried.Trim();
+        if (address.Length == 0 || urls is null)
+        {
+            triedAnswer = null;
+            return;
+        }
+
+        var listed = urls.Select(u => u.Url).ToList();
+        var fetch = SafeDownloadList.Resolve(listed, address);
+        triedCovered = fetch != null;
+        triedAnswer = fetch == null
+            ? "No listed URL covers this address, so Sigyll would not ask it."
+            : $"Covered by {SafeDownloadList.CoveredBy(listed, address)}. Sigyll would fetch {fetch.AbsoluteUri}";
+    }
+
+    private async Task CopyAsync(string value)
+    {
+        if (await JS.InvokeAsync<bool>("sigilCopyText", value))
+            ToastService.ShowSuccess("URL copied");
+        else
+            ToastService.ShowError("The browser would not copy it. Select the text and copy it by hand.");
+    }
+}

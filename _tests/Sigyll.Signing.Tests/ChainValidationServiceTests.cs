@@ -39,12 +39,40 @@ public class ChainValidationServiceTests
         // Unique per run: downloads are shared across validations.
         var crlUrl = $"http://crl.example.test/{Guid.NewGuid():N}.crl";
         var trustDomainId = await SeedRootWithLeavesAsync(crlUrl, leaves: 5);
+        await ListAsSafeAsync("http://crl.example.test/");
 
         var results = await _service.ValidateTrustDomainAsync(trustDomainId);
         await _service.ValidateTrustDomainAsync(trustDomainId);
 
         results.Count.ShouldBe(6);
         _http.Requests.Count(r => r.StartsWith(crlUrl)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task WithNoSafeDownloadUrl_NoCrlIsAskedFor_AndTheChainSaysWhy()
+    {
+        var crlUrl = $"http://crl.example.test/{Guid.NewGuid():N}.crl";
+        var trustDomainId = await SeedRootWithLeavesAsync(crlUrl, leaves: 1);
+
+        var results = await _service.ValidateTrustDomainAsync(trustDomainId);
+
+        _http.Requests.ShouldBeEmpty();
+        var leaf = results.Values.SelectMany(r => r.ChainLinks).First(l => l.Problems.Any(p => p.Contains(crlUrl)));
+        leaf.CrlStatus.ShouldBe(CrlCheckStatus.CrlFetchFailed);
+        leaf.Problems.ShouldContain(
+            $"CRL download failed from {crlUrl}: not under a safe download URL, so not downloaded. An Admin lists it under Safe download URLs in the menu.");
+
+        // Listed a moment later: the refusal is not held on to, so the next validation asks the address.
+        await ListAsSafeAsync("https://crl.example.test/");
+        await _service.ValidateTrustDomainAsync(trustDomainId);
+        _http.Requests.Count(r => r.StartsWith(crlUrl.Replace("http://", "https://"))).ShouldBe(1);
+    }
+
+    private async Task ListAsSafeAsync(string url)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        db.SafeDownloadUrls.Add(new SafeDownloadUrl { Url = url, CreatedBy = "test", CreatedAt = DateTime.UtcNow });
+        await db.SaveChangesAsync();
     }
 
     private async Task<int> SeedRootWithLeavesAsync(string crlUrl, int leaves)

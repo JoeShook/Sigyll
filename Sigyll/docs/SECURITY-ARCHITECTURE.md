@@ -216,12 +216,28 @@ before. It signs nobody in.
 
 ## Outbound requests
 
-Chain validation fetches AIA certificates and CRLs from URLs written in certificates, including imported ones, and
-the RA portal fetches http-01 challenges from requesters' hosts. Both go through one policy
+The CA downloads AIA certificates and CRLs from URLs written in certificates, including imported ones, and the RA
+portal fetches http-01 challenges from requesters' hosts.
+
+**Safe download URLs (CA).** The CA downloads a CRL or a CA certificate only from an address that lies under a safe
+download URL an Admin has listed (Safe download URLs in the menu, table `SafeDownloadUrls`). The list is empty
+until an Admin adds to it, and with an empty list nothing is downloaded. An entry is a scheme, a host, a port and a
+folder; an address is covered when host and port match and its path is in the folder. An https entry also covers
+the http address of the same host, which is then fetched over https; an http entry covers http only. An address
+with a user name, or with an encoded slash, backslash or dot in its path, is covered by nothing. Every download
+goes through one class, `SafeDownloader` (`Sigyll.Common/Services/Downloads`): chain validation and "Validate
+online", the TEFCA conformance check's reachability probe, and the check of a CA's published addresses. It follows
+a redirect only to an address that is itself listed, three at most, reads no more than `OutboundFetch:MaxResponseBytes`
+whether or not the server states a length, and gives up after five seconds. A refused address is reported as not
+listed, with where to list it; it is never asked. Listing and removing a URL need the Admin role and are in the
+audit trail (`safe-download-url.added`, `safe-download-url.removed`).
+
+**Connection policy (CA and portal).** Under that, every such request goes through one policy
 (`Sigyll.ServiceDefaults/OutboundFetch.cs`), checked when each connection is made, after DNS resolution and on every
 redirect: link-local (cloud metadata), multicast and unspecified addresses are always refused; private, loopback and
 carrier-grade NAT addresses are refused unless the host is listed in `OutboundFetch:AllowedHosts`; responses are
-capped in size and redirects in number.
+capped in size and redirects in number. A safe download URL does not lift this: a listed host that resolves to a
+private address is still refused unless it is also an allowed host.
 
 ## Platform and web hardening
 

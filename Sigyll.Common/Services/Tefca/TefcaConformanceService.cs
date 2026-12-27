@@ -8,6 +8,7 @@
 // */
 #endregion
 
+using Sigyll.Common.Services.Downloads;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -147,37 +148,11 @@ public class TefcaConformanceService
 }
 
 /// <summary>
-/// Probes a CDP or AIA URL with an HTTP GET through a named <see cref="IHttpClientFactory"/> client.
+/// Probes a CDP or AIA URL by downloading it through the <see cref="SafeDownloader"/>, so an address that is not
+/// under a safe download URL is reported as such and never asked.
 /// </summary>
-public sealed class HttpUrlReachabilityProbe : IUrlReachabilityProbe
+public sealed class HttpUrlReachabilityProbe(SafeDownloader downloader) : IUrlReachabilityProbe
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
-    private readonly IHttpClientFactory _httpClientFactory;
-    private readonly string _clientName;
-
-    public HttpUrlReachabilityProbe(IHttpClientFactory httpClientFactory, string clientName = "SigyllCrl")
-    {
-        _httpClientFactory = httpClientFactory;
-        _clientName = clientName;
-    }
-
-    public async Task<string?> ProbeAsync(Uri url, CancellationToken cancellationToken = default)
-    {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        cts.CancelAfter(Timeout);
-        try
-        {
-            var client = _httpClientFactory.CreateClient(_clientName);
-            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-            return response.IsSuccessStatusCode ? null : $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}";
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return $"no answer within {Timeout.TotalSeconds:0} seconds";
-        }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException)
-        {
-            return ex.Message;
-        }
-    }
+    public async Task<string?> ProbeAsync(Uri url, CancellationToken cancellationToken = default) =>
+        (await downloader.GetAsync(url.AbsoluteUri, ct: cancellationToken)).Problem;
 }

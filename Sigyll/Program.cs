@@ -106,8 +106,10 @@ try
     builder.Services.AddScoped<Asn1ParsingService>();
     builder.Services.AddScoped<CrlImportService>();
     builder.Services.AddScoped<ChainValidationService>();
-    builder.Services.AddSingleton<Sigyll.Common.Services.Tefca.IUrlReachabilityProbe>(sp =>
-        new Sigyll.Common.Services.Tefca.HttpUrlReachabilityProbe(sp.GetRequiredService<IHttpClientFactory>()));
+    // CRLs and CA certificates are downloaded only from the safe download URLs an Admin lists.
+    builder.Services.AddSingleton<Sigyll.Common.Services.Downloads.SafeDownloader>();
+    builder.Services.AddScoped<Sigyll.Common.Services.Downloads.SafeDownloadService>();
+    builder.Services.AddSingleton<Sigyll.Common.Services.Tefca.IUrlReachabilityProbe, Sigyll.Common.Services.Tefca.HttpUrlReachabilityProbe>();
     builder.Services.Configure<Sigyll.Common.Services.Tefca.TefcaConformanceSettings>(
         builder.Configuration.GetSection(Sigyll.Common.Services.Tefca.TefcaConformanceSettings.SectionName));
     builder.Services.AddScoped<Sigyll.Common.Services.Tefca.TefcaConformanceService>();
@@ -143,8 +145,14 @@ try
     // A CRL fetch either answers or it doesn't: retrying an unreachable CDP only stalls chain validation.
 #pragma warning disable EXTEXP0001
 #pragma warning disable EXTEXP0001
-    // AIA and CRL URLs come from certificates, so their fetches go through the outbound fetch policy.
-    builder.Services.AddOutboundFetchClient("SigyllCrl", builder.Configuration).RemoveAllResilienceHandlers();
+    // AIA and CRL URLs come from certificates. The downloader decides about every address and every redirect
+    // (Sigyll.Common.Services.Downloads); the outbound fetch policy still checks where each connection goes.
+    builder.Services.AddOutboundFetchClient(Sigyll.Common.Services.Downloads.SafeDownloader.ClientName, builder.Configuration, followRedirects: false)
+        .RemoveAllResilienceHandlers();
+    builder.Services.AddSingleton(new Sigyll.Common.Services.Downloads.SafeDownloadLimits
+    {
+        MaxBytes = builder.Configuration.GetValue<long?>($"{OutboundFetch.SectionName}:MaxResponseBytes") ?? 20 * 1024 * 1024,
+    });
 #pragma warning restore EXTEXP0001
 #pragma warning restore EXTEXP0001
     builder.Services.AddHttpClient();
