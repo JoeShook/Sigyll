@@ -106,6 +106,108 @@ public class IssuanceRulesTests
     }
 
     [Fact]
+    public async Task AnUntrustedEntry_IsWhatItsProfileCallsFor_SignedByACaMadeForItAndThrownAway()
+    {
+        await SeedAsync();
+        var good = await Core().IssueCertificateFromCsrAsync(CsrRequest());
+        good.Success.ShouldBeTrue(good.Error);
+        using var asProfile = X509Certificate2.CreateFromPem(good.CertificatePem!);
+
+        var run = await RunRecipeAsync(fault: "untrusted");
+
+        run.Success.ShouldBeTrue(run.Error);
+        var entry = run.Entries.Single();
+        entry.Certificate.Success.ShouldBeTrue(entry.Certificate.Error);
+        entry.Fault.ShouldBe("untrusted");
+        entry.RevokedAt.ShouldBeNull();
+        using var certificate = X509Certificate2.CreateFromPem(entry.Certificate.CertificatePem!);
+        using var issuer = X509Certificate2.CreateFromPem(entry.Certificate.ChainPem!);
+
+        // The chain is the one CA that signed it: a root no one has, whose name says what it is.
+        entry.Certificate.ChainPem!.Split("BEGIN CERTIFICATE").Length.ShouldBe(2);
+        issuer.Subject.ShouldBe(issuer.Issuer);
+        issuer.Subject.ShouldContain("CN=Untrusted test CA ");
+        issuer.Subject.ShouldContain("O=Not a certificate authority");
+        certificate.Issuer.ShouldBe(issuer.Subject);
+        certificate.Issuer.ShouldNotContain("Rules");
+        // A key of the same kind as the certificate's own.
+        issuer.GetECDsaPublicKey().ShouldNotBeNull().KeySize.ShouldBe(256);
+        using (var chain = new X509Chain())
+        {
+            chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+            chain.ChainPolicy.CustomTrustStore.Add(issuer);
+            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+            chain.Build(certificate).ShouldBeTrue();
+        }
+
+        // Everything the profile decides is as on a good certificate, except where the CRL and the issuer are said to be.
+        string[] sameAsAGoodOne = ["2.5.29.19", "2.5.29.15", "2.5.29.37", "2.5.29.32"];
+        foreach (var oid in sameAsAGoodOne)
+            Convert.ToHexString(certificate.Extensions[oid].ShouldNotBeNull().RawData)
+                .ShouldBe(Convert.ToHexString(asProfile.Extensions[oid].ShouldNotBeNull().RawData), oid);
+        Ascii(certificate, "2.5.29.31").ShouldContain("http://untrusted-test-ca.invalid/crls/untrusted-test-ca.crl");
+        Ascii(certificate, "1.3.6.1.5.5.7.1.1").ShouldContain("http://untrusted-test-ca.invalid/certs/untrusted-test-ca.cer");
+        Ascii(certificate, "2.5.29.31").ShouldNotContain("pki.example.test");
+        // Named for its entry, like every certificate that is wrong on purpose.
+        entry.SubjectAltNames.Single().Value.ShouldBe(SanUri + "/client");
+
+        // The P12 holds the certificate, its key and the throwaway root, whatever the trust domain says about roots.
+        var inP12 = X509CertificateLoader.LoadPkcs12Collection(Convert.FromBase64String(entry.Certificate.Pkcs12Base64!), Password);
+        try
+        {
+            inP12.Select(c => c.Thumbprint).OrderBy(t => t).ShouldBe(new[] { certificate.Thumbprint, issuer.Thumbprint }.OrderBy(t => t));
+            inP12.Single(c => c.Thumbprint == certificate.Thumbprint).HasPrivateKey.ShouldBeTrue();
+            inP12.Single(c => c.Thumbprint == issuer.Thumbprint).HasPrivateKey.ShouldBeFalse();
+        }
+        finally
+        {
+            foreach (var c in inP12) c.Dispose();
+        }
+
+        await using var db = _dbFactory.CreateDbContext();
+        // Not this CA's certificate: only the good one above is stored, and no CA was added.
+        (await db.IssuedCertificates.Select(c => c.Thumbprint).ToListAsync()).ShouldBe([asProfile.Thumbprint]);
+        (await db.CaCertificates.CountAsync()).ShouldBe(2);
+        var audited = await db.AuditEvents.SingleAsync(e => e.Action == AuditActions.UntrustedCertificateMade);
+        audited.Succeeded.ShouldBeTrue();
+        audited.Detail.ShouldNotBeNull().ShouldContain(issuer.Subject);
+        audited.Detail.ShouldContain(certificate.SerialNumber);
+    }
+
+    [Fact]
+    public async Task TheThrowawayCa_HasAKeyOfTheSameKindAsTheCertificateItSigns()
+    {
+        await SeedAsync();
+        var rsa = (await RunRecipeAsync(fault: "untrusted", keyAlgorithm: "RSA-3072")).Entries.Single().Certificate;
+        rsa.Success.ShouldBeTrue(rsa.Error);
+        using var rsaIssuer = X509Certificate2.CreateFromPem(rsa.ChainPem!);
+        rsaIssuer.GetRSAPublicKey().ShouldNotBeNull().KeySize.ShouldBe(3072);
+    }
+
+    [Fact]
+    public async Task AnUntrustedPostQuantumEntry_IsSignedByAPostQuantumThrowawayCa()
+    {
+        if (!MLDsa.IsSupported) return;
+        await SeedAsync();
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var profile = await db.CertificateProfiles.SingleAsync();
+            profile.KeyAlgorithm = "ML-DSA-65";
+            profile.KeySize = 0;
+            await db.SaveChangesAsync();
+        }
+
+        var made = (await RunRecipeAsync(fault: "untrusted", keyAlgorithm: "ML-DSA-65")).Entries.Single().Certificate;
+
+        made.Success.ShouldBeTrue(made.Error);
+        using var certificate = X509Certificate2.CreateFromPem(made.CertificatePem!);
+        using var issuer = X509Certificate2.CreateFromPem(made.ChainPem!);
+        issuer.PublicKey.Oid.Value.ShouldBe(certificate.PublicKey.Oid.Value);
+        certificate.SignatureAlgorithm.Value.ShouldBe(issuer.PublicKey.Oid.Value);
+        certificate.Issuer.ShouldBe(issuer.Subject);
+    }
+
+    [Fact]
     public async Task TheIssuersCertificateAndCrl_AreWhereANewCertificateSaysTheyAre_WhoeverOrdersIt()
     {
         await SeedAsync();
@@ -424,7 +526,7 @@ public class IssuanceRulesTests
         return new CertificateRequest("CN=from a csr", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
     }
 
-    private async Task<RecipeRunApiResult> RunRecipeAsync()
+    private async Task<RecipeRunApiResult> RunRecipeAsync(string? fault = null, string keyAlgorithm = "ECDSA-P256")
     {
         var recipes = new CertificateRecipeService(_dbFactory, TestOperators.Full);
         var recipe = await recipes.SaveAsync(new CertificateRecipe
@@ -432,7 +534,8 @@ public class IssuanceRulesTests
             Name = "One client",
             Entries = [new CertificateRecipeEntry
             {
-                Label = "client", Description = "The client certificate", CertificateProfileId = _profileId, KeyAlgorithm = "ECDSA-P256",
+                Label = "client", Description = "The client certificate", CertificateProfileId = _profileId,
+                KeyAlgorithm = keyAlgorithm, Fault = fault,
             }],
         });
         await recipes.SetOfferedAsync(_trustDomainId, [recipe.Id]);

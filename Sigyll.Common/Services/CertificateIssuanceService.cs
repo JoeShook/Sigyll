@@ -688,16 +688,47 @@ public class CertificateIssuanceService
     {
         var identity = await _operator.DemandAsync(Permission.Operate, Permission.IssueFromRa);
         var result = await IssueFromCsrAsync(request);
-        await RecordIssuanceAsync(identity, result.Success, result.EntityType, result.EntityId, result.SerialNumber,
-            $"Issued from a CSR by CA #{request.IssuingCaCertificateId}" +
-            (string.IsNullOrWhiteSpace(request.AuditNote) ? "" : $" {request.AuditNote.Trim()}"),
-            request.CertificateName, result.Error, result.Warnings);
+        var note = string.IsNullOrWhiteSpace(request.AuditNote) ? "" : $" {request.AuditNote.Trim()}";
+        if (request.UntrustedIssuer)
+            await RecordUntrustedAsync(identity, request, result, note);
+        else
+            await RecordIssuanceAsync(identity, result.Success, result.EntityType, result.EntityId, result.SerialNumber,
+                $"Issued from a CSR by CA #{request.IssuingCaCertificateId}{note}",
+                request.CertificateName, result.Error, result.Warnings);
         await AttachTefcaConformanceAsync(result, request.ProfileId);
         return result;
     }
 
+    /// <summary>
+    /// The audit entry for a certificate signed by a throwaway CA (<see cref="CsrIssuanceRequest.UntrustedIssuer"/>).
+    /// It is not one of this CA's certificates and is not stored, so the entry is the record of it: who it was made
+    /// for, its subject, serial and thumbprint, and the name of the CA that signed it and was discarded.
+    /// </summary>
+    private async Task RecordUntrustedAsync(OperatorIdentity identity, CsrIssuanceRequest request, CsrIssuanceResult result, string note)
+    {
+        const string how = "Made from a CSR and signed by a throwaway CA, not by a CA of the trust domain";
+        if (!result.Success)
+        {
+            await _audit.RecordAsync(identity, AuditActions.UntrustedCertificateMade,
+                new AuditTarget("Certificate", null, TrustDomainId: request.TrustDomainId),
+                $"{how}{note}. Failed: {result.Error}", succeeded: false);
+            return;
+        }
+
+        using var certificate = X509Certificate2.CreateFromPem(result.CertificatePem!);
+        await _audit.RecordAsync(identity, AuditActions.UntrustedCertificateMade,
+            new AuditTarget("Certificate", null, ExtractCnFromDn(certificate.Subject) ?? certificate.Subject, certificate.Subject,
+                certificate.Thumbprint, request.TrustDomainId),
+            $"{how}{note}; serial {result.SerialNumber}; signed by '{certificate.Issuer}', whose key was discarded. " +
+            "Not stored: it is not this CA's certificate, and no CRL will ever list it.");
+    }
+
     private async Task<CsrIssuanceResult> IssueFromCsrAsync(CsrIssuanceRequest request)
     {
+        // Set only by a recipe: the certificate is signed by a CA made for it and thrown away.
+        var untrusted = request.UntrustedIssuer;
+        if (untrusted && request.RenewalOfCertificateId != null)
+            return CsrIssuanceResult.Failure("A certificate signed by a throwaway CA cannot renew another.");
 
         await using var db = await _dbFactory.CreateDbContextAsync();
 
@@ -777,8 +808,11 @@ public class CertificateIssuanceService
         if (notOffered != null)
             return CsrIssuanceResult.Failure(notOffered);
 
-        // The CRL and issuer addresses are the issuing CA's own, never the caller's.
-        var (addresses, addressError) = await IssuanceAddressRules.ResolveAsync(db, profile, issuingCaEntity);
+        // The CRL and issuer addresses are the issuing CA's own, never the caller's. A throwaway CA publishes
+        // nothing, so its certificate carries addresses that lead nowhere.
+        var (addresses, addressError) = untrusted
+            ? (ThrowawayIssuer.Addresses(profile), null)
+            : await IssuanceAddressRules.ResolveAsync(db, profile, issuingCaEntity);
         if (addresses == null)
             return CsrIssuanceResult.Failure(addressError!);
 
@@ -789,32 +823,39 @@ public class CertificateIssuanceService
                     $"The CSR's RSA key is {requestedRsa.KeySize} bits. The smallest accepted is {MinimumRsaKeySize}.");
         }
 
-        var (_, keyPolicyError) = await CheckHardwareKeyPolicyAsync(db, trustDomain, issuingCaEntity,
-            issuesCaKey: false, useRemoteSigning: false);
-        if (keyPolicyError != null)
-            return CsrIssuanceResult.Failure(keyPolicyError);
+        // The trust domain's rules about its CA's key and about chains say nothing of a CA that is not its own.
+        string? pqcChainWarning = null;
+        if (!untrusted)
+        {
+            var (_, keyPolicyError) = await CheckHardwareKeyPolicyAsync(db, trustDomain, issuingCaEntity,
+                issuesCaKey: false, useRemoteSigning: false);
+            if (keyPolicyError != null)
+                return CsrIssuanceResult.Failure(keyPolicyError);
 
-        var (pqcChainError, pqcChainWarning) = await CheckPqcChainPolicyAsync(db, trustDomain, issuingCaEntity,
-            DescribeRequestKey(csr));
-        if (pqcChainError != null)
-            return CsrIssuanceResult.Failure(pqcChainError);
+            (var pqcChainError, pqcChainWarning) = await CheckPqcChainPolicyAsync(db, trustDomain, issuingCaEntity,
+                DescribeRequestKey(csr));
+            if (pqcChainError != null)
+                return CsrIssuanceResult.Failure(pqcChainError);
+        }
 
         // The issuer's certificate and CRL are where this certificate will say they are before it is signed.
-        if (issuingCaEntity != null && (addresses.Cdp.Count > 0 || addresses.Aia.Count > 0)
+        if (!untrusted && issuingCaEntity != null && (addresses.Cdp.Count > 0 || addresses.Aia.Count > 0)
             && await IssuerPublishing.EnsureAsync(db, _publishedFiles, issuingCaEntity, _logger) is { } notPublished)
             return CsrIssuanceResult.Failure(notPublished);
 
         X509Certificate2? issuingCert = null;
         SigningKeyReference? issuerKeyRef = null;
+        ThrowawayIssuer? throwaway = null;
         try
         {
-            // Resolve the issuer's signing material (local PFX vs remote key reference).
-            issuerKeyRef = RemoteKeyReference(issuingCaEntity);
+            // Resolve the issuer's signing material (local PFX vs remote key reference). The trust domain's own
+            // CA key is never touched for a certificate a throwaway CA signs.
+            issuerKeyRef = untrusted ? null : RemoteKeyReference(issuingCaEntity);
             if (issuerKeyRef != null)
             {
                 issuingCert = X509Certificate2.CreateFromPem(issuingCaEntity.X509CertificatePem);
             }
-            else
+            else if (!untrusted)
             {
                 if (issuingCaEntity.EncryptedPfxBytes == null || string.IsNullOrEmpty(issuingCaEntity.PfxPassword))
                     return CsrIssuanceResult.Failure("Issuing CA does not have a private key. Import the PFX first.");
@@ -839,7 +880,12 @@ public class CertificateIssuanceService
             if (notAfter - notBefore > longestLifetime)
                 return CsrIssuanceResult.Failure(
                     $"The certificate would be valid for longer than the {profile.ValidityDays} days Certificate Profile '{profile.Name}' allows.");
-            if (notAfter > issuingCert.NotAfter)
+            if (untrusted)
+            {
+                throwaway = ThrowawayIssuer.Create(csr.PublicKey, notBefore, notAfter);
+                issuingCert = throwaway.Certificate;
+            }
+            if (notAfter > issuingCert!.NotAfter)
                 notAfter = new DateTimeOffset(issuingCert.NotAfter.ToUniversalTime(), TimeSpan.Zero);
 
             bool isRsaSubject = csr.PublicKey.Oid.Value == "1.2.840.113549.1.1.1";
@@ -898,6 +944,19 @@ public class CertificateIssuanceService
                     return CsrIssuanceResult.Failure(unfit);
 
                 var pem = cert.ExportCertificatePem();
+
+                // Signed by a CA that is already gone: handed back with that CA's certificate, and not stored,
+                // since it is no certificate of the trust domain's CA and no CRL will ever speak for it.
+                if (untrusted)
+                    return new CsrIssuanceResult
+                    {
+                        Success = true,
+                        Thumbprint = cert.Thumbprint,
+                        SerialNumber = cert.SerialNumber,
+                        CertificatePem = pem,
+                        ChainPem = issuingCert.ExportCertificatePem(),
+                    };
+
                 var chainPem = await BuildChainPemAsync(db, issuingCaEntity);
 
                 var certName = string.IsNullOrWhiteSpace(request.CertificateName)
@@ -951,6 +1010,7 @@ public class CertificateIssuanceService
         finally
         {
             issuingCert?.Dispose();
+            throwaway?.Dispose();
         }
     }
 

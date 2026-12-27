@@ -7,6 +7,7 @@
 @using Sigyll.Portal.Services.ApiAccess
 @inject ApiClientService Clients
 @inject AuthenticationStateProvider AuthState
+@inject Microsoft.Extensions.Options.IOptions<ApiIssuanceLimits> Limits
 
 <PageTitle>@(_client?.Name ?? "API Access")</PageTitle>
 <p class="page-back"><a href="api-access">API Access</a></p>
@@ -44,6 +45,24 @@ else
             <div>
                 <dt>Registered</dt>
                 <dd>@Day(client.CreatedAt)</dd>
+            </div>
+            <div data-testid="api-client-limits">
+                <dt>Limits</dt>
+                <dd>
+                    @{ var limits = EffectiveApiLimits.Of(Limits.Value, client); }
+                    @if (limits.CertificatesPerHour == 0 && limits.CertificatesPerDay == 0)
+                    {
+                        <text>No limit on requests for certificates</text>
+                    }
+                    else
+                    {
+                        <text>Requests for certificates: @LimitWords(limits.CertificatesPerHour) an hour, @LimitWords(limits.CertificatesPerDay) in 24 hours</text>
+                    }
+                    <div class="key-dates">
+                        A run of a recipe counts as one request.
+                        @(limits.OwnHourly || limits.OwnDaily ? "A portal admin set these for this app." : "These are the portal's defaults; a portal admin can change them for this app.")
+                    </div>
+                </dd>
             </div>
         </dl>
 
@@ -164,6 +183,8 @@ else
 
     /// <summary>Set when the reader has just registered this app.</summary>
     [SupplyParameterFromQuery] public bool Registered { get; set; }
+
+    private static string LimitWords(int limit) => limit > 0 ? limit.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) : "no limit";
 
     private ApiClient? _client;
     private bool _loaded;

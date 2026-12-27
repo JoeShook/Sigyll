@@ -99,7 +99,7 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
     {
         var client = await _host.ClientAsync();
         var owner = ApiIssuanceHost.Principal((await app.FindUserAsync(client.OwnerEmail))!.Id, client.OwnerEmail);
-        (await client.GetAsync(Recipes)).Body.ShouldBe("""{"recipes":[]}""");
+        (await client.GetAsync(Recipes)).Json.GetProperty("recipes").GetArrayLength().ShouldBe(0);
         (await client.PostAsync(RunPath, Order())).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
 
         // Only staff, and only a recipe the trust domain offers.
@@ -122,13 +122,13 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
         grant.GrantedBy.ShouldBe("ra@example.test");
         // A recipe is its own grant: it gives no certificate profile.
         listed.Client.Grants.ShouldBeEmpty();
-        (await client.GetAsync("/api/v1/profiles")).Body.ShouldBe("""{"profiles":[]}""");
+        (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").GetArrayLength().ShouldBe(0);
         (await client.GetAsync(Recipes)).Json.GetProperty("recipes").GetArrayLength().ShouldBe(1);
 
         await Should.ThrowAsync<UnauthorizedAccessException>(() =>
             _host.WithAsync<ApiClientService>(s => s.RemoveRecipeGrantAsync(owner, client.Client.Id, grant.Id)));
         await _host.WithAsync<ApiClientService>(s => s.RemoveRecipeGrantAsync(ApiIssuanceHost.Staff, client.Client.Id, grant.Id));
-        (await client.GetAsync(Recipes)).Body.ShouldBe("""{"recipes":[]}""");
+        (await client.GetAsync(Recipes)).Json.GetProperty("recipes").GetArrayLength().ShouldBe(0);
 
         var events = await app.AuditEventsAsync(client.OwnerEmail);
         events.Single(e => e.Action == PortalAuditActions.ApiClientRecipeGranted).Detail!
@@ -334,6 +334,62 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ACertificateFromAThrowawayCa_SaysItCannotBeRevoked_AndAskingIsRefused()
+    {
+        await using var host = new ApiIssuanceHost(app);
+        host.Ca.Recipes.Add(FakeIssuingCa.UntrustedRecipe());
+        await host.CaOffersRecipesAsync(Software, FakeIssuingCa.UntrustedSet);
+        var client = await host.ClientAsync();
+        await host.WithAsync<ApiClientService>(s =>
+            s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, FakeIssuingCa.UntrustedSet));
+
+        // Before a run, the recipe says so.
+        var described = (await client.GetAsync(Recipes)).Json.GetProperty("recipes").EnumerateArray().Single()
+            .GetProperty("certificates").EnumerateArray().ToDictionary(c => c.GetProperty("label").GetString()!);
+        described["good"].GetProperty("revocable").GetBoolean().ShouldBeTrue();
+        described["untrusted"].GetProperty("revocable").GetBoolean().ShouldBeFalse();
+        described["untrusted"].GetProperty("expectedToWork").GetBoolean().ShouldBeFalse();
+        described["untrusted"].GetProperty("fault").GetProperty("code").GetString().ShouldBe("untrusted");
+        described["untrusted"].GetProperty("fault").GetProperty("description").GetString().ShouldBe(FakeIssuingCa.UntrustedDescription);
+
+        // So does the manifest, and the certificate when it is read later.
+        var ran = await RunAsync(client, Order(recipe: FakeIssuingCa.UntrustedSet));
+        Certificate(ran.Manifest, "good").GetProperty("revocable").GetBoolean().ShouldBeTrue();
+        var untrusted = Certificate(ran.Manifest, "untrusted");
+        untrusted.GetProperty("revocable").GetBoolean().ShouldBeFalse();
+        untrusted.GetProperty("status").GetString().ShouldBe("issued");
+        var serial = untrusted.GetProperty("serialNumber").GetString()!;
+        var goodSerial = Certificate(ran.Manifest, "good").GetProperty("serialNumber").GetString()!;
+
+        var read = await client.GetAsync($"/api/v1/certificates/{serial}");
+        read.Json.GetProperty("revocable").GetBoolean().ShouldBeFalse();
+        read.Json.GetProperty("recipe").GetProperty("fault").GetString().ShouldBe("untrusted");
+        var listed = (await client.GetAsync("/api/v1/certificates")).Json.GetProperty("certificates").EnumerateArray()
+            .ToDictionary(c => c.GetProperty("serialNumber").GetString()!, c => c.GetProperty("revocable").GetBoolean());
+        listed[serial].ShouldBeFalse();
+        listed[goodSerial].ShouldBeTrue();
+
+        // Asking is refused with the reason, by the app and by staff, and the CA is never asked.
+        var refused = (await client.PostAsync($"/api/v1/certificates/{serial}/revoke", new { reason = "keyCompromise" }))
+            .ShouldBeProblem(HttpStatusCode.Conflict, "not-revocable");
+        refused.Text("detail").ShouldBe(ApiIssuanceService.NotRevocableReason);
+        var record = (await host.WithAsync<ApiIssuanceService, List<ApiCertificateListing>>(s => s.ListForStaffAsync(ApiIssuanceHost.Staff, serial)))
+            .Single().Certificate;
+        ApiIssuanceService.Revocable(record).ShouldBeFalse();
+        (await Should.ThrowAsync<ApiClientException>(() =>
+            host.WithAsync<ApiIssuanceService, ApiCertificate>(s => s.RevokeAsStaffAsync(ApiIssuanceHost.Staff, record.Id, 1))))
+            .Message.ShouldBe(ApiIssuanceService.NotRevocableReason);
+        host.Ca.Revocations.ShouldBeEmpty();
+        (await client.GetAsync($"/api/v1/certificates/{serial}")).Text("status").ShouldBe("issued");
+
+        // The good one beside it is revoked as ever.
+        var revoked = await client.PostAsync($"/api/v1/certificates/{goodSerial}/revoke", new { reason = "superseded" });
+        revoked.Status.ShouldBe(HttpStatusCode.OK, revoked.Body);
+        revoked.Text("status").ShouldBe("revoked");
+        revoked.Json.GetProperty("revocable").GetBoolean().ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task ARun_CountsOnce_TowardsTheAppsLimit()
     {
         await using var host = new ApiIssuanceHost(app, limits => limits.CertificatesPerHour = 2);
@@ -361,6 +417,13 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
         over.Text("detail").ShouldBe("At most 2 requests for certificates in any hour. A run of a recipe counts as one.");
         (await client.OrderAsync(single)).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited");
         host.Ca.RecipeRuns.Count.ShouldBe(4);
+
+        // The app's own limit, once an admin gives it one, is what a run is counted against and what it is told.
+        await host.WithAsync<ApiClientService>(s => s.SetLimitsAsync(ApiIssuanceHost.Admin, client.Client.Id, 3, null));
+        (await client.GetAsync(Recipes)).Json.GetProperty("limits").GetProperty("certificatesPerHour").GetInt32().ShouldBe(3);
+        await RunAsync(client, Order());
+        (await client.PostAsync(RunPath, Order())).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited")
+            .Text("detail").ShouldBe("At most 3 requests for certificates in any hour. A run of a recipe counts as one.");
 
         // Two runs fill the limit too, in an app of its own.
         var other = await ClientAsync(host, Software);

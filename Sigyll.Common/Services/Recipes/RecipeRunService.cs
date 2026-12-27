@@ -156,7 +156,7 @@ public sealed class RecipeRunService(
                 Subject = request.Subject,
                 RequestedSans = wire,
                 ValidityDays = plan.Window is null ? plan.ValidityDays : null,
-            }, plan.Window, CancellationToken.None);
+            }, plan.Window, plan.UntrustedIssuer, CancellationToken.None);
 
             if (!result.Certificate.Success || plan.RevokeWith is not { } reason)
                 continue;

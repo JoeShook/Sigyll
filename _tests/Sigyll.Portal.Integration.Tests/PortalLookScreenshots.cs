@@ -83,9 +83,25 @@ public class PortalLookScreenshots(PortalApp app)
         }
     }
 
+    /// <summary>The same for a one-line FluentUI text input.</summary>
+    private static async Task TypeIntoInputAsync(ILocator textInput, string text)
+    {
+        var inner = textInput.Locator("input");
+        for (var attempt = 0; ; attempt++)
+        {
+            await inner.FillAsync(text);
+            await inner.BlurAsync();
+            if (await textInput.EvaluateAsync<string>("box => box.value ?? ''") == text) return;
+            if (attempt == 9) throw new InvalidOperationException($"The input never took '{text}'.");
+            await inner.FillAsync("");
+            await textInput.Page.WaitForTimeoutAsync(300);
+        }
+    }
+
     [PortalLookFact]
     public async Task EveryPage_AtDesktopAndPhoneWidths_InBothThemes()
     {
+        var limitRound = 0;
         var folder = Environment.GetEnvironmentVariable("SIGYLL_LOOK_SHOTS")!;
         Directory.CreateDirectory(folder);
         var only = (Environment.GetEnvironmentVariable("SIGYLL_LOOK_ONLY") ?? "")
@@ -307,6 +323,42 @@ public class PortalLookScreenshots(PortalApp app)
                     await member.WaitForTimeoutAsync(1500);
                     await member.GetByTestId("api-client-recipes").ScrollIntoViewIfNeededAsync();
                     await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-access-recipes.png") });
+                }
+                if (Wanted($"{shape}-{theme}-api-client-limits"))
+                {
+                    // A portal admin gives one app its own limits, with the default beside each; the owner then
+                    // sees the numbers that hold on the app's page.
+                    limitRound++;
+                    await member.GotoAsync("/ra/api-clients");
+                    var limits = member.Locator("section[aria-label='Test tool']").First.GetByTestId("api-client-limits");
+                    await limits.GetByTestId("limits-edit").WaitForAsync();
+                    await member.WaitForTimeoutAsync(1500);
+                    await limits.GetByTestId("limits-edit").ClickAsync();
+                    await limits.GetByTestId("limits-hour").Locator("input").WaitForAsync();
+                    await member.WaitForTimeoutAsync(500);
+                    await TypeIntoInputAsync(limits.GetByTestId("limits-hour"), "lots");
+                    await limits.GetByTestId("limits-save").ClickAsync();
+                    await Assertions.Expect(limits.GetByTestId("limits-error")).ToContainTextAsync("whole number from 0");
+                    await limits.ScrollIntoViewIfNeededAsync();
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-client-limits-edit.png") });
+                    await TypeIntoInputAsync(limits.GetByTestId("limits-hour"), $"{500 + limitRound}");
+                    await TypeIntoInputAsync(limits.GetByTestId("limits-day"), "");
+                    await limits.GetByTestId("limits-save").ClickAsync();
+                    limits = member.Locator("section[aria-label='Test tool']").First.GetByTestId("api-client-limits");
+                    await Assertions.Expect(limits.GetByTestId("limit-hour")).ToContainTextAsync($"{500 + limitRound}");
+                    await Assertions.Expect(limits.GetByTestId("limit-hour")).ToContainTextAsync("the default is 20");
+                    await Assertions.Expect(limits.GetByTestId("limit-day")).ToContainTextAsync("100");
+                    await limits.ScrollIntoViewIfNeededAsync();
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-client-limits.png") });
+
+                    await member.GotoAsync("/api-access");
+                    await member.GetByTestId("api-client").Filter(new() { HasText = "Test tool" })
+                        .GetByRole(AriaRole.Link, new() { Name = "Test tool" }).ClickAsync();
+                    var mine = member.GetByTestId("api-client-limits");
+                    await Assertions.Expect(mine).ToContainTextAsync($"{500 + limitRound} an hour, 100 in 24 hours");
+                    await Assertions.Expect(mine).ToContainTextAsync("A portal admin set these for this app.");
+                    await member.WaitForTimeoutAsync(1500);
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-access-limits.png") });
                 }
                 if (Wanted($"{shape}-{theme}-api-key-steps"))
                 {
@@ -609,8 +661,18 @@ public class PortalLookScreenshots(PortalApp app)
         revoked.RevokedAt = DateTime.UtcNow;
         revoked.RevokedBy = email;
         revoked.RevocationReason = 4;
+        // One from a recipe's throwaway CA: staff are told it cannot be revoked, where the others have a button.
+        var untrusted = Asked(Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)), serverMadeKey: true);
+        untrusted.Subject = "CN=https://fhir.example.test/r4/untrusted";
+        untrusted.RecipeLabel = "untrusted";
+        untrusted.RecipeFault = Sigyll.Contracts.RecipeFaultCodes.Untrusted;
+        untrusted.RecipeRun = new Sigyll.Portal.Data.Entities.ApiRecipeRun
+        {
+            ApiClientId = approved.Id, TrustDomainName = "Test Trust", RecipeName = "Client test set",
+            Status = Sigyll.Portal.Data.Entities.ApiRecipeRunStatus.Completed, Asked = 1, Made = 1, CreatedAt = DateTime.UtcNow,
+        };
         db.ApiCertificates.AddRange(
-            revoked, Asked(Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)), serverMadeKey: true));
+            revoked, Asked(Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)), serverMadeKey: true), untrusted);
         await db.SaveChangesAsync();
     }
 

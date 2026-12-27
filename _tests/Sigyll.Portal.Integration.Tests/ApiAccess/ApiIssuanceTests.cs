@@ -8,6 +8,7 @@
 #endregion
 
 using System.Net;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -66,7 +67,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     public async Task Profiles_AreWhatStaffGrantedTheApp()
     {
         var client = await _host.ClientAsync();
-        (await client.GetAsync("/api/v1/profiles")).Body.ShouldBe("""{"profiles":[]}""");
+        (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").GetArrayLength().ShouldBe(0);
 
         await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, Client));
         await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.CsrTrust, Client));
@@ -195,7 +196,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
             _host.WithAsync<ApiClientService>(s => s.RemoveGrantAsync(owner, client.Client.Id, grant.Id)));
         await _host.WithAsync<ApiClientService>(s => s.RemoveGrantAsync(ApiIssuanceHost.Staff, client.Client.Id, grant.Id));
 
-        (await client.GetAsync("/api/v1/profiles")).Body.ShouldBe("""{"profiles":[]}""");
+        (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").GetArrayLength().ShouldBe(0);
         (await client.OrderAsync(KeyOrder())).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
         var actions = (await app.AuditEventsAsync(client.OwnerEmail)).Select(e => e.Action).ToList();
         actions.ShouldContain(PortalAuditActions.ApiClientGrantAdded);
@@ -691,6 +692,88 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         (await client.GetAsync("/api/v1/certificates")).Status.ShouldBe(HttpStatusCode.OK);
         var other = await host.ClientAsync((Software, Client));
         (await other.OrderAsync(CsrOrder(key))).Status.ShouldBe(HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task AnAppWithALimitOfItsOwn_IsHeldToThat_AndToldItsOwnNumbers()
+    {
+        await using var host = new ApiIssuanceHost(app, limits => limits.CertificatesPerHour = 1);
+        var client = await host.ClientAsync((Software, Client));
+        var other = await host.ClientAsync((Software, Client));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        Task SetAsync(int? hour, int? day) =>
+            host.WithAsync<ApiClientService>(s => s.SetLimitsAsync(ApiIssuanceHost.Admin, client.Client.Id, hour, day));
+        async Task<JsonElement> LimitsAsync(TestApiClient who) => (await who.GetAsync("/api/v1/profiles")).Json.GetProperty("limits");
+
+        // Without numbers of its own, an app has the defaults.
+        var defaults = await LimitsAsync(client);
+        defaults.GetProperty("certificatesPerHour").GetInt32().ShouldBe(1);
+        defaults.GetProperty("certificatesPerDay").GetInt32().ShouldBe(100);
+        defaults.GetProperty("requestsPerMinute").GetInt32().ShouldBe(120);
+
+        // Its own hourly number replaces the default; the daily one, left alone, stays the default.
+        await SetAsync(3, null);
+        var own = await LimitsAsync(client);
+        own.GetProperty("certificatesPerHour").GetInt32().ShouldBe(3);
+        own.GetProperty("certificatesPerDay").GetInt32().ShouldBe(100);
+        for (var i = 0; i < 3; i++)
+            (await client.OrderAsync(CsrOrder(key))).Status.ShouldBe(HttpStatusCode.Created);
+        var over = (await client.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited");
+        over.Text("detail").ShouldBe("At most 3 requests for certificates in any hour. A run of a recipe counts as one.");
+        over.Headers.RetryAfter!.Delta!.Value.ShouldBeInRange(TimeSpan.FromMinutes(50), TimeSpan.FromHours(1));
+
+        // Another app is still on the default.
+        (await LimitsAsync(other)).GetProperty("certificatesPerHour").GetInt32().ShouldBe(1);
+        (await other.OrderAsync(CsrOrder(key))).Status.ShouldBe(HttpStatusCode.Created);
+        (await other.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited")
+            .Text("detail").ShouldBe("At most 1 requests for certificates in any hour. A run of a recipe counts as one.");
+
+        // A daily number of its own holds too, and is the one named.
+        await SetAsync(50, 4);
+        (await client.OrderAsync(CsrOrder(key))).Status.ShouldBe(HttpStatusCode.Created);
+        (await client.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited")
+            .Text("detail").ShouldBe("At most 4 requests for certificates in any 24 hours. A run of a recipe counts as one.");
+
+        // 0 is no limit for this app, stated as null.
+        await SetAsync(0, 0);
+        var none = await LimitsAsync(client);
+        none.GetProperty("certificatesPerHour").ValueKind.ShouldBe(JsonValueKind.Null);
+        none.GetProperty("certificatesPerDay").ValueKind.ShouldBe(JsonValueKind.Null);
+        none.GetProperty("requestsPerMinute").GetInt32().ShouldBe(120);
+        (await client.OrderAsync(CsrOrder(key))).Status.ShouldBe(HttpStatusCode.Created);
+
+        // Taking its numbers away puts it back on the defaults.
+        await SetAsync(null, null);
+        (await LimitsAsync(client)).GetProperty("certificatesPerHour").GetInt32().ShouldBe(1);
+        (await client.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited");
+    }
+
+    [Fact]
+    public async Task OnlyAPortalAdmin_SetsAnAppsLimits_AndEveryChangeIsInTheAuditTrail()
+    {
+        var client = await _host.ClientAsync((Software, Client));
+        var owner = ApiIssuanceHost.Principal((await app.FindUserAsync(client.OwnerEmail))!.Id, client.OwnerEmail);
+        Task SetAsync(ClaimsPrincipal who, int? hour, int? day) =>
+            _host.WithAsync<ApiClientService>(s => s.SetLimitsAsync(who, client.Client.Id, hour, day));
+
+        // Not the owner, and not RA staff: they approve apps, but the limits are an admin's.
+        await Should.ThrowAsync<UnauthorizedAccessException>(() => SetAsync(owner, 500, 1000));
+        await Should.ThrowAsync<UnauthorizedAccessException>(() => SetAsync(ApiIssuanceHost.Staff, 500, 1000));
+
+        (await Should.ThrowAsync<ApiClientException>(() => SetAsync(ApiIssuanceHost.Admin, -1, null))).Message.ShouldContain("whole number from 0");
+        (await Should.ThrowAsync<ApiClientException>(() => SetAsync(ApiIssuanceHost.Admin, null, EffectiveApiLimits.Max + 1))).Message.ShouldContain("whole number from 0");
+        (await Should.ThrowAsync<ApiClientException>(() => SetAsync(ApiIssuanceHost.Admin, null, null))).Message.ShouldBe("That is what the app already has.");
+
+        await SetAsync(ApiIssuanceHost.Admin, 500, 2000);
+        await SetAsync(ApiIssuanceHost.Admin, null, 0);
+
+        var changes = (await app.AuditEventsAsync(client.OwnerEmail))
+            .Where(e => e.Action == PortalAuditActions.ApiClientLimitsChanged).OrderBy(e => e.Id).ToList();
+        changes.Count.ShouldBe(2);
+        changes.ShouldAllBe(e => e.Actor == "admin@example.test");
+        changes[0].Detail.ShouldNotBeNull().ShouldContain("changed from the default an hour, the default in 24 hours to 500 an hour, 2,000 in 24 hours");
+        changes[1].Detail.ShouldNotBeNull().ShouldContain("changed from 500 an hour, 2,000 in 24 hours to the default an hour, no limit in 24 hours");
+        changes[0].Detail!.ShouldContain(client.Client.ClientId);
     }
 
     [Fact]

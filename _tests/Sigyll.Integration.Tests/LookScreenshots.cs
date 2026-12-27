@@ -478,6 +478,7 @@ public class LookScreenshots
                 new CertificateRecipeEntry { Position = 2, Label = "expired", CertificateProfileId = clientProfile.Id, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30, Fault = "expired" },
                 new CertificateRecipeEntry { Position = 3, Label = "revoked", CertificateProfileId = clientProfile.Id, KeyAlgorithm = "ECDSA-P384", Fault = "revoked" },
                 new CertificateRecipeEntry { Position = 4, Label = "other-name", Description = "Named for something the app is not.", CertificateProfileId = clientProfile.Id, KeyAlgorithm = "ECDSA-P256", Fault = "wrongName" },
+                new CertificateRecipeEntry { Position = 5, Label = "untrusted", Description = "From a CA no one trusts.", CertificateProfileId = clientProfile.Id, KeyAlgorithm = "ECDSA-P256", Fault = "untrusted" },
             ],
             OfferedIn = [new TrustDomainCertificateRecipe { TrustDomainId = lakeside.Id }],
         });

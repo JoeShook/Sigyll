@@ -62,6 +62,15 @@ public class ApiClient
     /// written through <see cref="Services.ApiAccess.ApiNameRule"/>.
     /// </summary>
     public string? UriPrefixes { get; set; }
+
+    /// <summary>
+    /// Requests for certificates the client may make in any hour, in place of the portal's default; 0 for no
+    /// limit, null for the default. Set by a portal admin. Read through <see cref="Services.ApiAccess.EffectiveApiLimits"/>.
+    /// </summary>
+    public int? CertificatesPerHour { get; set; }
+
+    /// <summary>The same for any 24 hours.</summary>
+    public int? CertificatesPerDay { get; set; }
 }
 
 /// <summary>One public key an API client may sign with. A client can hold several, so a key can be replaced without a gap.</summary>

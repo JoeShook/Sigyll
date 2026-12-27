@@ -25,8 +25,12 @@ public static class ApiRecipeEndpoints
 
     public static void MapApiRecipes(this RouteGroupBuilder api)
     {
-        api.MapGet("/recipes", async (HttpContext http, ApiRecipeService recipes, CancellationToken ct) =>
-            Results.Ok(new { recipes = await recipes.DescribeAsync(ApiCertificateEndpoints.ClientId(http), ct) }));
+        api.MapGet("/recipes", async (HttpContext http, ApiRecipeService recipes, ApiIssuanceService issuance, CancellationToken ct) =>
+            Results.Ok(new
+            {
+                recipes = await recipes.DescribeAsync(ApiCertificateEndpoints.ClientId(http), ct),
+                limits = (await issuance.LimitsAsync(ApiCertificateEndpoints.ClientId(http), ct))?.ToJson(),
+            }));
 
         api.MapPost("/recipes/run", async (HttpContext http, ApiRecipeService recipes, CancellationToken ct) =>
         {

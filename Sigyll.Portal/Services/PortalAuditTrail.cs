@@ -47,6 +47,7 @@ public static class PortalAuditActions
     public const string ApiClientGrantAdded = "api-client.grant-added";
     public const string ApiClientGrantRemoved = "api-client.grant-removed";
     public const string ApiClientNameRuleChanged = "api-client.name-rule-changed";
+    public const string ApiClientLimitsChanged = "api-client.limits-changed";
     public const string ApiCertificateIssued = "api-client.certificate-issued";
     public const string ApiCertificateRevoked = "api-client.certificate-revoked";
     public const string ApiClientRecipeGranted = "api-client.recipe-granted";

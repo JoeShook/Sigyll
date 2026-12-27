@@ -54,6 +54,12 @@ public record RecipeCertificateView
     public RecipeFaultView? Fault { get; init; }
 
     /// <summary>
+    /// False for a certificate no one can revoke: one signed by a CA made for it and thrown away (the
+    /// <c>untrusted</c> fault). Asking to revoke it is refused.
+    /// </summary>
+    public bool Revocable { get; init; } = true;
+
+    /// <summary>
     /// How the certificate's names are made from those sent, by type, where <c>{name}</c> is a name sent. Null
     /// when the certificate carries the names as they were sent.
     /// </summary>
@@ -190,6 +196,7 @@ public class ApiRecipeService(
                     c.SanTypes,
                     c.ExpectedToWork,
                     c.Fault,
+                    c.Revocable,
                     c.NamePatterns,
                 }),
             });
@@ -253,7 +260,7 @@ public class ApiRecipeService(
                 throw Repeat(earlier, requestHash);
         }
 
-        await ApiLimitCheck.DemandAsync(db, limits.Value, client.Id, now, ct);
+        await ApiLimitCheck.DemandAsync(db, limits.Value, client, now, ct);
 
         var run = new ApiRecipeRun
         {
@@ -369,6 +376,7 @@ public class ApiRecipeService(
                 SanTypes = described.SanTypes,
                 ExpectedToWork = entry.Fault is null,
                 Fault = entry.Fault is null ? null : new RecipeFaultView(entry.Fault, described.Fault?.Description ?? entry.Fault),
+                Revocable = entry.Fault != RecipeFaultCodes.Untrusted,
                 NamePatterns = entry.Fault is null ? null : RecipeEntryNames.FaultedPatterns(entry.Label),
                 FileName = fileName,
                 Status = !made ? "failed" : revoked ? "revoked" : "issued",
@@ -450,6 +458,7 @@ public class ApiRecipeService(
                 .Select(t => t.ToLowerInvariant())],
             ExpectedToWork = entry.Fault is null,
             Fault = entry.Fault is null ? null : new RecipeFaultView(entry.Fault, entry.FaultDescription ?? entry.Fault),
+            Revocable = entry.Fault != RecipeFaultCodes.Untrusted,
             NamePatterns = entry.Fault is null ? null : RecipeEntryNames.FaultedPatterns(entry.Label),
         };
     }

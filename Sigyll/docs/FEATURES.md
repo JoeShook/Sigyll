@@ -275,6 +275,24 @@ included. Some can be wrong on purpose, to show software that should refuse them
   | `expired` | valid for its days, ending a day ago |
   | `revoked` | revoked straight after it is issued (reason cessationOfOperation), on the CA's next CRL |
   | `wrongName` | named for something other than what the client sent |
+  | `untrusted` | signed by a CA made for this one certificate and thrown away, so nothing trusts it |
+
+- The `untrusted` certificate is what its profile calls for in every way but its issuer: it goes through the same
+  issuance rules as any other (the profile and trust domain, names, validity, extensions, and the last check
+  against the profile), and only the signer differs. The throwaway CA is a self-signed root named
+  `CN=Untrusted test CA <8 hex digits>, OU=Made for one test certificate and discarded, O=Not a certificate authority`,
+  with a key of the same kind as the certificate's own (RSA of the same size, ECDSA on the same curve, the same
+  ML-DSA; ECDSA P-384 for a key that cannot sign). The key is made in memory and discarded after the one
+  signature; the root is never stored as a CA, never published and cannot sign again
+  (`ThrowawayIssuer`). The run returns that root as the certificate's chain, and the P12 always holds it, whatever
+  the trust domain's setting for roots
+- Nothing is published for the throwaway CA, so where the profile puts a CRL address or an issuer address in the
+  certificate, they are `http://untrusted-test-ca.invalid/crls/untrusted-test-ca.crl` and
+  `http://untrusted-test-ca.invalid/certs/untrusted-test-ca.cer`: the extensions are present as on a good
+  certificate, and `.invalid` is a reserved name that never resolves, so no one's server is asked
+- The CA does not store the `untrusted` certificate among its issued certificates: it is not the CA's, and no
+  CRL of the CA will ever list it. It cannot be revoked. The audit trail has it as `certificate.untrusted-made`
+  (subject, serial number, the throwaway CA's name), beside the run's `recipe.run`
 
 - Names: a certificate without a fault carries the subject alternative names the client sent, those of the types
   its profile names. A certificate with any fault carries those names with its label added, so its name says which
@@ -291,7 +309,9 @@ included. Some can be wrong on purpose, to show software that should refuse them
 - Tables `CertificateRecipes`, `CertificateRecipeEntries` and `TrustDomainCertificateRecipes`
   (`V20__certificate_recipes.sql`). Audit: `recipe.created`, `recipe.changed`, `recipe.deleted`,
   `trust-domain.recipes-changed`, `recipe.run`. A trust domain export does not carry recipes or which are offered
-- Tests: `_tests/Sigyll.Signing.Tests/RecipeTests.cs`, `_tests/Sigyll.Integration.Tests/RecipesPostgresTests.cs`
+- Tests: `_tests/Sigyll.Signing.Tests/RecipeTests.cs`, `_tests/Sigyll.Integration.Tests/RecipesPostgresTests.cs`;
+  the `untrusted` fault in `_tests/Sigyll.Signing.Tests/IssuanceRulesTests.cs` (the same extensions as a good
+  certificate, the throwaway root as the chain and in the P12, nothing stored, RSA, ECDSA and ML-DSA)
 
 ### Certificate Issuance Engine (`CertificateIssuanceService`)
 - Located in `Sigyll.Common` for reuse by CLI/API consumers
@@ -898,8 +918,9 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
   offered** on the page; it counts again if the CA offers the pair again. Until then an order for it is answered
   `issuance-refused` with the CA's reason
 - `GET /api/v1/profiles` lists the app's grants whose trust domain still offers the profile:
-  `{"profiles":[{"trustDomain","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[],"uriPrefixes":[]}]}`.
-  `serverMadeKey` says whether the trust domain lets the CA make the key; `keyAlgorithms` is empty when it does not
+  `{"profiles":[{"trustDomain","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[],"uriPrefixes":[]}],"limits":{"certificatesPerHour","certificatesPerDay","requestsPerMinute"}}`.
+  `serverMadeKey` says whether the trust domain lets the CA make the key; `keyAlgorithms` is empty when it does not.
+  `limits` are the ones that hold for this app now (see Limits); a number, or null for no limit
 - **Names an app may ask for**: staff can give an app URI prefixes on the same page, one per line, each an http or
   https address ending in a slash (such as `https://app.example.org/client/`; at most 10). Every subject alternative
   name in the app's orders must then be a `uri` that starts with one of them, exactly as written; any other name, and
@@ -955,6 +976,9 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
   (when left out), `keyCompromise`, `affiliationChanged`, `superseded`, `cessationOfOperation` or
   `privilegeWithdrawn`. The CA publishes a new CRL. The answer is the record, now `revoked`; revoking it again
   answers the same and changes nothing
+- Every record has `revocable`. It is false only for a recipe's `untrusted` certificate, whose issuer was thrown
+  away: there is no CA to revoke it and no CRL to list it. Asking to revoke one is `409` `not-revocable`, and the CA
+  is not asked
 - An app sees and revokes only what it was issued. Another app's serial number is `404`
 
 ### Recipes
@@ -975,13 +999,16 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
     "subject":{"required":false}},
   "certificates":[{
     "label", "fileName", "description", "profile", "certificateType", "keyAlgorithm", "validityDays",
-    "sanTypes":[], "expectedToWork", "fault":{"code","description"}, "namePatterns":{"uri","dns","email"}}]}]}
+    "sanTypes":[], "expectedToWork", "fault":{"code","description"}, "revocable", "namePatterns":{"uri","dns","email"}}]}],
+ "limits":{"certificatesPerHour","certificatesPerDay","requestsPerMinute"}}
 ```
 
 - `requiredTypes` are the types of name a run must include at least one of: every type a certificate's profile
   names. `types` are the ones a run may include; a name of a type no certificate's profile names is not used
 - `expectedToWork` is false for a certificate with a fault. `fault` is null without one; its `code` does not
   change and its `description` is a sentence for people
+- `revocable` is false for a certificate with the `untrusted` fault and true for every other. `limits` are the
+  app's, as in `GET /api/v1/profiles`
 - `namePatterns` is null for a certificate that carries the names as sent. For one with a fault it shows how each
   name is made, where `{name}` is a name sent: `{"uri":"{name}/expired","dns":"expired.{name}","email":"{local}+expired@{domain}"}`.
   A name made that way from a URI stays under the app's `uriPrefixes`
@@ -1004,7 +1031,7 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
 {"runId", "trustDomain", "recipe", "description", "requester", "createdAt", "complete", "p12IncludesRoot",
  "certificates":[{
    "label", "description", "profile", "certificateType", "keyAlgorithm", "validityDays", "sanTypes":[],
-   "expectedToWork", "fault":{"code","description"}, "namePatterns",
+   "expectedToWork", "fault":{"code","description"}, "revocable", "namePatterns",
    "fileName", "status", "error", "warning", "subjectAltNames":[{"type","value"}],
    "serialNumber", "thumbprint", "subject", "notBefore", "notAfter", "revokedAt", "revocationReason",
    "certificate", "chain"}]}
@@ -1019,8 +1046,9 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
   a problem instead, `recipe-failed`, and nothing was issued
 - Every certificate of a run is one of the app's certificates: it is in `GET /api/v1/certificates` with
   `"recipe":{"runId","label","fault"}` (null for a certificate asked for on its own) and is revoked with
-  `POST /api/v1/certificates/{serialNumber}/revoke` like any other. Running a recipe again makes a new set and
-  leaves the old one alone
+  `POST /api/v1/certificates/{serialNumber}/revoke` like any other, except one with the `untrusted` fault
+  (`"revocable":false`). Its `chain` is the throwaway root that signed it, for a client to present, and its P12
+  holds that root whatever `p12IncludesRoot` says. Running a recipe again makes a new set and leaves the old one alone
 - A run counts as one request towards the app's limits, however many certificates it makes. A run that made
   nothing does not count
 - `Idempotency-Key` works as for an order. The zip is not kept, so a repeat of a run that was answered is `409`
@@ -1044,18 +1072,29 @@ Every refusal from `/api/v1` is an RFC 9457 problem (`application/problem+json`)
 | 403 | `server-made-key-not-allowed` | the trust domain takes CSRs only, so it makes no P12 and runs no recipe |
 | 404 | `not-found` | the app has no certificate with that serial number |
 | 409 | `request-in-progress`, `p12-not-retained` | see Sending a request again |
+| 409 | `not-revocable` | the certificate was signed by a CA made for it and thrown away (a recipe's `untrusted` fault), so nothing can revoke it |
 | 422 | `idempotency-key-reused` | |
-| 429 | `rate-limited` | with `Retry-After` and `retryAfterSeconds` |
+| 429 | `rate-limited` | with `Retry-After` and `retryAfterSeconds`; `detail` names the limit that was reached, with the app's own number |
 | 502 | `ca-unavailable` | the CA could not be reached; nothing was issued or revoked. For a recipe: no certificate can be handed over, and staff can look on the CA for any it made before it stopped answering |
 
 ### Limits
-Per app, set under `ApiAccess:Limits` in the portal's configuration; 0 turns one off:
+Each app is counted on its own. The defaults for every app are set under `ApiAccess:Limits` in the portal's
+configuration; 0 turns one off:
 
 | Setting | Default | |
 |---|---|---|
 | `CertificatesPerHour` | 20 | requests for certificates in any hour, counted from the records: a certificate asked for on its own is one, and so is a run of a recipe |
 | `CertificatesPerDay` | 100 | the same in any 24 hours |
 | `RequestsPerMinute` | 120 | calls of any kind, counted in memory on each instance of the portal |
+
+- **An app's own limits**: a portal admin can give one app its own hourly and daily number under **Limits** on
+  **API Clients**, beside the default. A number replaces the default for that app; an empty box is the default; 0 is
+  no limit; the most is 100,000. RA staff see the numbers and cannot change them. The owner sees the limits that
+  hold on the app's page, and the app reads them as `limits` in `GET /api/v1/profiles` and `GET /api/v1/recipes`.
+  `RequestsPerMinute` is the same for every app
+- A change is audited (`api-client.limits-changed`, with the numbers before and after). The columns are
+  `CertificatesPerHour` and `CertificatesPerDay` on `ApiClients` (`V18__api_client_limits.sql`), null for the default
+- **System** on the portal shows the defaults
 
 ### Records and staff
 - Every order that reaches the CA leaves a record in the portal's database (`ApiCertificates`,
@@ -1064,7 +1103,8 @@ Per app, set under `ApiAccess:Limits` in the portal's configuration; 0 turns one
   certificate and chain. A private key, a P12 and a password are never among them
 - **API Certificates** (`/ra/api-certificates`, RA staff and portal admins) lists them newest first with the app, the
   account that owns the app and the requester; search by serial number, subject, name, requester or app. Staff revoke
-  a certificate there with a reason
+  a certificate there with a reason. A recipe's `untrusted` certificate has no Revoke button: the page says it
+  cannot be revoked because its issuer was thrown away
 - Issuing and revoking go to the portal's audit trail (`api-client.certificate-issued`,
   `api-client.certificate-revoked`) and to the CA's
 - A run of a recipe is a row in `ApiRecipeRuns` and each of its certificates a row in `ApiCertificates` that names
@@ -1111,7 +1151,8 @@ Per app, set under `ApiAccess:Limits` in the portal's configuration; 0 turns one
   certificates only, revoking by the app and by staff, and a suspended app
 - `_tests/Sigyll.Portal.Integration.Tests/ApiAccess/ApiRecipeTests.cs`: recipe grants, what `recipes` answers, the
   zip and its manifest, the records, the password and name rules, a run counting once, repeats, a certificate that
-  fails, and a run that makes nothing
+  fails, a run that makes nothing, and a certificate from a throwaway CA that cannot be revoked. An app's own
+  limits are in `ApiIssuanceTests.cs`: the numbers the app is told, what it is held to, and who may set them
 - `_tests/Sigyll.Signing.Tests/ClientIssuanceServiceTests.cs`: the CA's side with real CAs: the P12 for RSA, ECDSA
   and ML-DSA-87, with and without the root, the trust domain setting, the subject rules, the order of subject
   alternative names, validity, and revoking by serial number

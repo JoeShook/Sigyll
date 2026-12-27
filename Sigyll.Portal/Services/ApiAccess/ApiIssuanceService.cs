@@ -8,6 +8,7 @@
 #endregion
 
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -34,6 +35,42 @@ public sealed class ApiIssuanceLimits
 
     /// <summary>Calls of any kind one client may make to the API in a minute, on each instance of the portal.</summary>
     public int RequestsPerMinute { get; set; } = 120;
+}
+
+/// <summary>
+/// The limits that hold for one API client: its own hourly and daily numbers where a portal admin set them, the
+/// portal's defaults otherwise. Calls a minute are the same for every client. 0 means no limit.
+/// </summary>
+public sealed record EffectiveApiLimits(int CertificatesPerHour, int CertificatesPerDay, int RequestsPerMinute)
+{
+    /// <summary>The most an admin may type for one client.</summary>
+    public const int Max = 100_000;
+
+    /// <summary>True when the number is the client's own, not the default.</summary>
+    public bool OwnHourly { get; init; }
+    public bool OwnDaily { get; init; }
+
+    public static EffectiveApiLimits Of(ApiIssuanceLimits defaults, ApiClient client) =>
+        Of(defaults, client.CertificatesPerHour, client.CertificatesPerDay);
+
+    public static EffectiveApiLimits Of(ApiIssuanceLimits defaults, int? perHour, int? perDay) =>
+        new(Math.Max(perHour ?? defaults.CertificatesPerHour, 0), Math.Max(perDay ?? defaults.CertificatesPerDay, 0),
+            Math.Max(defaults.RequestsPerMinute, 0))
+        {
+            OwnHourly = perHour is not null,
+            OwnDaily = perDay is not null,
+        };
+
+    /// <summary>As the API states them: each a number, or null for no limit.</summary>
+    public object ToJson() => new
+    {
+        certificatesPerHour = CertificatesPerHour > 0 ? CertificatesPerHour : (int?)null,
+        certificatesPerDay = CertificatesPerDay > 0 ? CertificatesPerDay : (int?)null,
+        requestsPerMinute = RequestsPerMinute > 0 ? RequestsPerMinute : (int?)null,
+    };
+
+    /// <summary>A limit in words: the number, or "No limit".</summary>
+    public static string Words(int limit) => limit > 0 ? limit.ToString("N0", CultureInfo.InvariantCulture) : "No limit";
 }
 
 /// <summary>What an API client sends to ask for a certificate (<c>POST /api/v1/certificates</c>).</summary>
@@ -223,7 +260,7 @@ public class ApiIssuanceService(
                 return Repeat(earlier, requestHash);
         }
 
-        await ApiLimitCheck.DemandAsync(db, limits.Value, client.Id, now, ct);
+        await ApiLimitCheck.DemandAsync(db, limits.Value, client, now, ct);
 
         var record = new ApiCertificate
         {
@@ -398,9 +435,31 @@ public class ApiIssuanceService(
         }
     }
 
+    /// <summary>
+    /// False for a certificate no one can revoke: a recipe's "untrusted" certificate, whose issuer was made for it
+    /// and thrown away. No CA holds it and no CRL will ever list it.
+    /// </summary>
+    public static bool Revocable(ApiCertificate certificate) => certificate.RecipeFault != RecipeFaultCodes.Untrusted;
+
+    public const string NotRevocableReason =
+        "It was signed by a CA made for this one test certificate and thrown away, so there is no CA to revoke it " +
+        "and no CRL to list it. No one trusts it as it is.";
+
+    /// <summary>The limits that hold for the client now; null when it is not a client.</summary>
+    public async Task<EffectiveApiLimits?> LimitsAsync(string clientId, CancellationToken ct = default)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var own = await db.ApiClients.AsNoTracking().Where(c => c.ClientId == clientId)
+            .Select(c => new { c.CertificatesPerHour, c.CertificatesPerDay }).FirstOrDefaultAsync(ct);
+        return own is null ? null : EffectiveApiLimits.Of(limits.Value, own.CertificatesPerHour, own.CertificatesPerDay);
+    }
+
     private async Task<ApiCertificate> RevokeAsync(
         AsyncServiceScope scope, PortalDbContext db, ApiCertificate record, int reasonCode, string actor, CancellationToken ct)
     {
+        if (!Revocable(record))
+            throw new ApiProblemException(409, "not-revocable", "This certificate cannot be revoked.", NotRevocableReason);
         if (record.Status == ApiCertificateStatus.Revoked)
             return record;
 
