@@ -17,6 +17,9 @@ using Sigyll.ServiceDefaults;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Tls:PostQuantumOnly: before anything opens a connection, so every one of them follows it.
+Sigyll.Contracts.PostQuantumTls.Apply(builder.Configuration.GetValue<bool>(Sigyll.Contracts.PostQuantumTls.SettingName));
+
 // Check how the services fit together when the portal starts, in every environment. ASP.NET Core does this
 // only in Development, so a mistake would otherwise show there and nowhere else, tests included.
 builder.Host.UseDefaultServiceProvider(options =>

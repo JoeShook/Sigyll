@@ -46,6 +46,9 @@ else
                 <dd>@_status.Host.Runtime</dd>
                 <dt>Cryptography</dt>
                 <dd data-testid="status-crypto">@_status.Host.CryptoLibrary</dd>
+                <dt>Outbound TLS</dt>
+                <dd data-testid="status-tls" title="@Sigyll.Contracts.PostQuantumTls.OfferDetail"
+                    style="@(Sigyll.Contracts.PostQuantumTls.Offer?.PostQuantumOnly == true ? $"color: {Color(true)};" : null)">@Sigyll.Contracts.PostQuantumTls.Summary</dd>
             </dl>
         </FluentCard>
 

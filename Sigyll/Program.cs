@@ -46,6 +46,9 @@ try
 {
     var builder = WebApplication.CreateBuilder(args);
 
+    // Tls:PostQuantumOnly: before anything opens a connection, so every one of them follows it.
+    PostQuantumTls.Apply(builder.Configuration.GetValue<bool>(PostQuantumTls.SettingName));
+
     // Aspire service defaults (active when running under Aspire AppHost)
     var useServiceDefaults = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] is not null;
     if (useServiceDefaults)

@@ -241,6 +241,19 @@ carrier-grade NAT addresses are refused unless the host is listed in `OutboundFe
 capped in size and redirects in number. A safe download URL does not lift this: a listed host that resolves to a
 private address is still refused unless it is also an allowed host.
 
+**Post-quantum key exchange on outbound connections (CA and portal).** With `Tls:PostQuantumOnly` set to true,
+every TLS connection the process opens uses TLS 1.3 with a hybrid ML-KEM key exchange (X25519MLKEM768,
+SecP256r1MLKEM768 or SecP384r1MLKEM1024), and a connection to a server that offers none of them fails. .NET has no
+setting for key exchange groups, so on Linux the app points OpenSSL at a configuration of its own before anything
+opens a connection (`Sigyll.Contracts/PostQuantumTls.cs`); it needs OpenSSL 3.5 or newer. That configuration covers
+the whole process: there is no exception per host, and TLS connections the process accepts follow the same rule. An
+`OPENSSL_CONF` already set by the deployment is left alone and only checked. On Windows and macOS the groups belong
+to the operating system and the setting only checks. The check does not trust the configuration: the process opens a
+TLS connection to itself, reads the versions and groups it offered, and with the setting on does not start unless
+they are post-quantum only. The same reading is shown as "Outbound TLS" in the CA's System panel and the portal's
+System status, whether the setting is on or off. The setting is off by default. It governs key exchange only;
+servers are still authenticated with their classical certificates.
+
 ## Platform and web hardening
 
 - **Containers** run as an unprivileged user (uid 1654), from base images pinned by digest.

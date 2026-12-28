@@ -130,6 +130,13 @@
                                   title="@(host.PqcMissing.Count == 0 ? "ML-DSA, SLH-DSA, ML-KEM and composite ML-DSA all work on this host" : $"Not available on this host: {string.Join(", ", host.PqcMissing)}. {Sigyll.Common.Services.Pqc.PqcAlgorithms.PlatformRequirement}")">
                                 @host.PqcSummary
                             </span>
+
+                            @* What this Sigyll offers when it opens a TLS connection, read from a handshake with itself. *@
+                            <span style="opacity: 0.7;">Outbound TLS</span>
+                            <span id="host-tls" style="color: @(Sigyll.Contracts.PostQuantumTls.Offer?.PostQuantumOnly == true ? "#4caf50" : "#ff9800");"
+                                  title="@Sigyll.Contracts.PostQuantumTls.OfferDetail">
+                                @Sigyll.Contracts.PostQuantumTls.Summary
+                            </span>
                         </div>
                         <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 0.75rem;
                                     padding-top: 0.5rem; border-top: 1px solid var(--colorNeutralStroke1);">
