@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.Identity;
+using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
 
 namespace Sigyll.Components.Account;
@@ -37,6 +38,12 @@ public sealed class OperatorSessionOptions
 
     /// <summary>How long a locked account stays locked.</summary>
     public TimeSpan LockoutDuration { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// How often a session is checked against its account. A changed role or password, a reset second factor and a
+    /// removed account end the account's sessions within this long.
+    /// </summary>
+    public TimeSpan AccountCheckInterval { get; set; } = TimeSpan.FromMinutes(1);
 }
 
 /// <summary>
@@ -45,6 +52,9 @@ public sealed class OperatorSessionOptions
 /// own) and leaves through <see cref="ExpiredPath"/> when idle. The session start is stamped at sign-in and carried
 /// through cookie renewal, so the absolute limit holds however active the operator is. Open circuits are checked by
 /// <see cref="IdentityRevalidatingAuthenticationStateProvider"/>, so a page left open without the script still ends.
+/// Every request's cookie is checked against its account once per
+/// <see cref="OperatorSessionOptions.AccountCheckInterval"/>: the interval has to be shorter than the idle timeout,
+/// because a cookie that slides is never older than that.
 /// </summary>
 public static class OperatorSession
 {
@@ -52,6 +62,9 @@ public static class OperatorSession
     public const string KeepAlivePath = "/Account/KeepAlive";
     public const string ExpiredPath = "/Account/SessionExpired";
     private const string StartItem = ".sigyll.session_start";
+
+    // What a session says about itself and not about its account: rebuilt from the account, it would lose these.
+    private static readonly string[] SessionClaims = [StartClaimType, RecentVerification.ClaimType, "amr"];
 
     public static IServiceCollection AddOperatorSession(this IServiceCollection services, IConfiguration configuration)
     {
@@ -66,6 +79,25 @@ public static class OperatorSession
             identity.Lockout.AllowedForNewUsers = true;
             identity.Lockout.MaxFailedAccessAttempts = options.LockoutAttempts;
             identity.Lockout.DefaultLockoutTimeSpan = options.LockoutDuration;
+        });
+
+        services.Configure<SecurityStampValidatorOptions>(stamp =>
+        {
+            stamp.ValidationInterval = options.AccountCheckInterval;
+            // The check rebuilds the session from the account (its roles as they are now); what belongs to this
+            // session is carried over.
+            stamp.OnRefreshingPrincipal = refresh =>
+            {
+                if (refresh.NewPrincipal?.Identity is ClaimsIdentity renewed && refresh.CurrentPrincipal is { } current)
+                {
+                    foreach (var kept in current.Claims.Where(c => SessionClaims.Contains(c.Type)))
+                    {
+                        if (!renewed.HasClaim(kept.Type, kept.Value))
+                            renewed.AddClaim(new Claim(kept.Type, kept.Value));
+                    }
+                }
+                return Task.CompletedTask;
+            };
         });
 
         services.ConfigureApplicationCookie(cookie =>
