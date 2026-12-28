@@ -30,9 +30,17 @@
         <Empty><p style="opacity: 0.6;">No certificate profiles yet. Add one to start.</p></Empty>
         <ChildContent>
     <FluentDataGrid Items="@shownProfiles.AsQueryable()" Style="margin-top: 0.5rem;" ResizableColumns="true"
-                    GridTemplateColumns="minmax(210px, 2fr) 150px minmax(150px, 1.5fr) 110px 80px 310px">
+                    GridTemplateColumns="minmax(260px, 3fr) 150px minmax(150px, 1fr) 110px 80px 310px">
         <TemplateColumn Title="Name" Sortable="true" IsDefaultSortColumn="true" SortBy="@ByName" Class="multiline-text">
             <span title="@context.Name">@context.Name</span>
+            @if (!string.IsNullOrWhiteSpace(context.Description))
+            {
+                @* What the profile is for, on one line; all of it in the hint. *@
+                <div class="profile-description" title="@context.Description"
+                     style="font-size: 0.75rem; color: var(--colorNeutralForeground3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                    @context.Description
+                </div>
+            }
             @if (context.FormerNames.Count > 0)
             {
                 <div class="profile-former-names" style="font-size: 0.75rem; color: var(--colorNeutralForeground3);"
