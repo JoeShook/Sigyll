@@ -7,6 +7,9 @@
     <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
     <UserSecretsId>aspnet-Sigyll_Portal-3a541496-68ac-47cd-a5e6-1a735efd1c4d</UserSecretsId>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <!-- The OpenAPI document of the portal's API takes its descriptions from the XML comments. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,6 +19,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />
     <PackageReference Include="MailKit" Version="5.1.1" />
     <PackageReference Include="QRCoder" Version="1.9.0" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
     <PackageReference Include="OpenIddict.AspNetCore" Version="7.10.1" />
     <PackageReference Include="OpenIddict.EntityFrameworkCore" Version="7.10.1" />
     <!-- Microsoft.IdentityModel brings Microsoft.Bcl.Cryptography 10.0.2, which has a known flaw; 10.0.16 fixes it. -->

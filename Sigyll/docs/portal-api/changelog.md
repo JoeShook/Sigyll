@@ -3,6 +3,13 @@
 Changes to the API that an app can see, newest first. The number is the portal's version, shown on its System
 page. Within `/api/v1` changes are additive: see [Versioning](README.md#versioning).
 
+## 1.71.0
+
+- **New:** `GET /api/v1/openapi.json` answers with the API's [OpenAPI 3.1 document](README.md#the-openapi-document),
+  without a token. A copy is in this folder as [openapi.json](openapi.json).
+- **New:** a [sample client](../../../samples/Sigyll.Portal.ApiSample) in C#.
+- Nothing about the existing routes changed.
+
 ## 1.70.0
 
 - **New:** [`POST /api/v1/certificates/{serialNumber}/renew`](certificates.md#renew-a-certificate) renews one

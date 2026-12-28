@@ -49,10 +49,19 @@ public class ClientIssuanceApiRequest
 /// <summary>The parts of a subject name an API client may set.</summary>
 public class ClientSubject
 {
+    /// <summary>CN.</summary>
     public string? CommonName { get; set; }
+
+    /// <summary>O.</summary>
     public string? Organization { get; set; }
+
+    /// <summary>OU.</summary>
     public string? OrganizationalUnit { get; set; }
+
+    /// <summary>L.</summary>
     public string? Locality { get; set; }
+
+    /// <summary>ST.</summary>
     public string? StateOrProvince { get; set; }
 
     /// <summary>Two letters (ISO 3166-1).</summary>

@@ -151,96 +151,30 @@ The values above are made up; the shape is exact. To have the CA make the key in
 
 ## A client in C#
 
-This is the whole of an app's side: one assertion, one DPoP key, a proof on every request. It uses
-`Microsoft.IdentityModel.JsonWebTokens`.
+[`samples/Sigyll.Portal.ApiSample`](../../../samples/Sigyll.Portal.ApiSample) is the whole of an app's side in
+three short files, using nothing outside .NET:
 
-```csharp
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
-using Microsoft.IdentityModel.JsonWebTokens;
-using Microsoft.IdentityModel.Tokens;
+| File | What is in it |
+|---|---|
+| `Jws.cs` | Signing a JWT with an elliptic curve key, a public key as a JWK, and its thumbprint: the pieces an assertion and a DPoP proof are made of |
+| `PortalApiClient.cs` | Discovery, the token request, a proof on every call, a call for every route, and a refusal as an exception that carries its `code` |
+| `Program.cs` | A command line over it: list what the app may ask for, order a certificate for a key made on the spot, list, revoke |
 
-const string portal = "https://portal.example.org";
-const string clientId = "api-…";          // from the app's page
-const string keyId = "…";                 // the key ID shown under the key
+```bash
+# What the app may ask for, and its limits
+dotnet run --project samples/Sigyll.Portal.ApiSample -- https://portal.example.org <client-id> app-key.pem
 
-// The registered key proves who the app is. The DPoP key is any key the app holds; keep it for the token's life.
-using var appKey = ECDsa.Create();
-appKey.ImportFromPem(File.ReadAllText("app-key.pem"));
-using var dpopKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-var jwt = new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false };
-
-string Assertion()
-{
-    var now = DateTime.UtcNow;
-    return jwt.CreateToken(new SecurityTokenDescriptor
-    {
-        Issuer = clientId,
-        Audience = portal + "/",                       // the portal's address, not the token endpoint's
-        Claims = new Dictionary<string, object> { ["sub"] = clientId, ["jti"] = Guid.NewGuid().ToString("N") },
-        IssuedAt = now,
-        Expires = now.AddMinutes(2),                   // at most 5 minutes
-        TokenType = "client-authentication+jwt",
-        SigningCredentials = new SigningCredentials(new ECDsaSecurityKey(appKey) { KeyId = keyId }, SecurityAlgorithms.EcdsaSha256),
-    });
-}
-
-string Proof(string method, string url, string? accessToken)
-{
-    var p = dpopKey.ExportParameters(false);
-    var claims = new Dictionary<string, object>
-    {
-        ["htm"] = method,
-        ["htu"] = url,                                 // no query string, no fragment
-        ["jti"] = Guid.NewGuid().ToString("N"),        // a new one for every request
-    };
-    if (accessToken is not null)
-        claims["ath"] = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(accessToken)));
-    return jwt.CreateToken(new SecurityTokenDescriptor
-    {
-        Claims = claims,
-        IssuedAt = DateTime.UtcNow,
-        TokenType = "dpop+jwt",
-        AdditionalHeaderClaims = new Dictionary<string, object>
-        {
-            ["jwk"] = new Dictionary<string, object>
-            {
-                ["kty"] = "EC", ["crv"] = "P-256",
-                ["x"] = Base64UrlEncoder.Encode(p.Q.X), ["y"] = Base64UrlEncoder.Encode(p.Q.Y),
-            },
-        },
-        SigningCredentials = new SigningCredentials(new ECDsaSecurityKey(dpopKey), SecurityAlgorithms.EcdsaSha256),
-    });
-}
-
-using var http = new HttpClient();
-
-// 1. The token.
-using var tokenRequest = new HttpRequestMessage(HttpMethod.Post, portal + "/connect/token")
-{
-    Content = new FormUrlEncodedContent(new Dictionary<string, string>
-    {
-        ["grant_type"] = "client_credentials",
-        ["scope"] = "certificates.issue",
-        ["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-        ["client_assertion"] = Assertion(),
-    }),
-};
-tokenRequest.Headers.Add("DPoP", Proof("POST", portal + "/connect/token", null));
-using var tokenReply = await http.SendAsync(tokenRequest);
-tokenReply.EnsureSuccessStatusCode();
-var token = (await tokenReply.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("access_token").GetString()!;
-
-// 2. A call.
-using var call = new HttpRequestMessage(HttpMethod.Get, portal + "/api/v1/profiles");
-call.Headers.Authorization = new AuthenticationHeaderValue("DPoP", token);
-call.Headers.Add("DPoP", Proof("GET", portal + "/api/v1/profiles", token));
-using var reply = await http.SendAsync(call);
-Console.WriteLine(await reply.Content.ReadAsStringAsync());
+# A certificate for a key made here; writes <serial>.key.pem and <serial>.pem
+dotnet run --project samples/Sigyll.Portal.ApiSample -- https://portal.example.org <client-id> app-key.pem \
+    order "Example Test Community" "UDAP Client" https://app.example.org/client
 ```
+
+It is not a library to depend on: copy what is useful. The portal's own tests run this client against a portal on
+every build (token, order, list, read, renew, revoke, a recipe run, refusals), so it works with the version it
+sits beside.
+
+For any other language, start from [openapi.json](openapi.json) and the
+[signing steps](authentication.md#signing-step-by-step-in-any-language).
 
 ## Next
 

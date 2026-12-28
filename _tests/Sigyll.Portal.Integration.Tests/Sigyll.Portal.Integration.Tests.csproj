@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Sigyll.Portal\Sigyll.Portal.csproj" />
+    <ProjectReference Include="..\..\samples\Sigyll.Portal.ApiSample\Sigyll.Portal.ApiSample.csproj" />
   </ItemGroup>
 
   <!-- Shared with the other test projects: the authenticator code, the browser and the Flyway schema. -->

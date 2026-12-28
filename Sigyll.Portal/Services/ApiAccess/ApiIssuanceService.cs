@@ -62,11 +62,11 @@ public sealed record EffectiveApiLimits(int CertificatesPerHour, int Certificate
         };
 
     /// <summary>As the API states them: each a number, or null for no limit.</summary>
-    public object ToJson() => new
+    public ApiLimits ToJson() => new()
     {
-        certificatesPerHour = CertificatesPerHour > 0 ? CertificatesPerHour : (int?)null,
-        certificatesPerDay = CertificatesPerDay > 0 ? CertificatesPerDay : (int?)null,
-        requestsPerMinute = RequestsPerMinute > 0 ? RequestsPerMinute : (int?)null,
+        CertificatesPerHour = CertificatesPerHour > 0 ? CertificatesPerHour : null,
+        CertificatesPerDay = CertificatesPerDay > 0 ? CertificatesPerDay : null,
+        RequestsPerMinute = RequestsPerMinute > 0 ? RequestsPerMinute : null,
     };
 
     /// <summary>A limit in words: the number, or "No limit".</summary>
@@ -76,17 +76,37 @@ public sealed record EffectiveApiLimits(int CertificatesPerHour, int Certificate
 /// <summary>What an API client sends to ask for a certificate (<c>POST /api/v1/certificates</c>).</summary>
 public sealed class CertificateOrder
 {
+    /// <summary>Required. With <c>profile</c>, a pair from <c>GET /api/v1/profiles</c>.</summary>
     public string? TrustDomain { get; set; }
+
+    /// <summary>Required. The certificate profile, by its name or one of its former names.</summary>
     public string? Profile { get; set; }
+
+    /// <summary>Required. 1 to 50 names, written to the certificate as sent, in the order sent.</summary>
     public List<CertificateOrderSan>? SubjectAltNames { get; set; }
+
+    /// <summary>How long the certificate is to be valid. Left out: the profile's <c>maxValidityDays</c>. Never more than that.</summary>
     public int? ValidityDays { get; set; }
+
+    /// <summary>Who the app is asking for, up to 256 characters, for the audit trail.</summary>
     public string? Requester { get; set; }
+
+    /// <summary>The subject to ask for. Left out: the CSR's subject, or CN = the first name.</summary>
     public ClientSubject? Subject { get; set; }
+
+    /// <summary>A PKCS #10 request, PEM: the app keeps its private key. Send this, or <c>keyAlgorithm</c> with <c>p12Password</c>, never both.</summary>
     public string? Csr { get; set; }
+
+    /// <summary>In place of a CSR: the key the CA is to make, one of the profile's <c>keyAlgorithms</c>.</summary>
     public string? KeyAlgorithm { get; set; }
+
+    /// <summary>Required with <c>keyAlgorithm</c>: the app's own password for the P12 the CA answers with, up to 256 characters. The portal does not keep it.</summary>
     public string? P12Password { get; set; }
 }
 
+/// <summary>One Subject Alternative Name.</summary>
+/// <param name="Type"><c>uri</c>, <c>dns</c>, <c>email</c>, <c>ip</c> or <c>npi</c>.</param>
+/// <param name="Value">The name.</param>
 public sealed record CertificateOrderSan(string? Type, string? Value);
 
 /// <summary>A refusal the API answers with: an RFC 9457 problem.</summary>
@@ -173,7 +193,7 @@ public class ApiIssuanceService(
         RevocationReasons.FirstOrDefault(r => r.Value == (code ?? 0)).Key ?? "unspecified";
 
     /// <summary>What the client may ask for: its grants whose trust domain still offers the profile in the CA's catalog.</summary>
-    public async Task<List<object>> ProfilesAsync(string clientId, CancellationToken ct = default)
+    public async Task<List<ApiProfile>> ProfilesAsync(string clientId, CancellationToken ct = default)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
@@ -188,31 +208,31 @@ public class ApiIssuanceService(
             .Where(c => c.ClientId == clientId).Select(c => c.UriPrefixes).FirstOrDefaultAsync(ct)).UriPrefixes;
 
         var offered = await catalog.GetCatalogAsync(ct);
-        var result = new List<object>();
+        var result = new List<ApiProfile>();
         var listed = new HashSet<(string TrustDomain, string Profile)>();
         foreach (var grant in grants)
         {
             if (offered.Find(grant.TrustDomainName, grant.ProfileName) is not var (trustDomain, profile)) continue;
             // Two grants can mean one profile, when one was made under the name of a profile since merged into it.
             if (!listed.Add((trustDomain.Name, profile.Name))) continue;
-            result.Add(new
+            result.Add(new ApiProfile
             {
-                trustDomain = trustDomain.Name,
-                profile = profile.Name,
-                description = profile.Description,
-                certificateType = profile.CertificateType,
-                sanTypes = (profile.AllowedSanTypes ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(t => t.ToLowerInvariant()).ToArray(),
-                maxValidityDays = profile.ValidityDays,
-                serverMadeKey = trustDomain.ApiSoftwareP12,
-                p12IncludesRoot = trustDomain.ApiSoftwareP12 && trustDomain.ApiP12IncludesRoot,
-                keyAlgorithms = trustDomain.ApiSoftwareP12 ? profile.KeysTheCaMakes() : [],
+                TrustDomain = trustDomain.Name,
+                Profile = profile.Name,
+                Description = profile.Description,
+                CertificateType = profile.CertificateType,
+                SanTypes = [.. (profile.AllowedSanTypes ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(t => t.ToLowerInvariant())],
+                MaxValidityDays = profile.ValidityDays,
+                ServerMadeKey = trustDomain.ApiSoftwareP12,
+                P12IncludesRoot = trustDomain.ApiSoftwareP12 && trustDomain.ApiP12IncludesRoot,
+                KeyAlgorithms = trustDomain.ApiSoftwareP12 ? profile.KeysTheCaMakes() : [],
                 // Null when the CA is too old to say: any key is then put to the CA.
-                allowedKeys = profile.AllowedKeys,
-                defaultKey = profile.DefaultKey,
+                AllowedKeys = profile.AllowedKeys,
+                DefaultKey = profile.DefaultKey,
                 // Names of profiles merged into this one: an order under one of them is an order for this profile.
-                formerNames = profile.FormerNames,
-                uriPrefixes,
+                FormerNames = profile.FormerNames,
+                UriPrefixes = uriPrefixes,
             });
         }
         return result;

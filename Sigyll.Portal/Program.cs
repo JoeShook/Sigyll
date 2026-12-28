@@ -179,6 +179,7 @@ builder.Services.AddAcmeServer(builder.Configuration);
 
 // API access for apps: registration, the token endpoint (/connect/token) and the API it guards (/api/v1).
 builder.Services.AddApiAccess(builder.Configuration);
+builder.Services.AddApiOpenApi();
 
 // Account mail (confirm an address, reset a password) goes through the mail server in Portal:Email. With none
 // configured nothing is sent, and Development shows the confirmation link on the page instead.

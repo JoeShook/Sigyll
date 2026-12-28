@@ -178,7 +178,17 @@ public static class ApiAccess
                 sent.Count == 1 ? ", bound to its DPoP key" : "");
             return Results.SignIn(new ClaimsPrincipal(identity), properties: null,
                 OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
-        }).AllowAnonymous().DisableAntiforgery();
+        }).AllowAnonymous().DisableAntiforgery()
+            .WithName("requestToken").WithTags("Token")
+            .WithSummary("Get an access token")
+            .WithDescription(
+                "The OAuth 2.0 client credentials grant, with the app proving itself by a signed JWT " +
+                "(private_key_jwt, RFC 7523) and binding the token to a key of its own by a DPoP proof (RFC 9449). " +
+                "The token works for ten minutes. The address is also in `/.well-known/oauth-authorization-server`.")
+            .Accepts<ApiTokenRequest>("application/x-www-form-urlencoded")
+            .Produces<ApiTokenAnswer>()
+            .Produces<ApiTokenRefusal>(StatusCodes.Status400BadRequest)
+            .Produces<ApiTokenRefusal>(StatusCodes.Status401Unauthorized);
 
         var api = app.MapGroup("/api/v1")
             .RequireAuthorization(ApiPolicy)
@@ -201,6 +211,7 @@ public static class ApiAccess
             });
 
         api.MapApiCertificates();
+        app.MapApiOpenApi();
     }
 
     /// <summary>

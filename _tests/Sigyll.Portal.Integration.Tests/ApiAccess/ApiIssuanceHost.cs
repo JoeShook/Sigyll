@@ -148,14 +148,8 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
     /// </summary>
     public async Task<TestApiClient> ClientAsync(params (string TrustDomain, string Profile)[] grants)
     {
-        var email = $"owner-{Guid.NewGuid():N}@example.test";
-        await _app.CreateUserAsync(email);
-        var owner = Principal((await _app.FindUserAsync(email))!.Id, email);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var client = await WithAsync<ApiClientService, ApiClient>(s => s.RegisterAsync(owner, "Test app", TestKeys.Certificate(key)));
-        await WithAsync<ApiClientService>(s => s.ApproveAsync(Staff, client.Id));
-        foreach (var (trustDomain, profile) in grants)
-            await WithAsync<ApiClientService>(s => s.GrantAsync(Staff, client.Id, trustDomain, profile));
+        var (client, email) = await RegisterAsync(key, grants);
 
         // No cookies, no redirects; every request carries a DPoP proof, as the API asks.
         var dpop = new TestDpop.Handler(TestDpop.Key);
@@ -172,6 +166,25 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
         dpop.AccessToken = JsonDocument.Parse(body).RootElement.GetProperty("access_token").GetString();
         return new TestApiClient(client, email, http);
     }
+
+    /// <summary>
+    /// An app registered with <paramref name="key"/> as a self-signed certificate, approved, and granted each of
+    /// <paramref name="grants"/>. It holds no token: that is for whoever has the key to get.
+    /// </summary>
+    public async Task<(ApiClient Client, string OwnerEmail)> RegisterAsync(ECDsa key, params (string TrustDomain, string Profile)[] grants)
+    {
+        var email = $"owner-{Guid.NewGuid():N}@example.test";
+        await _app.CreateUserAsync(email);
+        var owner = Principal((await _app.FindUserAsync(email))!.Id, email);
+        var client = await WithAsync<ApiClientService, ApiClient>(s => s.RegisterAsync(owner, "Test app", TestKeys.Certificate(key)));
+        await WithAsync<ApiClientService>(s => s.ApproveAsync(Staff, client.Id));
+        foreach (var (trustDomain, profile) in grants)
+            await WithAsync<ApiClientService>(s => s.GrantAsync(Staff, client.Id, trustDomain, profile));
+        return (client, email);
+    }
+
+    /// <summary>An HTTP client on this portal that adds nothing of its own: no cookies, no redirects, no proofs.</summary>
+    public HttpClient Plain() => _factory.CreateDefaultClient(new Uri("https://localhost"));
 
     private static string Assertion(ApiClient client, ECDsa key)
     {

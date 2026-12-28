@@ -19,6 +19,8 @@ built or run; that is in [FEATURES.md](../FEATURES.md).
 | [Errors](errors.md) | The problem format and every code |
 | [Limits and repeats](limits-and-idempotency.md) | Rate limits, `Retry-After`, and sending a request again safely |
 | [Changelog](changelog.md) | What changed in each version of the API |
+| [openapi.json](openapi.json) | The whole contract as an OpenAPI 3.1 document: every route, field, header and refusal |
+| [Sample client](../../../samples/Sigyll.Portal.ApiSample) | A small C# client that uses nothing outside .NET. The portal's tests run it |
 
 ## At a glance
 
@@ -28,6 +30,7 @@ built or run; that is in [FEATURES.md](../FEATURES.md).
 | Token endpoint | `POST /connect/token` |
 | API routes | Under `/api/v1` |
 | Discovery | `GET /.well-known/oauth-authorization-server` |
+| OpenAPI document | `GET /api/v1/openapi.json`, open to anyone |
 | Authentication | OAuth 2.0 client credentials with a signed assertion (`private_key_jwt`, RFC 7523). No client secrets |
 | Token binding | DPoP (RFC 9449), required |
 | Scope | `certificates.issue` |
@@ -49,6 +52,20 @@ built or run; that is in [FEATURES.md](../FEATURES.md).
 | `POST /api/v1/certificates/{serialNumber}/renew` | [Renew a certificate](certificates.md#renew-a-certificate) |
 | `GET /api/v1/recipes` | [The recipes the app may run](recipes.md#list-recipes) |
 | `POST /api/v1/recipes/run` | [Run a recipe](recipes.md#run-a-recipe) |
+| `GET /api/v1/openapi.json` | [The OpenAPI document](#the-openapi-document). No token needed |
+
+## The OpenAPI document
+
+Every portal serves the contract of its own version at `GET /api/v1/openapi.json`, without a token. The copy in
+this folder, [openapi.json](openapi.json), is the same document for the version of the code it sits beside: the
+portal makes it from its routes and the types they answer with, and a test fails when the two differ. So the
+document cannot say one thing while the portal does another.
+
+It is OpenAPI 3.1. It describes all nine routes, the token endpoint included, every field of every request and
+answer, the `DPoP` and `Idempotency-Key` headers, and each refusal a route can answer with. Give it to a code
+generator or an AI assistant to write a client in any language; the pages here say why things are as they are,
+and [Authentication](authentication.md#signing-step-by-step-in-any-language) lists the signing steps a generator
+cannot work out from a schema.
 
 ## What an app can and cannot do
 
