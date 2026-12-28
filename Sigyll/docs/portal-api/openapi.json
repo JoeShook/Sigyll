@@ -1594,7 +1594,7 @@
           },
           "code": {
             "type": "string",
-            "description": "What to branch on. It does not change between versions, and new codes may be added: treat one you do not\r\nknow by its status. The codes: `invalid-request`, `issuance-refused`, `key-not-allowed`,\r\n`recipe-failed`, `revocation-refused` (400); `invalid-token`, `invalid-dpop-proof` (401);\r\n`client-not-approved`, `not-granted`,\r\n`server-made-key-not-allowed`, `recipe-not-offered`, `recipe-refused` (403);\r\n`not-found` (404); `request-in-progress`, `p12-not-retained`, `not-revocable`,\r\n`entry-gone` (409); `idempotency-key-reused` (422); `rate-limited` (429);\r\n`ca-unavailable` (502)."
+            "description": "What to branch on. It does not change between versions, and new codes may be added: treat one you do not know by its status. The codes: `invalid-request`, `issuance-refused`, `key-not-allowed`, `recipe-failed`, `revocation-refused` (400); `invalid-token`, `invalid-dpop-proof` (401); `client-not-approved`, `not-granted`, `server-made-key-not-allowed`, `recipe-not-offered`, `recipe-refused` (403); `not-found` (404); `request-in-progress`, `p12-not-retained`, `not-revocable`, `entry-gone` (409); `idempotency-key-reused` (422); `rate-limited` (429); `ca-unavailable` (502)."
           },
           "serialNumber": {
             "type": [
@@ -1902,7 +1902,7 @@
           },
           "revocable": {
             "type": "boolean",
-            "description": "False for a certificate no one can revoke: one signed by a CA made for it and thrown away (the\r\n`untrusted` fault). Asking to revoke it is refused."
+            "description": "False for a certificate no one can revoke: one signed by a CA made for it and thrown away (the `untrusted` fault). Asking to revoke it is refused."
           },
           "namePatterns": {
             "type": [
@@ -1912,14 +1912,14 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null\r\nwhen the certificate carries the names as they were sent."
+            "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null when the certificate carries the names as they were sent."
           },
           "fingerprint": {
             "type": [
               "null",
               "string"
             ],
-            "description": "Stands for everything that decides what the certificate is: the recipe's entry and what its profile puts\r\nin a certificate. Before a run it is the entry's as it is now; in a manifest, as it was when the\r\ncertificate was made. The two differ when a certificate made now would not be like the one held."
+            "description": "Stands for everything that decides what the certificate is: the recipe's entry and what its profile puts in a certificate. Before a run it is the entry's as it is now; in a manifest, as it was when the certificate was made. The two differ when a certificate made now would not be like the one held."
           }
         },
         "description": "One certificate of a recipe, as `GET /api/v1/recipes` describes it before a run."
@@ -2119,7 +2119,7 @@
           },
           "client_assertion": {
             "type": "string",
-            "description": "A JWT the app signs with its registered key. Header: `typ` `client-authentication+jwt`, `kid`\r\nthe key id the portal shows for the key, `alg` the key's algorithm. Claims: `iss` and `sub`\r\nthe client id, `aud` the portal's issuer (from `/.well-known/oauth-authorization-server`),\r\n`iat`, `exp` at most five minutes later, and a `jti` never used before."
+            "description": "A JWT the app signs with its registered key. Header: `typ` `client-authentication+jwt`, `kid` the key id the portal shows for the key, `alg` the key's algorithm. Claims: `iss` and `sub` the client id, `aud` the portal's issuer (from `/.well-known/oauth-authorization-server`), `iat`, `exp` at most five minutes later, and a `jti` never used before."
           }
         },
         "description": "What an app posts to the token endpoint, as `application/x-www-form-urlencoded`."
@@ -2277,7 +2277,7 @@
               "null",
               "string"
             ],
-            "description": "Why: `unspecified` (the same as leaving it out), `keyCompromise`, `affiliationChanged`,\r\n`superseded`, `cessationOfOperation` or `privilegeWithdrawn`."
+            "description": "Why: `unspecified` (the same as leaving it out), `keyCompromise`, `affiliationChanged`, `superseded`, `cessationOfOperation` or `privilegeWithdrawn`."
           }
         },
         "description": "What an API client may send with a revocation."
@@ -2605,7 +2605,7 @@
                 },
                 "revocable": {
                   "type": "boolean",
-                  "description": "False for a certificate no one can revoke: one signed by a CA made for it and thrown away (the\r\n`untrusted` fault). Asking to revoke it is refused."
+                  "description": "False for a certificate no one can revoke: one signed by a CA made for it and thrown away (the `untrusted` fault). Asking to revoke it is refused."
                 },
                 "namePatterns": {
                   "type": [
@@ -2615,14 +2615,14 @@
                   "additionalProperties": {
                     "type": "string"
                   },
-                  "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null\r\nwhen the certificate carries the names as they were sent."
+                  "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null when the certificate carries the names as they were sent."
                 },
                 "fingerprint": {
                   "type": [
                     "null",
                     "string"
                   ],
-                  "description": "Stands for everything that decides what the certificate is: the recipe's entry and what its profile puts\r\nin a certificate. Before a run it is the entry's as it is now; in a manifest, as it was when the\r\ncertificate was made. The two differ when a certificate made now would not be like the one held."
+                  "description": "Stands for everything that decides what the certificate is: the recipe's entry and what its profile puts in a certificate. Before a run it is the entry's as it is now; in a manifest, as it was when the certificate was made. The two differ when a certificate made now would not be like the one held."
                 }
               },
               "description": "One certificate in a run's `manifest.json`: what the recipe says of it, and what was made."
@@ -2801,7 +2801,7 @@
           },
           "revocable": {
             "type": "boolean",
-            "description": "False for a certificate no one can revoke: one signed by a CA made for it and thrown away (the\r\n`untrusted` fault). Asking to revoke it is refused."
+            "description": "False for a certificate no one can revoke: one signed by a CA made for it and thrown away (the `untrusted` fault). Asking to revoke it is refused."
           },
           "namePatterns": {
             "type": [
@@ -2811,14 +2811,14 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null\r\nwhen the certificate carries the names as they were sent."
+            "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null when the certificate carries the names as they were sent."
           },
           "fingerprint": {
             "type": [
               "null",
               "string"
             ],
-            "description": "Stands for everything that decides what the certificate is: the recipe's entry and what its profile puts\r\nin a certificate. Before a run it is the entry's as it is now; in a manifest, as it was when the\r\ncertificate was made. The two differ when a certificate made now would not be like the one held."
+            "description": "Stands for everything that decides what the certificate is: the recipe's entry and what its profile puts in a certificate. Before a run it is the entry's as it is now; in a manifest, as it was when the certificate was made. The two differ when a certificate made now would not be like the one held."
           }
         },
         "description": "One certificate in a run's `manifest.json`: what the recipe says of it, and what was made."

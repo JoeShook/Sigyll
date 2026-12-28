@@ -113,7 +113,7 @@ public sealed record ApiTokenRefusal
 /// serves it at <see cref="Path"/>; a copy is kept in <c>Sigyll/docs/portal-api/openapi.json</c>, and a test fails
 /// when the two differ.
 /// </summary>
-public static class ApiOpenApi
+public static partial class ApiOpenApi
 {
     public const string DocumentName = "v1";
     public const string Path = "/api/v1/openapi.json";
@@ -130,6 +130,13 @@ public static class ApiOpenApi
                 description.RelativePath is { } path
                 && (path.StartsWith("api/v1/", StringComparison.Ordinal) || path == ApiAccess.TokenPath.TrimStart('/'))
                 && path != Path.TrimStart('/');
+            // A comment that runs over several lines keeps its line breaks, and those are the build machine's:
+            // a description is one paragraph wherever the portal was built.
+            options.AddSchemaTransformer((schema, _, _) =>
+            {
+                Unwrap(schema);
+                return Task.CompletedTask;
+            });
             options.AddDocumentTransformer(DescribeAsync);
         });
 
@@ -311,6 +318,19 @@ public static class ApiOpenApi
             }
         }
     }
+
+    private static void Unwrap(IOpenApiSchema? schema)
+    {
+        if (schema is not OpenApiSchema found)
+            return;
+        if (found.Description is { } said)
+            found.Description = LineBreaks().Replace(said, " ").Trim();
+        foreach (var property in found.Properties?.Values ?? [])
+            Unwrap(property);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\s*\r?\n\s*")]
+    private static partial System.Text.RegularExpressions.Regex LineBreaks();
 
     private static void Header(OpenApiResponse response, string name, string description, JsonSchemaType type)
     {

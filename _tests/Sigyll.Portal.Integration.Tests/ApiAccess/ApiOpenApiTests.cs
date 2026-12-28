@@ -48,6 +48,10 @@ public class ApiOpenApiTests(PortalApp app)
         var served = await DocumentAsync(host);
         var path = CheckedInPath();
 
+        // Nothing in it depends on where the portal was built: no line break from a comment's wrapping.
+        served.ShouldNotContain("\\r");
+        served.ShouldNotContain("\\n");
+
         if (Environment.GetEnvironmentVariable(WriteVariable) == "1")
         {
             await File.WriteAllTextAsync(path, served);
