@@ -146,6 +146,32 @@ public class RecipesPostgresTests(SigyllApp app)
     }
 
     [Fact]
+    public async Task ARecipeWithAKeyItsProfileNoLongerAllows_IsRefusedForAnApp_AndLeavesNoCertificateBehind()
+    {
+        var lab = await Lab.CreateAsync(app);
+        await lab.OfferAsync();
+        await lab.WithDbAsync(async db =>
+        {
+            // The recipe has an RSA-2048 certificate; its first one is ECDSA-P256, which stays allowed.
+            (await db.CertificateProfiles.SingleAsync(p => p.Name == lab.Client)).AllowedKeys = "ECDSA-P384";
+            await db.SaveChangesAsync();
+        });
+
+        using var ra = app.RaClient();
+        var answer = await ra.PostAsJsonAsync("/api/ra/run-recipe-for-client", new RecipeRunApiRequest
+        {
+            TrustDomainName = lab.TrustDomainName, RecipeName = lab.RecipeName, ClientRef = "client-1", P12Password = Password,
+            RequestedSans = [new ApiSanEntry { Type = "Uri", Value = "https://app.example.test/client" }],
+        });
+
+        answer.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await answer.Content.ReadFromJsonAsync<RecipeRunApiResult>())!.Error!
+            .ShouldContain($"Certificate Profile '{lab.Client}' does not allow a RSA-2048 key.");
+        await lab.WithDbAsync(async db =>
+            (await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId && !c.IsRevoked)).ShouldBe(0));
+    }
+
+    [Fact]
     public async Task TheDatabase_KeepsARecipesRowsInStep_WithItsProfilesAndTrustDomains()
     {
         var lab = await Lab.CreateAsync(app);

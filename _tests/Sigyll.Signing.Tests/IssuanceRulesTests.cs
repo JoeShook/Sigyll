@@ -672,6 +672,79 @@ public class IssuanceRulesTests
         ProfileKeys.AllowedBy(saved).ShouldBe(["RSA-2048", "ECDSA-P384", "ML-DSA-65"]);
     }
 
+    [Fact]
+    public async Task AKeyBesidesTheDefault_IsIssued_ByEveryWayIn_WhenTheProfileAllowsIt()
+    {
+        await SeedAsync();
+        await AllowKeysAsync("ECDSA-P256");
+        var made = new Dictionary<string, string>();
+        void Made(string way, string? certificatePem)
+        {
+            using var certificate = X509Certificate2.CreateFromPem(certificatePem.ShouldNotBeNull(way));
+            made[way] = ProfileKeys.NameOf(certificate.PublicKey);
+        }
+
+        var byOperator = OperatorRequest();
+        byOperator.KeyAlgorithm = "ECDSA-P256";
+        var issued = await Core().IssueCertificateAsync(byOperator);
+        issued.Success.ShouldBeTrue(issued.Error);
+        using (var stored = await StoredAsync(issued.EntityId!.Value))
+            Made("operator", stored.ExportCertificatePem());
+
+        var csr = await Core().IssueCertificateFromCsrAsync(CsrRequest());
+        csr.Success.ShouldBeTrue(csr.Error);
+        Made("csr", csr.CertificatePem);
+
+        var orderWithCsr = Order();
+        orderWithCsr.CsrPem = NewCsr();
+        var ordered = await Orders().IssueAsync(orderWithCsr);
+        ordered.Success.ShouldBeTrue(ordered.Error);
+        Made("order with a csr", ordered.CertificatePem);
+
+        var orderWithKey = Order();
+        orderWithKey.KeyAlgorithm = "ECDSA-P256";
+        orderWithKey.P12Password = Password;
+        ordered = await Orders().IssueAsync(orderWithKey);
+        ordered.Success.ShouldBeTrue(ordered.Error);
+        Made("order for a key", ordered.CertificatePem);
+
+        var recipe = await RunRecipeAsync();
+        recipe.Success.ShouldBeTrue(recipe.Error);
+        Made("recipe", recipe.Entries.Single().Certificate.CertificatePem);
+
+        made.Count.ShouldBe(5);
+        made.Values.ShouldAllBe(key => key == "ECDSA-P256");
+    }
+
+    [Fact]
+    public async Task ACsr_IsHeldToTheSizeOfItsKey_NotOnlyItsKind()
+    {
+        await SeedAsync();
+        await AllowKeysAsync("ECDSA-P384");
+        CsrIssuanceRequest With(AsymmetricAlgorithm key)
+        {
+            var request = CsrRequest();
+            request.CsrPem = key is RSA rsa
+                ? new CertificateRequest("CN=csr", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSigningRequestPem()
+                : new CertificateRequest("CN=csr", (ECDsa)key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+            return request;
+        }
+        using var rsa2048 = RSA.Create(2048);
+        using var rsa3072 = RSA.Create(3072);
+        using var p384 = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        using var p521 = ECDsa.Create(ECCurve.NamedCurves.nistP521);
+
+        (await Core().IssueCertificateFromCsrAsync(With(rsa2048))).Success.ShouldBeTrue();
+        (await Core().IssueCertificateFromCsrAsync(With(p384))).Success.ShouldBeTrue();
+        // A larger key than an allowed one is another key: it is not on the list.
+        (await Core().IssueCertificateFromCsrAsync(With(rsa3072))).Error
+            .ShouldBe("Certificate Profile 'Client' does not allow a RSA-3072 key. It allows: RSA-2048, ECDSA-P384.");
+        (await Core().IssueCertificateFromCsrAsync(With(p521))).Error
+            .ShouldBe("Certificate Profile 'Client' does not allow a ECDSA-P521 key. It allows: RSA-2048, ECDSA-P384.");
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.Count().ShouldBe(2);
+    }
+
     // ---- requests ----
 
     private CertificateIssuanceRequest OperatorRequest() => new()

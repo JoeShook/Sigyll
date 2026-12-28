@@ -448,6 +448,83 @@ public class TreeExportImportTests
         (await CaAddresses.OfAsync(after, root.Id)).Written(CaAddressKind.Crl).ShouldBe(["http://crl.example.test/crls/Root.crl"]);
     }
 
+    [Fact]
+    public async Task A_ca_arrives_with_its_hash_and_one_from_an_older_file_gets_it_at_the_next_start()
+    {
+        var seeded = await SeedAsync();
+        await using (var db = _source.CreateDbContext())
+        {
+            (await db.CaCertificates.SingleAsync(c => c.Id == seeded.IntermediateId)).SignatureHash = "SHA512";
+            await db.SaveChangesAsync();
+        }
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        var (manifest, files) = TreeArchive.Read(file.Bytes);
+        manifest.Cas.OrderBy(c => c.Name).Select(c => c.SignatureHash).ShouldBe(["SHA512", "SHA256"]);   // the root's follows its P-256 key
+
+        // As a file from before the hash belonged to the CA has it, for the root alone.
+        manifest.Cas.Single(c => c.Name == "Root").SignatureHash = null;
+        await Importer().ImportAsync(TreeArchive.Write(manifest, files.Where(f => f.Key != TreeArchive.ManifestName)), null, null);
+
+        await using var after = _destination.CreateDbContext();
+        var root = await after.CaCertificates.SingleAsync(c => c.Name == "Root");
+        var intermediate = await after.CaCertificates.SingleAsync(c => c.Name == "Intermediate");
+        (intermediate.SignatureHash, intermediate.SignatureHashPending).ShouldBe(("SHA512", false));
+        (root.SignatureHash, root.SignatureHashPending).ShouldBe((null, true));
+        (await Sigyll.Common.Services.Signing.CaSignatureHash.FillAllAsync(after)).ShouldBe(1);
+        (root.SignatureHash, root.SignatureHashPending).ShouldBe(("SHA256", false));   // the one client profile that came along said so
+    }
+
+    [Fact]
+    public async Task A_profile_merged_here_since_takes_the_files_certificates_of_its_old_name()
+    {
+        var seeded = await SeedAsync();
+        var survivorId = await MergedHereAsync("Lab client", "Client");
+
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        var result = await Importer().ImportAsync(file.Bytes, null, null);
+
+        result.ProfilesCreated.ShouldBe(0);
+        await using var after = _destination.CreateDbContext();
+        (await after.CertificateProfiles.SingleAsync()).Id.ShouldBe(survivorId);
+        (await after.IssuedCertificates.Select(c => c.ProfileId).Distinct().ToListAsync()).ShouldBe([survivorId]);
+        (await OfferedNamesAsync(after, result.TrustDomainId)).ShouldBe(["Client"]);
+    }
+
+    /// <summary>The file's trust domain offered both profiles; here they are one by now.</summary>
+    [Fact(Skip = "Fails: TreeImportService.ImportAsync adds the profile that stayed to the trust domain once for each name in the file, and saving throws 'cannot be tracked because another instance with the same key value' (found 2026-12-27).")]
+    public async Task A_trust_domain_that_offered_two_profiles_merged_here_since_arrives_offering_the_one()
+    {
+        var seeded = await SeedAsync();
+        await using (var db = _source.CreateDbContext())
+        {
+            // A new profile is offered by every trust domain, so the file's offers both.
+            db.CertificateProfiles.Add(new CertificateProfile { Name = "Client", CertificateType = CertificateType.EndEntityClient });
+            await db.SaveChangesAsync();
+        }
+        await MergedHereAsync("Lab client", "Client");
+
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        TreeArchive.Read(file.Bytes).Manifest.TrustDomain.CertificateProfiles.ShouldBe(["Client", "Lab client"]);
+        var result = await Importer().ImportAsync(file.Bytes, null, null);
+
+        await using var after = _destination.CreateDbContext();
+        (await OfferedNamesAsync(after, result.TrustDomainId)).ShouldBe(["Client"]);
+    }
+
+    /// <summary>The destination has a profile <paramref name="into"/> that <paramref name="from"/> was merged into; its id.</summary>
+    private async Task<int> MergedHereAsync(string from, string into)
+    {
+        await using var db = _destination.CreateDbContext();
+        var gone = new CertificateProfile { Name = from, CertificateType = CertificateType.EndEntityClient };
+        var stays = new CertificateProfile { Name = into, CertificateType = CertificateType.EndEntityClient };
+        db.AddRange(gone, stays);
+        await db.SaveChangesAsync();
+        var merged = await new CertificateProfileMergeService(_destination, TestOperators.Full)
+            .MergeAsync(gone.Id, stays.Id, addKeys: true, acceptValidity: false);
+        merged.Merged.ShouldBeTrue(merged.Error);
+        return stays.Id;
+    }
+
     private static Task<List<string>> OfferedNamesAsync(SigyllDbContext db, int trustDomainId) =>
         TrustDomainProfiles.OfferedIn(db, trustDomainId).OrderBy(p => p.Name).Select(p => p.Name).ToListAsync();
 

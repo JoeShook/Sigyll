@@ -33,6 +33,7 @@
     <Compile Include="..\Sigyll.Integration.Tests\Browser.cs" Link="Browser.cs" />
     <Compile Include="..\Sigyll.Integration.Tests\FlywaySchema.cs" Link="FlywaySchema.cs" />
     <Compile Include="..\Sigyll.Integration.Tests\InlineScripts.cs" Link="InlineScripts.cs" />
+    <Compile Include="..\Sigyll.Integration.Tests\LinuxContainer.cs" Link="LinuxContainer.cs" />
   </ItemGroup>
 
 </Project>

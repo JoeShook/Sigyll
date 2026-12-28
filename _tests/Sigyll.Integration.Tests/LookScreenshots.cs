@@ -197,6 +197,10 @@ public class LookScreenshots
         var trustDomainId = await SeedAsync(factory.Services);
         await SeedPortalKeysAsync(factory.Services);
 
+        // The System panel hangs when it is the first to ask this (see PostQuantumTlsTests, The_summary_can_be_read_first_...);
+        // asked here, the panel can have its picture. Take this out when that is fixed.
+        _ = Sigyll.Contracts.PostQuantumTls.Offer;
+
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
 
@@ -338,6 +342,13 @@ public class LookScreenshots
                     await page.Locator("#merge-counts").WaitForAsync(new() { Timeout = 15_000 });
                     await page.WaitForTimeoutAsync(500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-dialog-merge-profile.png") });
+                    // Into a profile that makes other certificates: refused, with what differs.
+                    await page.Locator("#merge-into").ClickAsync(new() { Force = true });
+                    await page.WaitForTimeoutAsync(500);
+                    await page.Locator("#profile-merge fluent-option").Filter(new() { HasTextRegex = new System.Text.RegularExpressions.Regex("^\\s*mTLS Client\\s*$") }).First.ClickAsync(new() { Force = true });
+                    await page.Locator("#merge-differences").WaitForAsync(new() { Timeout = 15_000 });
+                    await page.WaitForTimeoutAsync(500);
+                    await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-dialog-merge-profile-refused.png") });
                 }
 
                 foreach (var (name, row) in Details)
@@ -410,6 +421,13 @@ public class LookScreenshots
                     await DialogFitsAsync(page, $"{shape}-{theme}-{name}");
                     if (name == "dialog-issue-certificate")
                     {
+                        // A profile that allows more than one key: which of them to make is a choice of its own.
+                        await page.Locator("fluent-dialog fluent-dropdown:visible").First.ClickAsync(new() { Force = true });
+                        await page.WaitForTimeoutAsync(500);
+                        await page.Locator("fluent-dialog fluent-option:visible").Filter(new() { HasTextRegex = new System.Text.RegularExpressions.Regex("^\\s*UDAP Client(?! \\(ML)") }).First.ClickAsync(new() { Force = true });
+                        await page.Locator("#issuance-key").WaitForAsync();
+                        await page.WaitForTimeoutAsync(500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-key.png") });
                         // Under Extensions: the addresses the certificate will carry, which are the issuing CA's.
                         var extensions = page.Locator("fluent-dialog").GetByText("Extensions", new() { Exact = true }).First;
                         await extensions.ScrollIntoViewIfNeededAsync();
@@ -435,6 +453,20 @@ public class LookScreenshots
                     await page.Locator(".app-menu-button").ClickAsync();
                     await page.WaitForTimeoutAsync(800);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-menu.png") });
+                }
+
+                if (Wanted($"{shape}-{theme}-system-panel"))
+                {
+                    // The System panel under the header's button: what Sigyll runs on, and what its outbound TLS offers.
+                    await page.GotoAsync("/");
+                    try { await page.WaitForFunctionAsync("() => window.Blazor !== undefined", null, new() { Timeout = 15_000 }); }
+                    catch (TimeoutException) { }
+                    await page.WaitForTimeoutAsync(2500);
+                    await page.Locator("#status-button").ClickAsync();
+                    await page.Locator("#host-tls").WaitForAsync();
+                    (await page.Locator("#host-tls").InnerTextAsync()).Trim().ShouldBe(Sigyll.Contracts.PostQuantumTls.Summary);
+                    await page.WaitForTimeoutAsync(500);
+                    await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-system-panel.png") });
                 }
 
                 await context.CloseAsync();

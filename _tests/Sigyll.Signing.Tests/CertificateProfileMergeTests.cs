@@ -203,6 +203,129 @@ public class CertificateProfileMergeTests
             .ShouldEndWith("'Client for two years' was valid for 730 days; 'Client' stays at 365.");
     }
 
+    /// <summary>
+    /// Every setting that changes the certificate, or how a request for it is handled, stops a merge on its own and
+    /// is named in the refusal. The settings that decide nothing any more (hash, address layouts) do not.
+    /// </summary>
+    [Theory]
+    [InlineData(nameof(CertificateProfile.IsKeyUsageCritical), false, "Key usage critical: 'Other' has no, 'Client' has yes.")]
+    [InlineData(nameof(CertificateProfile.IsExtendedKeyUsageCritical), true, "Extended key usage critical: 'Other' has yes, 'Client' has no.")]
+    [InlineData(nameof(CertificateProfile.IsBasicConstraintsCa), true, "CA (basic constraints): 'Other' has yes, 'Client' has no.")]
+    [InlineData(nameof(CertificateProfile.IsBasicConstraintsCritical), false, "Basic constraints critical: 'Other' has no, 'Client' has yes.")]
+    [InlineData(nameof(CertificateProfile.PathLengthConstraint), 1, "Path length: 'Other' has 1, 'Client' has none.")]
+    [InlineData(nameof(CertificateProfile.SubjectAltNameTypes), "DNS", "SAN types: 'Other' has DNS, 'Client' has none.")]
+    [InlineData(nameof(CertificateProfile.IncludeCdp), true, "CRL address included: 'Other' has yes, 'Client' has no.")]
+    [InlineData(nameof(CertificateProfile.IncludeAia), true, "Issuer address included: 'Other' has yes, 'Client' has no.")]
+    [InlineData(nameof(CertificateProfile.AllowAutoIssue), true, "Issued without review: 'Other' has yes, 'Client' has no.")]
+    [InlineData(nameof(CertificateProfile.HashAlgorithm), "SHA512", null)]
+    [InlineData(nameof(CertificateProfile.CdpUrlTemplate), "http://old.example.test/{CAName}.crl", null)]
+    [InlineData(nameof(CertificateProfile.AiaUrlTemplate), "http://old.example.test/{CAName}.cer", null)]
+    [InlineData(nameof(CertificateProfile.Description), "Something else", null)]
+    public async Task OneDifferentSetting_StopsAMerge_WhenItChangesTheCertificate(string setting, object value, string? reason)
+    {
+        int fromId, intoId;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var from = Profile("Other", "RSA", 2048, null);
+            typeof(CertificateProfile).GetProperty(setting)!.SetValue(from, value);
+            var into = Profile("Client", "RSA", 2048, null);
+            db.AddRange(from, into);
+            await db.SaveChangesAsync();
+            (fromId, intoId) = (from.Id, into.Id);
+        }
+
+        var result = await Service().MergeAsync(fromId, intoId, addKeys: true, acceptValidity: true);
+
+        result.Merged.ShouldBe(reason == null, result.Error);
+        if (reason != null)
+            result.Error.ShouldBe($"'Other' and 'Client' make different certificates, so they can't be merged. {reason}");
+        await using var after = _dbFactory.CreateDbContext();
+        (await after.CertificateProfiles.CountAsync()).ShouldBe(reason == null ? 1 : 2);
+    }
+
+    /// <summary>
+    /// A setting added to a profile later has to be placed: compared by a merge, or listed here as one that does not
+    /// change the certificate. Without this a new setting would be dropped by a merge and nobody told.
+    /// </summary>
+    [Fact]
+    public void EverySettingOfAProfile_IsEitherComparedByAMerge_OrKnownNotToChangeTheCertificate()
+    {
+        string[] compared =
+        [
+            nameof(CertificateProfile.CertificateType), nameof(CertificateProfile.KeyUsageFlags), nameof(CertificateProfile.IsKeyUsageCritical),
+            nameof(CertificateProfile.ExtendedKeyUsageOids), nameof(CertificateProfile.IsExtendedKeyUsageCritical),
+            nameof(CertificateProfile.CertificatePolicyOids), nameof(CertificateProfile.IsBasicConstraintsCa),
+            nameof(CertificateProfile.IsBasicConstraintsCritical), nameof(CertificateProfile.PathLengthConstraint),
+            nameof(CertificateProfile.SubjectAltNameTypes), nameof(CertificateProfile.SubjectTemplate), nameof(CertificateProfile.IncludeCdp),
+            nameof(CertificateProfile.IncludeAia), nameof(CertificateProfile.AllowAutoIssue), nameof(CertificateProfile.RequiresRaApproval),
+        ];
+        string[] askedAbout =   // the operator is asked: the keys that come along, and the validity
+        [
+            nameof(CertificateProfile.KeyAlgorithm), nameof(CertificateProfile.KeySize), nameof(CertificateProfile.EcdsaCurve),
+            nameof(CertificateProfile.AllowedKeys), nameof(CertificateProfile.ValidityDays),
+        ];
+        string[] notInTheCertificate =
+        [
+            nameof(CertificateProfile.Id), nameof(CertificateProfile.Name), nameof(CertificateProfile.Description), nameof(CertificateProfile.IsPreset),
+            nameof(CertificateProfile.CreatedAt), nameof(CertificateProfile.HashAlgorithm), nameof(CertificateProfile.CdpUrlTemplate),
+            nameof(CertificateProfile.AiaUrlTemplate), nameof(CertificateProfile.IssuedCertificates), nameof(CertificateProfile.SanLists),
+            nameof(CertificateProfile.FormerNames),
+        ];
+
+        typeof(CertificateProfile).GetProperties().Select(p => p.Name)
+            .ShouldBe([.. compared, .. askedAbout, .. notInTheCertificate], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task MergingTwiceInARow_LeavesEveryOldNameLeadingToTheLastProfile()
+    {
+        int firstId, secondId, lastId;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var first = Profile("First", "RSA", 2048, null);
+            var second = Profile("Second", "ECDSA", 0, "nistP256");
+            var last = Profile("Last", "ECDSA", 0, "nistP384");
+            db.AddRange(first, second, last);
+            await db.SaveChangesAsync();
+            (firstId, secondId, lastId) = (first.Id, second.Id, last.Id);
+        }
+
+        (await Service().MergeAsync(firstId, secondId, addKeys: true, acceptValidity: false)).Merged.ShouldBeTrue();
+        // The other way round is the same profile again, which is gone.
+        (await Service().MergeAsync(firstId, lastId, true, false)).Error.ShouldBe("Choose two different Certificate Profiles that both still exist.");
+        (await Service().MergeAsync(secondId, lastId, addKeys: true, acceptValidity: false)).Merged.ShouldBeTrue();
+
+        await using var after = _dbFactory.CreateDbContext();
+        foreach (var name in new[] { "First", "Second", "Last" })
+            (await CertificateProfileNames.FindAsync(after, name)).ShouldNotBeNull(name).Id.ShouldBe(lastId);
+        ProfileKeys.AllowedBy(await after.CertificateProfiles.SingleAsync()).ShouldBe(["ECDSA-P384", "RSA-2048", "ECDSA-P256"]);
+    }
+
+    [Fact]
+    public async Task KeysTheOneThatStaysCannotUse_AreNotAdded_AndWithoutThemTheMergeGoesAhead()
+    {
+        int fromId, intoId;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            // Asks for key encipherment, which ML-DSA cannot do: such a profile could be stored before lists were checked.
+            var from = Profile("Client (ML-DSA-65)", "ML-DSA-65", 65, null);
+            var into = Profile("Client", "RSA", 2048, null);
+            from.KeyUsageFlags = into.KeyUsageFlags = (int)(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment);
+            db.AddRange(from, into);
+            await db.SaveChangesAsync();
+            (fromId, intoId) = (from.Id, into.Id);
+        }
+
+        (await Service().MergeAsync(fromId, intoId, addKeys: true, acceptValidity: false)).Error.ShouldNotBeNull()
+            .ShouldStartWith("The keys 'Client (ML-DSA-65)' allows can't be added to 'Client'. ML-DSA-65: ML-DSA only signs");
+        (await Service().MergeAsync(fromId, intoId, addKeys: false, acceptValidity: false)).Merged.ShouldBeTrue();
+
+        await using var after = _dbFactory.CreateDbContext();
+        ProfileKeys.AllowedBy(await after.CertificateProfiles.SingleAsync()).ShouldBe(["RSA-2048"]);
+        (await after.AuditEvents.SingleAsync(e => e.Action == AuditActions.CertificateProfileMerged)).Detail!
+            .ShouldEndWith("Keys 'Client (ML-DSA-65)' allowed that it does not: ML-DSA-65.");
+    }
+
     // ---- seed ----
 
     private static CertificateProfile Profile(

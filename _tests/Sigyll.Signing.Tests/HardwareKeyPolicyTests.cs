@@ -221,6 +221,70 @@ public class HardwareKeyPolicyTests
         keys.LastPurpose.ShouldBe(expected);
     }
 
+    /// <summary>
+    /// With the CA's key in a key service, its certificate, a leaf and its CRL are signed there with the hash that
+    /// goes with the key. A key service such as Cloud KMS takes no other for a P-384 key.
+    /// </summary>
+    [Fact]
+    public async Task ACaInAKeyService_SignsItsCertificateLeavesAndCrl_WithTheHashThatGoesWithItsKey()
+    {
+        const string ecdsaSha384 = "1.2.840.10045.4.3.3";
+        var seed = await SeedAsync(requireHardwareKeys: false);
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var profile = await db.CertificateProfiles.SingleAsync(p => p.Id == seed.RootProfileId);
+            (profile.KeyAlgorithm, profile.KeySize, profile.EcdsaCurve) = ("ECDSA", 0, "nistP384");
+            await db.SaveChangesAsync();
+        }
+        var keys = new FakeKeyService(CertSecurityLevel.CloudHsm);
+
+        var root = await Service(keys).IssueCertificateAsync(Root(seed));
+        root.Success.ShouldBeTrue(root.Error);
+        var leaf = await Service(keys).IssueCertificateAsync(Leaf(seed, root.EntityId!.Value, local: true));
+        leaf.Success.ShouldBeTrue(leaf.Error);
+        var crl = await new Sigyll.Common.Services.Jobs.CrlGenerationService(_dbFactory, TestOperators.Full,
+            NullLogger<Sigyll.Common.Services.Jobs.CrlGenerationService>.Instance, keys).GenerateCrlAsync(root.EntityId.Value);
+        crl.IsSuccess.ShouldBeTrue();
+
+        await using var after = _dbFactory.CreateDbContext();
+        using var rootCertificate = X509Certificate2.CreateFromPem((await after.CaCertificates.SingleAsync()).X509CertificatePem);
+        using var leafCertificate = X509Certificate2.CreateFromPem((await after.IssuedCertificates.SingleAsync()).X509CertificatePem);
+        rootCertificate.SignatureAlgorithm.Value.ShouldBe(ecdsaSha384);
+        leafCertificate.SignatureAlgorithm.Value.ShouldBe(ecdsaSha384);
+        var list = new Org.BouncyCastle.X509.X509CrlParser().ReadCrl((await after.Crls.SingleAsync()).RawBytes);
+        list.SigAlgOid.ShouldBe(ecdsaSha384);
+        Should.NotThrow(() => list.Verify(new Org.BouncyCastle.X509.X509CertificateParser().ReadCertificate(rootCertificate.RawData).GetPublicKey()));
+    }
+
+    /// <summary>The key a profile allows besides its default is made in the key service too, and one it does not allow is not.</summary>
+    [Fact]
+    public async Task AKeyMadeInAKeyService_IsHeldToTheProfilesListToo()
+    {
+        var seed = await SeedAsync(requireHardwareKeys: true);
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.CertificateProfiles.SingleAsync(p => p.Id == seed.RootProfileId)).AllowedKeys = "ECDSA-P384";
+            await db.SaveChangesAsync();
+        }
+        var keys = new FakeKeyService(CertSecurityLevel.CloudHsm);
+
+        var refused = Root(seed);
+        refused.KeyAlgorithm = "ECDSA-P256";
+        (await Service(keys).IssueCertificateAsync(refused)).Error
+            .ShouldBe("Certificate Profile 'Root' does not allow a ECDSA-P256 key. It allows: RSA-2048, ECDSA-P384.");
+        keys.KeysMade.ShouldBe(0);
+
+        var allowed = Root(seed);
+        allowed.KeyAlgorithm = "ECDSA-P384";
+        var made = await Service(keys).IssueCertificateAsync(allowed);
+        made.Success.ShouldBeTrue(made.Error);
+        await using var after = _dbFactory.CreateDbContext();
+        var ca = await after.CaCertificates.SingleAsync();
+        using var certificate = X509Certificate2.CreateFromPem(ca.X509CertificatePem);
+        ProfileKeys.NameOf(certificate.PublicKey).ShouldBe("ECDSA-P384");
+        (ca.KeyAlgorithm, ca.KeySize).ShouldBe(("ECDSA", 384));
+    }
+
     [Theory]
     [InlineData("HSM", CertSecurityLevel.CloudHsm)]
     [InlineData(null, CertSecurityLevel.CloudHsm)]
@@ -354,8 +418,17 @@ public class HardwareKeyPolicyTests
             return key with { Provider = ProviderName };
         }
 
-        public Task<byte[]> SignDataAsync(byte[] data, HashAlgorithmName hashAlgorithm, SigningKeyReference keyRef,
-            CancellationToken ct = default) => _keys.SignDataAsync(data, hashAlgorithm, keyRef, ct);
+        // An ECDSA signature comes back as DER, as every key service hands it over; the in-memory keys give r and s side by side.
+        public async Task<byte[]> SignDataAsync(byte[] data, HashAlgorithmName hashAlgorithm, SigningKeyReference keyRef,
+            CancellationToken ct = default)
+        {
+            var signature = await _keys.SignDataAsync(data, hashAlgorithm, keyRef, ct);
+            if (!keyRef.KeyAlgorithm.Equals("ECDSA", StringComparison.OrdinalIgnoreCase)) return signature;
+            var half = signature.Length / 2;
+            return new Org.BouncyCastle.Asn1.DerSequence(
+                new Org.BouncyCastle.Asn1.DerInteger(new Org.BouncyCastle.Math.BigInteger(1, signature, 0, half)),
+                new Org.BouncyCastle.Asn1.DerInteger(new Org.BouncyCastle.Math.BigInteger(1, signature, half, half))).GetDerEncoded();
+        }
 
         // A fresh public-key object each call, as a real key service returns; callers dispose it.
         public async Task<AsymmetricAlgorithm> GetPublicKeyAsync(SigningKeyReference keyRef, CancellationToken ct = default)
