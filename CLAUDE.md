@@ -86,6 +86,7 @@ The DB/schema name is lowercase **`sigil`** (see Conventions → case-sensitive 
 
 ## Conventions & gotchas (learned the hard way)
 - **Naming is settled — read `Sigyll/docs/NAMING.md` before renaming anything.** Issuance definitions are **Certificate Profiles** (never "templates"; that word is kept for string templates such as `SubjectTemplate`/`CdpUrlTemplate`, and for DID Templates). Groups of CA hierarchies are **Trust Domains** (never "CA pools", "trust communities" or "realms"). The doc holds the standards, product and healthcare-framework evidence (2026-10-22); revisit it, don't re-argue from taste.
+- **The portal's API for apps (`/api/v1`, `/connect/token`) is documented for client developers in `Sigyll/docs/portal-api/`.** Any change an app can see (a route, a field, a problem code, a limit, a default) updates those pages and adds a line to `changelog.md` under the version that ships it, in the same PR. `FEATURES.md` keeps the operator's side.
 - **Tests: use Shouldly (MIT), never FluentAssertions** — FA v8 is paid for commercial use, and this code is used in a for-profit solution.
 - **Case-sensitive heritage**: the Sigil→Sigyll rename replaced capital `Sigil` only. Lowercase `sigil` was preserved on purpose because it ties to persisted/external state — do NOT blindly "fix" these:
   - PostgreSQL DB/user/schema name `sigil`
