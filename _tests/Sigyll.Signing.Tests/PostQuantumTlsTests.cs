@@ -143,7 +143,7 @@ public class PostQuantumTlsTests
     /// The status pages read the summary while they are drawn, on a circuit that runs one thing at a time: what is
     /// posted to it waits until the drawing is done. The first reader of a process must not wait for that.
     /// </summary>
-    [Fact(Skip = "Fails: PostQuantumTls waits on ProbeAsync with the circuit's context captured, so the admin's System panel and the portal's System status hang unless Tls:PostQuantumOnly is on.")]
+    [Fact]
     public void The_summary_can_be_read_first_while_a_page_is_drawn()
     {
         // The answer is kept for the life of the process, so this needs a copy of the class nobody has asked yet.

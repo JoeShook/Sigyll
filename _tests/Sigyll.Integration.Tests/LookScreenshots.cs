@@ -197,10 +197,6 @@ public class LookScreenshots
         var trustDomainId = await SeedAsync(factory.Services);
         await SeedPortalKeysAsync(factory.Services);
 
-        // The System panel hangs when it is the first to ask this (see PostQuantumTlsTests, The_summary_can_be_read_first_...);
-        // asked here, the panel can have its picture. Take this out when that is fixed.
-        _ = Sigyll.Contracts.PostQuantumTls.Offer;
-
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
 

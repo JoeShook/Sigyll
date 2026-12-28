@@ -766,6 +766,8 @@ try
 catch (Exception ex) when (ex is not HostAbortedException)
 {
     Log.Fatal(ex, "Application terminated unexpectedly");
+    // Whatever started Sigyll must see that it did not start.
+    Environment.ExitCode = 1;
 }
 finally
 {

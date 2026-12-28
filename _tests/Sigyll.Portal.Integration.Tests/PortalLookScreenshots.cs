@@ -160,6 +160,9 @@ public class PortalLookScreenshots(PortalApp app)
                     await page.EvaluateAsync("mode => localStorage.setItem('fluentui-blazor:theme-settings', JSON.stringify({ mode }))", theme);
                     await page.ReloadAsync();
                     await page.WaitForTimeoutAsync(2500);
+                    // A status page still showing its spinner is a failure, not a picture.
+                    if (name == "system-status")
+                        await page.GetByTestId("status-tls").WaitForAsync();
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-{name}.png") });
                     if (name == "ca-connection")
                     {

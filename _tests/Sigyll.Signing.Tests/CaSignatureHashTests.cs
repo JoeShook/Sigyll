@@ -200,7 +200,7 @@ public class CaSignatureHashTests
     }
 
     /// <summary>A profile that names no curve makes a P-384 key (<see cref="ProfileKeys.DefaultOf"/> says so too).</summary>
-    [Fact(Skip = "Fails: CaSignatureHash.ForKeyOf(profile) goes by KeySize when no curve is set, so the root's own signature is SHA-256 over a P-384 key.")]
+    [Fact]
     public async Task ARootFromAProfileWithoutACurve_SignsItselfWithTheHashThatGoesWithTheKeyItGot()
     {
         int trustDomainId;

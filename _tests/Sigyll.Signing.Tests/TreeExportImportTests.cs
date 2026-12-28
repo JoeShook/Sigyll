@@ -491,7 +491,7 @@ public class TreeExportImportTests
     }
 
     /// <summary>The file's trust domain offered both profiles; here they are one by now.</summary>
-    [Fact(Skip = "Fails: TreeImportService.ImportAsync adds the profile that stayed to the trust domain once for each name in the file, and saving throws 'cannot be tracked because another instance with the same key value' (found 2026-12-27).")]
+    [Fact]
     public async Task A_trust_domain_that_offered_two_profiles_merged_here_since_arrives_offering_the_one()
     {
         var seeded = await SeedAsync();

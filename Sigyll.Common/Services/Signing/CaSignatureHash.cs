@@ -68,6 +68,8 @@ public static class CaSignatureHash
             "nistP256" => 256,
             "nistP521" => 521,
             "nistP384" => 384,
+            // An ECDSA profile that names no curve makes a P-384 key, whatever its size says.
+            _ when string.Equals(profile.KeyAlgorithm, "ECDSA", StringComparison.OrdinalIgnoreCase) => 384,
             _ => profile.KeySize,
         }));
 

@@ -164,10 +164,15 @@ public class TreeImportService
         {
             db.StartWithListedProfilesOnly(trustDomain!);
             var notHere = new List<string>();
+            // Two names in the file can be one profile here, when they were merged since: offered once.
+            var added = new HashSet<CertificateProfile>(ReferenceEqualityComparer.Instance);
             foreach (var name in offeredNames.Distinct(StringComparer.Ordinal))
             {
                 if (profiles.TryGetValue(name, out var offered))
-                    trustDomain!.OfferedProfiles.Add(new TrustDomainCertificateProfile { CertificateProfile = offered });
+                {
+                    if (added.Add(offered))
+                        trustDomain!.OfferedProfiles.Add(new TrustDomainCertificateProfile { CertificateProfile = offered });
+                }
                 else
                     notHere.Add(name);
             }
