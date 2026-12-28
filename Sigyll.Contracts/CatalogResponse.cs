@@ -63,11 +63,27 @@ public class CatalogResponse
     public (CatalogTrustDomain TrustDomain, CatalogRecipe Recipe)? FindRecipe(string? trustDomainName, string? recipeName)
     {
         var trustDomain = TrustDomains.FirstOrDefault(t => t.Enabled && string.Equals(t.Name, trustDomainName, StringComparison.Ordinal));
-        var recipe = Recipes.FirstOrDefault(r => string.Equals(r.Name, recipeName, StringComparison.Ordinal));
+        var recipe = Recipe(recipeName);
         return trustDomain is not null && recipe is not null && trustDomain.RecipeNames.Contains(recipe.Name, StringComparer.Ordinal)
             ? (trustDomain, recipe)
             : null;
     }
+
+    /// <summary>
+    /// The recipe of that name, or the recipe that had that name before it was renamed
+    /// (<see cref="CatalogRecipe.FormerNames"/>). Null when there is neither.
+    /// </summary>
+    public CatalogRecipe? Recipe(string? recipeName) =>
+        Recipes.FirstOrDefault(r => string.Equals(r.Name, recipeName, StringComparison.Ordinal))
+        ?? Recipes.FirstOrDefault(r => r.FormerNames.Contains(recipeName ?? string.Empty, StringComparer.Ordinal));
+
+    /// <summary>
+    /// Whether two recipe names mean the same recipe: the same name, or one is a name the other had. A grant made
+    /// under a recipe's old name covers a run asked for under its new one.
+    /// </summary>
+    public bool SameRecipe(string? one, string? other) =>
+        string.Equals(one, other, StringComparison.Ordinal)
+        || (Recipe(one) is { } recipe && ReferenceEquals(recipe, Recipe(other)));
 
     /// <summary>The recipes <paramref name="trustDomain"/> offers, by name.</summary>
     public List<CatalogRecipe> RecipesOfferedIn(CatalogTrustDomain trustDomain) =>
@@ -173,6 +189,9 @@ public class CatalogRecipe
 {
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
+
+    /// <summary>Names the recipe had before it was renamed. A grant or a run that names one of them means this recipe.</summary>
+    public List<string> FormerNames { get; set; } = [];
 
     /// <summary>The certificates the recipe makes, in order.</summary>
     public List<CatalogRecipeEntry> Entries { get; set; } = [];

@@ -555,6 +555,7 @@ try
             : await db.CertificateRecipes.AsNoTracking()
                 .Where(r => recipeIds.Contains(r.Id))
                 .Include(r => r.Entries.OrderBy(e => e.Position)).ThenInclude(e => e.CertificateProfile)
+                .Include(r => r.FormerNames)
                 .OrderBy(r => r.Name).ToListAsync();
         var recipeNames = recipes.ToDictionary(r => r.Id, r => r.Name);
 
@@ -576,6 +577,7 @@ try
             {
                 Name = r.Name,
                 Description = r.Description,
+                FormerNames = r.FormerNames.Select(f => f.Name).Order(StringComparer.OrdinalIgnoreCase).ToList(),
                 Entries = r.Entries.Select(e => new CatalogRecipeEntry
                 {
                     Label = e.Label,

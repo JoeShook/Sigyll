@@ -33,6 +33,7 @@ public class SigyllDbContext : DbContext
     public DbSet<TrustDomainCertificateProfile> TrustDomainCertificateProfiles => Set<TrustDomainCertificateProfile>();
     public DbSet<CertificateRecipe> CertificateRecipes => Set<CertificateRecipe>();
     public DbSet<CertificateRecipeEntry> CertificateRecipeEntries => Set<CertificateRecipeEntry>();
+    public DbSet<CertificateRecipeFormerName> CertificateRecipeFormerNames => Set<CertificateRecipeFormerName>();
     public DbSet<TrustDomainCertificateRecipe> TrustDomainCertificateRecipes => Set<TrustDomainCertificateRecipe>();
     public DbSet<SanList> SanLists => Set<SanList>();
     public DbSet<DidTemplate> DidTemplates => Set<DidTemplate>();
@@ -142,6 +143,18 @@ public class SigyllDbContext : DbContext
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Name).HasMaxLength(200).IsRequired();
             entity.HasIndex(e => e.Name).IsUnique();
+        });
+
+        modelBuilder.Entity<CertificateRecipeFormerName>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Name).HasMaxLength(200).IsRequired();
+            entity.HasIndex(e => e.Name).IsUnique();
+            entity.Property(e => e.RenamedBy).HasMaxLength(256);
+            entity.HasOne(e => e.CertificateRecipe)
+                .WithMany(r => r.FormerNames)
+                .HasForeignKey(e => e.CertificateRecipeId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<CertificateRecipeEntry>(entity =>

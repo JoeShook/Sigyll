@@ -57,6 +57,7 @@ public sealed partial class CertificateRecipeService(
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var recipes = await db.CertificateRecipes.AsNoTracking()
             .Include(r => r.Entries.OrderBy(e => e.Position)).ThenInclude(e => e.CertificateProfile)
+            .Include(r => r.FormerNames)
             .OrderBy(r => r.Name).ToListAsync(ct);
         var offered = (await db.TrustDomainCertificateRecipes.AsNoTracking()
                 .Select(o => new { o.CertificateRecipeId, o.TrustDomainId, o.TrustDomain.Name }).ToListAsync(ct))
@@ -102,6 +103,11 @@ public sealed partial class CertificateRecipeService(
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         if (await db.CertificateRecipes.AnyAsync(r => r.Name == name && r.Id != recipe.Id, ct))
             throw new RecipeException($"There is already a recipe named '{name}'.");
+        // A name another recipe had still leads to that recipe: grants made under it are that recipe's.
+        if (await db.CertificateRecipeFormerNames.Where(f => f.Name == name && f.CertificateRecipeId != recipe.Id)
+                .Select(f => f.CertificateRecipe.Name).FirstOrDefaultAsync(ct) is { } answersTo)
+            throw new RecipeException(
+                $"'{name}' was the name of the recipe now called '{answersTo}', and grants made under it still lead there. Choose another name.");
 
         var profileIds = recipe.Entries.Select(e => e.CertificateProfileId).Distinct().ToList();
         var profiles = await db.CertificateProfiles.Where(p => profileIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
@@ -155,12 +161,25 @@ public sealed partial class CertificateRecipeService(
         }
         else
         {
-            stored = await db.CertificateRecipes.Include(r => r.Entries).FirstOrDefaultAsync(r => r.Id == recipe.Id, ct)
+            stored = await db.CertificateRecipes.Include(r => r.Entries).Include(r => r.FormerNames)
+                    .FirstOrDefaultAsync(r => r.Id == recipe.Id, ct)
                 ?? throw new RecipeException("That recipe no longer exists.");
             db.CertificateRecipeEntries.RemoveRange(stored.Entries);
             stored.Entries.Clear();
             // The old rows go first: a label may move from one entry to another.
             await db.SaveChangesAsync(ct);
+        }
+
+        // Renamed: it goes on answering to the name it had. Named back to one of them, that one is its name again.
+        var renamedFrom = !created && !string.Equals(stored.Name, name, StringComparison.Ordinal) ? stored.Name : null;
+        if (renamedFrom is not null)
+        {
+            foreach (var again in stored.FormerNames.Where(f => f.Name == name).ToList())
+            {
+                stored.FormerNames.Remove(again);
+                db.CertificateRecipeFormerNames.Remove(again);
+            }
+            stored.FormerNames.Add(new CertificateRecipeFormerName { Name = renamedFrom, RenamedAt = now, RenamedBy = identity.Name });
         }
 
         stored.Name = name;
@@ -170,7 +189,8 @@ public sealed partial class CertificateRecipeService(
         await db.SaveChangesAsync(ct);
 
         await _audit.RecordAsync(identity, created ? AuditActions.RecipeCreated : AuditActions.RecipeChanged, Target(stored),
-            $"Makes {entries.Count} certificate(s): " + string.Join("; ", entries.Select(e =>
+            (renamedFrom is null ? "" : $"Renamed from '{renamedFrom}'; it still answers to that name. ")
+            + $"Makes {entries.Count} certificate(s): " + string.Join("; ", entries.Select(e =>
                 $"{e.Label} ({profiles[e.CertificateProfileId].Name}, {e.KeyAlgorithm}{(e.Fault is null ? "" : $", {e.Fault}")})")) + ".", ct: ct);
         return stored;
     }

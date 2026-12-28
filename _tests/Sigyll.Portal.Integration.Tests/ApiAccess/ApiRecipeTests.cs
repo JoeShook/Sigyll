@@ -138,6 +138,31 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ARecipeRenamedOnTheCa_IsStillTheAppsToRun_UnderEitherName()
+    {
+        await using var host = new ApiIssuanceHost(app);
+        await host.CaOffersRecipesAsync(Software, TestSet);
+        var client = await ClientAsync(host, Software);
+
+        const string renamed = "Client test suite";
+        await host.CaRenamesRecipeAsync(TestSet, renamed);
+
+        // The grant was made under the old name; the list gives the recipe under the name it has now.
+        var reply = await client.GetAsync(Recipes);
+        reply.Status.ShouldBe(HttpStatusCode.OK, reply.Body);
+        var listed = reply.Json.GetProperty("recipes").EnumerateArray().ToList();
+        listed.Select(r => r.GetProperty("recipe").GetString()).ShouldBe([renamed]);
+
+        (await RunAsync(client, Order(recipe: renamed, name: "https://fhir.example.test/client/new"))).Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await RunAsync(client, Order(recipe: TestSet, name: "https://fhir.example.test/client/old"))).Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        // It is one recipe: it can't be granted a second time under the new name.
+        (await Should.ThrowAsync<ApiClientException>(() =>
+                host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, renamed))))
+            .Message.ShouldBe("The app already has that.");
+    }
+
+    [Fact]
     public async Task Recipes_SayWhatARunTakes_AndEveryCertificateItMakes()
     {
         await using var host = new ApiIssuanceHost(app);
