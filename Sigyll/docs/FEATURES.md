@@ -301,7 +301,7 @@ kind of key can serve that purpose, so a profile is not tied to one algorithm.
 ### Merging two profiles into one
 
 Profiles that were made once per key ("Client (RSA)", "Client (ML-DSA-87)") can become one profile that allows
-those keys. **Merge into…** on a profile's row (Admin only) does it:
+those keys. **Delete** on a profile's row (Admin only), then **Move to another profile**, does it:
 
 - Choose the profile that stays, among those of the same certificate type. The dialog says what would move before
   anything does: issued certificates in the profile's history, recipe entries, the trust domains that offer it
