@@ -227,6 +227,28 @@ public class RequestCatalogueTests(PortalApp app)
     }
 
     [Fact]
+    public async Task ARequest_KeepsItsNamesAsTheCertificateWillCarryThem()
+    {
+        await using var portal = Portal(CatalogueCa.CatalogWithLists);
+        var email = $"user-{Guid.NewGuid():N}@example.test";
+        await app.CreateUserAsync(email);
+        var userId = (await app.FindUserAsync(email))!.Id;
+        using var scope = portal.Services.CreateScope();
+        var workflow = scope.ServiceProvider.GetRequiredService<RequestWorkflowService>();
+
+        // White space around a name is not part of it: with it left on, a purpose code at the end would go unread.
+        var taken = await workflow.SubmitAsync(
+            userId, null, CatalogueCa.TrustDomain, CatalogueCa.UdapClient, "CN=app",
+            [new() { Type = "Uri", Value = " https://fhir.example.test/r4/T-TRTMNT \t" }], "-----BEGIN CERTIFICATE REQUEST-----");
+
+        taken.RequestedSansJson.ShouldContain("\"https://fhir.example.test/r4/T-TRTMNT\"");
+        taken.PolicyReason!.ShouldContain("T-TRTMNT");
+
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        await db.CertificateRequests.Where(r => r.Id == taken.Id).ExecuteDeleteAsync();
+    }
+
+    [Fact]
     public void ACatalogFromAnOlderCa_OffersEveryProfileInEveryTrustDomain()
     {
         // As a CA from before trust domains had their own lists sends it: no profile names on a trust domain.

@@ -35,6 +35,19 @@ public class ExchangePurposeSanTests
     }
 
     [Theory]
+    [InlineData("https://fhir.example.org/r4/T-TRTMNT ")]
+    [InlineData(" https://fhir.example.org/r4/T-TRTMNT")]
+    [InlineData("https://fhir.example.org/r4/T-TRTMNT\t")]
+    [InlineData("https://fhir.example.org/r4/T-TRTMNT\r\n")]
+    [InlineData("https://fhir.example.org/r4#T-TRTMNT\u00A0")]
+    [InlineData("https://fhir.example.org/r4?purpose-param=T-TRTMNT ")]
+    public void WhiteSpaceAroundTheValue_HidesNothing(string san)
+    {
+        // The SAN is written without it, so the certificate would carry the code.
+        ExchangePurposeSan.Extract(san, Param).ShouldBe("T-TRTMNT");
+    }
+
+    [Theory]
     [InlineData("https://fhir.example.org/r4?purpose-param=T-TRTMNT", "T-TRTMNT")]
     [InlineData("https://fhir.example.org/r4?app=one&purpose-param=T-HCO", "T-HCO")]
     [InlineData("https://fhir.example.org/r4?purpose-param=T-HCO&purpose-param=T-HCO", "T-HCO")]

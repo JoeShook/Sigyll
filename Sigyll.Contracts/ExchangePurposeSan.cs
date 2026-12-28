@@ -89,7 +89,8 @@ public static partial class ExchangePurposeSan
     {
         if (string.IsNullOrEmpty(sanUri)) return default;
 
-        var rest = sanUri;
+        // Read as the certificate will carry it: white space around a SAN value is dropped when it is written.
+        var rest = sanUri.Trim();
         string? fragment = null;
         var hash = rest.IndexOf('#');
         if (hash >= 0)
