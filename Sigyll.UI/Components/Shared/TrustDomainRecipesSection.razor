@@ -41,7 +41,14 @@
         @if (rows.Any(r => r.Offered) && !MakesKeys)
         {
             <FluentMessageBar Id="recipes-need-made-keys" Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.5rem;">
-                A recipe's keys are made by Sigyll. Let this trust domain make keys for the portal's API clients, or no recipe will run here.
+                A recipe only runs where Sigyll makes the keys, and "Make keys for the portal's API clients" is
+                switched off for this trust domain (the switch just above). Until it is on, an app that asks for
+                this recipe is refused.
+                <FluentButton Id="recipes-turn-on-made-keys" Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
+                              OnClick="@(() => MakesKeysChanged.InvokeAsync(true))" Disabled="@(!Access.CanAdminister)"
+                              Style="margin-left: 0.5rem;">
+                    Switch it on
+                </FluentButton>
             </FluentMessageBar>
         }
     }
@@ -56,6 +63,7 @@
 
     /// <summary>Whether the trust domain, as the dialog now has it, makes keys for API clients.</summary>
     [Parameter] public bool MakesKeys { get; set; }
+    [Parameter] public EventCallback<bool> MakesKeysChanged { get; set; }
 
     private sealed class Row(OfferedRecipeViewModel recipe)
     {
