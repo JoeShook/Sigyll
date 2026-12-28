@@ -71,7 +71,14 @@ else
                         }
                         else
                         {
-                            @($"Offered in {string.Join(", ", listing.OfferedIn)}.")
+                            <span class="recipe-offered-in">
+                                Offered in
+                                @for (var i = 0; i < listing.OfferedInTrustDomains.Count; i++)
+                                {
+                                    var domain = listing.OfferedInTrustDomains[i];
+                                    <a href="@($"/trust-domains/{domain.Id}")" title="@($"Open trust domain {domain.Name}")">@domain.Name</a>@(i < listing.OfferedInTrustDomains.Count - 1 ? ", " : ".")
+                                }
+                            </span>
                         }
                     </div>
                 </div>

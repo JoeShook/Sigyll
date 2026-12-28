@@ -18,7 +18,14 @@ using Sigyll.Contracts;
 namespace Sigyll.Common.Services.Recipes;
 
 /// <summary>A recipe as it is listed: with how many trust domains offer it.</summary>
-public sealed record RecipeListing(CertificateRecipe Recipe, IReadOnlyList<string> OfferedIn);
+public sealed record RecipeListing(CertificateRecipe Recipe, IReadOnlyList<RecipeTrustDomain> OfferedInTrustDomains)
+{
+    /// <summary>The names of the trust domains that offer it.</summary>
+    public IReadOnlyList<string> OfferedIn { get; } = [.. OfferedInTrustDomains.Select(t => t.Name)];
+}
+
+/// <summary>A trust domain that offers a recipe: enough to name it and to go to it.</summary>
+public sealed record RecipeTrustDomain(int Id, string Name);
 
 /// <summary>A recipe, with whether one trust domain offers it.</summary>
 public sealed record OfferedRecipeViewModel(int Id, string Name, string? Description, int Certificates, bool Offered);
@@ -52,9 +59,9 @@ public sealed partial class CertificateRecipeService(
             .Include(r => r.Entries.OrderBy(e => e.Position)).ThenInclude(e => e.CertificateProfile)
             .OrderBy(r => r.Name).ToListAsync(ct);
         var offered = (await db.TrustDomainCertificateRecipes.AsNoTracking()
-                .Select(o => new { o.CertificateRecipeId, o.TrustDomain.Name }).ToListAsync(ct))
-            .ToLookup(o => o.CertificateRecipeId, o => o.Name);
-        return [.. recipes.Select(r => new RecipeListing(r, [.. offered[r.Id].Order(StringComparer.OrdinalIgnoreCase)]))];
+                .Select(o => new { o.CertificateRecipeId, o.TrustDomainId, o.TrustDomain.Name }).ToListAsync(ct))
+            .ToLookup(o => o.CertificateRecipeId, o => new RecipeTrustDomain(o.TrustDomainId, o.Name));
+        return [.. recipes.Select(r => new RecipeListing(r, [.. offered[r.Id].OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)]))];
     }
 
     /// <summary>
