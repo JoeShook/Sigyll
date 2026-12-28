@@ -151,6 +151,8 @@ accounts.
   between browser sessions, and there is no "remember this machine".
 - **Admin recovery:** an Admin can unlock an account, or reset an operator's second factor when they lose it, which
   signs them out; both are recorded in the audit trail. A role change also ends the operator's open sessions.
+  Every session is checked against its account once a minute (`Auth:Session:AccountCheckInterval`), so these, a
+  changed password and a removed account take effect within that long on every request, downloads included.
 
 Download endpoints that return private keys require the KeyCustodian policy.
 
