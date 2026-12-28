@@ -106,6 +106,8 @@ public class TrustDomainService
         await _operator.DemandAsync(Permission.Administer);
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        if (await TrustDomainNames.TakenAsync(db, name.Trim(), exceptId: 0, ct) is { } taken)
+            throw new InvalidOperationException(taken);
 
         var trustDomain = new TrustDomain
         {
@@ -142,16 +144,39 @@ public class TrustDomainService
         int crlValidityDays = 7,
         CancellationToken ct = default)
     {
-        await _operator.DemandAsync(Permission.Administer);
+        var identity = await _operator.DemandAsync(Permission.Administer);
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entity = await db.TrustDomains
             .Include(c => c.BaseUrls)
+            .Include(c => c.FormerNames)
             .FirstOrDefaultAsync(c => c.Id == id, ct);
 
         if (entity == null) return;
 
-        entity.Name = name.Trim();
+        // Renamed: it goes on answering to the name it had, which the portal's grants and requests know it by.
+        // Named back to one of them, that one is its name again.
+        var newName = name.Trim();
+        var renamedFrom = string.Equals(entity.Name, newName, StringComparison.Ordinal) ? null : entity.Name;
+        if (renamedFrom is not null)
+        {
+            if (await TrustDomainNames.TakenAsync(db, newName, id, ct) is { } taken)
+                throw new InvalidOperationException(taken);
+            foreach (var again in entity.FormerNames.Where(f => f.Name == newName).ToList())
+            {
+                entity.FormerNames.Remove(again);
+                db.TrustDomainFormerNames.Remove(again);
+            }
+            entity.FormerNames.Add(new TrustDomainFormerName { Name = renamedFrom, RenamedAt = DateTime.UtcNow, RenamedBy = identity.Name });
+            db.AuditEvents.Add(new AuditEvent
+            {
+                Actor = identity.Name, ActorIsSystem = identity.IsSystem, Action = AuditActions.TrustDomainRenamed,
+                Succeeded = true, EntityType = "TrustDomain", EntityId = id, EntityName = newName,
+                Detail = $"Trust domain '{renamedFrom}' renamed '{newName}'. It still answers to '{renamedFrom}'.",
+            });
+        }
+
+        entity.Name = newName;
         entity.Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
         entity.CrlValidityDays = crlValidityDays > 0 ? crlValidityDays : 7;
 

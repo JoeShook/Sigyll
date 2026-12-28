@@ -76,7 +76,7 @@ public sealed class ClientIssuanceService(
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var trustDomain = await db.TrustDomains.FirstOrDefaultAsync(t => t.Name == request.TrustDomainName && t.Enabled, ct);
+        var trustDomain = await TrustDomainNames.FindEnabledAsync(db, request.TrustDomainName, ct);
         if (trustDomain == null)
             return ClientIssuanceApiResult.Failure($"Unknown or disabled trust domain '{request.TrustDomainName}'.");
 

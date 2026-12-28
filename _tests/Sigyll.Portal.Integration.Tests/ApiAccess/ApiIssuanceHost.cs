@@ -87,6 +87,13 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
         await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
     }
 
+    /// <summary>The CA's software trust domain had these names before, and the portal reads the catalog again now.</summary>
+    public async Task CaRenamedSoftwareTrustFromAsync(params string[] formerNames)
+    {
+        Ca.SoftwareTrustFormerNames = [.. formerNames];
+        await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+    }
+
     /// <summary>The CA renames a recipe, which goes on answering to the name it had, and the portal reads the catalog again now.</summary>
     public async Task CaRenamesRecipeAsync(string from, string to)
     {
@@ -276,6 +283,12 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     /// <summary>The names of profiles the CA has merged into the client profile; none unless a test says so.</summary>
     public List<string> ClientFormerNames { get; set; } = [];
 
+    /// <summary>The names the software trust domain had before a rename, which it still answers to; none unless a test says so.</summary>
+    public List<string> SoftwareTrustFormerNames { get; set; } = [];
+
+    /// <summary>The name the CA has for a trust domain it is asked for by a name it had.</summary>
+    private string NameNow(string trustDomain) => SoftwareTrustFormerNames.Contains(trustDomain) ? SoftwareTrust : trustDomain;
+
     public static string NotOffered(string profile, string trustDomain) =>
         $"Certificate Profile '{profile}' is not offered in Trust Domain '{trustDomain}'. Add it in the trust domain's settings.";
 
@@ -353,7 +366,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 {
                     TrustDomains =
                     [
-                        new CatalogTrustDomain { Name = SoftwareTrust, Enabled = true, ApiSoftwareP12 = true, ProfileNames = ProfileNames.GetValueOrDefault(SoftwareTrust), RecipeNames = RecipeNames.GetValueOrDefault(SoftwareTrust) ?? [] },
+                        new CatalogTrustDomain { Name = SoftwareTrust, FormerNames = [.. SoftwareTrustFormerNames], Enabled = true, ApiSoftwareP12 = true, ProfileNames = ProfileNames.GetValueOrDefault(SoftwareTrust), RecipeNames = RecipeNames.GetValueOrDefault(SoftwareTrust) ?? [] },
                         new CatalogTrustDomain { Name = RootTrust, Enabled = true, ApiSoftwareP12 = true, ApiP12IncludesRoot = true, ProfileNames = ProfileNames.GetValueOrDefault(RootTrust), RecipeNames = RecipeNames.GetValueOrDefault(RootTrust) ?? [] },
                         new CatalogTrustDomain { Name = CsrTrust, Enabled = true, ProfileNames = ProfileNames.GetValueOrDefault(CsrTrust), RecipeNames = RecipeNames.GetValueOrDefault(CsrTrust) ?? [] },
                     ],
@@ -376,7 +389,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 Requests.Enqueue(issue);
                 if (RefuseWith is not null)
                     return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(RefuseWith));
-                if (ProfileNames.TryGetValue(issue.TrustDomainName, out var offered) && !offered.Contains(issue.ProfileName))
+                if (ProfileNames.TryGetValue(NameNow(issue.TrustDomainName), out var offered) && !offered.Contains(issue.ProfileName))
                     return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(NotOffered(issue.ProfileName, issue.TrustDomainName)));
                 if (issue.CsrPem is null && issue.TrustDomainName == CsrTrust)
                     return Json(HttpStatusCode.Forbidden, ClientIssuanceApiResult.Failure(
@@ -389,7 +402,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 if (RefuseRecipeWith is not null)
                     return Json(HttpStatusCode.BadRequest, RecipeRunApiResult.Failure(RefuseRecipeWith));
                 var recipe = Recipes.FirstOrDefault(r => r.Name == run.RecipeName);
-                if (recipe is null || RecipeNames.GetValueOrDefault(run.TrustDomainName)?.Contains(run.RecipeName) != true)
+                if (recipe is null || RecipeNames.GetValueOrDefault(NameNow(run.TrustDomainName))?.Contains(run.RecipeName) != true)
                     return Json(HttpStatusCode.Forbidden, RecipeRunApiResult.Failure(
                         $"Recipe '{run.RecipeName}' is not offered in Trust Domain '{run.TrustDomainName}'. Offer it in the trust domain's settings.", refused: true));
                 return Json(HttpStatusCode.OK, Run(run, recipe));

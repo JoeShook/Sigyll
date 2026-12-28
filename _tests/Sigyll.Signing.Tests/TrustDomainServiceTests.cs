@@ -100,6 +100,61 @@ public class TrustDomainServiceTests
     }
 
     [Fact]
+    public async Task ARenamedTrustDomain_StillAnswersToTheNameItHad_AndNoOtherMayTakeThatName()
+    {
+        var service = CreateService();
+        var trustDomain = await service.CreateAsync("Test labs", null, []);
+        var other = await service.CreateAsync("Other", null, []);
+
+        await service.UpdateAsync(trustDomain.Id, "Test labs (staging)", null, []);
+
+        await using (var db = await _dbFactory.CreateDbContextAsync())
+        {
+            (await TrustDomainNames.FindEnabledAsync(db, "Test labs"))!.Id.ShouldBe(trustDomain.Id);
+            (await TrustDomainNames.FindEnabledAsync(db, "Test labs (staging)"))!.Id.ShouldBe(trustDomain.Id);
+            (await TrustDomainNames.FindEnabledAsync(db, "Never a name")).ShouldBeNull();
+            var said = await db.AuditEvents.SingleAsync(e => e.Action == "trust-domain.renamed");
+            said.Detail.ShouldBe("Trust domain 'Test labs' renamed 'Test labs (staging)'. It still answers to 'Test labs'.");
+        }
+
+        // The old name still leads to the renamed trust domain, so no other may have it, new or renamed.
+        (await Should.ThrowAsync<InvalidOperationException>(() => service.CreateAsync("Test labs", null, [])))
+            .Message.ShouldContain("was the name of the trust domain now called 'Test labs (staging)'");
+        await Should.ThrowAsync<InvalidOperationException>(() => service.UpdateAsync(other.Id, "Test labs", null, []));
+        (await Should.ThrowAsync<InvalidOperationException>(() => service.UpdateAsync(other.Id, "Test labs (staging)", null, [])))
+            .Message.ShouldBe("There is already a trust domain named 'Test labs (staging)'.");
+
+        // Named back, the name is its own again and the one in between is what it answers to.
+        await service.UpdateAsync(trustDomain.Id, "Test labs", null, []);
+        await using (var db = await _dbFactory.CreateDbContextAsync())
+        {
+            (await db.TrustDomainFormerNames.Where(f => f.TrustDomainId == trustDomain.Id).Select(f => f.Name).ToListAsync())
+                .ShouldBe(["Test labs (staging)"]);
+            (await TrustDomainNames.FindEnabledAsync(db, "Test labs (staging)"))!.Name.ShouldBe("Test labs");
+        }
+
+        // A change that is not a rename records nothing.
+        await service.UpdateAsync(other.Id, "Other", "Described", []);
+        await using (var db = await _dbFactory.CreateDbContextAsync())
+            (await db.TrustDomainFormerNames.CountAsync(f => f.TrustDomainId == other.Id)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ADisabledTrustDomain_IsNotFoundUnderEitherName()
+    {
+        var service = CreateService();
+        var trustDomain = await service.CreateAsync("Before", null, []);
+        await service.UpdateAsync(trustDomain.Id, "After", null, []);
+
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        (await db.TrustDomains.SingleAsync()).Enabled = false;
+        await db.SaveChangesAsync();
+
+        (await TrustDomainNames.FindEnabledAsync(db, "Before")).ShouldBeNull();
+        (await TrustDomainNames.FindEnabledAsync(db, "After")).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task DeleteAsync_RemovesTrustDomain()
     {
         var service = CreateService();

@@ -163,6 +163,28 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ARecipeGrantMadeBeforeTheTrustDomainWasRenamed_StillListsAndRuns()
+    {
+        const string old = "Software (before)";
+        await using var host = new ApiIssuanceHost(app);
+        await host.CaOffersRecipesAsync(Software, TestSet);
+        var client = await ClientAsync(host, Software);
+        await host.WithAsync<PortalDbContext>(async db =>
+        {
+            foreach (var grant in await db.ApiClientRecipeGrants.Where(g => g.ApiClientId == client.Client.Id).ToListAsync())
+                grant.TrustDomainName = old;
+            await db.SaveChangesAsync();
+        });
+        (await client.GetAsync(Recipes)).Json.GetProperty("recipes").GetArrayLength().ShouldBe(0);
+
+        await host.CaRenamedSoftwareTrustFromAsync(old);
+
+        var listed = (await client.GetAsync(Recipes)).Json.GetProperty("recipes").EnumerateArray().ToList();
+        listed.ShouldHaveSingleItem().GetProperty("trustDomain").GetString().ShouldBe(Software);
+        (await RunAsync(client, Order(name: "https://fhir.example.test/client/new"))).Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task Recipes_SayWhatARunTakes_AndEveryCertificateItMakes()
     {
         await using var host = new ApiIssuanceHost(app);

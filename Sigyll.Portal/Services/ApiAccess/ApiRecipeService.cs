@@ -224,7 +224,7 @@ public class ApiRecipeService(
 
         // A grant made under a name the recipe had covers a run asked for under the name it has now, and the other way.
         var offered = await catalog.GetCatalogAsync(ct);
-        if (!client.RecipeGrants.Any(g => g.TrustDomainName == order.TrustDomain && offered.SameRecipe(g.RecipeName, order.Recipe)))
+        if (!client.RecipeGrants.Any(g => offered.SameTrustDomain(g.TrustDomainName, order.TrustDomain) && offered.SameRecipe(g.RecipeName, order.Recipe)))
             throw new ApiProblemException(403, "not-granted", "The client may not run this recipe in this trust domain.",
                 "GET /api/v1/recipes lists the recipes the client may run.");
 

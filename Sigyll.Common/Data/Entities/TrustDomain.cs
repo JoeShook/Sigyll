@@ -21,6 +21,9 @@ public class TrustDomain
     public bool Enabled { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+    /// <summary>The names the trust domain had before; it still answers to them.</summary>
+    public ICollection<TrustDomainFormerName> FormerNames { get; set; } = new List<TrustDomainFormerName>();
+
     /// <summary>
     /// Folder under the Vault KV mount that this trust domain's certificates are exported to, e.g. "team-a".
     /// Set by the first export to Vault; after that only an Admin changes it.

@@ -372,6 +372,8 @@ public class TreeImportService
                 problems.Add("The export names no trust domain.");
             else if (await db.TrustDomains.AnyAsync(t => t.Name == name, ct))
                 problems.Add($"A trust domain named '{name}' already exists here. An export is only imported as a new trust domain.");
+            else if (await TrustDomainNames.TakenAsync(db, name, exceptId: 0, ct) is { } nameTaken)
+                problems.Add(nameTaken);
             if (manifest.Cas.Any(c => c.IssuerOnly))
                 problems.Add("A trust domain export can't hold issuer-only CAs.");
         }

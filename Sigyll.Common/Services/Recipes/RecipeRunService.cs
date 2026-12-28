@@ -73,8 +73,7 @@ public sealed class RecipeRunService(
         CertificateRecipe recipe;
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
-            var foundTrustDomain = await db.TrustDomains.AsNoTracking()
-                .FirstOrDefaultAsync(t => t.Name == request.TrustDomainName && t.Enabled, ct);
+            var foundTrustDomain = await TrustDomainNames.FindEnabledAsync(db, request.TrustDomainName, ct);
             if (foundTrustDomain is null)
                 return RecipeRunApiResult.Failure($"Unknown or disabled trust domain '{request.TrustDomainName}'.");
             trustDomain = foundTrustDomain;
