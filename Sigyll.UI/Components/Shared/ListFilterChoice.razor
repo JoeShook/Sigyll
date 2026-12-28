@@ -1,0 +1,84 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@* One choice in a ListFilter: a column with a few fixed values. An empty value means every row. *@
+
+@implements IDisposable
+@inject NavigationManager Navigation
+
+<FluentSelect TOption="string" TValue="string" Items="@options" Value="@Value" ValueChanged="OnChangedAsync"
+              OptionText="@(o => o.Length == 0 ? AllLabel : o)" Class="sg-list-filter-choice"
+              aria-label="@Label" title="@Label" />
+
+@code {
+    [CascadingParameter] private ListFilter? Bar { get; set; }
+
+    /// <summary>What is being chosen, for a screen reader and the hint: "Type".</summary>
+    [Parameter, EditorRequired] public string Label { get; set; } = string.Empty;
+    /// <summary>The words for "every row": "All types".</summary>
+    [Parameter, EditorRequired] public string AllLabel { get; set; } = "All";
+    /// <summary>The values to choose from, as the list shows them.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<string> Options { get; set; } = [];
+    [Parameter] public string Value { get; set; } = string.Empty;
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+    /// <summary>The name this choice has in the address.</summary>
+    [Parameter, EditorRequired] public string QueryKey { get; set; } = string.Empty;
+
+    private IReadOnlyList<string> options = [];
+
+    internal bool IsSet => Value.Length > 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Bar?.Add(this);
+        options = ["", .. Options];
+        await ReadAddressAsync();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (options.Count != Options.Count + 1 || !options.Skip(1).SequenceEqual(Options))
+        {
+            options = ["", .. Options];
+        }
+    }
+
+    internal async Task ReadAddressAsync()
+    {
+        var inAddress = ListFilterAddress.Read(Navigation.Uri, QueryKey);
+        // A value the list does not have (an old link) is the same as no choice.
+        var known = Options.FirstOrDefault(o => string.Equals(o, inAddress, StringComparison.OrdinalIgnoreCase)) ?? string.Empty;
+        if (!string.Equals(known, Value, StringComparison.Ordinal))
+        {
+            Value = known;
+            await ValueChanged.InvokeAsync(known);
+            Bar?.Refresh();
+        }
+    }
+
+    /// <summary>Sets the choice and tells the page, leaving the address to the caller.</summary>
+    internal async Task SetAsync(string chosen)
+    {
+        if (!string.Equals(chosen, Value, StringComparison.Ordinal))
+        {
+            Value = chosen;
+            await ValueChanged.InvokeAsync(chosen);
+        }
+    }
+
+    private async Task OnChangedAsync(string? value)
+    {
+        var chosen = value ?? string.Empty;
+        if (string.Equals(chosen, Value, StringComparison.Ordinal))
+        {
+            return;
+        }
+        await SetAsync(chosen);
+        ListFilterAddress.Write(Navigation, QueryKey, chosen);
+        Bar?.Refresh();
+    }
+
+    public void Dispose() => Bar?.Remove(this);
+}

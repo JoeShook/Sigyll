@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.FluentUI.AspNetCore.Components;
 using Microsoft.JSInterop;
+using Sigyll.UI.Components.Shared;
 using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Services;
@@ -59,6 +60,16 @@ public partial class ExternalRequests : IDisposable
     private bool showCompleted;
     private bool isLoading = true;
     private List<ExternalCertificateRequestSummary> requests = new();
+
+    // The words typed above the list; the trust domain and "show fulfilled" choices narrow what is loaded.
+    private string filterText = string.Empty;
+
+    private List<ExternalCertificateRequestSummary> shownRequests =>
+    [
+        .. requests.Where(r => ListFilterText.Matches(filterText, r.Name, r.SubjectDn, r.ExternalCaName,
+            string.Join(' ', r.SubjectAltNames.Select(s => s.Value)), $"{r.KeyAlgorithm} {r.KeySize}",
+            r.Status.ToString(), r.Profile.ToString(), r.PublicKeyThumbprint, r.FulfilledThumbprint, r.Notes))
+    ];
 
     // new request dialog
     private bool newDialogHidden = true;
