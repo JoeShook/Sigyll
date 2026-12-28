@@ -857,20 +857,20 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         for (var i = 0; i < 3; i++)
             (await client.OrderAsync(CsrOrder(key))).Status.ShouldBe(HttpStatusCode.Created);
         var over = (await client.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited");
-        over.Text("detail").ShouldBe("At most 3 requests for certificates in any hour. A run of a recipe counts as one.");
+        over.Text("detail").ShouldBe("At most 3 requests for certificates in any hour. A run of a recipe counts as one, and so does a renewal.");
         over.Headers.RetryAfter!.Delta!.Value.ShouldBeInRange(TimeSpan.FromMinutes(50), TimeSpan.FromHours(1));
 
         // Another app is still on the default.
         (await LimitsAsync(other)).GetProperty("certificatesPerHour").GetInt32().ShouldBe(1);
         (await other.OrderAsync(CsrOrder(key))).Status.ShouldBe(HttpStatusCode.Created);
         (await other.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited")
-            .Text("detail").ShouldBe("At most 1 requests for certificates in any hour. A run of a recipe counts as one.");
+            .Text("detail").ShouldBe("At most 1 requests for certificates in any hour. A run of a recipe counts as one, and so does a renewal.");
 
         // A daily number of its own holds too, and is the one named.
         await SetAsync(50, 4);
         (await client.OrderAsync(CsrOrder(key))).Status.ShouldBe(HttpStatusCode.Created);
         (await client.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited")
-            .Text("detail").ShouldBe("At most 4 requests for certificates in any 24 hours. A run of a recipe counts as one.");
+            .Text("detail").ShouldBe("At most 4 requests for certificates in any 24 hours. A run of a recipe counts as one, and so does a renewal.");
 
         // 0 is no limit for this app, stated as null.
         await SetAsync(0, 0);

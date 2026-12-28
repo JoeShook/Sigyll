@@ -417,6 +417,83 @@ public class RecipeTests
         (await Recipes().GetAllAsync()).Single().Recipe.FormerNames.Select(f => f.Name).ShouldBe(["Client suite"]);
     }
 
+    [Fact]
+    public async Task ARecipe_CountsItsChanges_AndAnEntrysFingerprintMovesWithWhatItMakes()
+    {
+        await SeedAsync(softwareP12: true);
+        var recipe = await SaveAsync(Entry("rsa", "RSA-2048"), Entry("ec", "ECDSA-P256"));
+        await OfferAsync(recipe);
+        recipe.Version.ShouldBe(1);
+
+        var first = await Runner().RunAsync(Run());
+        first.RecipeVersion.ShouldBe(1);
+        var prints = first.Entries.ToDictionary(e => e.Label, e => e.Fingerprint!);
+        prints["rsa"].Length.ShouldBe(16);
+        prints["rsa"].ShouldNotBe(prints["ec"]);
+
+        // Saved as it was, it is the version it was.
+        (await Recipes().SaveAsync(new CertificateRecipe
+            { Id = recipe.Id, Name = "Client set", Entries = [Entry("rsa", "RSA-2048"), Entry("ec", "ECDSA-P256")] })).Version.ShouldBe(1);
+
+        // One entry's key changed: the next version, and only that entry's fingerprint moved.
+        (await Recipes().SaveAsync(new CertificateRecipe
+            { Id = recipe.Id, Name = "Client set", Entries = [Entry("rsa", "RSA-2048"), Entry("ec", "ECDSA-P384")] })).Version.ShouldBe(2);
+        var second = await Runner().RunAsync(Run());
+        second.RecipeVersion.ShouldBe(2);
+        second.Entries.Single(e => e.Label == "rsa").Fingerprint.ShouldBe(prints["rsa"]);
+        second.Entries.Single(e => e.Label == "ec").Fingerprint.ShouldNotBe(prints["ec"]);
+
+        // What the profile is called changes no certificate; what it puts in one changes them all. The recipe was
+        // not edited, so its version stays.
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.CertificateProfiles.SingleAsync(p => p.Id == _clientProfileId)).Description = "Said differently.";
+            await db.SaveChangesAsync();
+        }
+        (await Runner().RunAsync(Run())).Entries.Single(e => e.Label == "rsa").Fingerprint.ShouldBe(prints["rsa"]);
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.CertificateProfiles.SingleAsync(p => p.Id == _clientProfileId)).HashAlgorithm = "SHA384";
+            await db.SaveChangesAsync();
+        }
+        var third = await Runner().RunAsync(Run());
+        third.RecipeVersion.ShouldBe(2);
+        third.Entries.Single(e => e.Label == "rsa").Fingerprint.ShouldNotBe(prints["rsa"]);
+    }
+
+    [Fact]
+    public async Task OneCertificateOfARecipe_IsMadeAlone_UnderTheNamesItIsGiven()
+    {
+        await SeedAsync(softwareP12: true);
+        var recipe = await SaveAsync(Entry("good", "ECDSA-P256"), Entry("revoked", "ECDSA-P256", fault: "revoked"));
+        await OfferAsync(recipe);
+        var whole = await Runner().RunAsync(Run());
+        var names = whole.Entries.Single(e => e.Label == "revoked").SubjectAltNames;
+
+        // The names are those of the certificate being replaced: they are not named for the entry a second time.
+        var one = Run();
+        one.OnlyLabel = "revoked";
+        one.RequestedSans = names;
+        var renewed = await Runner().RunAsync(one);
+        renewed.Success.ShouldBeTrue(renewed.Error);
+        var made = renewed.Entries.ShouldHaveSingleItem();
+        made.Label.ShouldBe("revoked");
+        made.SubjectAltNames.Select(s => s.Value).ShouldBe(names.Select(s => s.Value));
+        made.Certificate.Success.ShouldBeTrue(made.Certificate.Error);
+        made.Certificate.SerialNumber.ShouldNotBe(whole.Entries.Single(e => e.Label == "revoked").Certificate.SerialNumber);
+        made.RevokedAt.ShouldNotBeNull();
+
+        var gone = Run();
+        gone.OnlyLabel = "no-longer-here";
+        var refused = await Runner().RunAsync(gone);
+        refused.Success.ShouldBeFalse();
+        refused.Refused.ShouldBeTrue();
+        refused.Error.ShouldBe("Recipe 'Client set' no longer makes a certificate labelled 'no-longer-here'.");
+
+        await using var db = _dbFactory.CreateDbContext();
+        db.AuditEvents.Where(e => e.Action == AuditActions.RecipeRun).OrderBy(e => e.Id).Last().Detail.ShouldStartWith("'revoked' renewed in ");
+    }
+
     private Task<CertificateRecipe> SaveAsync(params CertificateRecipeEntry[] entries) =>
         Recipes().SaveAsync(new CertificateRecipe { Name = "Client set", Entries = [.. entries] });
 

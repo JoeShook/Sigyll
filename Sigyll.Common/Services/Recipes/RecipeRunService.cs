@@ -48,6 +48,10 @@ public sealed class RecipeRunService(
     public static string NotOffered(string recipeName, string trustDomainName) =>
         $"Recipe '{recipeName}' is not offered in Trust Domain '{trustDomainName}'. Offer it in the trust domain's settings.";
 
+    /// <summary>What the portal is told when the certificate it wants renewed is no longer one the recipe makes.</summary>
+    public static string NoSuchEntry(string recipeName, string label) =>
+        $"Recipe '{recipeName}' no longer makes a certificate labelled '{label}'.";
+
     public async Task<RecipeRunApiResult> RunAsync(RecipeRunApiRequest request, CancellationToken ct = default)
     {
         var identity = await operatorContext.DemandAsync(Permission.Operate, Permission.IssueFromRa);
@@ -97,12 +101,21 @@ public sealed class RecipeRunService(
             if (recipe.Entries.Count == 0)
                 return RecipeRunApiResult.Failure($"Recipe '{recipe.Name}' lists no certificates.");
 
+            // One certificate of a set is renewed: only its entry is made, as the recipe has it now.
+            var entries = recipe.Entries;
+            if (request.OnlyLabel is { } only)
+            {
+                entries = [.. recipe.Entries.Where(e => e.Label == only)];
+                if (entries.Count == 0)
+                    return RecipeRunApiResult.Failure(NoSuchEntry(recipe.Name, only), refused: true);
+            }
+
             var offeredProfileIds = (await db.TrustDomainCertificateProfiles
                 .Where(o => o.TrustDomainId == trustDomain.Id).Select(o => o.CertificateProfileId).ToListAsync(ct)).ToHashSet();
 
             planned = [];
             var now = _time.GetUtcNow();
-            foreach (var entry in recipe.Entries)
+            foreach (var entry in entries)
             {
                 var profile = entry.CertificateProfile;
                 if (!offeredProfileIds.Contains(profile.Id))
@@ -129,7 +142,8 @@ public sealed class RecipeRunService(
                     return RecipeRunApiResult.Failure($"Recipe '{recipe.Name}' has an unknown fault '{entry.Fault}' on '{entry.Label}'.");
 
                 // A certificate that is wrong on purpose is named for its entry, so its name says which it is.
-                var names = fault is null
+                // One that replaces another already has those names.
+                var names = fault is null || request.OnlyLabel is not null
                     ? own
                     : [.. own.Select(s => s with { Value = RecipeEntryNames.Faulted(WireType(s.Type), s.Value, entry.Label) })];
                 var plan = new RecipeCertificatePlan(names, entry.ValidityDays ?? profile.ValidityDays, now);
@@ -148,6 +162,7 @@ public sealed class RecipeRunService(
                 Description = entry.Description,
                 ProfileName = entry.CertificateProfile.Name,
                 Fault = entry.Fault,
+                Fingerprint = RecipeFingerprint.Of(entry),
                 SubjectAltNames = wire,
             };
             results.Add(result);
@@ -187,13 +202,13 @@ public sealed class RecipeRunService(
         var failed = results.Where(r => !r.Certificate.Success).Select(r => $"{r.Label} ({r.Certificate.Error})").ToList();
         await _audit.RecordAsync(identity, AuditActions.RecipeRun,
             CertificateRecipeService.Target(recipe) with { TrustDomainId = trustDomain.Id },
-            $"Run in '{trustDomain.Name}' for API client {request.ClientRef}" +
+            (request.OnlyLabel is null ? "Run" : $"'{request.OnlyLabel}' renewed") + $" in '{trustDomain.Name}' for API client {request.ClientRef}" +
             (string.IsNullOrWhiteSpace(request.RequesterRef) ? "" : $" (requester: {request.RequesterRef.Trim()})") +
             $". Made {made.Count} of {results.Count}" + (made.Count > 0 ? $": {string.Join(", ", made)}." : ".") +
             (failed.Count > 0 ? $" Failed: {string.Join("; ", failed)}." : ""),
             succeeded: failed.Count == 0, ct: CancellationToken.None);
 
-        return new RecipeRunApiResult { Success = true, Entries = results };
+        return new RecipeRunApiResult { Success = true, RecipeVersion = recipe.Version, Entries = results };
     }
 
     private sealed record PlannedEntry(CertificateRecipeEntry Entry, RecipeCertificatePlan Plan);

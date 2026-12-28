@@ -64,6 +64,13 @@ public record RecipeCertificateView
     /// when the certificate carries the names as they were sent.
     /// </summary>
     public IReadOnlyDictionary<string, string>? NamePatterns { get; init; }
+
+    /// <summary>
+    /// Stands for everything that decides what the certificate is: the recipe's entry and what its profile puts
+    /// in a certificate. Before a run it is the entry's as it is now; in a manifest, as it was when the
+    /// certificate was made. The two differ when a certificate made now would not be like the one held.
+    /// </summary>
+    public string? Fingerprint { get; init; }
 }
 
 /// <summary>One certificate in a run's <c>manifest.json</c>: what the recipe says of it, and what was made.</summary>
@@ -97,6 +104,10 @@ public sealed record RecipeManifest
     public required string RunId { get; init; }
     public required string TrustDomain { get; init; }
     public required string Recipe { get; init; }
+
+    /// <summary>The version of the recipe that was run: it goes up by one each time the recipe is changed.</summary>
+    public int? RecipeVersion { get; init; }
+
     public string? Description { get; init; }
     public string? Requester { get; init; }
     public DateTime CreatedAt { get; init; }
@@ -168,6 +179,11 @@ public class ApiRecipeService(
                 trustDomain = trustDomain.Name,
                 recipe = recipe.Name,
                 description = recipe.Description,
+                // Goes up by one each time the recipe is changed; a run's manifest says which version made it.
+                version = recipe.Version > 0 ? recipe.Version : (int?)null,
+                changedAt = recipe.ChangedAt,
+                // The CA that signs here. Another taking over changes every certificate without changing the recipe.
+                issuer = trustDomain.IssuerThumbprint,
                 p12IncludesRoot = trustDomain.ApiP12IncludesRoot,
                 uriPrefixes,
                 inputs = new
@@ -198,6 +214,7 @@ public class ApiRecipeService(
                     c.Fault,
                     c.Revocable,
                     c.NamePatterns,
+                    c.Fingerprint,
                 }),
             });
         }
@@ -271,6 +288,7 @@ public class ApiRecipeService(
             Requester = ApiIssuanceService.Clean(order.Requester),
             Status = ApiRecipeRunStatus.Pending,
             Asked = recipe.Entries.Count,
+            RecipeVersion = recipe.Version > 0 ? recipe.Version : null,
             IdempotencyKey = idempotencyKey,
             RequestHash = requestHash,
             CreatedAt = now,
@@ -319,81 +337,29 @@ public class ApiRecipeService(
                 : new ApiProblemException(400, "recipe-failed", "The CA did not run the recipe. Nothing was issued.", reason);
         }
 
-        var views = recipe.Entries.ToDictionary(e => e.Label, e => View(e, offered), StringComparer.Ordinal);
+        var requestedSubject = ApiIssuanceService.SubjectJson(order.Subject);
         var certificates = new List<RecipeManifestCertificate>(result.Entries.Count);
         var p12s = new List<(string FileName, byte[] Bytes)>(result.Entries.Count);
         foreach (var entry in result.Entries)
         {
-            var issued = entry.Certificate;
-            var made = issued is { Success: true, SerialNumber: not null, CertificatePem: not null, Pkcs12Base64: not null };
-            var revoked = made && entry.RevokedAt is not null;
-            var names = entry.SubjectAltNames.Select(s => new CertificateOrderSan(s.Type, s.Value)).ToList();
-            var error = made ? null : issued.Error ?? "The CA did not issue the certificate.";
-
-            db.ApiCertificates.Add(new ApiCertificate
+            var described = Described(entry, recipe, offered);
+            var record = new ApiCertificate
             {
                 ApiClientId = client.Id,
                 TrustDomainName = run.TrustDomainName,
-                ProfileName = entry.ProfileName,
                 Requester = run.Requester,
                 ServerMadeKey = true,
-                KeyAlgorithm = issued.KeyAlgorithm ?? views.GetValueOrDefault(entry.Label)?.KeyAlgorithm,
-                SubjectAltNames = JsonSerializer.Serialize(names.Select(s => new { type = s.Type, value = s.Value }), Json),
-                Status = !made ? ApiCertificateStatus.Failed : revoked ? ApiCertificateStatus.Revoked : ApiCertificateStatus.Issued,
-                Error = error,
-                SerialNumber = made ? issued.SerialNumber!.ToUpperInvariant() : null,
-                Thumbprint = made ? issued.Thumbprint : null,
-                Subject = made ? issued.Subject : null,
-                NotBefore = made ? issued.NotBefore : null,
-                NotAfter = made ? issued.NotAfter : null,
-                CertificatePem = made ? issued.CertificatePem : null,
-                ChainPem = made ? issued.ChainPem : null,
-                RevokedAt = revoked ? entry.RevokedAt : null,
-                RevokedBy = revoked ? $"recipe '{run.RecipeName}'" : null,
-                RevocationReason = revoked ? entry.RevocationReason : null,
+                RequestedSubject = requestedSubject,
                 RecipeRun = run,
-                RecipeLabel = entry.Label,
-                RecipeFault = entry.Fault,
                 CreatedAt = now,
-            });
+            };
+            Record(record, entry, described, run.RecipeName, result.RecipeVersion);
+            db.ApiCertificates.Add(record);
 
-            var fileName = made ? FileName(entry.Label) : null;
-            if (made)
-                p12s.Add((fileName!, Convert.FromBase64String(issued.Pkcs12Base64!)));
-
-            var described = views.GetValueOrDefault(entry.Label) ?? View(new CatalogRecipeEntry
-            {
-                Label = entry.Label, Description = entry.Description, ProfileName = entry.ProfileName,
-                KeyAlgorithm = issued.KeyAlgorithm ?? "", Fault = entry.Fault,
-            }, offered);
-            certificates.Add(new RecipeManifestCertificate
-            {
-                Label = entry.Label,
-                Description = entry.Description,
-                Profile = entry.ProfileName,
-                CertificateType = described.CertificateType,
-                KeyAlgorithm = issued.KeyAlgorithm ?? described.KeyAlgorithm,
-                ValidityDays = described.ValidityDays,
-                SanTypes = described.SanTypes,
-                ExpectedToWork = entry.Fault is null,
-                Fault = entry.Fault is null ? null : new RecipeFaultView(entry.Fault, described.Fault?.Description ?? entry.Fault),
-                Revocable = entry.Fault != RecipeFaultCodes.Untrusted,
-                NamePatterns = entry.Fault is null ? null : RecipeEntryNames.FaultedPatterns(entry.Label),
-                FileName = fileName,
-                Status = !made ? "failed" : revoked ? "revoked" : "issued",
-                Error = error,
-                Warning = entry.Warning,
-                SubjectAltNames = names,
-                SerialNumber = made ? issued.SerialNumber!.ToUpperInvariant() : null,
-                Thumbprint = made ? issued.Thumbprint : null,
-                Subject = made ? issued.Subject : null,
-                NotBefore = made ? Utc(issued.NotBefore) : null,
-                NotAfter = made ? Utc(issued.NotAfter) : null,
-                RevokedAt = revoked ? Utc(entry.RevokedAt) : null,
-                RevocationReason = revoked ? ApiIssuanceService.ReasonName(entry.RevocationReason) : null,
-                Certificate = made ? issued.CertificatePem : null,
-                Chain = made ? issued.ChainPem : null,
-            });
+            var manifestCertificate = ManifestCertificate(entry, described);
+            certificates.Add(manifestCertificate);
+            if (manifestCertificate.FileName is { } fileName)
+                p12s.Add((fileName, Convert.FromBase64String(entry.Certificate.Pkcs12Base64!)));
         }
 
         run.Asked = result.Entries.Count;
@@ -427,6 +393,7 @@ public class ApiRecipeService(
             RunId = run.Id.ToString(CultureInfo.InvariantCulture),
             TrustDomain = run.TrustDomainName,
             Recipe = run.RecipeName,
+            RecipeVersion = result.RecipeVersion,
             Description = recipe.Description,
             Requester = run.Requester,
             CreatedAt = DateTime.SpecifyKind(run.CreatedAt, DateTimeKind.Utc),
@@ -441,6 +408,84 @@ public class ApiRecipeService(
 
     /// <summary>The P12 of the certificate labelled <paramref name="label"/>, as it is named in the zip.</summary>
     public static string FileName(string label) => label + ".p12";
+
+    /// <summary>True when the CA made the entry's certificate and handed over its P12.</summary>
+    internal static bool Made(RecipeRunEntryResult entry) =>
+        entry.Certificate is { Success: true, SerialNumber: not null, CertificatePem: not null, Pkcs12Base64: not null };
+
+    /// <summary>What the recipe says of the entry the CA answered for; made up from the answer when the catalog no longer has it.</summary>
+    internal static RecipeCertificateView Described(RecipeRunEntryResult entry, CatalogRecipe recipe, CatalogResponse offered) =>
+        View(recipe.Entries.FirstOrDefault(e => e.Label == entry.Label) ?? new CatalogRecipeEntry
+        {
+            Label = entry.Label, Description = entry.Description, ProfileName = entry.ProfileName,
+            KeyAlgorithm = entry.Certificate.KeyAlgorithm ?? "", Fault = entry.Fault,
+        }, offered);
+
+    /// <summary>Writes what came of one entry into the portal's record of its certificate.</summary>
+    internal static void Record(
+        ApiCertificate record, RecipeRunEntryResult entry, RecipeCertificateView described, string recipeName, int? recipeVersion)
+    {
+        var issued = entry.Certificate;
+        var made = Made(entry);
+        var revoked = made && entry.RevokedAt is not null;
+
+        record.ProfileName = entry.ProfileName;
+        record.KeyAlgorithm = issued.KeyAlgorithm ?? described.KeyAlgorithm;
+        record.SubjectAltNames = JsonSerializer.Serialize(entry.SubjectAltNames.Select(s => new { type = s.Type, value = s.Value }), Json);
+        record.Status = !made ? ApiCertificateStatus.Failed : revoked ? ApiCertificateStatus.Revoked : ApiCertificateStatus.Issued;
+        record.Error = made ? null : issued.Error ?? "The CA did not issue the certificate.";
+        record.SerialNumber = made ? issued.SerialNumber!.ToUpperInvariant() : null;
+        record.Thumbprint = made ? issued.Thumbprint : null;
+        record.Subject = made ? issued.Subject : null;
+        record.NotBefore = made ? issued.NotBefore : null;
+        record.NotAfter = made ? issued.NotAfter : null;
+        record.CertificatePem = made ? issued.CertificatePem : null;
+        record.ChainPem = made ? issued.ChainPem : null;
+        record.RevokedAt = revoked ? entry.RevokedAt : null;
+        record.RevokedBy = revoked ? $"recipe '{recipeName}'" : null;
+        record.RevocationReason = revoked ? entry.RevocationReason : null;
+        record.RecipeLabel = entry.Label;
+        record.RecipeFault = entry.Fault;
+        record.RecipeVersion = recipeVersion;
+        record.RecipeFingerprint = entry.Fingerprint;
+    }
+
+    /// <summary>One certificate as a manifest gives it: what the recipe says of it, and what was made.</summary>
+    internal static RecipeManifestCertificate ManifestCertificate(RecipeRunEntryResult entry, RecipeCertificateView described)
+    {
+        var issued = entry.Certificate;
+        var made = Made(entry);
+        var revoked = made && entry.RevokedAt is not null;
+        return new RecipeManifestCertificate
+        {
+            Label = entry.Label,
+            Description = entry.Description,
+            Profile = entry.ProfileName,
+            CertificateType = described.CertificateType,
+            KeyAlgorithm = issued.KeyAlgorithm ?? described.KeyAlgorithm,
+            ValidityDays = described.ValidityDays,
+            SanTypes = described.SanTypes,
+            ExpectedToWork = entry.Fault is null,
+            Fault = entry.Fault is null ? null : new RecipeFaultView(entry.Fault, described.Fault?.Description ?? entry.Fault),
+            Revocable = entry.Fault != RecipeFaultCodes.Untrusted,
+            NamePatterns = entry.Fault is null ? null : RecipeEntryNames.FaultedPatterns(entry.Label),
+            Fingerprint = entry.Fingerprint,
+            FileName = made ? FileName(entry.Label) : null,
+            Status = !made ? "failed" : revoked ? "revoked" : "issued",
+            Error = made ? null : issued.Error ?? "The CA did not issue the certificate.",
+            Warning = entry.Warning,
+            SubjectAltNames = [.. entry.SubjectAltNames.Select(s => new CertificateOrderSan(s.Type, s.Value))],
+            SerialNumber = made ? issued.SerialNumber!.ToUpperInvariant() : null,
+            Thumbprint = made ? issued.Thumbprint : null,
+            Subject = made ? issued.Subject : null,
+            NotBefore = made ? Utc(issued.NotBefore) : null,
+            NotAfter = made ? Utc(issued.NotAfter) : null,
+            RevokedAt = revoked ? Utc(entry.RevokedAt) : null,
+            RevocationReason = revoked ? ApiIssuanceService.ReasonName(entry.RevocationReason) : null,
+            Certificate = made ? issued.CertificatePem : null,
+            Chain = made ? issued.ChainPem : null,
+        };
+    }
 
     /// <summary>What a client is told about one certificate of a recipe.</summary>
     private static RecipeCertificateView View(CatalogRecipeEntry entry, CatalogResponse offered)
@@ -461,6 +506,7 @@ public class ApiRecipeService(
             Fault = entry.Fault is null ? null : new RecipeFaultView(entry.Fault, entry.FaultDescription ?? entry.Fault),
             Revocable = entry.Fault != RecipeFaultCodes.Untrusted,
             NamePatterns = entry.Fault is null ? null : RecipeEntryNames.FaultedPatterns(entry.Label),
+            Fingerprint = entry.Fingerprint,
         };
     }
 

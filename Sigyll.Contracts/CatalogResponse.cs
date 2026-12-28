@@ -147,6 +147,12 @@ public class CatalogTrustDomain
     /// </summary>
     public List<string> RecipeNames { get; set; } = [];
 
+    /// <summary>
+    /// The SHA-1 thumbprint of the CA that signs what is ordered here, or null when there is none to say. It
+    /// changes when another CA takes over, which changes every certificate made from then on.
+    /// </summary>
+    public string? IssuerThumbprint { get; set; }
+
     /// <summary>Whether a certificate from <paramref name="profile"/> can be requested in this trust domain.</summary>
     public bool Offers(CatalogProfile profile) => ProfileNames is null || ProfileNames.Contains(profile.Name, StringComparer.Ordinal);
 }
@@ -212,6 +218,12 @@ public class CatalogRecipe
     /// <summary>Names the recipe had before it was renamed. A grant or a run that names one of them means this recipe.</summary>
     public List<string> FormerNames { get; set; } = [];
 
+    /// <summary>Goes up by one each time the recipe is changed, from 1. 0 from a CA too old to say.</summary>
+    public int Version { get; set; }
+
+    /// <summary>When the recipe was last changed (UTC); null from a CA too old to say.</summary>
+    public DateTime? ChangedAt { get; set; }
+
     /// <summary>The certificates the recipe makes, in order.</summary>
     public List<CatalogRecipeEntry> Entries { get; set; } = [];
 }
@@ -238,4 +250,11 @@ public class CatalogRecipeEntry
 
     /// <summary>What the fault does, in a sentence; null without one.</summary>
     public string? FaultDescription { get; set; }
+
+    /// <summary>
+    /// Stands for everything that decides what the entry makes: the entry and what its profile puts in a
+    /// certificate. It differs when a certificate made now would not be like one made before. Null from a CA too
+    /// old to say.
+    /// </summary>
+    public string? Fingerprint { get; set; }
 }

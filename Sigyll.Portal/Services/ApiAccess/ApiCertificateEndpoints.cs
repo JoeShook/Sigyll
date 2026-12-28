@@ -131,6 +131,27 @@ public static class ApiCertificateEndpoints
             var revocation = await ReadAsync<CertificateRevocation>(http, required: false, ct);
             return Results.Ok(Full(await issuance.RevokeAsync(ClientId(http), serial, revocation?.Reason, ct), null, null));
         });
+
+        api.MapPost("/certificates/{serial}/renew", async (
+            HttpContext http, string serial, ApiRenewalService renewals, CancellationToken ct) =>
+        {
+            var renewal = await ReadAsync<CertificateRenewal>(http, required: true, ct);
+            string? key = null;
+            if (http.Request.Headers.TryGetValue(IdempotencyKeyHeader, out var sent))
+                key = sent.Count == 1 ? sent[0] ?? "" : "";
+
+            var result = await renewals.RenewAsync(ClientId(http), serial, renewal!, key, ct);
+            // The answer may carry a private key; nothing between the portal and the client should keep it.
+            http.Response.Headers.CacheControl = "no-store";
+            var body = Full(result.Certificate, result.Pkcs12Base64, result.Pkcs12Base64 is null ? null : result.P12IncludesRoot,
+                result.RecipeEntry, result.Warning);
+            if (result.Replayed)
+            {
+                http.Response.Headers[ReplayedHeader] = "true";
+                return Results.Ok(body);
+            }
+            return Results.Created($"/api/v1/certificates/{result.Certificate.SerialNumber}", body);
+        });
     }
 
     internal static string ClientId(HttpContext http) =>
@@ -211,15 +232,29 @@ public static class ApiCertificateEndpoints
         revokedAt = Utc(c.RevokedAt),
         revocationReason = c.Status == ApiCertificateStatus.Revoked ? ApiIssuanceService.ReasonName(c.RevocationReason) : null,
         revocable = ApiIssuanceService.Revocable(c),
+        replaces = c.ReplacesSerialNumber,
         recipe = Recipe(c),
     };
 
-    /// <summary>Which run of a recipe made the certificate, and as what; null for one asked for on its own.</summary>
+    /// <summary>
+    /// Which run of a recipe the certificate belongs to, and as what; null for one asked for on its own. The
+    /// version and fingerprint are those it was made from: GET /api/v1/recipes gives them as they are now.
+    /// </summary>
     private static object? Recipe(ApiCertificate c) => c.RecipeRunId is { } run
-        ? new { runId = run.ToString(CultureInfo.InvariantCulture), label = c.RecipeLabel, fault = c.RecipeFault }
+        ? new
+        {
+            runId = run.ToString(CultureInfo.InvariantCulture), label = c.RecipeLabel, fault = c.RecipeFault,
+            version = c.RecipeVersion, fingerprint = c.RecipeFingerprint,
+        }
         : null;
 
-    private static object Full(ApiCertificate c, string? pkcs12, bool? pkcs12IncludesRoot) => new
+    /// <summary>
+    /// A certificate in full. <paramref name="recipeEntry"/> and <paramref name="warning"/> come with the answer
+    /// to a renewal: the certificate as a run's manifest gives it, and what went wrong after it was issued.
+    /// </summary>
+    private static object Full(
+        ApiCertificate c, string? pkcs12, bool? pkcs12IncludesRoot, RecipeManifestCertificate? recipeEntry = null,
+        string? warning = null) => new
     {
         id = c.Id.ToString(CultureInfo.InvariantCulture),
         serialNumber = c.SerialNumber,
@@ -238,11 +273,14 @@ public static class ApiCertificateEndpoints
         revokedAt = Utc(c.RevokedAt),
         revocationReason = c.Status == ApiCertificateStatus.Revoked ? ApiIssuanceService.ReasonName(c.RevocationReason) : null,
         revocable = ApiIssuanceService.Revocable(c),
+        replaces = c.ReplacesSerialNumber,
         recipe = Recipe(c),
         certificate = c.CertificatePem,
         chain = c.ChainPem,
         pkcs12,
         pkcs12IncludesRoot,
+        recipeEntry,
+        warning,
     };
 
     private static DateTime? Utc(DateTime? value) => value is { } v ? DateTime.SpecifyKind(v, DateTimeKind.Utc) : null;

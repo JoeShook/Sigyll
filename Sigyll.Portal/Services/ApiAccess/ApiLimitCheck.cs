@@ -15,7 +15,8 @@ namespace Sigyll.Portal.Services.ApiAccess;
 
 /// <summary>
 /// The hourly and daily limits on what one API client may ask for. A certificate asked for on its own counts as
-/// one, and so does a run of a recipe, however many certificates it makes. A request that failed does not count.
+/// one, and so does a run of a recipe, however many certificates it makes. Renewing a certificate counts as one,
+/// whether or not a recipe made it. A request that failed does not count.
 /// Everything that issues for an API client asks here before it goes to the CA.
 /// </summary>
 internal static class ApiLimitCheck
@@ -36,7 +37,7 @@ internal static class ApiLimitCheck
             var since = now - window;
             // The newest `limit` of each kind are enough to know whether the limit is reached and when it lifts.
             var single = await db.ApiCertificates.AsNoTracking()
-                .Where(c => c.ApiClientId == apiClientId && c.RecipeRunId == null && c.CreatedAt > since
+                .Where(c => c.ApiClientId == apiClientId && (c.RecipeRunId == null || c.ReplacesSerialNumber != null) && c.CreatedAt > since
                             && c.Status != ApiCertificateStatus.Failed)
                 .OrderByDescending(c => c.CreatedAt).Select(c => c.CreatedAt).Take(limit).ToListAsync(ct);
             var runs = await db.ApiRecipeRuns.AsNoTracking()
@@ -48,7 +49,7 @@ internal static class ApiLimitCheck
             var oldest = single.Concat(runs).OrderByDescending(t => t).ElementAt(limit - 1);
             var wait = oldest + window - now;
             throw new ApiProblemException(429, "rate-limited", "The client has reached its limit.",
-                $"At most {limit} requests for certificates in any {name}. A run of a recipe counts as one.",
+                $"At most {limit} requests for certificates in any {name}. A run of a recipe counts as one, and so does a renewal.",
                 retryAfter: wait < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : wait);
         }
     }
