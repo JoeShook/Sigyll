@@ -87,6 +87,20 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
         await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
     }
 
+    /// <summary>The CA renames a recipe, which goes on answering to the name it had, and the portal reads the catalog again now.</summary>
+    public async Task CaRenamesRecipeAsync(string from, string to)
+    {
+        var recipe = Ca.Recipes.Single(r => r.Name == from);
+        recipe.Name = to;
+        recipe.FormerNames.Add(from);
+        foreach (var offered in Ca.RecipeNames.Values)
+        {
+            var at = offered.IndexOf(from);
+            if (at >= 0) offered[at] = to;
+        }
+        await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+    }
+
     /// <summary>The CA changes which recipes <paramref name="trustDomain"/> offers, and the portal reads the catalog again now.</summary>
     public async Task CaOffersRecipesAsync(string trustDomain, params string[] recipes)
     {

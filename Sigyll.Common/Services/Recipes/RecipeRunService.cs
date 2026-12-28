@@ -81,7 +81,11 @@ public sealed class RecipeRunService(
 
             var foundRecipe = await db.CertificateRecipes.AsNoTracking()
                 .Include(r => r.Entries.OrderBy(e => e.Position)).ThenInclude(e => e.CertificateProfile)
-                .FirstOrDefaultAsync(r => r.Name == request.RecipeName, ct);
+                .FirstOrDefaultAsync(r => r.Name == request.RecipeName, ct)
+                // A name it had before it was renamed still leads to it.
+                ?? await db.CertificateRecipes.AsNoTracking()
+                    .Include(r => r.Entries.OrderBy(e => e.Position)).ThenInclude(e => e.CertificateProfile)
+                    .FirstOrDefaultAsync(r => r.FormerNames.Any(f => f.Name == request.RecipeName), ct);
             if (foundRecipe is null
                 || !await db.TrustDomainCertificateRecipes.AnyAsync(
                     o => o.TrustDomainId == trustDomain.Id && o.CertificateRecipeId == foundRecipe.Id, ct))

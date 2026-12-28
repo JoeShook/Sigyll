@@ -27,6 +27,29 @@ public class CertificateRecipe
     public List<CertificateRecipeEntry> Entries { get; set; } = [];
 
     public ICollection<TrustDomainCertificateRecipe> OfferedIn { get; set; } = new List<TrustDomainCertificateRecipe>();
+
+    /// <summary>The names the recipe had before; it still answers to them.</summary>
+    public ICollection<CertificateRecipeFormerName> FormerNames { get; set; } = new List<CertificateRecipeFormerName>();
+}
+
+/// <summary>
+/// A name a recipe had before it was renamed. The portal's grants and its API clients know a recipe by name; the
+/// recipe answers to the names it had, so a rename does not take a grant away.
+/// </summary>
+public class CertificateRecipeFormerName
+{
+    public int Id { get; set; }
+
+    /// <summary>The name the recipe had. No other recipe may take it while it is listed.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    public int CertificateRecipeId { get; set; }
+    public CertificateRecipe CertificateRecipe { get; set; } = null!;
+
+    public DateTime RenamedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>The operator who renamed it.</summary>
+    public string? RenamedBy { get; set; }
 }
 
 /// <summary>One certificate a recipe makes.</summary>

@@ -32,9 +32,13 @@
                     var offered = CatalogNow.FindRecipe(held.TrustDomainName, held.RecipeName);
                     <li>
                         <span>
-                            @held.RecipeName
+                            @(offered?.Recipe.Name ?? held.RecipeName)
                             @if (offered is var (trustDomain, recipe))
                             {
+                                @if (!string.Equals(recipe.Name, held.RecipeName, StringComparison.Ordinal))
+                                {
+                                    <span class="key-dates" style="display: block;" data-testid="recipe-grant-renamed">Granted as '@held.RecipeName', its name then.</span>
+                                }
                                 <span class="key-dates" style="display: block;">@Count(recipe.Entries.Count)</span>
                                 @if (!trustDomain.ApiSoftwareP12)
                                 {
@@ -114,7 +118,7 @@
             .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
             .SelectMany(t => catalog.RecipesOfferedIn(t).Select(r => new Choice(t.Name, r.Name, r.Entries.Count)))
             .ToList();
-        _choices = [.. offered.Where(c => !Client.RecipeGrants.Any(g => g.TrustDomainName == c.TrustDomain && g.RecipeName == c.Recipe))];
+        _choices = [.. offered.Where(c => !Client.RecipeGrants.Any(g => g.TrustDomainName == c.TrustDomain && catalog.SameRecipe(g.RecipeName, c.Recipe)))];
         _adding = true;
         if (offered.Count == 0)
             _error = "No trust domain offers a recipe yet. In the admin app, an Admin edits a trust domain, switches on \"Make keys for the portal's API clients\" and ticks the recipe under \"Recipes offered in this trust domain\".";

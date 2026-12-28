@@ -383,6 +383,40 @@ public class RecipeTests
         KeyAlgorithm = keyAlgorithm, Fault = fault, ValidityDays = validityDays,
     };
 
+    [Fact]
+    public async Task ARenamedRecipe_StillAnswersToTheNameItHad_AndNoOtherRecipeMayTakeThatName()
+    {
+        await SeedAsync(softwareP12: true);
+        var recipe = await SaveAsync(Entry("rsa", "RSA-2048"));
+        await OfferAsync(recipe);
+
+        await Recipes().SaveAsync(new CertificateRecipe { Id = recipe.Id, Name = "Client suite", Entries = [Entry("rsa", "RSA-2048")] });
+
+        var listed = (await Recipes().GetAllAsync()).Single();
+        listed.Recipe.Name.ShouldBe("Client suite");
+        listed.Recipe.FormerNames.Select(f => f.Name).ShouldBe(["Client set"]);
+
+        // A run asked for under either name is this recipe.
+        (await Runner().RunAsync(Run("Client suite"))).Success.ShouldBeTrue();
+        (await Runner().RunAsync(Run("Client set"))).Success.ShouldBeTrue();
+
+        (await Should.ThrowAsync<RecipeException>(() => Recipes().SaveAsync(
+                new CertificateRecipe { Name = "Client set", Entries = [Entry("rsa", "RSA-2048")] })))
+            .Message.ShouldBe("'Client set' was the name of the recipe now called 'Client suite', and grants made under it still lead there. Choose another name.");
+
+        await using (var db = _dbFactory.CreateDbContext())
+            db.AuditEvents.Where(e => e.Action == AuditActions.RecipeChanged).OrderBy(e => e.Id).Last().Detail
+                .ShouldStartWith("Renamed from 'Client set'; it still answers to that name. ");
+
+        // Named back, the old name is its name again and the other becomes the one it had.
+        await Recipes().SaveAsync(new CertificateRecipe { Id = recipe.Id, Name = "Client set", Entries = [Entry("rsa", "RSA-2048")] });
+        (await Recipes().GetAllAsync()).Single().Recipe.FormerNames.Select(f => f.Name).ShouldBe(["Client suite"]);
+
+        // An edit that keeps the name records nothing.
+        await Recipes().SaveAsync(new CertificateRecipe { Id = recipe.Id, Name = "Client set", Entries = [Entry("ec", "ECDSA-P256")] });
+        (await Recipes().GetAllAsync()).Single().Recipe.FormerNames.Select(f => f.Name).ShouldBe(["Client suite"]);
+    }
+
     private Task<CertificateRecipe> SaveAsync(params CertificateRecipeEntry[] entries) =>
         Recipes().SaveAsync(new CertificateRecipe { Name = "Client set", Entries = [.. entries] });
 

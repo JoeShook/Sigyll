@@ -222,11 +222,12 @@ public class ApiRecipeService(
             .FirstOrDefaultAsync(c => c.ClientId == clientId && c.Status == ApiClientStatus.Approved, ct)
             ?? throw new ApiProblemException(403, "client-not-approved", "The client is not approved.");
 
-        if (!client.RecipeGrants.Any(g => g.TrustDomainName == order.TrustDomain && g.RecipeName == order.Recipe))
+        // A grant made under a name the recipe had covers a run asked for under the name it has now, and the other way.
+        var offered = await catalog.GetCatalogAsync(ct);
+        if (!client.RecipeGrants.Any(g => g.TrustDomainName == order.TrustDomain && offered.SameRecipe(g.RecipeName, order.Recipe)))
             throw new ApiProblemException(403, "not-granted", "The client may not run this recipe in this trust domain.",
                 "GET /api/v1/recipes lists the recipes the client may run.");
 
-        var offered = await catalog.GetCatalogAsync(ct);
         if (offered.FindRecipe(order.TrustDomain, order.Recipe) is not var (trustDomain, recipe))
             throw new ApiProblemException(403, "recipe-not-offered", "The trust domain does not offer this recipe.",
                 "GET /api/v1/recipes lists the recipes the client may run.");
