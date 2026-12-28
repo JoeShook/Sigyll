@@ -42,7 +42,15 @@
             @{
                 var allowed = ProfileKeys.AllowedBy(context);
             }
-            <span title="@($"Default: {allowed[0]}")"><strong>@allowed[0]</strong>@(allowed.Count > 1 ? ", " + string.Join(", ", allowed.Skip(1)) : "")</span>
+            @* The default key, and how many more: the whole list would not fit a cell. The rest is in the hint and the edit form. *@
+            <span class="profile-keys-summary" style="white-space: nowrap;"
+                  title="@(allowed.Count > 1 ? $"Default: {allowed[0]}. Also allowed: {string.Join(", ", allowed.Skip(1))}" : $"Only {allowed[0]}")">
+                <strong>@allowed[0]</strong>
+                @if (allowed.Count > 1)
+                {
+                    <span style="opacity: 0.7;"> +@(allowed.Count - 1) more</span>
+                }
+            </span>
         </TemplateColumn>
         <PropertyColumn Property="@(t => t.ValidityDays)" Title="Validity (days)" />
         <TemplateColumn Title="Preset">
