@@ -1,0 +1,2911 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Sigyll Portal certificate API",
+    "description": "Lets a registered app ask the portal for certificates, list and renew and revoke its own, and run recipes that make a set of test certificates. An app proves itself with a JWT signed by its registered key (private_key_jwt), gets a ten minute access token, and sends that token with a DPoP proof (RFC 9449) on every call. Every address is under the portal's own: this document names no server. The guide, with worked examples and a C# client, is in the Sigyll repository under Sigyll/docs/portal-api.",
+    "license": {
+      "name": "See LICENSE in the Sigyll repository"
+    },
+    "version": "1"
+  },
+  "paths": {
+    "/connect/token": {
+      "post": {
+        "tags": [
+          "Token"
+        ],
+        "summary": "Get an access token",
+        "description": "The OAuth 2.0 client credentials grant, with the app proving itself by a signed JWT (private_key_jwt, RFC 7523) and binding the token to a key of its own by a DPoP proof (RFC 9449). The token works for ten minutes. The address is also in `/.well-known/oauth-authorization-server`.",
+        "operationId": "requestToken",
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "description": "A DPoP proof for this request, without `ath`. The token is bound to the key that signed it.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A token, bound to the key of the DPoP proof.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was refused: `error` says why.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The client is not known, or its assertion was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenRefusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/recipes": {
+      "get": {
+        "tags": [
+          "Recipes"
+        ],
+        "summary": "The recipes the app may run",
+        "description": "Every recipe the app has been granted, in each trust domain: what a run takes, and every certificate it makes, including the ones that are wrong on purpose. `version` and each entry's `fingerprint` say whether a set made earlier is still what a run would make now.",
+        "operationId": "listRecipes",
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "description": "A new DPoP proof for this request, signed with the key the token is bound to, with `ath`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiRecipesAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No token, or one that is expired, not the portal's, or sent without a good DPoP proof. `WWW-Authenticate` says which. A token or proof the portal looked at and refused also comes with a problem (`invalid-token` or `invalid-dpop-proof`); a call with no usable token has no body.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A `DPoP` challenge with the `error` and the algorithms a proof may be signed with.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The app may not do this: `code` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The app is calling too often, or has had its certificates for now. `Retry-After` says when to try again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The CA could not be reached. Nothing was made; try again later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "clientCredentialsWithDpop": [
+              "certificates.issue"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/recipes/run": {
+      "post": {
+        "tags": [
+          "Recipes"
+        ],
+        "summary": "Run a recipe",
+        "description": "Makes every certificate of a recipe for the names sent and answers with them in one zip. A run counts as one request against the app's limits. A run in which some certificates could not be made still answers 200: `Recipe-Complete` is then `false` and the manifest says which.",
+        "operationId": "runRecipe",
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "description": "A new DPoP proof for this request, signed with the key the token is bound to, with `ath`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "A value of the app's choosing, 1 to 128 printable ASCII characters, that names this request. Sent again with the same body, the request is not carried out twice. Send one with every request that makes certificates.",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecipeRunOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A zip: one P12 for each certificate, each under the password sent, and a `manifest.json` (the RecipeManifest schema) that describes them all. The zip is not kept: store it.",
+            "headers": {
+              "Recipe-Run-Id": {
+                "description": "The run's number, also in the manifest.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Recipe-Complete": {
+                "description": "`true` when every certificate was made as the recipe describes it; the manifest says which were not.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was refused as it stands: `code` and `detail` say why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No token, or one that is expired, not the portal's, or sent without a good DPoP proof. `WWW-Authenticate` says which. A token or proof the portal looked at and refused also comes with a problem (`invalid-token` or `invalid-dpop-proof`); a call with no usable token has no body.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A `DPoP` challenge with the `error` and the algorithms a proof may be signed with.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The app may not do this: `code` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request cannot be carried out in the state things are in: `code` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The idempotency key was used before with a different body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The app is calling too often, or has had its certificates for now. `Retry-After` says when to try again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The CA could not be reached. Nothing was made; try again later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "clientCredentialsWithDpop": [
+              "certificates.issue"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/profiles": {
+      "get": {
+        "tags": [
+          "Certificates"
+        ],
+        "summary": "What the app may ask for",
+        "description": "Every trust domain and certificate profile the app has been granted, with what an order from each may say, and the limits that hold for the app now. Ask before offering a choice to a person: staff change grants, and the CA changes profiles.",
+        "operationId": "listProfiles",
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "description": "A new DPoP proof for this request, signed with the key the token is bound to, with `ath`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProfilesAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No token, or one that is expired, not the portal's, or sent without a good DPoP proof. `WWW-Authenticate` says which. A token or proof the portal looked at and refused also comes with a problem (`invalid-token` or `invalid-dpop-proof`); a call with no usable token has no body.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A `DPoP` challenge with the `error` and the algorithms a proof may be signed with.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The app may not do this: `code` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The app is calling too often, or has had its certificates for now. `Retry-After` says when to try again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The CA could not be reached. Nothing was made; try again later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "clientCredentialsWithDpop": [
+              "certificates.issue"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/certificates": {
+      "post": {
+        "tags": [
+          "Certificates"
+        ],
+        "summary": "Ask for a certificate",
+        "description": "Issues one certificate from a granted trust domain and profile. Send a CSR to keep the key, or a `p12Password` to have the CA make the key and answer with a P12, where the trust domain allows it. The P12 is in this answer only: the portal does not keep it.",
+        "operationId": "orderCertificate",
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "description": "A new DPoP proof for this request, signed with the key the token is bound to, with `ath`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "A value of the app's choosing, 1 to 128 printable ASCII characters, that names this request. Sent again with the same body, the request is not carried out twice. Send one with every request that makes certificates.",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificateOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The answer to an earlier request with the same idempotency key, given again. Only for a certificate from a CSR: a P12 is not kept, so that request is refused with `p12-not-retained`.",
+            "headers": {
+              "Idempotency-Replayed": {
+                "description": "`true`: this is the answer to an earlier request, given again.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCertificateDetail"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The certificate was issued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCertificateDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was refused as it stands: `code` and `detail` say why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No token, or one that is expired, not the portal's, or sent without a good DPoP proof. `WWW-Authenticate` says which. A token or proof the portal looked at and refused also comes with a problem (`invalid-token` or `invalid-dpop-proof`); a call with no usable token has no body.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A `DPoP` challenge with the `error` and the algorithms a proof may be signed with.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The app may not do this: `code` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request cannot be carried out in the state things are in: `code` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The idempotency key was used before with a different body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The app is calling too often, or has had its certificates for now. `Retry-After` says when to try again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The CA could not be reached. Nothing was made; try again later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "clientCredentialsWithDpop": [
+              "certificates.issue"
+            ]
+          }
+        ]
+      },
+      "get": {
+        "tags": [
+          "Certificates"
+        ],
+        "summary": "The app's certificates",
+        "description": "The certificates the app has been issued, newest first, a page at a time. An app sees only its own.",
+        "operationId": "listCertificates",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only certificates in this state: `issued` or `revoked`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many to answer with, from 1 to 200. Left out: 50.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `nextCursor` of the page before, for the page after it.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "DPoP",
+            "in": "header",
+            "description": "A new DPoP proof for this request, signed with the key the token is bound to, with `ath`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCertificatePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was refused as it stands: `code` and `detail` say why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No token, or one that is expired, not the portal's, or sent without a good DPoP proof. `WWW-Authenticate` says which. A token or proof the portal looked at and refused also comes with a problem (`invalid-token` or `invalid-dpop-proof`); a call with no usable token has no body.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A `DPoP` challenge with the `error` and the algorithms a proof may be signed with.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The app may not do this: `code` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The app is calling too often, or has had its certificates for now. `Retry-After` says when to try again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "clientCredentialsWithDpop": [
+              "certificates.issue"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/certificates/{serial}": {
+      "get": {
+        "tags": [
+          "Certificates"
+        ],
+        "summary": "One certificate",
+        "description": "One of the app's certificates with its PEM and issuing chain. Never its key or P12: those are not kept.",
+        "operationId": "getCertificate",
+        "parameters": [
+          {
+            "name": "serial",
+            "in": "path",
+            "description": "The certificate's serial number, hex, as `serialNumber` gives it.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "DPoP",
+            "in": "header",
+            "description": "A new DPoP proof for this request, signed with the key the token is bound to, with `ath`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCertificateDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No token, or one that is expired, not the portal's, or sent without a good DPoP proof. `WWW-Authenticate` says which. A token or proof the portal looked at and refused also comes with a problem (`invalid-token` or `invalid-dpop-proof`); a call with no usable token has no body.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A `DPoP` challenge with the `error` and the algorithms a proof may be signed with.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The app may not do this: `code` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The app has no certificate with this serial number.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The app is calling too often, or has had its certificates for now. `Retry-After` says when to try again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "clientCredentialsWithDpop": [
+              "certificates.issue"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/certificates/{serial}/revoke": {
+      "post": {
+        "tags": [
+          "Certificates"
+        ],
+        "summary": "Revoke a certificate",
+        "description": "Revokes one of the app's certificates; it is on the CA's next CRL. The body is optional. Revoking one that is already revoked answers with it as it is.",
+        "operationId": "revokeCertificate",
+        "parameters": [
+          {
+            "name": "serial",
+            "in": "path",
+            "description": "The certificate's serial number, hex, as `serialNumber` gives it.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "DPoP",
+            "in": "header",
+            "description": "A new DPoP proof for this request, signed with the key the token is bound to, with `ath`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificateRevocation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCertificateDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was refused as it stands: `code` and `detail` say why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No token, or one that is expired, not the portal's, or sent without a good DPoP proof. `WWW-Authenticate` says which. A token or proof the portal looked at and refused also comes with a problem (`invalid-token` or `invalid-dpop-proof`); a call with no usable token has no body.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A `DPoP` challenge with the `error` and the algorithms a proof may be signed with.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The app may not do this: `code` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The app has no certificate with this serial number.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request cannot be carried out in the state things are in: `code` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The app is calling too often, or has had its certificates for now. `Retry-After` says when to try again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The CA could not be reached. Nothing was made; try again later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "clientCredentialsWithDpop": [
+              "certificates.issue"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/certificates/{serial}/renew": {
+      "post": {
+        "tags": [
+          "Certificates"
+        ],
+        "summary": "Renew a certificate",
+        "description": "Issues a new certificate with the names of the one at this address, always with a new key, at any time in the old one's life. The old one stays valid unless `revokeReplaced` is true. A certificate a recipe made is remade from its entry in the recipe as it is now, and stays part of its run. A renewal counts as one request against the app's limits.",
+        "operationId": "renewCertificate",
+        "parameters": [
+          {
+            "name": "serial",
+            "in": "path",
+            "description": "The certificate's serial number, hex, as `serialNumber` gives it.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "DPoP",
+            "in": "header",
+            "description": "A new DPoP proof for this request, signed with the key the token is bound to, with `ath`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "A value of the app's choosing, 1 to 128 printable ASCII characters, that names this request. Sent again with the same body, the request is not carried out twice. Send one with every request that makes certificates.",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificateRenewal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The answer to an earlier request with the same idempotency key, given again. Only for a certificate from a CSR: a P12 is not kept, so that request is refused with `p12-not-retained`.",
+            "headers": {
+              "Idempotency-Replayed": {
+                "description": "`true`: this is the answer to an earlier request, given again.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCertificateDetail"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The certificate was issued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCertificateDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was refused as it stands: `code` and `detail` say why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No token, or one that is expired, not the portal's, or sent without a good DPoP proof. `WWW-Authenticate` says which. A token or proof the portal looked at and refused also comes with a problem (`invalid-token` or `invalid-dpop-proof`); a call with no usable token has no body.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A `DPoP` challenge with the `error` and the algorithms a proof may be signed with.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The app may not do this: `code` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The app has no certificate with this serial number.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request cannot be carried out in the state things are in: `code` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The idempotency key was used before with a different body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The app is calling too often, or has had its certificates for now. `Retry-After` says when to try again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The CA could not be reached. Nothing was made; try again later.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "clientCredentialsWithDpop": [
+              "certificates.issue"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiCertificateDetail": {
+        "required": [
+          "id",
+          "trustDomain",
+          "profile",
+          "subjectAltNames",
+          "status"
+        ],
+        "type": "object",
+        "properties": {
+          "certificate": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The certificate, PEM."
+          },
+          "chain": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Its issuing CAs, PEM, the issuer first."
+          },
+          "pkcs12": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The certificate with its key as a base64 PKCS #12 file. Only in the answer that issues a certificate whose key the CA made: it is not kept, so it is null everywhere else."
+          },
+          "pkcs12IncludesRoot": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "Whether that P12 holds the root certificate as well as the issuing CAs. Null without a P12."
+          },
+          "recipeEntry": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Only in the answer to a renewal of a recipe's certificate: the certificate as a run's manifest gives it.",
+                "$ref": "#/components/schemas/RecipeManifestCertificate"
+              }
+            ]
+          },
+          "warning": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Only in the answer to a renewal: what went wrong after the certificate was issued, for example that the one it replaces was not revoked."
+          },
+          "id": {
+            "type": "string",
+            "description": "The portal's number for the record. Address a certificate by `serialNumber`."
+          },
+          "serialNumber": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Uppercase hex. The certificate's address: `/api/v1/certificates/{serialNumber}`."
+          },
+          "thumbprint": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The certificate's SHA-1 thumbprint, hex."
+          },
+          "trustDomain": {
+            "type": "string",
+            "description": "The trust domain it was issued in."
+          },
+          "profile": {
+            "type": "string",
+            "description": "The certificate profile it was issued from."
+          },
+          "subject": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The distinguished name in the certificate."
+          },
+          "subjectAltNames": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CertificateOrderSan"
+            },
+            "description": "The names in the certificate, in order."
+          },
+          "keyAlgorithm": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "For example `ECDSA-P256`."
+          },
+          "serverMadeKey": {
+            "type": "boolean",
+            "description": "True when the CA made the key and returned a P12; false when the app sent a CSR."
+          },
+          "notBefore": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The start of the certificate's validity.",
+            "format": "date-time"
+          },
+          "notAfter": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The end of the certificate's validity.",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "`issued` or `revoked`."
+          },
+          "requester": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Who the app said it was asking for."
+          },
+          "createdAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the app asked.",
+            "format": "date-time"
+          },
+          "revokedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When it was revoked; null while it is not.",
+            "format": "date-time"
+          },
+          "revocationReason": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Set when revoked: `unspecified`, `keyCompromise`, `affiliationChanged`, `superseded`, `cessationOfOperation` or `privilegeWithdrawn`."
+          },
+          "revocable": {
+            "type": "boolean",
+            "description": "False only for a recipe's `untrusted` certificate: there is no CA that could revoke it."
+          },
+          "replaces": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The serial number of the certificate this one renewed; null when it renewed none."
+          },
+          "recipe": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Set for a certificate a recipe made; null for one asked for on its own.",
+                "$ref": "#/components/schemas/ApiCertificateRecipe"
+              }
+            ]
+          }
+        },
+        "description": "One of the app's certificates in full."
+      },
+      "ApiCertificatePage": {
+        "required": [
+          "certificates"
+        ],
+        "type": "object",
+        "properties": {
+          "certificates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiCertificateSummary"
+            },
+            "description": "The page, newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Pass back as `before` for the next page. Null on the last page."
+          }
+        },
+        "description": "The answer to `GET /api/v1/certificates`: one page, newest first."
+      },
+      "ApiCertificateRecipe": {
+        "required": [
+          "runId"
+        ],
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "description": "The run's number. A renewed certificate keeps the run of the one it replaces."
+          },
+          "label": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The certificate's label in the recipe."
+          },
+          "fault": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The code of the fault it was made with; null for one that is expected to work."
+          },
+          "version": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "The version of the recipe it was made from. Null for one made before recipes had versions.",
+            "format": "int32"
+          },
+          "fingerprint": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The fingerprint of its entry when it was made. Compare with the entry's fingerprint in `GET /api/v1/recipes`: where they differ, a certificate made now would not be like this one."
+          }
+        },
+        "description": "Which run of a recipe a certificate belongs to, and what it was made from."
+      },
+      "ApiCertificateSummary": {
+        "required": [
+          "id",
+          "trustDomain",
+          "profile",
+          "subjectAltNames",
+          "status"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The portal's number for the record. Address a certificate by `serialNumber`."
+          },
+          "serialNumber": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Uppercase hex. The certificate's address: `/api/v1/certificates/{serialNumber}`."
+          },
+          "thumbprint": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The certificate's SHA-1 thumbprint, hex."
+          },
+          "trustDomain": {
+            "type": "string",
+            "description": "The trust domain it was issued in."
+          },
+          "profile": {
+            "type": "string",
+            "description": "The certificate profile it was issued from."
+          },
+          "subject": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The distinguished name in the certificate."
+          },
+          "subjectAltNames": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CertificateOrderSan"
+            },
+            "description": "The names in the certificate, in order."
+          },
+          "keyAlgorithm": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "For example `ECDSA-P256`."
+          },
+          "serverMadeKey": {
+            "type": "boolean",
+            "description": "True when the CA made the key and returned a P12; false when the app sent a CSR."
+          },
+          "notBefore": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The start of the certificate's validity.",
+            "format": "date-time"
+          },
+          "notAfter": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The end of the certificate's validity.",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "description": "`issued` or `revoked`."
+          },
+          "requester": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Who the app said it was asking for."
+          },
+          "createdAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the app asked.",
+            "format": "date-time"
+          },
+          "revokedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When it was revoked; null while it is not.",
+            "format": "date-time"
+          },
+          "revocationReason": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Set when revoked: `unspecified`, `keyCompromise`, `affiliationChanged`, `superseded`, `cessationOfOperation` or `privilegeWithdrawn`."
+          },
+          "revocable": {
+            "type": "boolean",
+            "description": "False only for a recipe's `untrusted` certificate: there is no CA that could revoke it."
+          },
+          "replaces": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The serial number of the certificate this one renewed; null when it renewed none."
+          },
+          "recipe": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Set for a certificate a recipe made; null for one asked for on its own.",
+                "$ref": "#/components/schemas/ApiCertificateRecipe"
+              }
+            ]
+          }
+        },
+        "description": "One of the app's certificates, as a list gives it."
+      },
+      "ApiLimits": {
+        "type": "object",
+        "properties": {
+          "certificatesPerHour": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "Requests for certificates the app may make in any hour. A certificate asked for on its own counts as one, and so do a run of a recipe and a renewal.",
+            "format": "int32"
+          },
+          "certificatesPerDay": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "The same in any 24 hours.",
+            "format": "int32"
+          },
+          "requestsPerMinute": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "Calls of any kind the app may make in a minute.",
+            "format": "int32"
+          }
+        },
+        "description": "The limits that hold for the app now. Each is a number, or null for no limit."
+      },
+      "ApiProblem": {
+        "required": [
+          "type",
+          "title",
+          "code"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "`urn:sigyll:problem:` followed by the `code`."
+          },
+          "title": {
+            "type": "string",
+            "description": "One sentence that is the same for every refusal of that code."
+          },
+          "status": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "The HTTP status.",
+            "format": "int32"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The specifics of this refusal, for people: which name, which limit, the CA's own reason."
+          },
+          "code": {
+            "type": "string",
+            "description": "What to branch on. It does not change between versions, and new codes may be added: treat one you do not know by its status. The codes: `invalid-request`, `issuance-refused`, `key-not-allowed`, `recipe-failed`, `revocation-refused` (400); `invalid-token`, `invalid-dpop-proof` (401); `client-not-approved`, `not-granted`, `server-made-key-not-allowed`, `recipe-not-offered`, `recipe-refused` (403); `not-found` (404); `request-in-progress`, `p12-not-retained`, `not-revocable`, `entry-gone` (409); `idempotency-key-reused` (422); `rate-limited` (429); `ca-unavailable` (502)."
+          },
+          "serialNumber": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "With `p12-not-retained`: the certificate the first request made."
+          },
+          "serialNumbers": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "With `p12-not-retained` for a run of a recipe: the certificates the first request made."
+          },
+          "retryAfterSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "With `rate-limited` and `request-in-progress`: the same as the `Retry-After` header.",
+            "format": "int64"
+          }
+        },
+        "description": "A refusal: an RFC 9457 problem (`application/problem+json`)."
+      },
+      "ApiProfile": {
+        "required": [
+          "trustDomain",
+          "profile",
+          "sanTypes",
+          "keyAlgorithms",
+          "formerNames",
+          "uriPrefixes"
+        ],
+        "type": "object",
+        "properties": {
+          "trustDomain": {
+            "type": "string",
+            "description": "The trust domain's name. With `profile`, the pair to send in an order."
+          },
+          "profile": {
+            "type": "string",
+            "description": "The certificate profile's name."
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The profile's description at the CA."
+          },
+          "certificateType": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "`EndEntityClient` or `EndEntityServer`."
+          },
+          "sanTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The types of name the profile expects, lowercase: `uri`, `dns`, `email`, `ip`, `npi`."
+          },
+          "maxValidityDays": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "The longest `validityDays` an order may ask for, and what an order gets when it asks for none.",
+            "format": "int32"
+          },
+          "serverMadeKey": {
+            "type": "boolean",
+            "description": "Whether this trust domain lets the CA make the key and return a P12. When false, send a CSR."
+          },
+          "p12IncludesRoot": {
+            "type": "boolean",
+            "description": "Whether a P12 made here holds the root certificate as well as the issuing CAs."
+          },
+          "keyAlgorithms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The keys the CA will make from this profile. Empty when `serverMadeKey` is false."
+          },
+          "allowedKeys": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Every key the profile allows, which is what a CSR may carry; the default first. Null when the CA is too old to say."
+          },
+          "defaultKey": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The profile's default key. Null when the CA is too old to say."
+          },
+          "formerNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of profiles that were merged into this one. An order may name the profile by any of them."
+          },
+          "uriPrefixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The app's name rule, the same in every entry: every name it asks for must be a URI starting with one of these. Empty when it has no such rule."
+          }
+        },
+        "description": "One trust domain and certificate profile the app may ask for certificates from."
+      },
+      "ApiProfilesAnswer": {
+        "required": [
+          "profiles",
+          "limits"
+        ],
+        "type": "object",
+        "properties": {
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiProfile"
+            },
+            "description": "Every trust domain and certificate profile the app has been granted. Empty when it has none."
+          },
+          "limits": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The limits that hold for the app now.",
+                "$ref": "#/components/schemas/ApiLimits"
+              }
+            ]
+          }
+        },
+        "description": "The answer to `GET /api/v1/profiles`."
+      },
+      "ApiRecipe": {
+        "required": [
+          "trustDomain",
+          "recipe",
+          "uriPrefixes",
+          "inputs",
+          "certificates"
+        ],
+        "type": "object",
+        "properties": {
+          "trustDomain": {
+            "type": "string",
+            "description": "With `recipe`, the pair to send in a run."
+          },
+          "recipe": {
+            "type": "string",
+            "description": "The recipe's name."
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "What the recipe is for, in the words of whoever wrote it."
+          },
+          "version": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "Goes up by one each time the recipe is changed, from 1. A run's manifest says which version made it. Null when the CA is too old to say.",
+            "format": "int32"
+          },
+          "changedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the recipe was last changed. Null when the CA is too old to say.",
+            "format": "date-time"
+          },
+          "issuer": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The SHA-1 thumbprint of the CA that signs in this trust domain. Another CA taking over changes every certificate without changing the recipe. Null when none is chosen or the CA is too old to say."
+          },
+          "p12IncludesRoot": {
+            "type": "boolean",
+            "description": "Whether each P12 holds the root certificate as well as the issuing CAs."
+          },
+          "uriPrefixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The app's name rule; empty when it has none."
+          },
+          "inputs": {
+            "description": "What a run takes.",
+            "$ref": "#/components/schemas/ApiRecipeInputs"
+          },
+          "certificates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiRecipeCertificate"
+            },
+            "description": "The certificates a run makes, in the recipe's order."
+          }
+        },
+        "description": "A recipe the app may run in a trust domain: what a run takes and every certificate it makes."
+      },
+      "ApiRecipeCertificate": {
+        "required": [
+          "fileName",
+          "label",
+          "profile"
+        ],
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "description": "Its P12 in the zip a run answers with."
+          },
+          "label": {
+            "type": "string",
+            "description": "The certificate's name in the recipe: lowercase letters, digits and hyphens. It does not change when the certificate is renewed."
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "What the certificate is for, in the words of whoever wrote the recipe."
+          },
+          "profile": {
+            "type": "string",
+            "description": "The certificate profile it is made from."
+          },
+          "certificateType": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "`EndEntityClient` or `EndEntityServer`."
+          },
+          "keyAlgorithm": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The key the CA makes for it, for example `ECDSA-P256`."
+          },
+          "validityDays": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "How long it is valid.",
+            "format": "int32"
+          },
+          "sanTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The types of name the certificate carries; empty when it takes whatever is sent."
+          },
+          "expectedToWork": {
+            "type": "boolean",
+            "description": "False for a certificate that is wrong on purpose: RecipeFaultView? RecipeCertificateView.Fault says how."
+          },
+          "fault": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "What is wrong with it on purpose; null for one that is expected to work.",
+                "$ref": "#/components/schemas/RecipeFaultView"
+              }
+            ]
+          },
+          "revocable": {
+            "type": "boolean",
+            "description": "False for a certificate no one can revoke: one signed by a CA made for it and thrown away (the `untrusted` fault). Asking to revoke it is refused."
+          },
+          "namePatterns": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null when the certificate carries the names as they were sent."
+          },
+          "fingerprint": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Stands for everything that decides what the certificate is: the recipe's entry and what its profile puts in a certificate. Before a run it is the entry's as it is now; in a manifest, as it was when the certificate was made. The two differ when a certificate made now would not be like the one held."
+          }
+        },
+        "description": "One certificate of a recipe, as `GET /api/v1/recipes` describes it before a run."
+      },
+      "ApiRecipeFieldInput": {
+        "type": "object",
+        "properties": {
+          "required": {
+            "type": "boolean",
+            "description": "Whether a run must send it."
+          },
+          "maxLength": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "The most characters it may have; null for a field that is not text.",
+            "format": "int32"
+          }
+        },
+        "description": "Whether a run takes a field, and how long it may be."
+      },
+      "ApiRecipeInputs": {
+        "required": [
+          "subjectAltNames",
+          "p12Password",
+          "requester",
+          "subject"
+        ],
+        "type": "object",
+        "properties": {
+          "subjectAltNames": {
+            "description": "The names a run takes.",
+            "$ref": "#/components/schemas/ApiRecipeNamesInput"
+          },
+          "p12Password": {
+            "description": "The password for the P12s.",
+            "$ref": "#/components/schemas/ApiRecipeFieldInput"
+          },
+          "requester": {
+            "description": "Who the app is asking for.",
+            "$ref": "#/components/schemas/ApiRecipeFieldInput"
+          },
+          "subject": {
+            "description": "The subject for every certificate.",
+            "$ref": "#/components/schemas/ApiRecipeFieldInput"
+          }
+        },
+        "description": "What a run of a recipe takes."
+      },
+      "ApiRecipeNamesInput": {
+        "required": [
+          "types",
+          "requiredTypes"
+        ],
+        "type": "object",
+        "properties": {
+          "min": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "The fewest names a run takes.",
+            "format": "int32"
+          },
+          "max": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "The most names a run takes.",
+            "format": "int32"
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The types of name a run may include."
+          },
+          "requiredTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The types a run must include at least one name of."
+          }
+        },
+        "description": "The names a run of a recipe takes."
+      },
+      "ApiRecipesAnswer": {
+        "required": [
+          "recipes",
+          "limits"
+        ],
+        "type": "object",
+        "properties": {
+          "recipes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApiRecipe"
+            },
+            "description": "Every recipe the app has been granted, in each trust domain. Empty when it has none."
+          },
+          "limits": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The limits that hold for the app now.",
+                "$ref": "#/components/schemas/ApiLimits"
+              }
+            ]
+          }
+        },
+        "description": "The answer to `GET /api/v1/recipes`."
+      },
+      "ApiTokenAnswer": {
+        "required": [
+          "access_token",
+          "token_type"
+        ],
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "The token. Send it as `Authorization: DPoP &lt;token&gt;` with a new DPoP proof on every call. Do not read it: its form may change."
+          },
+          "token_type": {
+            "type": "string",
+            "description": "`DPoP`."
+          },
+          "expires_in": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Seconds until the token stops working. Ask for a new one before then; there is no refresh token.",
+            "format": "int32"
+          },
+          "scope": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The scope the token carries."
+          }
+        },
+        "description": "The token endpoint's answer."
+      },
+      "ApiTokenRefusal": {
+        "required": [
+          "error"
+        ],
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "For example `invalid_client`, `invalid_dpop_proof` or `unsupported_grant_type`."
+          },
+          "error_description": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Why, for people."
+          }
+        },
+        "description": "The token endpoint's refusal (RFC 6749, section 5.2)."
+      },
+      "ApiTokenRequest": {
+        "required": [
+          "grant_type",
+          "scope",
+          "client_assertion_type",
+          "client_assertion"
+        ],
+        "type": "object",
+        "properties": {
+          "grant_type": {
+            "type": "string",
+            "description": "`client_credentials`."
+          },
+          "scope": {
+            "type": "string",
+            "description": "`certificates.issue`."
+          },
+          "client_assertion_type": {
+            "type": "string",
+            "description": "`urn:ietf:params:oauth:client-assertion-type:jwt-bearer`."
+          },
+          "client_assertion": {
+            "type": "string",
+            "description": "A JWT the app signs with its registered key. Header: `typ` `client-authentication+jwt`, `kid` the key id the portal shows for the key, `alg` the key's algorithm. Claims: `iss` and `sub` the client id, `aud` the portal's issuer (from `/.well-known/oauth-authorization-server`), `iat`, `exp` at most five minutes later, and a `jti` never used before."
+          }
+        },
+        "description": "What an app posts to the token endpoint, as `application/x-www-form-urlencoded`."
+      },
+      "CertificateOrder": {
+        "type": "object",
+        "properties": {
+          "trustDomain": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Required. With `profile`, a pair from `GET /api/v1/profiles`."
+          },
+          "profile": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Required. The certificate profile, by its name or one of its former names."
+          },
+          "subjectAltNames": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CertificateOrderSan"
+            },
+            "description": "Required. 1 to 50 names, written to the certificate as sent, in the order sent."
+          },
+          "validityDays": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "How long the certificate is to be valid. Left out: the profile's `maxValidityDays`. Never more than that.",
+            "format": "int32"
+          },
+          "requester": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Who the app is asking for, up to 256 characters, for the audit trail."
+          },
+          "subject": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The subject to ask for. Left out: the CSR's subject, or CN = the first name.",
+                "$ref": "#/components/schemas/ClientSubject"
+              }
+            ]
+          },
+          "csr": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "A PKCS #10 request, PEM: the app keeps its private key. Send this, or `keyAlgorithm` with `p12Password`, never both."
+          },
+          "keyAlgorithm": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "In place of a CSR: the key the CA is to make, one of the profile's `keyAlgorithms`."
+          },
+          "p12Password": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Required with `keyAlgorithm`: the app's own password for the P12 the CA answers with, up to 256 characters. The portal does not keep it."
+          }
+        },
+        "description": "What an API client sends to ask for a certificate (`POST /api/v1/certificates`)."
+      },
+      "CertificateOrderSan": {
+        "required": [
+          "type",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "`uri`, `dns`, `email`, `ip` or `npi`."
+          },
+          "value": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The name."
+          }
+        },
+        "description": "One Subject Alternative Name."
+      },
+      "CertificateRenewal": {
+        "type": "object",
+        "properties": {
+          "p12Password": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The password for the new P12. Required when the CA made the key of the certificate being renewed."
+          },
+          "csr": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "A new CSR (PEM). Required when the certificate being renewed was issued from a CSR."
+          },
+          "subject": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The subject to ask for. Left out: the one asked for last time, where the portal has it.",
+                "$ref": "#/components/schemas/ClientSubject"
+              }
+            ]
+          },
+          "requester": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Who asked, for the audit trail. Left out: whoever asked for the certificate being renewed."
+          },
+          "revokeReplaced": {
+            "type": "boolean",
+            "description": "True to revoke the certificate being renewed once the new one is issued. Left out, it stays valid until it expires or is revoked."
+          }
+        },
+        "description": "What an API client sends to renew a certificate (`POST /api/v1/certificates/{serial}/renew`)."
+      },
+      "CertificateRevocation": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Why: `unspecified` (the same as leaving it out), `keyCompromise`, `affiliationChanged`, `superseded`, `cessationOfOperation` or `privilegeWithdrawn`."
+          }
+        },
+        "description": "What an API client may send with a revocation."
+      },
+      "ClientSubject": {
+        "type": "object",
+        "properties": {
+          "commonName": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "CN."
+          },
+          "organization": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "O."
+          },
+          "organizationalUnit": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "OU."
+          },
+          "locality": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "L."
+          },
+          "stateOrProvince": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "ST."
+          },
+          "country": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Two letters (ISO 3166-1)."
+          }
+        },
+        "description": "The parts of a subject name an API client may set."
+      },
+      "RecipeFaultView": {
+        "required": [
+          "code",
+          "description"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`expired`, `revoked`, `wrongName` or `untrusted`. More may be added."
+          },
+          "description": {
+            "type": "string",
+            "description": "What is wrong, in a sentence for people."
+          }
+        },
+        "description": "What is deliberately wrong with a recipe's certificate: a code that does not change, and a sentence for people."
+      },
+      "RecipeManifest": {
+        "required": [
+          "runId",
+          "trustDomain",
+          "recipe",
+          "certificates"
+        ],
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "description": "The run's number, also in the `Recipe-Run-Id` header and in each certificate's `recipe.runId`."
+          },
+          "trustDomain": {
+            "type": "string",
+            "description": "The trust domain the run was made in."
+          },
+          "recipe": {
+            "type": "string",
+            "description": "The recipe's name when it was run."
+          },
+          "recipeVersion": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "The version of the recipe that was run: it goes up by one each time the recipe is changed.",
+            "format": "int32"
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The recipe's description when it was run."
+          },
+          "requester": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Who the app said it was asking for."
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "When the app asked.",
+            "format": "date-time"
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "True when every certificate was made as the recipe describes it."
+          },
+          "p12IncludesRoot": {
+            "type": "boolean",
+            "description": "Whether each P12 holds the root certificate as well as the issuing CAs."
+          },
+          "certificates": {
+            "type": "array",
+            "items": {
+              "required": [
+                "status",
+                "label",
+                "profile"
+              ],
+              "type": "object",
+              "properties": {
+                "fileName": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "The P12's name in the zip; null when no certificate was made."
+                },
+                "status": {
+                  "type": "string",
+                  "description": "`issued`, `revoked` or `failed`."
+                },
+                "error": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "Why a `failed` one was not made. Its `fileName` and certificate fields are then null."
+                },
+                "warning": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "A problem that did not stop the certificate being issued: for example it should have come back revoked and was not."
+                },
+                "subjectAltNames": {
+                  "type": "array",
+                  "items": {
+                    "required": [
+                      "type",
+                      "value"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": [
+                          "null",
+                          "string"
+                        ],
+                        "description": "`uri`, `dns`, `email`, `ip` or `npi`."
+                      },
+                      "value": {
+                        "type": [
+                          "null",
+                          "string"
+                        ],
+                        "description": "The name."
+                      }
+                    },
+                    "description": "One Subject Alternative Name."
+                  },
+                  "description": "The names the certificate has."
+                },
+                "serialNumber": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "Uppercase hex. The certificate's address: `/api/v1/certificates/{serialNumber}`."
+                },
+                "thumbprint": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "The certificate's SHA-1 thumbprint, hex."
+                },
+                "subject": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "The distinguished name in the certificate."
+                },
+                "notBefore": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "The start of the certificate's validity.",
+                  "format": "date-time"
+                },
+                "notAfter": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "The end of the certificate's validity. For the `expired` fault it is already past.",
+                  "format": "date-time"
+                },
+                "revokedAt": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "When it was revoked. Set for the `revoked` fault.",
+                  "format": "date-time"
+                },
+                "revocationReason": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "Why it was revoked. Set for the `revoked` fault."
+                },
+                "certificate": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "The certificate, PEM."
+                },
+                "chain": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "Its issuing CAs, PEM, the issuer first. For the `untrusted` fault, the throwaway root that signed it."
+                },
+                "label": {
+                  "type": "string",
+                  "description": "The certificate's name in the recipe: lowercase letters, digits and hyphens. It does not change when the certificate is renewed."
+                },
+                "description": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "What the certificate is for, in the words of whoever wrote the recipe."
+                },
+                "profile": {
+                  "type": "string",
+                  "description": "The certificate profile it is made from."
+                },
+                "certificateType": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "`EndEntityClient` or `EndEntityServer`."
+                },
+                "keyAlgorithm": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "The key the CA makes for it, for example `ECDSA-P256`."
+                },
+                "validityDays": {
+                  "pattern": "^-?(?:0|[1-9]\\d*)$",
+                  "type": [
+                    "null",
+                    "integer",
+                    "string"
+                  ],
+                  "description": "How long it is valid.",
+                  "format": "int32"
+                },
+                "sanTypes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The types of name the certificate carries; empty when it takes whatever is sent."
+                },
+                "expectedToWork": {
+                  "type": "boolean",
+                  "description": "False for a certificate that is wrong on purpose: RecipeFaultView? RecipeCertificateView.Fault says how."
+                },
+                "fault": {
+                  "required": [
+                    "code",
+                    "description"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "`expired`, `revoked`, `wrongName` or `untrusted`. More may be added."
+                    },
+                    "description": {
+                      "type": "string",
+                      "description": "What is wrong, in a sentence for people."
+                    }
+                  },
+                  "description": "What is deliberately wrong with a recipe's certificate: a code that does not change, and a sentence for people."
+                },
+                "revocable": {
+                  "type": "boolean",
+                  "description": "False for a certificate no one can revoke: one signed by a CA made for it and thrown away (the `untrusted` fault). Asking to revoke it is refused."
+                },
+                "namePatterns": {
+                  "type": [
+                    "null",
+                    "object"
+                  ],
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null when the certificate carries the names as they were sent."
+                },
+                "fingerprint": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "Stands for everything that decides what the certificate is: the recipe's entry and what its profile puts in a certificate. Before a run it is the entry's as it is now; in a manifest, as it was when the certificate was made. The two differ when a certificate made now would not be like the one held."
+                }
+              },
+              "description": "One certificate in a run's `manifest.json`: what the recipe says of it, and what was made."
+            },
+            "description": "Every certificate of the recipe, in the recipe's order, made or not."
+          }
+        },
+        "description": "A run's `manifest.json`: everything about the set except the keys and the password."
+      },
+      "RecipeManifestCertificate": {
+        "required": [
+          "status",
+          "label",
+          "profile"
+        ],
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The P12's name in the zip; null when no certificate was made."
+          },
+          "status": {
+            "type": "string",
+            "description": "`issued`, `revoked` or `failed`."
+          },
+          "error": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Why a `failed` one was not made. Its `fileName` and certificate fields are then null."
+          },
+          "warning": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "A problem that did not stop the certificate being issued: for example it should have come back revoked and was not."
+          },
+          "subjectAltNames": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CertificateOrderSan"
+            },
+            "description": "The names the certificate has."
+          },
+          "serialNumber": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Uppercase hex. The certificate's address: `/api/v1/certificates/{serialNumber}`."
+          },
+          "thumbprint": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The certificate's SHA-1 thumbprint, hex."
+          },
+          "subject": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The distinguished name in the certificate."
+          },
+          "notBefore": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The start of the certificate's validity.",
+            "format": "date-time"
+          },
+          "notAfter": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The end of the certificate's validity. For the `expired` fault it is already past.",
+            "format": "date-time"
+          },
+          "revokedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When it was revoked. Set for the `revoked` fault.",
+            "format": "date-time"
+          },
+          "revocationReason": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Why it was revoked. Set for the `revoked` fault."
+          },
+          "certificate": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The certificate, PEM."
+          },
+          "chain": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Its issuing CAs, PEM, the issuer first. For the `untrusted` fault, the throwaway root that signed it."
+          },
+          "label": {
+            "type": "string",
+            "description": "The certificate's name in the recipe: lowercase letters, digits and hyphens. It does not change when the certificate is renewed."
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "What the certificate is for, in the words of whoever wrote the recipe."
+          },
+          "profile": {
+            "type": "string",
+            "description": "The certificate profile it is made from."
+          },
+          "certificateType": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "`EndEntityClient` or `EndEntityServer`."
+          },
+          "keyAlgorithm": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The key the CA makes for it, for example `ECDSA-P256`."
+          },
+          "validityDays": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "How long it is valid.",
+            "format": "int32"
+          },
+          "sanTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The types of name the certificate carries; empty when it takes whatever is sent."
+          },
+          "expectedToWork": {
+            "type": "boolean",
+            "description": "False for a certificate that is wrong on purpose: RecipeFaultView? RecipeCertificateView.Fault says how."
+          },
+          "fault": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "What is wrong with it on purpose; null for one that is expected to work.",
+                "$ref": "#/components/schemas/RecipeFaultView"
+              }
+            ]
+          },
+          "revocable": {
+            "type": "boolean",
+            "description": "False for a certificate no one can revoke: one signed by a CA made for it and thrown away (the `untrusted` fault). Asking to revoke it is refused."
+          },
+          "namePatterns": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null when the certificate carries the names as they were sent."
+          },
+          "fingerprint": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Stands for everything that decides what the certificate is: the recipe's entry and what its profile puts in a certificate. Before a run it is the entry's as it is now; in a manifest, as it was when the certificate was made. The two differ when a certificate made now would not be like the one held."
+          }
+        },
+        "description": "One certificate in a run's `manifest.json`: what the recipe says of it, and what was made."
+      },
+      "RecipeRunOrder": {
+        "type": "object",
+        "properties": {
+          "trustDomain": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Required. With `recipe`, a pair from `GET /api/v1/recipes`."
+          },
+          "recipe": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Required. The recipe, by its name or one of its former names."
+          },
+          "subjectAltNames": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CertificateOrderSan"
+            },
+            "description": "Required. 1 to 50 names: the names of the certificates that are expected to work."
+          },
+          "p12Password": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Required, up to 256 characters. One password, the app's own, for every P12 of the run. The portal does not keep it."
+          },
+          "requester": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Who the app is asking for, up to 256 characters, for the audit trail."
+          },
+          "subject": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The subject for every certificate of the run. Left out: CN = the first name of each.",
+                "$ref": "#/components/schemas/ClientSubject"
+              }
+            ]
+          }
+        },
+        "description": "What an API client sends to run a recipe (`POST /api/v1/recipes/run`)."
+      }
+    },
+    "securitySchemes": {
+      "clientCredentialsWithDpop": {
+        "type": "oauth2",
+        "description": "OAuth 2.0 client credentials. The app authenticates at the token endpoint with a signed JWT (client_assertion), never a secret, and sends a DPoP proof with that request so the token is bound to the proof's key. Each call then carries `Authorization: DPoP <token>` and a `DPoP` header with a new proof: `typ` dpop+jwt, the public key as `jwk`, and the claims `htm` (the method), `htu` (the address without its query), `iat` (within a minute), `jti` (never used before) and `ath` (the base64url SHA-256 of the token). Proofs may be signed with ES256, ES384, ES512, PS256, PS384, PS512, RS256, RS384 or RS512.",
+        "flows": {
+          "clientCredentials": {
+            "tokenUrl": "/connect/token",
+            "scopes": {
+              "certificates.issue": "Ask for, list, renew and revoke the app's own certificates, and run recipes."
+            }
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Token",
+      "description": "Getting an access token."
+    },
+    {
+      "name": "Certificates",
+      "description": "Asking for certificates, and listing, renewing and revoking the app's own."
+    },
+    {
+      "name": "Recipes",
+      "description": "Sets of test certificates, some of them wrong on purpose, made in one request."
+    }
+  ]
+}

@@ -118,6 +118,52 @@ Note the scheme is `DPoP`, not `Bearer`, and `htu` for this call is `https://por
 
 The app's approval is checked on every call. A suspended app is refused at once, whatever token it holds.
 
+## Signing, step by step, in any language
+
+The [OpenAPI document](openapi.json) describes every request and answer, but not how to make the two signed JWTs.
+These are the steps, the same in every language. `Jws.cs` in the
+[sample client](../../../samples/Sigyll.Portal.ApiSample) does exactly this in about eighty lines.
+
+**A signed JWT** is `base64url(header) + "." + base64url(claims) + "." + base64url(signature)`:
+
+1. Write the header and the claims as JSON, UTF-8.
+2. base64url each: ordinary base64, then `+` becomes `-`, `/` becomes `_`, and the `=` padding is removed.
+3. Sign the ASCII bytes of `header.claims` (the two parts and the dot) with the private key: ES256 is ECDSA over
+   P-256 with SHA-256.
+4. base64url the signature and append it after a second dot.
+
+**Once, at start:** make the DPoP key (P-256 is enough). Read `issuer` and `token_endpoint` from
+`/.well-known/oauth-authorization-server`.
+
+**For a token:**
+
+1. Sign the client assertion with the app's **registered** key. Header: `typ` `client-authentication+jwt`, `alg`,
+   `kid`. Claims: `iss` and `sub` the client ID, `aud` the `issuer` exactly as discovery gives it, `iat` now,
+   `exp` a minute or two later, `jti` a new random value.
+2. Sign a DPoP proof with the **DPoP** key. Header: `typ` `dpop+jwt`, `alg`, `jwk` (the DPoP public key). Claims:
+   `htm` `POST`, `htu` the token endpoint, `iat` now, `jti` a new random value. No `ath`.
+3. `POST` the form to the token endpoint with the proof in a `DPoP` header. Keep `access_token`, and ask again
+   shortly before `expires_in` seconds have passed.
+
+**For each call:**
+
+1. Sign a new DPoP proof with the same DPoP key: `htm` the method, `htu` the address without its query string,
+   `iat` now, a new `jti`, and `ath`: the base64url SHA-256 of the access token's ASCII bytes.
+2. Send `Authorization: DPoP <access_token>` and `DPoP: <proof>`.
+
+What goes wrong most often:
+
+| Mistake | What the portal answers |
+|---|---|
+| The ECDSA signature is DER, as OpenSSL, Java and Go produce by default. JWS wants `r` and `s` as two fixed-length numbers end to end (64 bytes for ES256) | `invalid_client` for an assertion, `invalid_dpop_proof` for a proof |
+| `aud` is the token endpoint, or lacks the trailing slash the `issuer` has | `invalid_client` |
+| `htu` includes the query string, or names another host than the one the portal is reached at | `invalid_dpop_proof` |
+| The same proof, or the same `jti`, is sent twice | `invalid_dpop_proof` |
+| The token is sent as `Bearer` | `401`, `invalid_token` |
+| `ath` is missing on an API call, or was made from something other than the token as received | `401`, `invalid_dpop_proof` |
+| The machine's clock is more than a minute off | `invalid_dpop_proof` |
+| `kid` is not the key ID the portal shows. For a key registered as a certificate or a JWK without a `kid`, it is the JWK thumbprint (RFC 7638) | `invalid_client` |
+
 ## When it is refused
 
 **At the token endpoint** the answer is a standard OAuth error, `400` with JSON:

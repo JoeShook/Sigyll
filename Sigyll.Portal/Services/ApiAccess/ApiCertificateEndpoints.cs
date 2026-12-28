@@ -7,7 +7,9 @@
 // */
 #endregion
 
+using System.ComponentModel;
 using System.Globalization;
+using System.Net.Mime;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using OpenIddict.Abstractions;
@@ -17,7 +19,11 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 namespace Sigyll.Portal.Services.ApiAccess;
 
 /// <summary>What an API client may send with a revocation.</summary>
-public sealed record CertificateRevocation(string? Reason);
+/// <param name="Reason">
+/// Why: <c>unspecified</c> (the same as leaving it out), <c>keyCompromise</c>, <c>affiliationChanged</c>,
+/// <c>superseded</c>, <c>cessationOfOperation</c> or <c>privilegeWithdrawn</c>.
+/// </param>
+public sealed record CertificateRevocation(string? Reason = null);
 
 /// <summary>
 /// The certificate API for approved API clients (<c>/api/v1</c>): what the client may ask for, asking for a
@@ -59,14 +65,21 @@ public static class ApiCertificateEndpoints
             }
         });
 
+        // What every call may be refused with: no good token or proof, a client that is not approved, too many calls.
+        api.Refuses(401, 403, 429);
+
         api.MapApiRecipes();
 
         api.MapGet("/profiles", async (HttpContext http, ApiIssuanceService issuance, CancellationToken ct) =>
-            Results.Ok(new
-            {
-                profiles = await issuance.ProfilesAsync(ClientId(http), ct),
-                limits = (await issuance.LimitsAsync(ClientId(http), ct))?.ToJson(),
-            }));
+            TypedResults.Ok(new ApiProfilesAnswer(
+                await issuance.ProfilesAsync(ClientId(http), ct), (await issuance.LimitsAsync(ClientId(http), ct))?.ToJson())))
+            .WithName("listProfiles").WithTags(CertificatesTag)
+            .WithSummary("What the app may ask for")
+            .WithDescription(
+                "Every trust domain and certificate profile the app has been granted, with what an order from each " +
+                "may say, and the limits that hold for the app now. Ask before offering a choice to a person: staff " +
+                "change grants, and the CA changes profiles.")
+            .Refuses(502);
 
         api.MapPost("/certificates", async (HttpContext http, ApiIssuanceService issuance, CancellationToken ct) =>
         {
@@ -85,10 +98,24 @@ public static class ApiCertificateEndpoints
                 return Results.Ok(body);
             }
             return Results.Created($"/api/v1/certificates/{result.Certificate.SerialNumber}", body);
-        });
+        })
+            .WithName("orderCertificate").WithTags(CertificatesTag)
+            .WithSummary("Ask for a certificate")
+            .WithDescription(
+                "Issues one certificate from a granted trust domain and profile. Send a CSR to keep the key, or a " +
+                "`p12Password` to have the CA make the key and answer with a P12, where the trust domain allows " +
+                "it. The P12 is in this answer only: the portal does not keep it.")
+            .Accepts<CertificateOrder>(MediaTypeNames.Application.Json)
+            .Produces<ApiCertificateDetail>(StatusCodes.Status201Created)
+            .Produces<ApiCertificateDetail>()
+            .Refuses(400, 409, 422, 502);
 
         api.MapGet("/certificates", async (
-            HttpContext http, ApiIssuanceService issuance, string? status, string? limit, string? before, CancellationToken ct) =>
+            HttpContext http, ApiIssuanceService issuance,
+            [Description("Only certificates in this state: `issued` or `revoked`.")] string? status,
+            [Description("How many to answer with, from 1 to 200. Left out: 50.")] string? limit,
+            [Description("The `nextCursor` of the page before, for the page after it.")] string? before,
+            CancellationToken ct) =>
         {
             ApiCertificateStatus? wanted = null;
             if (!string.IsNullOrEmpty(status))
@@ -113,27 +140,45 @@ public static class ApiCertificateEndpoints
             var page = await issuance.ListAsync(ClientId(http), wanted, cursor, size + 1, ct);
             var more = page.Count > size;
             if (more) page.RemoveAt(size);
-            return Results.Ok(new
+            return TypedResults.Ok(new ApiCertificatePage
             {
-                certificates = page.Select(Summary),
-                nextCursor = more ? page[^1].Id.ToString(CultureInfo.InvariantCulture) : null,
+                Certificates = [.. page.Select(Summary)],
+                NextCursor = more ? page[^1].Id.ToString(CultureInfo.InvariantCulture) : null,
             });
-        });
+        })
+            .WithName("listCertificates").WithTags(CertificatesTag)
+            .WithSummary("The app's certificates")
+            .WithDescription("The certificates the app has been issued, newest first, a page at a time. An app sees only its own.")
+            .Refuses(400);
 
-        api.MapGet("/certificates/{serial}", async (HttpContext http, string serial, ApiIssuanceService issuance, CancellationToken ct) =>
+        api.MapGet("/certificates/{serial}", async (
+            HttpContext http, [Description(SerialDescription)] string serial, ApiIssuanceService issuance, CancellationToken ct) =>
             await issuance.FindAsync(ClientId(http), serial, ct) is { } found
                 ? Results.Ok(Full(found, null, null))
-                : throw NotFound());
+                : throw NotFound())
+            .WithName("getCertificate").WithTags(CertificatesTag)
+            .WithSummary("One certificate")
+            .WithDescription("One of the app's certificates with its PEM and issuing chain. Never its key or P12: those are not kept.")
+            .Produces<ApiCertificateDetail>()
+            .Refuses(404);
 
         api.MapPost("/certificates/{serial}/revoke", async (
-            HttpContext http, string serial, ApiIssuanceService issuance, CancellationToken ct) =>
+            HttpContext http, [Description(SerialDescription)] string serial, ApiIssuanceService issuance, CancellationToken ct) =>
         {
             var revocation = await ReadAsync<CertificateRevocation>(http, required: false, ct);
             return Results.Ok(Full(await issuance.RevokeAsync(ClientId(http), serial, revocation?.Reason, ct), null, null));
-        });
+        })
+            .WithName("revokeCertificate").WithTags(CertificatesTag)
+            .WithSummary("Revoke a certificate")
+            .WithDescription(
+                "Revokes one of the app's certificates; it is on the CA's next CRL. The body is optional. Revoking " +
+                "one that is already revoked answers with it as it is.")
+            .Accepts<CertificateRevocation>(isOptional: true, MediaTypeNames.Application.Json)
+            .Produces<ApiCertificateDetail>()
+            .Refuses(400, 404, 409, 502);
 
         api.MapPost("/certificates/{serial}/renew", async (
-            HttpContext http, string serial, ApiRenewalService renewals, CancellationToken ct) =>
+            HttpContext http, [Description(SerialDescription)] string serial, ApiRenewalService renewals, CancellationToken ct) =>
         {
             var renewal = await ReadAsync<CertificateRenewal>(http, required: true, ct);
             string? key = null;
@@ -151,8 +196,22 @@ public static class ApiCertificateEndpoints
                 return Results.Ok(body);
             }
             return Results.Created($"/api/v1/certificates/{result.Certificate.SerialNumber}", body);
-        });
+        })
+            .WithName("renewCertificate").WithTags(CertificatesTag)
+            .WithSummary("Renew a certificate")
+            .WithDescription(
+                "Issues a new certificate with the names of the one at this address, always with a new key, at any " +
+                "time in the old one's life. The old one stays valid unless `revokeReplaced` is true. A certificate " +
+                "a recipe made is remade from its entry in the recipe as it is now, and stays part of its run. A " +
+                "renewal counts as one request against the app's limits.")
+            .Accepts<CertificateRenewal>(MediaTypeNames.Application.Json)
+            .Produces<ApiCertificateDetail>(StatusCodes.Status201Created)
+            .Produces<ApiCertificateDetail>()
+            .Refuses(400, 404, 409, 422, 502);
     }
+
+    private const string CertificatesTag = "Certificates";
+    private const string SerialDescription = "The certificate's serial number, hex, as `serialNumber` gives it.";
 
     internal static string ClientId(HttpContext http) =>
         http.User.GetClaim(Claims.Subject) ?? throw new ApiProblemException(403, "client-not-approved", "The client is not approved.");
@@ -210,41 +269,22 @@ public static class ApiCertificateEndpoints
         _ => "pending",
     };
 
-    private static JsonElement Sans(ApiCertificate certificate) =>
-        JsonSerializer.Deserialize<JsonElement>(string.IsNullOrEmpty(certificate.SubjectAltNames) ? "[]" : certificate.SubjectAltNames);
+    private static IReadOnlyList<CertificateOrderSan> Sans(ApiCertificate certificate) =>
+        string.IsNullOrEmpty(certificate.SubjectAltNames)
+            ? []
+            : JsonSerializer.Deserialize<List<CertificateOrderSan>>(certificate.SubjectAltNames, Json) ?? [];
 
-    private static object Summary(ApiCertificate c) => new
-    {
-        id = c.Id.ToString(CultureInfo.InvariantCulture),
-        serialNumber = c.SerialNumber,
-        thumbprint = c.Thumbprint,
-        trustDomain = c.TrustDomainName,
-        profile = c.ProfileName,
-        subject = c.Subject,
-        subjectAltNames = Sans(c),
-        keyAlgorithm = c.KeyAlgorithm,
-        serverMadeKey = c.ServerMadeKey,
-        notBefore = Utc(c.NotBefore),
-        notAfter = Utc(c.NotAfter),
-        status = StatusName(c.Status),
-        requester = c.Requester,
-        createdAt = Utc(c.CreatedAt),
-        revokedAt = Utc(c.RevokedAt),
-        revocationReason = c.Status == ApiCertificateStatus.Revoked ? ApiIssuanceService.ReasonName(c.RevocationReason) : null,
-        revocable = ApiIssuanceService.Revocable(c),
-        replaces = c.ReplacesSerialNumber,
-        recipe = Recipe(c),
-    };
+    private static ApiCertificateSummary Summary(ApiCertificate c) => Full(c, null, null);
 
     /// <summary>
     /// Which run of a recipe the certificate belongs to, and as what; null for one asked for on its own. The
     /// version and fingerprint are those it was made from: GET /api/v1/recipes gives them as they are now.
     /// </summary>
-    private static object? Recipe(ApiCertificate c) => c.RecipeRunId is { } run
-        ? new
+    private static ApiCertificateRecipe? Recipe(ApiCertificate c) => c.RecipeRunId is { } run
+        ? new ApiCertificateRecipe
         {
-            runId = run.ToString(CultureInfo.InvariantCulture), label = c.RecipeLabel, fault = c.RecipeFault,
-            version = c.RecipeVersion, fingerprint = c.RecipeFingerprint,
+            RunId = run.ToString(CultureInfo.InvariantCulture), Label = c.RecipeLabel, Fault = c.RecipeFault,
+            Version = c.RecipeVersion, Fingerprint = c.RecipeFingerprint,
         }
         : null;
 
@@ -252,35 +292,35 @@ public static class ApiCertificateEndpoints
     /// A certificate in full. <paramref name="recipeEntry"/> and <paramref name="warning"/> come with the answer
     /// to a renewal: the certificate as a run's manifest gives it, and what went wrong after it was issued.
     /// </summary>
-    private static object Full(
+    private static ApiCertificateDetail Full(
         ApiCertificate c, string? pkcs12, bool? pkcs12IncludesRoot, RecipeManifestCertificate? recipeEntry = null,
-        string? warning = null) => new
+        string? warning = null) => new()
     {
-        id = c.Id.ToString(CultureInfo.InvariantCulture),
-        serialNumber = c.SerialNumber,
-        thumbprint = c.Thumbprint,
-        trustDomain = c.TrustDomainName,
-        profile = c.ProfileName,
-        subject = c.Subject,
-        subjectAltNames = Sans(c),
-        keyAlgorithm = c.KeyAlgorithm,
-        serverMadeKey = c.ServerMadeKey,
-        notBefore = Utc(c.NotBefore),
-        notAfter = Utc(c.NotAfter),
-        status = StatusName(c.Status),
-        requester = c.Requester,
-        createdAt = Utc(c.CreatedAt),
-        revokedAt = Utc(c.RevokedAt),
-        revocationReason = c.Status == ApiCertificateStatus.Revoked ? ApiIssuanceService.ReasonName(c.RevocationReason) : null,
-        revocable = ApiIssuanceService.Revocable(c),
-        replaces = c.ReplacesSerialNumber,
-        recipe = Recipe(c),
-        certificate = c.CertificatePem,
-        chain = c.ChainPem,
-        pkcs12,
-        pkcs12IncludesRoot,
-        recipeEntry,
-        warning,
+        Id = c.Id.ToString(CultureInfo.InvariantCulture),
+        SerialNumber = c.SerialNumber,
+        Thumbprint = c.Thumbprint,
+        TrustDomain = c.TrustDomainName,
+        Profile = c.ProfileName,
+        Subject = c.Subject,
+        SubjectAltNames = Sans(c),
+        KeyAlgorithm = c.KeyAlgorithm,
+        ServerMadeKey = c.ServerMadeKey,
+        NotBefore = Utc(c.NotBefore),
+        NotAfter = Utc(c.NotAfter),
+        Status = StatusName(c.Status),
+        Requester = c.Requester,
+        CreatedAt = Utc(c.CreatedAt),
+        RevokedAt = Utc(c.RevokedAt),
+        RevocationReason = c.Status == ApiCertificateStatus.Revoked ? ApiIssuanceService.ReasonName(c.RevocationReason) : null,
+        Revocable = ApiIssuanceService.Revocable(c),
+        Replaces = c.ReplacesSerialNumber,
+        Recipe = Recipe(c),
+        Certificate = c.CertificatePem,
+        Chain = c.ChainPem,
+        Pkcs12 = pkcs12,
+        Pkcs12IncludesRoot = pkcs12IncludesRoot,
+        RecipeEntry = recipeEntry,
+        Warning = warning,
     };
 
     private static DateTime? Utc(DateTime? value) => value is { } v ? DateTime.SpecifyKind(v, DateTimeKind.Utc) : null;

@@ -26,11 +26,16 @@ public static class ApiRecipeEndpoints
     public static void MapApiRecipes(this RouteGroupBuilder api)
     {
         api.MapGet("/recipes", async (HttpContext http, ApiRecipeService recipes, ApiIssuanceService issuance, CancellationToken ct) =>
-            Results.Ok(new
-            {
-                recipes = await recipes.DescribeAsync(ApiCertificateEndpoints.ClientId(http), ct),
-                limits = (await issuance.LimitsAsync(ApiCertificateEndpoints.ClientId(http), ct))?.ToJson(),
-            }));
+            TypedResults.Ok(new ApiRecipesAnswer(
+                await recipes.DescribeAsync(ApiCertificateEndpoints.ClientId(http), ct),
+                (await issuance.LimitsAsync(ApiCertificateEndpoints.ClientId(http), ct))?.ToJson())))
+            .WithName("listRecipes").WithTags(RecipesTag)
+            .WithSummary("The recipes the app may run")
+            .WithDescription(
+                "Every recipe the app has been granted, in each trust domain: what a run takes, and every certificate " +
+                "it makes, including the ones that are wrong on purpose. `version` and each entry's `fingerprint` " +
+                "say whether a set made earlier is still what a run would make now.")
+            .Refuses(502);
 
         api.MapPost("/recipes/run", async (HttpContext http, ApiRecipeService recipes, CancellationToken ct) =>
         {
@@ -45,6 +50,17 @@ public static class ApiRecipeEndpoints
             http.Response.Headers[RunIdHeader] = outcome.Manifest.RunId;
             http.Response.Headers[CompleteHeader] = outcome.Manifest.Complete ? "true" : "false";
             return Results.File(outcome.Zip, MediaTypeNames.Application.Zip, outcome.FileName);
-        });
+        })
+            .WithName("runRecipe").WithTags(RecipesTag)
+            .WithSummary("Run a recipe")
+            .WithDescription(
+                "Makes every certificate of a recipe for the names sent and answers with them in one zip. A run " +
+                "counts as one request against the app's limits. A run in which some certificates could not be " +
+                "made still answers 200: `Recipe-Complete` is then `false` and the manifest says which.")
+            .Accepts<RecipeRunOrder>(MediaTypeNames.Application.Json)
+            .Produces(StatusCodes.Status200OK, contentType: MediaTypeNames.Application.Zip)
+            .Refuses(400, 409, 422, 502);
     }
+
+    private const string RecipesTag = "Recipes";
 }

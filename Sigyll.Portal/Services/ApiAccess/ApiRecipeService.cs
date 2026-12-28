@@ -24,25 +24,49 @@ namespace Sigyll.Portal.Services.ApiAccess;
 /// <summary>What an API client sends to run a recipe (<c>POST /api/v1/recipes/run</c>).</summary>
 public sealed class RecipeRunOrder
 {
+    /// <summary>Required. With <c>recipe</c>, a pair from <c>GET /api/v1/recipes</c>.</summary>
     public string? TrustDomain { get; set; }
+
+    /// <summary>Required. The recipe, by its name or one of its former names.</summary>
     public string? Recipe { get; set; }
+
+    /// <summary>Required. 1 to 50 names: the names of the certificates that are expected to work.</summary>
     public List<CertificateOrderSan>? SubjectAltNames { get; set; }
+
+    /// <summary>Required, up to 256 characters. One password, the app's own, for every P12 of the run. The portal does not keep it.</summary>
     public string? P12Password { get; set; }
+
+    /// <summary>Who the app is asking for, up to 256 characters, for the audit trail.</summary>
     public string? Requester { get; set; }
+
+    /// <summary>The subject for every certificate of the run. Left out: CN = the first name of each.</summary>
     public ClientSubject? Subject { get; set; }
 }
 
 /// <summary>What is deliberately wrong with a recipe's certificate: a code that does not change, and a sentence for people.</summary>
+/// <param name="Code"><c>expired</c>, <c>revoked</c>, <c>wrongName</c> or <c>untrusted</c>. More may be added.</param>
+/// <param name="Description">What is wrong, in a sentence for people.</param>
 public sealed record RecipeFaultView(string Code, string Description);
 
 /// <summary>One certificate of a recipe as a client is told about it, before a run and in a run's manifest.</summary>
 public record RecipeCertificateView
 {
+    /// <summary>The certificate's name in the recipe: lowercase letters, digits and hyphens. It does not change when the certificate is renewed.</summary>
     public required string Label { get; init; }
+
+    /// <summary>What the certificate is for, in the words of whoever wrote the recipe.</summary>
     public string? Description { get; init; }
+
+    /// <summary>The certificate profile it is made from.</summary>
     public required string Profile { get; init; }
+
+    /// <summary><c>EndEntityClient</c> or <c>EndEntityServer</c>.</summary>
     public string? CertificateType { get; init; }
+
+    /// <summary>The key the CA makes for it, for example <c>ECDSA-P256</c>.</summary>
     public string? KeyAlgorithm { get; init; }
+
+    /// <summary>How long it is valid.</summary>
     public int? ValidityDays { get; init; }
 
     /// <summary>The types of name the certificate carries; empty when it takes whatever is sent.</summary>
@@ -51,6 +75,7 @@ public record RecipeCertificateView
     /// <summary>False for a certificate that is wrong on purpose: <see cref="Fault"/> says how.</summary>
     public bool ExpectedToWork { get; init; }
 
+    /// <summary>What is wrong with it on purpose; null for one that is expected to work.</summary>
     public RecipeFaultView? Fault { get; init; }
 
     /// <summary>
@@ -82,34 +107,65 @@ public sealed record RecipeManifestCertificate : RecipeCertificateView
     /// <summary><c>issued</c>, <c>revoked</c> or <c>failed</c>.</summary>
     public required string Status { get; init; }
 
+    /// <summary>Why a <c>failed</c> one was not made. Its <c>fileName</c> and certificate fields are then null.</summary>
     public string? Error { get; init; }
+
+    /// <summary>A problem that did not stop the certificate being issued: for example it should have come back revoked and was not.</summary>
     public string? Warning { get; init; }
+
+    /// <summary>The names the certificate has.</summary>
     public IReadOnlyList<CertificateOrderSan> SubjectAltNames { get; init; } = [];
+
+    /// <summary>Uppercase hex. The certificate's address: <c>/api/v1/certificates/{serialNumber}</c>.</summary>
     public string? SerialNumber { get; init; }
+
+    /// <summary>The certificate's SHA-1 thumbprint, hex.</summary>
     public string? Thumbprint { get; init; }
+
+    /// <summary>The distinguished name in the certificate.</summary>
     public string? Subject { get; init; }
+
+    /// <summary>The start of the certificate's validity.</summary>
     public DateTime? NotBefore { get; init; }
+
+    /// <summary>The end of the certificate's validity. For the <c>expired</c> fault it is already past.</summary>
     public DateTime? NotAfter { get; init; }
+
+    /// <summary>When it was revoked. Set for the <c>revoked</c> fault.</summary>
     public DateTime? RevokedAt { get; init; }
+
+    /// <summary>Why it was revoked. Set for the <c>revoked</c> fault.</summary>
     public string? RevocationReason { get; init; }
 
-    /// <summary>The certificate and its issuing chain, PEM.</summary>
+    /// <summary>The certificate, PEM.</summary>
     public string? Certificate { get; init; }
+
+    /// <summary>Its issuing CAs, PEM, the issuer first. For the <c>untrusted</c> fault, the throwaway root that signed it.</summary>
     public string? Chain { get; init; }
 }
 
 /// <summary>A run's <c>manifest.json</c>: everything about the set except the keys and the password.</summary>
 public sealed record RecipeManifest
 {
+    /// <summary>The run's number, also in the <c>Recipe-Run-Id</c> header and in each certificate's <c>recipe.runId</c>.</summary>
     public required string RunId { get; init; }
+
+    /// <summary>The trust domain the run was made in.</summary>
     public required string TrustDomain { get; init; }
+
+    /// <summary>The recipe's name when it was run.</summary>
     public required string Recipe { get; init; }
 
     /// <summary>The version of the recipe that was run: it goes up by one each time the recipe is changed.</summary>
     public int? RecipeVersion { get; init; }
 
+    /// <summary>The recipe's description when it was run.</summary>
     public string? Description { get; init; }
+
+    /// <summary>Who the app said it was asking for.</summary>
     public string? Requester { get; init; }
+
+    /// <summary>When the app asked.</summary>
     public DateTime CreatedAt { get; init; }
 
     /// <summary>True when every certificate was made as the recipe describes it.</summary>
@@ -118,6 +174,7 @@ public sealed record RecipeManifest
     /// <summary>Whether each P12 holds the root certificate as well as the issuing CAs.</summary>
     public bool P12IncludesRoot { get; init; }
 
+    /// <summary>Every certificate of the recipe, in the recipe's order, made or not.</summary>
     public required IReadOnlyList<RecipeManifestCertificate> Certificates { get; init; }
 }
 
@@ -151,7 +208,7 @@ public class ApiRecipeService(
     /// The recipes the client may run now: those staff gave it that the trust domain still offers and can make
     /// keys for, each with what a run takes and every certificate it makes.
     /// </summary>
-    public async Task<List<object>> DescribeAsync(string clientId, CancellationToken ct = default)
+    public async Task<List<ApiRecipe>> DescribeAsync(string clientId, CancellationToken ct = default)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
@@ -165,57 +222,42 @@ public class ApiRecipeService(
             .Where(c => c.ClientId == clientId).Select(c => c.UriPrefixes).FirstOrDefaultAsync(ct)).UriPrefixes;
 
         var offered = await catalog.GetCatalogAsync(ct);
-        var result = new List<object>();
+        var result = new List<ApiRecipe>();
         foreach (var grant in grants)
         {
             if (offered.FindRecipe(grant.TrustDomainName, grant.RecipeName) is not var (trustDomain, recipe)
                 || !trustDomain.ApiSoftwareP12)
                 continue;
 
-            var certificates = recipe.Entries.Select(e => View(e, offered)).ToList();
+            var certificates = recipe.Entries.Select(e => Listed(e, offered)).ToList();
             var required = certificates.SelectMany(c => c.SanTypes).Distinct().ToList();
-            result.Add(new
+            result.Add(new ApiRecipe
             {
-                trustDomain = trustDomain.Name,
-                recipe = recipe.Name,
-                description = recipe.Description,
+                TrustDomain = trustDomain.Name,
+                Recipe = recipe.Name,
+                Description = recipe.Description,
                 // Goes up by one each time the recipe is changed; a run's manifest says which version made it.
-                version = recipe.Version > 0 ? recipe.Version : (int?)null,
-                changedAt = recipe.ChangedAt,
+                Version = recipe.Version > 0 ? recipe.Version : null,
+                ChangedAt = recipe.ChangedAt,
                 // The CA that signs here. Another taking over changes every certificate without changing the recipe.
-                issuer = trustDomain.IssuerThumbprint,
-                p12IncludesRoot = trustDomain.ApiP12IncludesRoot,
-                uriPrefixes,
-                inputs = new
+                Issuer = trustDomain.IssuerThumbprint,
+                P12IncludesRoot = trustDomain.ApiP12IncludesRoot,
+                UriPrefixes = uriPrefixes,
+                Inputs = new ApiRecipeInputs
                 {
-                    subjectAltNames = new
+                    SubjectAltNames = new ApiRecipeNamesInput
                     {
-                        min = MinSans,
-                        max = MaxSans,
+                        Min = MinSans,
+                        Max = MaxSans,
                         // A certificate whose profile names no type takes every name, of any type.
-                        types = certificates.Any(c => c.SanTypes.Count == 0) ? AllSanTypes : required,
-                        requiredTypes = required,
+                        Types = certificates.Any(c => c.SanTypes.Count == 0) ? AllSanTypes : required,
+                        RequiredTypes = required,
                     },
-                    p12Password = new { required = true, maxLength = ApiIssuanceService.MaxPasswordLength },
-                    requester = new { required = false, maxLength = 256 },
-                    subject = new { required = false },
+                    P12Password = new ApiRecipeFieldInput { Required = true, MaxLength = ApiIssuanceService.MaxPasswordLength },
+                    Requester = new ApiRecipeFieldInput { Required = false, MaxLength = 256 },
+                    Subject = new ApiRecipeFieldInput { Required = false },
                 },
-                certificates = certificates.Select(c => new
-                {
-                    c.Label,
-                    fileName = FileName(c.Label),
-                    c.Description,
-                    c.Profile,
-                    c.CertificateType,
-                    c.KeyAlgorithm,
-                    c.ValidityDays,
-                    c.SanTypes,
-                    c.ExpectedToWork,
-                    c.Fault,
-                    c.Revocable,
-                    c.NamePatterns,
-                    c.Fingerprint,
-                }),
+                Certificates = [.. certificates],
             });
         }
         return result;
@@ -488,11 +530,15 @@ public class ApiRecipeService(
     }
 
     /// <summary>What a client is told about one certificate of a recipe.</summary>
-    private static RecipeCertificateView View(CatalogRecipeEntry entry, CatalogResponse offered)
+    private static RecipeCertificateView View(CatalogRecipeEntry entry, CatalogResponse offered) => Listed(entry, offered);
+
+    /// <summary>The same with the name of its P12, as the list of recipes gives it.</summary>
+    private static ApiRecipeCertificate Listed(CatalogRecipeEntry entry, CatalogResponse offered)
     {
         var profile = offered.Profiles.FirstOrDefault(p => p.Name == entry.ProfileName);
-        return new RecipeCertificateView
+        return new ApiRecipeCertificate
         {
+            FileName = FileName(entry.Label),
             Label = entry.Label,
             Description = entry.Description,
             Profile = entry.ProfileName,
