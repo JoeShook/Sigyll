@@ -873,6 +873,10 @@ with settings alone.
 
 ## API Access for Apps
 
+> **Writing an app that calls this API?** The reference for client developers is
+> [portal-api/](portal-api/README.md): getting started, authentication, every route with examples, errors, limits
+> and a changelog. This section describes the same API from the side of the people who run the portal.
+
 An app can call the certificate request portal on its own, with OAuth 2.0 client credentials and `private_key_jwt`
 client authentication (`Sigyll.Portal/Services/ApiAccess`). There are no client secrets: the app keeps a private
 key, the portal keeps the matching public key. The token endpoint is OpenIddict's; its tables and the portal's own
@@ -1172,7 +1176,7 @@ same names and a new key. The app sends no names: the portal has them. JSON:
   `name-not-allowed` when the app's name rule no longer covers the names
 - **Each renewal counts as one request** towards the app's limits, also for a certificate of a recipe's set
 - `Idempotency-Key` works as for an order. Audited as `api-client.certificate-renewed`
-- A portal from before 1.70.0 has no such call and answers `404`. A CA from before 1.70.0 cannot make one certificate
+- A portal from before 1.70.0 has no such call and answers `404` without a problem `code`. A CA from before 1.70.0 cannot make one certificate
   of a recipe alone, so renewing a recipe's certificate is then `400` `issuance-refused` and nothing is issued
 
 ### Refusals
