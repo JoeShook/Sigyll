@@ -9,7 +9,13 @@
 #endregion
 
 using System.Net;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
+using Sigyll.Common.Data.Entities;
+using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Components.Account;
+using Sigyll.Data;
 using Sigyll.Tests;
 
 namespace Sigyll.Integration.Tests;
@@ -196,6 +202,59 @@ public class SignInAuditFlowTests(SigyllApp app)
         var events = await app.AuditEventsAsync(email);
         events.Select(e => e.Action).ShouldBe([AuditActions.OperatorSignedIn, AuditActions.OperatorSignedOut]);
         events[1].Detail.ShouldStartWith("Session reached its time limit");
+    }
+
+    [Fact]
+    public async Task AChangedRole_EndsTheSessionsTheAccountHasOpen()
+    {
+        var email = NewEmail();
+        var key = await app.CreateOperatorAsync(email, role: SigyllRoles.Admin);
+        using var browser = app.Browser();
+        await SignInAsync(browser, email, key!);
+        (await browser.PostAsync(OperatorSession.KeepAlivePath, null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        // What the Operators page does when an Admin changes this account's roles.
+        await app.WithServicesAsync(async services =>
+        {
+            var users = services.GetRequiredService<UserManager<SigyllUser>>();
+            var user = (await users.FindByEmailAsync(email))!;
+            (await users.RemoveFromRoleAsync(user, SigyllRoles.Admin)).Succeeded.ShouldBeTrue();
+            (await users.UpdateSecurityStampAsync(user)).Succeeded.ShouldBeTrue();
+            return true;
+        });
+
+        (await Browser.GetAsync(browser, "/")).Url.AbsolutePath.ShouldBe(Login);
+    }
+
+    [Fact]
+    public async Task ARemovedAccount_HasNoSessionLeft()
+    {
+        var email = NewEmail();
+        var key = await app.CreateOperatorAsync(email);
+        using var browser = app.Browser();
+        await SignInAsync(browser, email, key!);
+
+        await app.WithServicesAsync(async services =>
+        {
+            var users = services.GetRequiredService<UserManager<SigyllUser>>();
+            (await users.DeleteAsync((await users.FindByEmailAsync(email))!)).Succeeded.ShouldBeTrue();
+            return true;
+        });
+
+        (await Browser.GetAsync(browser, "/")).Url.AbsolutePath.ShouldBe(Login);
+    }
+
+    [Fact]
+    public async Task ASession_OutlivesItsChecksAgainstTheAccount()
+    {
+        var email = NewEmail();
+        var key = await app.CreateOperatorAsync(email);
+        using var browser = app.Browser();
+        await SignInAsync(browser, email, key!);
+
+        // Each request rebuilds the session from the account; the session's own start has to come through.
+        for (var request = 0; request < 3; request++)
+            (await Browser.GetAsync(browser, "/")).Url.AbsolutePath.ShouldBe("/");
     }
 
     [Fact]

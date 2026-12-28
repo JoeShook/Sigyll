@@ -92,6 +92,8 @@ public sealed class SigyllApp : IAsyncLifetime
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", SetupAccount);
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Password", Password);
         Environment.SetEnvironmentVariable("Auth__Session__MaxSessionLength", MaxSessionLength.ToString());
+        // Every request checks its session against the account, so a test need not wait out the interval.
+        Environment.SetEnvironmentVariable("Auth__Session__AccountCheckInterval", TimeSpan.Zero.ToString());
         Environment.SetEnvironmentVariable("Ra__ApiKey", RaApiKey);
         Environment.SetEnvironmentVariable("Jobs__Trigger__Issuer", JobTriggerIssuer);
         Environment.SetEnvironmentVariable("Jobs__Trigger__Audience", JobTriggerAudience);
