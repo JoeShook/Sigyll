@@ -118,7 +118,7 @@
             .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
             .SelectMany(t => catalog.RecipesOfferedIn(t).Select(r => new Choice(t.Name, r.Name, r.Entries.Count)))
             .ToList();
-        _choices = [.. offered.Where(c => !Client.RecipeGrants.Any(g => g.TrustDomainName == c.TrustDomain && catalog.SameRecipe(g.RecipeName, c.Recipe)))];
+        _choices = [.. offered.Where(c => !Client.RecipeGrants.Any(g => catalog.SameTrustDomain(g.TrustDomainName, c.TrustDomain) && catalog.SameRecipe(g.RecipeName, c.Recipe)))];
         _adding = true;
         if (offered.Count == 0)
             _error = "No trust domain offers a recipe yet. In the admin app, an Admin edits a trust domain, switches on \"Make keys for the portal's API clients\" and ticks the recipe under \"Recipes offered in this trust domain\".";

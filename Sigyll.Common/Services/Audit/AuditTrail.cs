@@ -72,6 +72,7 @@ public static class AuditActions
     public const string CaSignatureHashChanged = "ca.signature-hash-changed";
     public const string CertificateProfileMerged = "certificate-profile.merged";
     public const string CertificateProfileDeleted = "certificate-profile.deleted";
+    public const string TrustDomainRenamed = "trust-domain.renamed";
     public const string SafeDownloadUrlAdded = "safe-download-url.added";
     public const string SafeDownloadUrlRemoved = "safe-download-url.removed";
 
@@ -84,7 +85,7 @@ public static class AuditActions
         OperatorDeleted, OperatorRolesChanged, OperatorPasswordSet, OperatorUnlocked, OperatorSecondFactorReset,
         OperatorSignedIn, OperatorSignInFailed, OperatorLockedOut, OperatorSignedOut, OperatorSecurityChanged,
         OperatorSetupAccountRetired, OperatorVerified, Pkcs11TerminalLogin, Pkcs11SelfTest,
-        RaCallerKeyRegistered, RaCallerKeyRevoked, CaAddressesSet, CaAddressesChanged, CaSignatureHashSet, CaSignatureHashChanged, CertificateProfileMerged, CertificateProfileDeleted,
+        RaCallerKeyRegistered, RaCallerKeyRevoked, CaAddressesSet, CaAddressesChanged, CaSignatureHashSet, CaSignatureHashChanged, CertificateProfileMerged, CertificateProfileDeleted, TrustDomainRenamed,
         SafeDownloadUrlAdded, SafeDownloadUrlRemoved,
     ];
 }

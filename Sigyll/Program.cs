@@ -529,7 +529,7 @@ try
         if (!RaAuth.IsAuthorized(http, raOptions)) return Results.Unauthorized();
 
         await using var db = await dbFactory.CreateDbContextAsync();
-        var trustDomains = await db.TrustDomains.Where(t => t.Enabled).ToListAsync();
+        var trustDomains = await db.TrustDomains.Include(t => t.FormerNames).Where(t => t.Enabled).ToListAsync();
         var profiles = await db.CertificateProfiles.Include(t => t.FormerNames)
             .Where(t => t.CertificateType == CertificateType.EndEntityClient
                      || t.CertificateType == CertificateType.EndEntityServer)
@@ -566,6 +566,7 @@ try
                 Name = t.Name,
                 Description = t.Description,
                 Enabled = t.Enabled,
+                FormerNames = t.FormerNames.Select(f => f.Name).Order(StringComparer.OrdinalIgnoreCase).ToList(),
                 ApiSoftwareP12 = t.ApiSoftwareP12,
                 ApiP12IncludesRoot = t.ApiP12IncludesRoot,
                 ProfileNames = offered[t.Id].Select(id => endEntityNames.GetValueOrDefault(id)).OfType<string>()
@@ -619,8 +620,7 @@ try
 
         await using var db = await dbFactory.CreateDbContextAsync();
 
-        var trustDomain = await db.TrustDomains
-            .FirstOrDefaultAsync(t => t.Name == apiRequest.TrustDomainName && t.Enabled);
+        var trustDomain = await TrustDomainNames.FindEnabledAsync(db, apiRequest.TrustDomainName);
         if (trustDomain == null)
             return Results.BadRequest(IssuanceApiResult.Failure(
                 $"Unknown or disabled trust domain '{apiRequest.TrustDomainName}'."));

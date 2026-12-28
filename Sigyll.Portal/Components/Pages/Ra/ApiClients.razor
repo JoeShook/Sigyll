@@ -210,8 +210,9 @@ else
         _message = _error = null;
         _catalog = await Catalog.GetCatalogAsync();
         // A trust domain that offers no profile has nothing to grant.
+        // One the app has under a name it had before is not offered again as if it were new.
         _trustDomains = [.. _catalog.TrustDomains.Where(t => t.Enabled && _catalog.ProfilesOfferedIn(t).Count > 0).Select(t => t.Name)
-            .Except(client.Grants.Select(g => g.TrustDomainName)).Order()];
+            .Where(name => !client.Grants.Any(g => _catalog.SameTrustDomain(g.TrustDomainName, name))).Order()];
         _grantFixedDomain = trustDomain;
         _grantTrustDomain = trustDomain ?? (_trustDomains.Count == 1 ? _trustDomains[0] : "");
         _grantProfile = "";
@@ -226,9 +227,9 @@ else
 
     /// <summary>The profiles still to give in the trust domain being added to: those it offers that the app does not have.</summary>
     private IEnumerable<string> ProfilesToGive(ApiClient client) =>
-        _catalog.TrustDomains.FirstOrDefault(t => t.Enabled && t.Name == _grantTrustDomain) is { } trustDomain
+        _catalog.TrustDomain(_grantTrustDomain) is { } trustDomain
             ? _catalog.ProfilesOfferedIn(trustDomain).Select(p => p.Name).Except(
-                client.Grants.Where(g => g.TrustDomainName == _grantTrustDomain).Select(g => g.ProfileName))
+                client.Grants.Where(g => _catalog.SameTrustDomain(g.TrustDomainName, _grantTrustDomain)).Select(g => g.ProfileName))
             : [];
 
     private RenderFragment GrantForm(ApiClient client) =>

@@ -238,14 +238,15 @@ public class ApiIssuanceService(
             .FirstOrDefaultAsync(c => c.ClientId == clientId && c.Status == ApiClientStatus.Approved, ct)
             ?? throw new ApiProblemException(403, "client-not-approved", "The client is not approved.");
 
-        // A grant names a profile. When that profile was merged into another at the CA, the grant covers an order
-        // under either name; the catalog says which names mean the same profile.
-        var grantsHere = client.Grants.Where(g => g.TrustDomainName == order.TrustDomain).ToList();
-        var granted = grantsHere.Any(g => g.ProfileName == order.Profile);
-        if (!granted && grantsHere.Count > 0)
+        // A grant names a trust domain and a profile. When the trust domain was renamed, or the profile merged
+        // into another, at the CA, the grant covers an order under either name; the catalog says which names mean
+        // the same thing.
+        var granted = client.Grants.Any(g => g.TrustDomainName == order.TrustDomain && g.ProfileName == order.Profile);
+        if (!granted && client.Grants.Count > 0)
         {
             var offered = await catalog.GetCatalogAsync(ct);
-            granted = grantsHere.Any(g => offered.SameProfile(g.ProfileName, order.Profile));
+            granted = client.Grants.Any(g =>
+                offered.SameTrustDomain(g.TrustDomainName, order.TrustDomain) && offered.SameProfile(g.ProfileName, order.Profile));
         }
 
         if (!granted)
@@ -368,7 +369,7 @@ public class ApiIssuanceService(
         if (serverMadeKey)
         {
             var offered = await catalog.GetCatalogAsync(CancellationToken.None);
-            includesRoot = offered.TrustDomains.FirstOrDefault(t => t.Name == record.TrustDomainName)?.ApiP12IncludesRoot ?? false;
+            includesRoot = offered.TrustDomain(record.TrustDomainName)?.ApiP12IncludesRoot ?? false;
         }
         return new CertificateOrderResult(record, issued.Pkcs12Base64, includesRoot, Replayed: false);
     }

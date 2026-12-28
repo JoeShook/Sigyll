@@ -225,7 +225,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         var client = await db.ApiClients.Include(c => c.Grants).FirstOrDefaultAsync(c => c.Id == id, ct)
             ?? throw new ApiClientException("That app no longer exists.");
-        if (client.Grants.Any(g => g.TrustDomainName == trustDomain && catalog.SameProfile(g.ProfileName, profile)))
+        if (client.Grants.Any(g => catalog.SameTrustDomain(g.TrustDomainName, trustDomain) && catalog.SameProfile(g.ProfileName, profile)))
             throw new ApiClientException("The app already has that.");
 
         client.Grants.Add(new ApiClientGrant
@@ -278,7 +278,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         var client = await db.ApiClients.Include(c => c.RecipeGrants).FirstOrDefaultAsync(c => c.Id == id, ct)
             ?? throw new ApiClientException("That app no longer exists.");
-        if (client.RecipeGrants.Any(g => g.TrustDomainName == trustDomain && catalog.SameRecipe(g.RecipeName, recipe)))
+        if (client.RecipeGrants.Any(g => catalog.SameTrustDomain(g.TrustDomainName, trustDomain) && catalog.SameRecipe(g.RecipeName, recipe)))
             throw new ApiClientException("The app already has that.");
 
         client.RecipeGrants.Add(new ApiClientRecipeGrant

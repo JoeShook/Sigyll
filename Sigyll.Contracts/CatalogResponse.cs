@@ -35,7 +35,7 @@ public class CatalogResponse
     public (CatalogTrustDomain TrustDomain, CatalogProfile Profile)? Find(
         string? trustDomainName, string? profileName, StringComparison comparison = StringComparison.Ordinal)
     {
-        var trustDomain = TrustDomains.FirstOrDefault(t => t.Enabled && string.Equals(t.Name, trustDomainName, comparison));
+        var trustDomain = TrustDomain(trustDomainName, comparison);
         var profile = Profile(profileName, comparison);
         return trustDomain is not null && profile is not null && trustDomain.Offers(profile) ? (trustDomain, profile) : null;
     }
@@ -62,12 +62,28 @@ public class CatalogResponse
     /// </summary>
     public (CatalogTrustDomain TrustDomain, CatalogRecipe Recipe)? FindRecipe(string? trustDomainName, string? recipeName)
     {
-        var trustDomain = TrustDomains.FirstOrDefault(t => t.Enabled && string.Equals(t.Name, trustDomainName, StringComparison.Ordinal));
+        var trustDomain = TrustDomain(trustDomainName);
         var recipe = Recipe(recipeName);
         return trustDomain is not null && recipe is not null && trustDomain.RecipeNames.Contains(recipe.Name, StringComparer.Ordinal)
             ? (trustDomain, recipe)
             : null;
     }
+
+    /// <summary>
+    /// The enabled trust domain of that name, or the enabled one that had that name before it was renamed
+    /// (<see cref="CatalogTrustDomain.FormerNames"/>). Null when there is neither.
+    /// </summary>
+    public CatalogTrustDomain? TrustDomain(string? trustDomainName, StringComparison comparison = StringComparison.Ordinal) =>
+        TrustDomains.FirstOrDefault(t => t.Enabled && string.Equals(t.Name, trustDomainName, comparison))
+        ?? TrustDomains.FirstOrDefault(t => t.Enabled && t.FormerNames.Any(former => string.Equals(former, trustDomainName, comparison)));
+
+    /// <summary>
+    /// Whether two trust domain names mean the same trust domain: the same name, or one is a name the other had.
+    /// A grant made under a trust domain's old name covers an order under its new one.
+    /// </summary>
+    public bool SameTrustDomain(string? one, string? other, StringComparison comparison = StringComparison.Ordinal) =>
+        string.Equals(one, other, comparison)
+        || (TrustDomain(one, comparison) is { } trustDomain && ReferenceEquals(trustDomain, TrustDomain(other, comparison)));
 
     /// <summary>
     /// The recipe of that name, or the recipe that had that name before it was renamed
@@ -108,6 +124,9 @@ public class CatalogTrustDomain
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public bool Enabled { get; set; }
+
+    /// <summary>Names the trust domain had before it was renamed. A grant, a request or an order that names one of them means this trust domain.</summary>
+    public List<string> FormerNames { get; set; } = [];
 
     /// <summary>Whether the CA will make a key and return a P12 for an API client's request in this trust domain.</summary>
     public bool ApiSoftwareP12 { get; set; }

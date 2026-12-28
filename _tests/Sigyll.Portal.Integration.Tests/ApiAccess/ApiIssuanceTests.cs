@@ -165,6 +165,40 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AGrantMadeBeforeTheTrustDomainWasRenamed_StillCoversIt_UnderEitherName()
+    {
+        const string Old = "Software (before)";
+        await using var host = new ApiIssuanceHost(app);
+        var client = await host.ClientAsync((Software, Client));
+        await host.WithAsync<PortalDbContext>(async db =>
+        {
+            (await db.ApiClientGrants.SingleAsync(g => g.ApiClientId == client.Client.Id)).TrustDomainName = Old;
+            await db.SaveChangesAsync();
+        });
+
+        // The catalog knows no trust domain of that name yet: nothing is listed, and an order is refused.
+        (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").GetArrayLength().ShouldBe(0);
+        (await client.OrderAsync(KeyOrder())).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+
+        await host.CaRenamedSoftwareTrustFromAsync(Old);
+
+        // The list gives the trust domain under the name it has now.
+        var listed = (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray().ToList();
+        listed.ShouldHaveSingleItem().GetProperty("trustDomain").GetString().ShouldBe(Software);
+
+        (await client.OrderAsync(KeyOrder())).Status.ShouldBe(HttpStatusCode.Created);
+        (await client.OrderAsync(KeyOrder(trustDomain: Old))).Status.ShouldBe(HttpStatusCode.Created);
+
+        // It is one trust domain: the same profile can't be granted in it a second time under the new name.
+        await Should.ThrowAsync<ApiClientException>(() =>
+            host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, Client)));
+
+        // An app with no grant there is still refused, whatever the trust domain was called.
+        var other = await host.ClientAsync((FakeIssuingCa.RootTrust, Client));
+        (await other.OrderAsync(KeyOrder(trustDomain: Old))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+    }
+
+    [Fact]
     public async Task AGrantAskedForUnderAnOldName_IsForTheProfileThatStayed_AndIsNotGivenTwice()
     {
         const string Old = "Client (RSA 2048)";

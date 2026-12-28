@@ -22,6 +22,7 @@ public class SigyllDbContext : DbContext
 
     public DbSet<TrustDomain> TrustDomains => Set<TrustDomain>();
     public DbSet<TrustDomainBaseUrl> TrustDomainBaseUrls => Set<TrustDomainBaseUrl>();
+    public DbSet<TrustDomainFormerName> TrustDomainFormerNames => Set<TrustDomainFormerName>();
     public DbSet<CaCertificate> CaCertificates => Set<CaCertificate>();
     public DbSet<IssuedCertificate> IssuedCertificates => Set<IssuedCertificate>();
     public DbSet<Crl> Crls => Set<Crl>();
@@ -143,6 +144,18 @@ public class SigyllDbContext : DbContext
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Name).HasMaxLength(200).IsRequired();
             entity.HasIndex(e => e.Name).IsUnique();
+        });
+
+        modelBuilder.Entity<TrustDomainFormerName>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Name).HasMaxLength(200).IsRequired();
+            entity.HasIndex(e => e.Name).IsUnique();
+            entity.Property(e => e.RenamedBy).HasMaxLength(256);
+            entity.HasOne(e => e.TrustDomain)
+                .WithMany(t => t.FormerNames)
+                .HasForeignKey(e => e.TrustDomainId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<CertificateRecipeFormerName>(entity =>

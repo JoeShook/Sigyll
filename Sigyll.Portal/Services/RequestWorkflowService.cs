@@ -260,9 +260,11 @@ public class RequestWorkflowService(
             .Select(o => o.AuthorizedTrustDomains!)
             .ToListAsync(ct);
 
+        // An organization authorized under a name the trust domain had is authorized under the name it has now.
+        var offered = await catalog.GetCatalogAsync(ct);
         return authorized.Any(list => list
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Any(td => string.Equals(td, trustDomainName, StringComparison.OrdinalIgnoreCase)));
+            .Any(td => offered.SameTrustDomain(td, trustDomainName, StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>The requester's organization when they belong to exactly one enabled organization; otherwise null.</summary>
