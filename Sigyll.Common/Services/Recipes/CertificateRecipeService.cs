@@ -152,11 +152,13 @@ public sealed partial class CertificateRecipeService(
         }
 
         var now = DateTime.UtcNow;
+        var said = string.IsNullOrWhiteSpace(recipe.Description) ? null : recipe.Description.Trim();
         CertificateRecipe stored;
         var created = recipe.Id == 0;
+        var changed = true;
         if (created)
         {
-            stored = new CertificateRecipe { CreatedAt = now };
+            stored = new CertificateRecipe { CreatedAt = now, UpdatedAt = now };
             db.CertificateRecipes.Add(stored);
         }
         else
@@ -164,6 +166,9 @@ public sealed partial class CertificateRecipeService(
             stored = await db.CertificateRecipes.Include(r => r.Entries).Include(r => r.FormerNames)
                     .FirstOrDefaultAsync(r => r.Id == recipe.Id, ct)
                 ?? throw new RecipeException("That recipe no longer exists.");
+            // Saved as it was, it is still the same version.
+            changed = stored.Name != name || stored.Description != said
+                || !stored.Entries.OrderBy(e => e.Position).Select(Said).SequenceEqual(entries.Select(Said));
             db.CertificateRecipeEntries.RemoveRange(stored.Entries);
             stored.Entries.Clear();
             // The old rows go first: a label may move from one entry to another.
@@ -183,8 +188,12 @@ public sealed partial class CertificateRecipeService(
         }
 
         stored.Name = name;
-        stored.Description = string.IsNullOrWhiteSpace(recipe.Description) ? null : recipe.Description.Trim();
-        stored.UpdatedAt = now;
+        stored.Description = said;
+        if (changed && !created)
+        {
+            stored.Version++;
+            stored.UpdatedAt = now;
+        }
         stored.Entries.AddRange(entries);
         await db.SaveChangesAsync(ct);
 
@@ -257,6 +266,10 @@ public sealed partial class CertificateRecipeService(
         string Named(IEnumerable<int> ids) =>
             string.Join(", ", ids.Select(id => names.GetValueOrDefault(id)).OfType<string>().Order(StringComparer.OrdinalIgnoreCase));
     }
+
+    /// <summary>Everything an entry says, for telling whether a save changed it.</summary>
+    private static (string Label, string? Description, int ProfileId, string Key, int? ValidityDays, string? Fault) Said(
+        CertificateRecipeEntry e) => (e.Label, e.Description, e.CertificateProfileId, e.KeyAlgorithm, e.ValidityDays, e.Fault);
 
     internal static AuditTarget Target(CertificateRecipe recipe) => new("CertificateRecipe", recipe.Id, recipe.Name);
 }

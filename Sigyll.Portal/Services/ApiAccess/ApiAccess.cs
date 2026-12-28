@@ -53,6 +53,7 @@ public static class ApiAccess
         services.AddScoped<ApiClientService>();
         services.AddScoped<ApiIssuanceService>();
         services.AddScoped<ApiRecipeService>();
+        services.AddScoped<ApiRenewalService>();
         services.AddSingleton<ApiRequestCounter>();
         services.AddSingleton<DpopProofLog>();
         services.TryAddSingleton(TimeProvider.System);

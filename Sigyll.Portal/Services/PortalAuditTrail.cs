@@ -50,6 +50,7 @@ public static class PortalAuditActions
     public const string ApiClientLimitsChanged = "api-client.limits-changed";
     public const string ApiCertificateIssued = "api-client.certificate-issued";
     public const string ApiCertificateRevoked = "api-client.certificate-revoked";
+    public const string ApiCertificateRenewed = "api-client.certificate-renewed";
     public const string ApiClientRecipeGranted = "api-client.recipe-granted";
     public const string ApiClientRecipeRemoved = "api-client.recipe-removed";
     public const string ApiRecipeRun = "api-client.recipe-run";

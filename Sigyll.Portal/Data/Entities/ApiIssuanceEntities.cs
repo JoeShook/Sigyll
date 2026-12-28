@@ -112,4 +112,22 @@ public class ApiCertificate
 
     /// <summary>What the recipe made deliberately wrong with it (<c>expired</c>, <c>revoked</c>, ...); null for nothing.</summary>
     public string? RecipeFault { get; set; }
+
+    /// <summary>The version of the recipe the certificate was made from; null for one asked for on its own, and for one made before recipes had versions.</summary>
+    public int? RecipeVersion { get; set; }
+
+    /// <summary>The fingerprint of the recipe's entry when the certificate was made; null as <see cref="RecipeVersion"/> is.</summary>
+    public string? RecipeFingerprint { get; set; }
+
+    /// <summary>
+    /// The serial number of the certificate this one renews, or null for one that renews none. A renewal counts
+    /// as a request of its own towards the client's limits, also when the certificate belongs to a recipe's set.
+    /// </summary>
+    public string? ReplacesSerialNumber { get; set; }
+
+    /// <summary>
+    /// The subject the client asked for, as JSON, or null when it asked for none. Kept so a renewal can ask for
+    /// the same again.
+    /// </summary>
+    public string? RequestedSubject { get; set; }
 }

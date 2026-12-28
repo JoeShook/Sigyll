@@ -558,6 +558,10 @@ try
                 .Include(r => r.FormerNames)
                 .OrderBy(r => r.Name).ToListAsync();
         var recipeNames = recipes.ToDictionary(r => r.Id, r => r.Name);
+        // The CA that signs what is ordered in each trust domain, as issuance itself picks it.
+        var issuers = new Dictionary<int, string?>();
+        foreach (var trustDomain in trustDomains)
+            issuers[trustDomain.Id] = (await OrderIssuer.ChooseAsync(db, trustDomain, http.RequestAborted)).Ca?.Thumbprint;
 
         var response = new CatalogResponse
         {
@@ -573,12 +577,15 @@ try
                     .Order(StringComparer.OrdinalIgnoreCase).ToList(),
                 RecipeNames = offeredRecipes[t.Id].Select(id => recipeNames.GetValueOrDefault(id)).OfType<string>()
                     .Order(StringComparer.OrdinalIgnoreCase).ToList(),
+                IssuerThumbprint = issuers[t.Id],
             }).ToList(),
             Recipes = recipes.Select(r => new CatalogRecipe
             {
                 Name = r.Name,
                 Description = r.Description,
                 FormerNames = r.FormerNames.Select(f => f.Name).Order(StringComparer.OrdinalIgnoreCase).ToList(),
+                Version = r.Version,
+                ChangedAt = DateTime.SpecifyKind(r.UpdatedAt, DateTimeKind.Utc),
                 Entries = r.Entries.Select(e => new CatalogRecipeEntry
                 {
                     Label = e.Label,
@@ -588,6 +595,7 @@ try
                     ValidityDays = e.ValidityDays ?? e.CertificateProfile.ValidityDays,
                     Fault = e.Fault,
                     FaultDescription = Sigyll.Common.Services.Recipes.RecipeFault.Find(e.Fault)?.Description,
+                    Fingerprint = Sigyll.Common.Services.Recipes.RecipeFingerprint.Of(e),
                 }).ToList(),
             }).ToList(),
             Profiles = profiles.Select(t => new CatalogProfile

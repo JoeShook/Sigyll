@@ -461,7 +461,7 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
 
         var over = (await client.PostAsync(RunPath, Order())).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited");
         over.Headers.RetryAfter!.Delta!.Value.ShouldBeInRange(TimeSpan.FromMinutes(50), TimeSpan.FromHours(1));
-        over.Text("detail").ShouldBe("At most 2 requests for certificates in any hour. A run of a recipe counts as one.");
+        over.Text("detail").ShouldBe("At most 2 requests for certificates in any hour. A run of a recipe counts as one, and so does a renewal.");
         (await client.OrderAsync(single)).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited");
         host.Ca.RecipeRuns.Count.ShouldBe(4);
 
@@ -470,7 +470,7 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
         (await client.GetAsync(Recipes)).Json.GetProperty("limits").GetProperty("certificatesPerHour").GetInt32().ShouldBe(3);
         await RunAsync(client, Order());
         (await client.PostAsync(RunPath, Order())).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited")
-            .Text("detail").ShouldBe("At most 3 requests for certificates in any hour. A run of a recipe counts as one.");
+            .Text("detail").ShouldBe("At most 3 requests for certificates in any hour. A run of a recipe counts as one, and so does a renewal.");
 
         // Two runs fill the limit too, in an app of its own.
         var other = await ClientAsync(host, Software);

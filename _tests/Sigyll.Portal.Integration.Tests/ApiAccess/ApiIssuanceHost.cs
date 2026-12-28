@@ -94,6 +94,17 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
         await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
     }
 
+    /// <summary>The CA changes a recipe, which makes it the next version, and the portal reads the catalog again now.</summary>
+    public async Task CaChangesRecipeAsync(string name, Action<CatalogRecipe> change)
+    {
+        var recipe = Ca.Recipes.Single(r => r.Name == name);
+        FakeIssuingCa.Stamp(recipe);
+        change(recipe);
+        recipe.Version++;
+        recipe.ChangedAt = DateTime.UtcNow;
+        await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+    }
+
     /// <summary>The CA renames a recipe, which goes on answering to the name it had, and the portal reads the catalog again now.</summary>
     public async Task CaRenamesRecipeAsync(string from, string to)
     {
@@ -370,7 +381,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                         new CatalogTrustDomain { Name = RootTrust, Enabled = true, ApiSoftwareP12 = true, ApiP12IncludesRoot = true, ProfileNames = ProfileNames.GetValueOrDefault(RootTrust), RecipeNames = RecipeNames.GetValueOrDefault(RootTrust) ?? [] },
                         new CatalogTrustDomain { Name = CsrTrust, Enabled = true, ProfileNames = ProfileNames.GetValueOrDefault(CsrTrust), RecipeNames = RecipeNames.GetValueOrDefault(CsrTrust) ?? [] },
                     ],
-                    Recipes = [.. Recipes.Where(r => RecipeNames.Values.Any(names => names.Contains(r.Name)))],
+                    Recipes = [.. Recipes.Where(r => RecipeNames.Values.Any(names => names.Contains(r.Name))).Select(Stamp)],
                     Profiles =
                     [
                         new CatalogProfile
@@ -420,17 +431,38 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     }
 
     /// <summary>Runs a recipe as the CA does: the names of a faulted entry carry its label, and a revoked one is revoked at once.</summary>
+    /// <summary>What a real CA's fingerprint stands for, near enough: what the entry says.</summary>
+    public static string Fingerprint(CatalogRecipeEntry entry) =>
+        Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            $"{entry.Label}|{entry.ProfileName}|{entry.KeyAlgorithm}|{entry.ValidityDays}|{entry.Fault}")))[..16];
+
+    /// <summary>Gives a recipe its first version and every entry its fingerprint as the entry is now.</summary>
+    public static CatalogRecipe Stamp(CatalogRecipe recipe)
+    {
+        if (recipe.Version == 0) recipe.Version = 1;
+        foreach (var entry in recipe.Entries)
+            entry.Fingerprint = Fingerprint(entry);
+        return recipe;
+    }
+
     private RecipeRunApiResult Run(RecipeRunApiRequest run, CatalogRecipe recipe)
     {
-        var result = new RecipeRunApiResult { Success = true };
-        foreach (var entry in recipe.Entries)
+        Stamp(recipe);
+        var entries = run.OnlyLabel is null ? recipe.Entries : [.. recipe.Entries.Where(e => e.Label == run.OnlyLabel)];
+        if (entries.Count == 0)
+            return RecipeRunApiResult.Failure($"Recipe '{recipe.Name}' no longer makes a certificate labelled '{run.OnlyLabel}'.", refused: true);
+
+        var result = new RecipeRunApiResult { Success = true, RecipeVersion = recipe.Version };
+        foreach (var entry in entries)
         {
-            var names = entry.Fault is null
+            // A certificate that replaces another already has its names.
+            var names = entry.Fault is null || run.OnlyLabel is not null
                 ? run.RequestedSans
                 : [.. run.RequestedSans.Select(s => new ApiSanEntry { Type = s.Type, Value = RecipeEntryNames.Faulted(s.Type, s.Value, entry.Label) })];
             var made = new RecipeRunEntryResult
             {
                 Label = entry.Label, Description = entry.Description, ProfileName = entry.ProfileName, Fault = entry.Fault, SubjectAltNames = names,
+                Fingerprint = entry.Fingerprint,
             };
             result.Entries.Add(made);
             if (FailLabels.Contains(entry.Label))

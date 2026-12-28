@@ -1060,7 +1060,7 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
 
 ```
 {"recipes":[{
-  "trustDomain", "recipe", "description", "p12IncludesRoot", "uriPrefixes":[],
+  "trustDomain", "recipe", "description", "version", "changedAt", "issuer", "p12IncludesRoot", "uriPrefixes":[],
   "inputs":{
     "subjectAltNames":{"min":1,"max":50,"types":["uri"],"requiredTypes":["uri"]},
     "p12Password":{"required":true,"maxLength":256},
@@ -1068,7 +1068,8 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
     "subject":{"required":false}},
   "certificates":[{
     "label", "fileName", "description", "profile", "certificateType", "keyAlgorithm", "validityDays",
-    "sanTypes":[], "expectedToWork", "fault":{"code","description"}, "revocable", "namePatterns":{"uri","dns","email"}}]}],
+    "sanTypes":[], "expectedToWork", "fault":{"code","description"}, "revocable", "namePatterns":{"uri","dns","email"},
+    "fingerprint"}]}],
  "limits":{"certificatesPerHour","certificatesPerDay","requestsPerMinute"}}
 ```
 
@@ -1097,10 +1098,10 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
   (`true` or `false`) headers. The zip holds `<label>.p12` for every certificate that was made and `manifest.json`:
 
 ```
-{"runId", "trustDomain", "recipe", "description", "requester", "createdAt", "complete", "p12IncludesRoot",
+{"runId", "trustDomain", "recipe", "recipeVersion", "description", "requester", "createdAt", "complete", "p12IncludesRoot",
  "certificates":[{
    "label", "description", "profile", "certificateType", "keyAlgorithm", "validityDays", "sanTypes":[],
-   "expectedToWork", "fault":{"code","description"}, "revocable", "namePatterns",
+   "expectedToWork", "fault":{"code","description"}, "revocable", "namePatterns", "fingerprint",
    "fileName", "status", "error", "warning", "subjectAltNames":[{"type","value"}],
    "serialNumber", "thumbprint", "subject", "notBefore", "notAfter", "revokedAt", "revocationReason",
    "certificate", "chain"}]}
@@ -1114,7 +1115,7 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
   revoked (`warning` says so). The others are still in the zip. When no certificate could be made the answer is
   a problem instead, `recipe-failed`, and nothing was issued
 - Every certificate of a run is one of the app's certificates: it is in `GET /api/v1/certificates` with
-  `"recipe":{"runId","label","fault"}` (null for a certificate asked for on its own) and is revoked with
+  `"recipe":{"runId","label","fault","version","fingerprint"}` (null for a certificate asked for on its own) and is revoked with
   `POST /api/v1/certificates/{serialNumber}/revoke` like any other, except one with the `untrusted` fault
   (`"revocable":false`). Its `chain` is the throwaway root that signed it, for a client to present, and its P12
   holds that root whatever `p12IncludesRoot` says. Running a recipe again makes a new set and leaves the old one alone
@@ -1122,6 +1123,57 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
   nothing does not count
 - `Idempotency-Key` works as for an order. The zip is not kept, so a repeat of a run that was answered is `409`
   `p12-not-retained` with `serialNumbers`, the certificates that run made. A run that made nothing frees its key
+
+### What changed in a recipe
+- `version` is a number that goes up by one each time the recipe is changed at the CA, from 1, and `changedAt` is
+  when. A run's manifest says which version made it (`recipeVersion`)
+- Each certificate has a `fingerprint`: 16 hex characters that stand for everything that decides what the
+  certificate is, which is its entry in the recipe (label, key, validity, fault) and what its profile puts in a
+  certificate. It moves when the entry is edited and when the profile is, though the recipe's `version` moves only
+  with the recipe. In `GET /api/v1/recipes` it is the entry's now; in a manifest, and in `recipe.fingerprint` of
+  each of the app's certificates, it is what the certificate was made from. Where the two differ, a certificate
+  made now would not be like the one held, and renewing that one brings it up to date
+- `issuer` is the SHA-1 thumbprint of the CA that signs in that trust domain, null when none is chosen. Another CA
+  taking over changes every certificate without changing a recipe
+- A CA from before 1.70.0 says none of these: `version`, `changedAt`, `issuer`, `recipeVersion` and every
+  `fingerprint` are then null
+
+### Renewing one certificate
+`POST /api/v1/certificates/{serialNumber}/renew` makes a new certificate in place of one of the app's own, with the
+same names and a new key. The app sends no names: the portal has them. JSON:
+
+| Field | |
+|---|---|
+| `p12Password` | required when the CA made the key of the certificate being renewed: it makes the new key and returns a P12 under this password. It is never made up, defaulted or kept |
+| `csr` | required instead when the certificate was issued from a CSR: a new one, PEM |
+| `subject` | optional; left out, the subject asked for last time is asked for again (for a certificate from before 1.70.0 the portal has none, and the CA uses the first name) |
+| `requester` | optional; left out, whoever asked for the certificate being renewed |
+| `revokeReplaced` | optional, default `false`: `true` revokes the certificate being renewed (reason `superseded`) once the new one is issued |
+
+- **A certificate a recipe made** is made again from its entry as the recipe is now, so a renewal picks up a change
+  to the recipe or its profile. It stays in its set: `recipe.runId` and `recipe.label` are those of the one it
+  replaces, and `recipe.version` and `recipe.fingerprint` are what it was made from. One that is wrong on purpose
+  is made wrong in the same way and keeps the names it had: `expired` comes back expired, `revoked` is issued and
+  revoked, `untrusted` gets a new throwaway CA
+- **A certificate asked for on its own** is asked for again from the same profile in the same trust domain, with
+  the same key algorithm and valid for as long as the one it replaces, or the profile's most if that is now less
+- The answer is `201 Created` and the certificate as `GET /api/v1/certificates/{serialNumber}` gives it, with
+  `pkcs12` and `pkcs12IncludesRoot` when the CA made the key, and three more fields:
+  `replaces` (the serial number of the certificate renewed; every certificate has it, null for one that renews
+  none), `recipeEntry` (for a recipe's certificate, the same object as its entry in a run's `manifest.json`; null
+  otherwise) and `warning` (null, or what went wrong after the certificate was issued)
+- **The certificate renewed stays valid** until it expires or is revoked, unless `revokeReplaced` is `true`. It is
+  revoked only after the new one is issued; if that revocation fails the new certificate still stands and
+  `warning` says so. One already revoked or with the `untrusted` fault is left as it is
+- A certificate that was revoked, or has expired, can be renewed like any other
+- Refused with `409` `entry-gone` when the recipe no longer makes a certificate of that label, `403` `not-granted`
+  or `recipe-not-offered` when the app may no longer run the recipe or use the profile there, `400`
+  `key-not-allowed` when the profile no longer allows the key of a certificate asked for on its own, and `403`
+  `name-not-allowed` when the app's name rule no longer covers the names
+- **Each renewal counts as one request** towards the app's limits, also for a certificate of a recipe's set
+- `Idempotency-Key` works as for an order. Audited as `api-client.certificate-renewed`
+- A portal from before 1.70.0 has no such call and answers `404`. A CA from before 1.70.0 cannot make one certificate
+  of a recipe alone, so renewing a recipe's certificate is then `400` `issuance-refused` and nothing is issued
 
 ### Refusals
 Every refusal from `/api/v1` is an RFC 9457 problem (`application/problem+json`) with `type`
@@ -1141,6 +1193,7 @@ Every refusal from `/api/v1` is an RFC 9457 problem (`application/problem+json`)
 | 403 | `server-made-key-not-allowed` | the trust domain takes CSRs only, so it makes no P12 and runs no recipe |
 | 404 | `not-found` | the app has no certificate with that serial number |
 | 409 | `request-in-progress`, `p12-not-retained` | see Sending a request again |
+| 409 | `entry-gone` | the recipe no longer makes the certificate asked to be renewed |
 | 409 | `not-revocable` | the certificate was signed by a CA made for it and thrown away (a recipe's `untrusted` fault), so nothing can revoke it |
 | 422 | `idempotency-key-reused` | |
 | 429 | `rate-limited` | with `Retry-After` and `retryAfterSeconds`; `detail` names the limit that was reached, with the app's own number |
@@ -1152,7 +1205,7 @@ configuration; 0 turns one off:
 
 | Setting | Default | |
 |---|---|---|
-| `CertificatesPerHour` | 20 | requests for certificates in any hour, counted from the records: a certificate asked for on its own is one, and so is a run of a recipe |
+| `CertificatesPerHour` | 20 | requests for certificates in any hour, counted from the records: a certificate asked for on its own is one, and so are a run of a recipe and a renewal |
 | `CertificatesPerDay` | 100 | the same in any 24 hours |
 | `RequestsPerMinute` | 120 | calls of any kind, counted in memory on each instance of the portal |
 

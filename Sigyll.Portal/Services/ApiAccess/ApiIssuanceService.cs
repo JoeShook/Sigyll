@@ -265,27 +265,8 @@ public class ApiIssuanceService(
                 $"Profile '{orderedProfile.Name}' allows: {string.Join(", ", orderedProfile.AllowedKeys!)}. " +
                 "GET /api/v1/profiles lists each profile's keyAlgorithms.");
 
-        // A request that was cut off would otherwise hold its key and count toward the limits for a day.
-        var abandoned = now - AbandonedAfter;
-        await db.ApiCertificates
-            .Where(c => c.ApiClientId == client.Id && c.Status == ApiCertificateStatus.Pending && c.CreatedAt < abandoned)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(c => c.Status, ApiCertificateStatus.Failed)
-                .SetProperty(c => c.Error, AbandonedError)
-                .SetProperty(c => c.IdempotencyKey, (string?)null), ct);
-
-        if (idempotencyKey is not null)
-        {
-            // A key is good for a day; after that it may be used again for something new.
-            var expired = now - IdempotencyWindow;
-            await db.ApiCertificates
-                .Where(c => c.ApiClientId == client.Id && c.IdempotencyKey == idempotencyKey && c.CreatedAt < expired)
-                .ExecuteUpdateAsync(s => s.SetProperty(c => c.IdempotencyKey, (string?)null), ct);
-            var earlier = await db.ApiCertificates.AsNoTracking()
-                .FirstOrDefaultAsync(c => c.ApiClientId == client.Id && c.IdempotencyKey == idempotencyKey, ct);
-            if (earlier is not null)
-                return Repeat(earlier, requestHash);
-        }
+        if (await EarlierAsync(db, client.Id, idempotencyKey, now, ct) is { } earlier)
+            return Repeat(earlier, requestHash);
 
         await ApiLimitCheck.DemandAsync(db, limits.Value, client, now, ct);
 
@@ -298,6 +279,7 @@ public class ApiIssuanceService(
             ServerMadeKey = serverMadeKey,
             KeyAlgorithm = serverMadeKey ? order.KeyAlgorithm!.Trim().ToUpperInvariant() : null,
             SubjectAltNames = JsonSerializer.Serialize(sans.Select(s => new { type = s.Type, value = s.Value }), Json),
+            RequestedSubject = SubjectJson(order.Subject),
             Status = ApiCertificateStatus.Pending,
             IdempotencyKey = idempotencyKey,
             RequestHash = requestHash,
@@ -347,15 +329,7 @@ public class ApiIssuanceService(
                 : new ApiProblemException(400, "issuance-refused", "The CA did not issue the certificate.", reason);
         }
 
-        record.Status = ApiCertificateStatus.Issued;
-        record.SerialNumber = issued.SerialNumber.ToUpperInvariant();
-        record.Thumbprint = issued.Thumbprint;
-        record.Subject = issued.Subject;
-        record.KeyAlgorithm = issued.KeyAlgorithm ?? record.KeyAlgorithm;
-        record.NotBefore = issued.NotBefore;
-        record.NotAfter = issued.NotAfter;
-        record.CertificatePem = issued.CertificatePem;
-        record.ChainPem = issued.ChainPem;
+        Record(record, issued);
         // The certificate exists whatever happens to this request from here on, so the record is saved regardless.
         await db.SaveChangesAsync(CancellationToken.None);
 
@@ -482,7 +456,7 @@ public class ApiIssuanceService(
         return own is null ? null : EffectiveApiLimits.Of(limits.Value, own.CertificatesPerHour, own.CertificatesPerDay);
     }
 
-    private async Task<ApiCertificate> RevokeAsync(
+    internal async Task<ApiCertificate> RevokeAsync(
         AsyncServiceScope scope, PortalDbContext db, ApiCertificate record, int reasonCode, string actor, CancellationToken ct)
     {
         if (!Revocable(record))
@@ -524,8 +498,52 @@ public class ApiIssuanceService(
         return record;
     }
 
+    /// <summary>
+    /// The client's earlier request under this Idempotency-Key, or null when the key is new or none was sent.
+    /// Before looking, gives up requests that were cut off and lets go of keys older than a day.
+    /// </summary>
+    internal static async Task<ApiCertificate?> EarlierAsync(
+        PortalDbContext db, int apiClientId, string? idempotencyKey, DateTime now, CancellationToken ct)
+    {
+        // A request that was cut off would otherwise hold its key and count toward the limits for a day.
+        var abandoned = now - AbandonedAfter;
+        await db.ApiCertificates
+            .Where(c => c.ApiClientId == apiClientId && c.Status == ApiCertificateStatus.Pending && c.CreatedAt < abandoned)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(c => c.Status, ApiCertificateStatus.Failed)
+                .SetProperty(c => c.Error, AbandonedError)
+                .SetProperty(c => c.IdempotencyKey, (string?)null), ct);
+        if (idempotencyKey is null)
+            return null;
+
+        // A key is good for a day; after that it may be used again for something new.
+        var expired = now - IdempotencyWindow;
+        await db.ApiCertificates
+            .Where(c => c.ApiClientId == apiClientId && c.IdempotencyKey == idempotencyKey && c.CreatedAt < expired)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.IdempotencyKey, (string?)null), ct);
+        return await db.ApiCertificates.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.ApiClientId == apiClientId && c.IdempotencyKey == idempotencyKey, ct);
+    }
+
+    /// <summary>Writes the certificate the CA issued into the portal's record of the request.</summary>
+    internal static void Record(ApiCertificate record, ClientIssuanceApiResult issued)
+    {
+        record.Status = ApiCertificateStatus.Issued;
+        record.SerialNumber = issued.SerialNumber!.ToUpperInvariant();
+        record.Thumbprint = issued.Thumbprint;
+        record.Subject = issued.Subject;
+        record.KeyAlgorithm = issued.KeyAlgorithm ?? record.KeyAlgorithm;
+        record.NotBefore = issued.NotBefore;
+        record.NotAfter = issued.NotAfter;
+        record.CertificatePem = issued.CertificatePem;
+        record.ChainPem = issued.ChainPem;
+    }
+
+    /// <summary>The subject a client asked for, as it is kept with the record; null when it asked for none.</summary>
+    internal static string? SubjectJson(ClientSubject? subject) => subject is null ? null : JsonSerializer.Serialize(subject, Json);
+
     /// <summary>The answer to a request that repeats an Idempotency-Key.</summary>
-    private static CertificateOrderResult Repeat(ApiCertificate earlier, string requestHash)
+    internal static CertificateOrderResult Repeat(ApiCertificate earlier, string requestHash)
     {
         if (earlier.RequestHash != requestHash)
             throw new ApiProblemException(422, "idempotency-key-reused", "This Idempotency-Key was used for a different request.",
@@ -552,7 +570,7 @@ public class ApiIssuanceService(
             throw Invalid($"Idempotency-Key must be 1 to {MaxIdempotencyKeyLength} printable ASCII characters without spaces.");
     }
 
-    private static async Task FailAsync(PortalDbContext db, ApiCertificate record, string error)
+    internal static async Task FailAsync(PortalDbContext db, ApiCertificate record, string error)
     {
         record.Status = ApiCertificateStatus.Failed;
         record.Error = error;

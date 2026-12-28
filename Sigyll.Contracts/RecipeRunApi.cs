@@ -37,6 +37,13 @@ public class RecipeRunApiRequest
     /// a profile that names no type gets them all.
     /// </summary>
     public List<ApiSanEntry> RequestedSans { get; set; } = [];
+
+    /// <summary>
+    /// When set, only the entry of this label is made: one certificate of a set is renewed, from the entry as it
+    /// is now. <see cref="RequestedSans"/> are then the names of the certificate being replaced and are used as
+    /// they are, so a certificate that is wrong on purpose keeps the names it had.
+    /// </summary>
+    public string? OnlyLabel { get; set; }
 }
 
 /// <summary>The codes of recipe faults that the portal treats in a way of its own. The CA holds the full list.</summary>
@@ -63,6 +70,9 @@ public class RecipeRunApiResult
     /// <summary>True when the failure is a refusal by policy (the trust domain does not offer the recipe, or makes no keys for API clients).</summary>
     public bool Refused { get; set; }
 
+    /// <summary>The version of the recipe that was run; null from a CA too old to say.</summary>
+    public int? RecipeVersion { get; set; }
+
     /// <summary>One for every entry of the recipe, in the recipe's order.</summary>
     public List<RecipeRunEntryResult> Entries { get; set; } = [];
 
@@ -79,6 +89,9 @@ public class RecipeRunEntryResult
 
     /// <summary>The fault the entry asked for, by name; null for none.</summary>
     public string? Fault { get; set; }
+
+    /// <summary>The entry's fingerprint when it was made (<see cref="CatalogRecipeEntry.Fingerprint"/>); null from a CA too old to say.</summary>
+    public string? Fingerprint { get; set; }
 
     /// <summary>The Subject Alternative Names asked of the CA for this certificate, after the profile's types and the fault were applied.</summary>
     public List<ApiSanEntry> SubjectAltNames { get; set; } = [];

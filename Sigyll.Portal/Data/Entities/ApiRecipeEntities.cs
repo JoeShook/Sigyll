@@ -59,6 +59,9 @@ public class ApiRecipeRun
     public string TrustDomainName { get; set; } = string.Empty;
     public string RecipeName { get; set; } = string.Empty;
 
+    /// <summary>The version of the recipe that was run; null for a run from before recipes had versions.</summary>
+    public int? RecipeVersion { get; set; }
+
     /// <summary>Who the client says asked: free text from the client, not checked.</summary>
     public string? Requester { get; set; }
 

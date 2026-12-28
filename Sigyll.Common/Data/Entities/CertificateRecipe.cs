@@ -21,7 +21,14 @@ public class CertificateRecipe
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    /// <summary>When the recipe was last changed: its name, its description or what it makes.</summary>
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// Goes up by one each time the recipe is changed, from 1. A client that kept the version a set was made from
+    /// sees from this that the recipe is no longer what it was.
+    /// </summary>
+    public int Version { get; set; } = 1;
 
     /// <summary>The certificates the recipe makes, in <see cref="CertificateRecipeEntry.Position"/> order.</summary>
     public List<CertificateRecipeEntry> Entries { get; set; } = [];

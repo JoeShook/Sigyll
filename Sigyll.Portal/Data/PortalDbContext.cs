@@ -282,6 +282,8 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
             e.HasIndex(c => c.RecipeRunId).HasFilter("\"RecipeRunId\" IS NOT NULL");
             e.Property(c => c.RecipeLabel).HasMaxLength(64);
             e.Property(c => c.RecipeFault).HasMaxLength(32);
+            e.Property(c => c.RecipeFingerprint).HasMaxLength(64);
+            e.Property(c => c.ReplacesSerialNumber).HasMaxLength(64);
             e.HasOne(c => c.RecipeRun).WithMany(r => r.Certificates).HasForeignKey(c => c.RecipeRunId)
                 .OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(c => new { c.ApiClientId, c.CreatedAt });
