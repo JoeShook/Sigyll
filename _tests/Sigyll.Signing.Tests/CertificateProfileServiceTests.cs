@@ -104,7 +104,7 @@ public class CertificateProfileServiceTests
     }
 
     [Fact]
-    public async Task DeleteAsync_PresetProfile_DoesNotDelete()
+    public async Task DeleteAsync_PresetProfile_DeletesItLikeAnyOther()
     {
         await using var db = _dbFactory.CreateDbContext();
         db.CertificateProfiles.Add(new CertificateProfile
@@ -125,7 +125,7 @@ public class CertificateProfileServiceTests
         await service.DeleteAsync(all[0].Id);
 
         var afterDelete = await service.GetAllAsync();
-        afterDelete.ShouldHaveSingleItem();
+        afterDelete.ShouldBeEmpty();
     }
 
     [Fact]

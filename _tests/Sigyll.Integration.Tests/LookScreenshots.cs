@@ -296,7 +296,9 @@ public class LookScreenshots
                     }
                     if (name == "dialog-add-profile")
                     {
-                        // Further down: the other keys the profile allows, with two ticked.
+                        // Further down: the keys the profile allows. The default is in its row, ticked and fixed.
+                        (await page.Locator("#allow-key-RSA-2048").First.GetAttributeAsync("disabled")).ShouldNotBeNull();
+                        (await page.Locator("#profile-other-keys").InnerTextAsync()).ShouldContain("RSA-2048 (default)");
                         foreach (var key in new[] { "ECDSA-P256", "ML-DSA-65" })
                             await page.Locator($"#allow-key-{key}").First.ClickAsync(new() { Force = true });
                         await page.EvaluateAsync("() => document.getElementById('profile-other-keys')?.scrollIntoView({ block: 'center' })");
@@ -358,7 +360,12 @@ public class LookScreenshots
                     catch (TimeoutException) { }
                     await page.WaitForTimeoutAsync(2500);
                     var mergeRow = page.Locator("tr", new() { Has = page.GetByText("UDAP Client (ML-DSA-87)", new() { Exact = true }) }).First;
-                    await mergeRow.Locator(".profile-merge").ClickAsync(new() { Force = true });
+                    // Delete says what goes with it, and offers the move to another profile.
+                    await mergeRow.Locator(".profile-delete").ClickAsync(new() { Force = true });
+                    await page.Locator("#delete-confirm").WaitForAsync();
+                    await page.WaitForTimeoutAsync(500);
+                    await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-dialog-delete-profile.png") });
+                    await page.Locator("#delete-move").ClickAsync(new() { Force = true });
                     await page.Locator("#merge-into").WaitForAsync();
                     await page.Locator("#merge-into").ClickAsync(new() { Force = true });
                     await page.WaitForTimeoutAsync(500);

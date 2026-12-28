@@ -30,7 +30,7 @@
         <Empty><p style="opacity: 0.6;">No certificate profiles yet. Add one to start.</p></Empty>
         <ChildContent>
     <FluentDataGrid Items="@shownProfiles.AsQueryable()" Style="margin-top: 0.5rem;" ResizableColumns="true"
-                    GridTemplateColumns="minmax(210px, 2fr) 150px minmax(150px, 1.5fr) 110px 80px 340px">
+                    GridTemplateColumns="minmax(210px, 2fr) 150px minmax(150px, 1.5fr) 110px 80px 270px">
         <TemplateColumn Title="Name" Sortable="true" IsDefaultSortColumn="true" SortBy="@ByName" Class="multiline-text">
             <span title="@context.Name">@context.Name</span>
             @if (context.FormerNames.Count > 0)
@@ -80,20 +80,12 @@
                           OnClick="@(() => CloneProfileAsync(context))" Disabled="@(!Access.CanAdminister)">
                 Clone
             </FluentButton>
-            <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline" Class="profile-merge"
-                          IconStart="@(new Icons.Regular.Size16.Merge())"
-                          OnClick="@(() => ShowMergeDialog(context))" Disabled="@(!Access.CanAdminister)"
-                          title="@(Access.CanAdminister ? "Move everything that uses this profile to another that makes the same certificates, and remove this one" : "Only an Admin can merge certificate profiles")">
-                Merge into…
+            <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline" Class="profile-delete"
+                          IconStart="@(new Icons.Regular.Size16.Delete())"
+                          OnClick="@(() => DeleteProfileAsync(context))" Disabled="@(!Access.CanAdminister)"
+                          title="@(Access.CanAdminister ? null : "Only an Admin can delete certificate profiles")">
+                Delete
             </FluentButton>
-            @if (!context.IsPreset)
-            {
-                <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline"
-                              IconStart="@(new Icons.Regular.Size16.Delete())"
-                              OnClick="@(() => DeleteProfileAsync(context))" Disabled="@(!Access.CanAdminister)">
-                    Delete
-                </FluentButton>
-            }
             </div>
         </TemplateColumn>
     </FluentDataGrid>
@@ -122,7 +114,7 @@
             <div id="profile-keys-note" style="font-size: 0.8rem; opacity: 0.7; margin-top: -0.25rem;">
                 A profile says what a certificate is for; more than one kind of key can serve that. The default is the
                 key Sigyll makes when nobody asks for another. A certificate from this profile is refused unless its key
-                is the default or one ticked under "Other keys allowed", whoever made the key.
+                is ticked under "Keys allowed", whoever made the key. The default is always allowed.
             </div>
             <FluentSelect TOption="string" TValue="string" Value="@editKeyAlgorithm"
                           ValueChanged="OnKeyAlgorithmChanged" Label="Default key"
@@ -134,7 +126,7 @@
             }
             @if (editKeyAlgorithm == "RSA")
             {
-                <FluentSelect TOption="int" TValue="int" @bind-Value="editKeySize" Label="Key Size (bits)"
+                <FluentSelect TOption="int" TValue="int" Value="@editKeySize" ValueChanged="OnKeySizeChanged" Label="Key Size (bits)"
                               Items="@rsaKeySizes" OptionText="@(s => s.ToString())"
                               Style="width: 100%;" />
                 <div id="profile-hash-note" style="font-size: 0.8rem; opacity: 0.6; margin-top: -0.25rem;">
@@ -162,10 +154,10 @@
             }
 
             <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-top: 0.25rem;">
-                Other keys allowed <span id="profile-allowed-summary" style="opacity: 0.7;">(@AllowedSummary)</span>
+                Keys allowed <span id="profile-allowed-summary" style="opacity: 0.7;">(@AllowedSummary)</span>
             </FluentText>
             <div id="profile-other-keys" style="display: flex; flex-direction: column; gap: 0.35rem;">
-                @foreach (var group in OtherKeyGroups)
+                @foreach (var group in KeyGroups)
                 {
                     var names = group.Names;
                     @if (names.Count <= 6)
@@ -175,23 +167,23 @@
                             @foreach (var name in names)
                             {
                                 var key = name;
-                                <FluentCheckbox Id="@($"allow-key-{key}")" Label="@key" Value="@editOtherKeys.Contains(key)"
-                                                ValueChanged="@(v => ToggleOtherKey(key, v))" />
+                                <FluentCheckbox Id="@($"allow-key-{key}")" Label="@KeyLabel(key)" Value="@IsKeyAllowed(key)"
+                                                Disabled="@IsDefaultKey(key)" ValueChanged="@(v => ToggleOtherKey(key, v))" />
                             }
                         </div>
                     }
                     else
                     {
-                        <details open="@names.Any(editOtherKeys.Contains)">
+                        <details open="@names.Any(IsKeyAllowed)">
                             <summary style="cursor: pointer; font-size: 0.85rem; opacity: 0.75;">
-                                @group.Family (@names.Count(editOtherKeys.Contains) of @names.Count ticked)
+                                @group.Family (@names.Count(IsKeyAllowed) of @names.Count ticked)
                             </summary>
                             <div style="display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; margin-top: 0.25rem;">
                                 @foreach (var name in names)
                                 {
                                     var key = name;
-                                    <FluentCheckbox Id="@($"allow-key-{key}")" Label="@key" Value="@editOtherKeys.Contains(key)"
-                                                    ValueChanged="@(v => ToggleOtherKey(key, v))" />
+                                    <FluentCheckbox Id="@($"allow-key-{key}")" Label="@KeyLabel(key)" Value="@IsKeyAllowed(key)"
+                                                    Disabled="@IsDefaultKey(key)" ValueChanged="@(v => ToggleOtherKey(key, v))" />
                                 }
                             </div>
                         </details>
@@ -333,10 +325,81 @@
     </Footer>
 </SgDialog>
 
+@* Delete dialog: a profile nothing was made from goes at once; one in use has to be moved to another first. *@
+<SgDialog @bind-Hidden="@deleteDialogHidden" Style="--dialog-width: 560px; max-width: 95vw; max-height: 80vh;">
+    <Header>Delete '@deleteProfile?.Name'?</Header>
+    <Body>
+        <div id="profile-delete" style="display: flex; flex-direction: column; gap: 0.75rem;">
+            @if (deleteUses is { InUse: true } inUse)
+            {
+                <FluentMessageBar Id="delete-in-use" Intent="@MessageBarIntent.Warning" AllowDismiss="false">
+                    '@deleteProfile?.Name' is in use, so it can't just be deleted.
+                </FluentMessageBar>
+                <ul id="delete-uses" style="margin: 0; padding-left: 1.25rem;">
+                    @if (inUse.IssuedCertificates > 0)
+                    {
+                        <li>@inUse.IssuedCertificates issued @(inUse.IssuedCertificates == 1 ? "certificate was" : "certificates were") made from it.</li>
+                    }
+                    @if (inUse.Recipes.Count > 0)
+                    {
+                        <li>@(inUse.Recipes.Count == 1 ? "A recipe makes" : "Recipes make") a certificate from it: @string.Join(", ", inUse.Recipes).</li>
+                    }
+                    @if (inUse.TrustDomains.Count > 0)
+                    {
+                        <li>Offered in: @string.Join(", ", inUse.TrustDomains).</li>
+                    }
+                </ul>
+                <div>
+                    Move these to another profile that makes the same certificates. That profile answers to the name
+                    '@deleteProfile?.Name' from then on, and '@deleteProfile?.Name' is removed.
+                </div>
+            }
+            else if (deleteUses is { } unused)
+            {
+                <div>
+                    No certificate was made from it and no recipe uses it. It is removed for good@(deleteProfile?.IsPreset == true ? ", and is not made again at the next start" : "").
+                </div>
+                @if (unused.TrustDomains.Count > 0)
+                {
+                    <div id="delete-offers">
+                        @(unused.TrustDomains.Count == 1 ? "This trust domain stops" : "These trust domains stop") offering it:
+                        @string.Join(", ", unused.TrustDomains).
+                    </div>
+                }
+                <div style="font-size: 0.85rem; opacity: 0.75;">
+                    A portal API app granted this profile knows it by name. To keep that name working, move it to
+                    another profile instead.
+                </div>
+            }
+        </div>
+    </Body>
+    <Footer>
+        @if (deleteUses is { InUse: true })
+        {
+            <FluentButton Id="delete-move" Appearance="ButtonAppearance.Primary" OnClick="MoveInsteadOfDelete" Disabled="@(!Access.CanAdminister)">
+                Move these to another profile…
+            </FluentButton>
+        }
+        else
+        {
+            <FluentButton Id="delete-confirm" Appearance="ButtonAppearance.Primary" OnClick="ConfirmDeleteProfileAsync" Loading="@deleting"
+                          Disabled="@(deleteUses == null || !Access.CanAdminister)">
+                Delete profile
+            </FluentButton>
+            <FluentButton Id="delete-move" Appearance="ButtonAppearance.Outline" OnClick="MoveInsteadOfDelete" Disabled="@(deleting || !Access.CanAdminister)">
+                Move to another profile instead…
+            </FluentButton>
+        }
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => deleteDialogHidden = true)" Disabled="@deleting">
+            Cancel
+        </FluentButton>
+    </Footer>
+</SgDialog>
+
 @* Merge dialog *@
 <SgDialog @bind-Hidden="@mergeDialogHidden"
           Style="--dialog-width: 720px; min-width: min(560px, 95vw); max-width: 95vw; max-height: 80vh;" Resizable="true">
-    <Header>Merge '@mergeFrom?.Name' into…</Header>
+    <Header>Move '@mergeFrom?.Name' to another profile</Header>
     <Body>
         <div id="profile-merge" style="display: flex; flex-direction: column; gap: 0.75rem; max-width: 100%; min-width: 0;">
             <div style="font-size: 0.85rem; color: var(--colorNeutralForeground3);">

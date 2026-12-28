@@ -883,12 +883,7 @@ static async Task EnsureBootstrapKeyCustodianAsync(UserManager<SigyllUser> userM
 
 static async Task SeedProfilesAsync(SigyllDbContext db)
 {
-    var missing = await CertificateProfileNames.NotYetHereAsync(db, PresetProfiles());
-    if (missing.Count == 0)
-        return;
-
-    db.CertificateProfiles.AddRange(missing);
-    await db.SaveChangesAsync();
+    await CertificateProfileNames.SeedPresetsAsync(db, PresetProfiles());
 }
 
 // The keys a new install's general-purpose profiles allow besides their default. A profile that asks for key

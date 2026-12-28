@@ -51,16 +51,34 @@ public static class CertificateProfileNames
     }
 
     /// <summary>
-    /// Those of <paramref name="presets"/> that are not here yet and should be added at start-up. A preset that was
-    /// merged into another profile is not made again: its name leads to that profile.
+    /// Adds those of <paramref name="presets"/> this install has not been given yet, and returns them. A preset is
+    /// made once (<see cref="SeededProfilePreset"/>): one that was renamed, deleted or merged into another profile
+    /// since is not made again. An install from before that was kept track of is taken to have been given every
+    /// preset there is now, so nothing renamed there comes back.
     /// </summary>
-    public static async Task<List<CertificateProfile>> NotYetHereAsync(
+    public static async Task<List<CertificateProfile>> SeedPresetsAsync(
         SigyllDbContext db, IEnumerable<CertificateProfile> presets, CancellationToken ct = default)
     {
-        var names = (await db.CertificateProfiles.Select(p => p.Name).ToListAsync(ct))
+        var catalogue = presets.ToList();
+        var given = (await db.SeededProfilePresets.Select(s => s.Name).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+        var here = (await db.CertificateProfiles.Select(p => p.Name).ToListAsync(ct))
             .Concat(await db.CertificateProfileFormerNames.Select(f => f.Name).ToListAsync(ct))
             .ToHashSet(StringComparer.Ordinal);
-        return [.. presets.Where(p => !names.Contains(p.Name))];
+
+        var fromBefore = given.Count == 0 && here.Count > 0;
+        List<CertificateProfile> missing = fromBefore
+            ? []
+            : [.. catalogue.Where(p => !given.Contains(p.Name) && !here.Contains(p.Name))];
+
+        var now = DateTime.UtcNow;
+        var toRecord = catalogue.Select(p => p.Name).Where(n => !given.Contains(n)).Distinct(StringComparer.Ordinal).ToList();
+        if (missing.Count == 0 && toRecord.Count == 0)
+            return missing;
+
+        db.CertificateProfiles.AddRange(missing);
+        db.SeededProfilePresets.AddRange(toRecord.Select(n => new SeededProfilePreset { Name = n, SeededAt = now }));
+        await db.SaveChangesAsync(ct);
+        return missing;
     }
 
     /// <summary>

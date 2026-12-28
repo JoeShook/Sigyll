@@ -431,33 +431,51 @@ public partial class CertificateProfiles
     private Func<Task>? impactDialogOnConfirm;
     private bool impactDialogBusy;
 
+    private bool deleteDialogHidden = true;
+    private CertificateProfile? deleteProfile;
+    private ProfileUses? deleteUses;
+    private bool deleting;
+
     private async Task DeleteProfileAsync(CertificateProfile profile)
     {
-        if (profile.IsPreset) return;
-
-        var impacts = await CertificateProfileService.GetDeletionImpactAsync(profile.Id);
-        impactDialogTitle = $"Delete profile '{profile.Name}'?";
-        impactDialogMessage = "Issued certificates that reference this profile will not be deleted, but the reference will be cleared.";
-        impactDialogConfirmLabel = "Delete Profile";
-        impactDialogImpacts = impacts;
-        impactDialogOnConfirm = () => ConfirmDeleteProfileAsync(profile);
-        impactDialogBusy = false;
-        impactDialogHidden = false;
+        deleteProfile = profile;
+        deleteUses = await CertificateProfileService.GetUsesAsync(profile.Id);
+        deleting = false;
+        deleteDialogHidden = false;
     }
 
-    private async Task ConfirmDeleteProfileAsync(CertificateProfile profile)
+    private async Task ConfirmDeleteProfileAsync()
     {
+        if (deleteProfile is not { } profile) return;
+
+        deleting = true;
         try
         {
             await CertificateProfileService.DeleteAsync(profile.Id);
         }
         catch (InvalidOperationException ex)
         {
+            // Used since the dialog opened: show what uses it now.
             ToastService.ShowCopyableError(ex.Message);
+            deleteUses = await CertificateProfileService.GetUsesAsync(profile.Id);
             return;
         }
+        finally
+        {
+            deleting = false;
+        }
+
+        deleteDialogHidden = true;
         ToastService.ShowCopyableSuccess($"Certificate profile '{profile.Name}' deleted.");
         await LoadProfilesAsync();
+    }
+
+    private void MoveInsteadOfDelete()
+    {
+        if (deleteProfile is not { } profile) return;
+
+        deleteDialogHidden = true;
+        ShowMergeDialog(profile);
     }
 
     private async Task OnImpactDialogConfirmAsync()
@@ -524,26 +542,40 @@ public partial class CertificateProfiles
 
     private bool DefaultIsKem => PqcAlgorithms.IsKem(EditDefaultKey);
 
-    // What can be ticked beside this default: every key of the default's kind (signing, or ML-KEM), by family.
-    private IEnumerable<(string Family, IReadOnlyList<string> Names)> OtherKeyGroups =>
+    // Every key of the default's kind (signing, or ML-KEM), by family. The default is among them: ticked, and
+    // not to be unticked, so a family never looks as if it had a key missing.
+    private IEnumerable<(string Family, IReadOnlyList<string> Names)> KeyGroups =>
         ProfileKeys.All
-            .Where(k => PqcAlgorithms.IsKem(k) == DefaultIsKem && !k.Equals(EditDefaultKey, StringComparison.OrdinalIgnoreCase))
+            .Where(k => PqcAlgorithms.IsKem(k) == DefaultIsKem)
             .GroupBy(k => PqcAlgorithms.TryGet(k, out var pqc) ? pqc.Family : k[..k.IndexOf('-')])
             .Select(g => (g.Key, (IReadOnlyList<string>)g.ToList()));
 
+    private bool IsDefaultKey(string key) => key.Equals(EditDefaultKey, StringComparison.OrdinalIgnoreCase);
+    private bool IsKeyAllowed(string key) => IsDefaultKey(key) || editOtherKeys.Contains(key);
+    private string KeyLabel(string key) => IsDefaultKey(key) ? $"{key} (default)" : key;
+
     private IEnumerable<string> OtherKeysTicked =>
-        OtherKeyGroups.SelectMany(g => g.Names).Where(editOtherKeys.Contains);
+        KeyGroups.SelectMany(g => g.Names).Where(k => !IsDefaultKey(k) && editOtherKeys.Contains(k));
 
     private string AllowedSummary
     {
         get
         {
-            var others = OtherKeysTicked.ToList();
-            return others.Count == 0
-                ? $"none: only {EditDefaultKey}"
-                : $"{EditDefaultKey} and {others.Count} more";
+            var others = OtherKeysTicked.Count();
+            return others == 0 ? $"only the default, {EditDefaultKey}" : $"{others + 1} keys, {EditDefaultKey} by default";
         }
     }
+
+    // A change of default leaves the key that was the default allowed: it is unticked by hand if it should go.
+    private void ChangeDefaultKey(Action change)
+    {
+        var was = EditDefaultKey;
+        change();
+        if (!IsDefaultKey(was))
+            editOtherKeys.Add(was);
+    }
+
+    private void OnKeySizeChanged(int bits) => ChangeDefaultKey(() => editKeySize = bits);
 
     private void ToggleOtherKey(string name, bool allowed)
     {
@@ -568,12 +600,14 @@ public partial class CertificateProfiles
     private IReadOnlyList<string> PqcParameterIds =>
         PqcAlgorithms.ForFamily(editKeyAlgorithm).Select(a => a.Id).ToArray();
 
-    private void OnKeyAlgorithmChanged(string algorithm)
+    private void OnKeyAlgorithmChanged(string algorithm) => ChangeDefaultKey(() => SetKeyAlgorithm(algorithm));
+
+    private void SetKeyAlgorithm(string algorithm)
     {
         editKeyAlgorithm = algorithm;
         if (algorithm == "ECDSA")
         {
-            OnEcdsaCurveChanged(editEcdsaCurve);
+            SetEcdsaCurve(editEcdsaCurve);
             return;
         }
 
@@ -587,9 +621,11 @@ public partial class CertificateProfiles
             editKeyUsageFlags = (int)X509KeyUsageFlags.KeyAgreement;
     }
 
-    private void OnPqcParameterChanged(string id) => editPqcId = id;
+    private void OnPqcParameterChanged(string id) => ChangeDefaultKey(() => editPqcId = id);
 
-    private void OnEcdsaCurveChanged(string curve)
+    private void OnEcdsaCurveChanged(string curve) => ChangeDefaultKey(() => SetEcdsaCurve(curve));
+
+    private void SetEcdsaCurve(string curve)
     {
         editEcdsaCurve = curve;
         editHashAlgorithm = curve switch
