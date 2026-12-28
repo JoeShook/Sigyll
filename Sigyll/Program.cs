@@ -115,6 +115,7 @@ try
     builder.Services.AddScoped<Sigyll.Common.Services.Tefca.TefcaConformanceService>();
     builder.Services.AddScoped<ProfileConformanceReportService>();
     builder.Services.AddScoped<CaAddressService>();
+    builder.Services.AddScoped<Sigyll.Common.Services.Signing.CaSignatureHashService>();
     builder.Services.AddScoped<CertificateExportService>();
     builder.Services.AddScoped<Sigyll.Common.Services.Transfer.TreeExportService>();
     builder.Services.AddScoped<Sigyll.Common.Services.Transfer.TreeImportService>();
@@ -295,6 +296,11 @@ try
         var addressed = await Sigyll.Common.Services.Publishing.CaAddresses.FillAllAsync(db);
         if (addressed > 0)
             Log.Information("Gave {Count} CA(s) their published addresses; each is recorded in the audit trail", addressed);
+
+        // The hash a CA signs with belongs to the CA; one from before that keeps the hash its profiles used.
+        var hashed = await Sigyll.Common.Services.Signing.CaSignatureHash.FillAllAsync(db);
+        if (hashed > 0)
+            Log.Information("Gave {Count} CA(s) their signature hash; each is recorded in the audit trail", hashed);
     }
 
     app.UseSerilogRequestLogging(options =>

@@ -426,7 +426,7 @@ public class CrlGenerationService
             throw new InvalidOperationException($"Unsupported key algorithm for CA '{ca.Name}'.");
         }
 
-        var sigAlgName = GetLocalSignatureAlgorithmName(ca.KeyAlgorithm);
+        var sigAlgName = GetLocalSignatureAlgorithmName(ca);
 
         var crlGen = new X509V2CrlGenerator();
         crlGen.SetIssuerDN(bouncyCaCert.SubjectDN);
@@ -506,7 +506,7 @@ public class CrlGenerationService
 
         var keyRef = new SigningKeyReference(parts[0], parts[1], ca.KeyAlgorithm, ca.KeySize);
 
-        var hashAlgorithm = HashAlgorithmName.SHA256;
+        var hashAlgorithm = CaSignatureHash.Of(ca);
         var sigAlgId = RemoteCertificateBuilder.GetSignatureAlgorithmIdentifier(ca.KeyAlgorithm, hashAlgorithm);
 
         // Build TBS CRL using BouncyCastle. Issuer DN and AKI come from the CA's actual
@@ -613,10 +613,11 @@ public class CrlGenerationService
         }).ToList();
     }
 
-    private static string GetLocalSignatureAlgorithmName(string keyAlgorithm) =>
-        keyAlgorithm.Equals("RSA", StringComparison.OrdinalIgnoreCase)
-            ? "SHA256WithRSAEncryption"
-            : "SHA256WithECDSA";
+    // A CRL is signed with the same hash as the certificates its CA issues.
+    private static string GetLocalSignatureAlgorithmName(CaCertificate ca) =>
+        CaSignatureHash.NameOf(ca) + (ca.KeyAlgorithm.Equals("RSA", StringComparison.OrdinalIgnoreCase)
+            ? "WithRSAEncryption"
+            : "WithECDSA");
 
     /// <summary>
     /// Loads the CA's public certificate (from its stored PEM) as a BouncyCastle certificate.

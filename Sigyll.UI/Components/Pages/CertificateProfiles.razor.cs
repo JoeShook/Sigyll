@@ -77,7 +77,6 @@ public partial class CertificateProfiles
     private static readonly string[] keyAlgorithms = PqcAlgorithms.ProfileFamilies;
     private static readonly int[] rsaKeySizes = [2048, 3072, 4096];
     private static readonly string[] ecdsaCurves = ["nistP256", "nistP384", "nistP521"];
-    private static readonly string[] hashAlgorithms = ["SHA256", "SHA384", "SHA512"];
 
     private static readonly (X509KeyUsageFlags Flag, string Label)[] keyUsageOptions =
     [
@@ -554,14 +553,6 @@ public partial class CertificateProfiles
             _ => "SHA384"
         };
     }
-
-    private string GetEcdsaSigningAlgorithmLabel() => editEcdsaCurve switch
-    {
-        "nistP256" => "ES256 (ECDSA P-256 + SHA-256)",
-        "nistP384" => "ES384 (ECDSA P-384 + SHA-384)",
-        "nistP521" => "ES512 (ECDSA P-521 + SHA-512)",
-        _ => $"ECDSA {editEcdsaCurve} + {editHashAlgorithm}"
-    };
 
     private static string GetCertTypeLabel(CertificateType ct) => ct switch
     {

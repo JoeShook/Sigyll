@@ -101,16 +101,17 @@
                 <FluentSelect TOption="int" TValue="int" @bind-Value="editKeySize" Label="Key Size (bits)"
                               Items="@rsaKeySizes" OptionText="@(s => s.ToString())"
                               Style="width: 100%;" />
-                <FluentSelect TOption="string" TValue="string" @bind-Value="editHashAlgorithm" Label="Hash Algorithm"
-                              Items="@hashAlgorithms" Style="width: 100%;" />
+                <div id="profile-hash-note" style="font-size: 0.8rem; opacity: 0.6; margin-top: -0.25rem;">
+                    The hash a certificate is signed with is its issuing CA's, set on the CA's page.
+                </div>
             }
             else if (editKeyAlgorithm == "ECDSA")
             {
                 <FluentSelect TOption="string" TValue="string" Value="@editEcdsaCurve"
                               ValueChanged="OnEcdsaCurveChanged" Label="ECDSA Curve"
                               Items="@ecdsaCurves" Style="width: 100%;" />
-                <div style="font-size: 0.8rem; opacity: 0.6; margin-top: -0.25rem;">
-                    Signing algorithm: @GetEcdsaSigningAlgorithmLabel()
+                <div id="profile-hash-note" style="font-size: 0.8rem; opacity: 0.6; margin-top: -0.25rem;">
+                    The hash a certificate is signed with is its issuing CA's, set on the CA's page.
                 </div>
             }
             else

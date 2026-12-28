@@ -88,6 +88,10 @@ Every certificate Sigyll signs for a profile goes through one class, `Certificat
   that list whoever made it: the key it makes itself for an operator, a CSR's key, and so every portal order and
   recipe entry, which arrive as CSRs. Callers may say so sooner (the portal answers `key-not-allowed` from the
   catalog; a recipe is checked when saved and before a run), but none of them decides.
+- **The hash.** The hash a certificate or CRL is signed with is the issuing CA's (`CaSignatureHash`, column
+  `CaCertificates.SignatureHash`; null means the one that goes with the CA's key). A profile no longer decides
+  it, so two certificates from one CA cannot be signed differently by accident. Everything that signs with a CA's
+  key asks `CaSignatureHash.Of`: the three issuing paths, re-signing a CA certificate, and both CRL paths.
 - **The last check.** `ProfileConformance.Check` reads the signed certificate and compares it with the profile:
   the key, basic constraints, key usage, extended key usage, policies, kinds of name, validity, the two addresses, and that
   the issuer is the CA that was chosen. A difference stops issuance before anything is stored or returned.

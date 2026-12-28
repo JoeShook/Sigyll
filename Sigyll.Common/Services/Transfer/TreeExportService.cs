@@ -15,6 +15,7 @@ using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Signing;
 
 namespace Sigyll.Common.Services.Transfer;
 
@@ -156,6 +157,7 @@ public class TreeExportService
                 CrlDistributionPoint = ca.CrlDistributionPoint,
                 AuthorityInfoAccessUri = ca.AuthorityInfoAccessUri,
                 PublishedAddresses = issuerOnly || ca.AddressesSetAt == null ? null : addressesByCa[ca.Id].ToList(),
+                SignatureHash = CaSignatureHash.NameOf(ca),
                 CertSecurityLevel = issuerOnly ? CertSecurityLevel.Software : ca.CertSecurityLevel,
                 StoreProviderHint = issuerOnly ? null : ca.StoreProviderHint,
                 HasKey = !issuerOnly && WriteKey(ca.Thumbprint, ca.EncryptedPfxBytes, ca.PfxPassword),

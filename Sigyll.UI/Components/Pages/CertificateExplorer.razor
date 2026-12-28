@@ -482,7 +482,7 @@
                         {
                             <div style="border: 1px solid var(--colorNeutralStroke1); border-radius: 4px; padding: 0.5rem; font-size: 0.8rem; opacity: 0.7;">
                                 <strong>Profile:</strong>
-                                <span id="profile-key-summary">@PqcAlgorithms.DescribeProfileKey(selectedProfile.KeyAlgorithm, selectedProfile.KeySize, selectedProfile.EcdsaCurve, selectedProfile.HashAlgorithm)</span>
+                                <span id="profile-key-summary">@PqcAlgorithms.DescribeProfileKey(selectedProfile.KeyAlgorithm, selectedProfile.KeySize, selectedProfile.EcdsaCurve, null)</span>
                                 | @selectedProfile.ValidityDays days
                                 @if (selectedProfile.IsBasicConstraintsCa)
                                 {
@@ -1596,6 +1596,9 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                         {
                             <FluentAccordionItem Header="Published addresses" Expanded="true">
                                 <CaPublishedAddresses @key="addressNode.Id" CaId="addressNode.Id" />
+                            </FluentAccordionItem>
+                            <FluentAccordionItem Header="Signature hash" Expanded="true">
+                                <CaSignatureHashPanel @key="addressNode.Id" CaId="addressNode.Id" />
                             </FluentAccordionItem>
                         }
 

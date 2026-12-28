@@ -1,0 +1,157 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+   See LICENSE in the project root for license information. *@
+
+@* The hash a CA signs with. It belongs to the CA: every certificate and CRL the CA signs uses it, whatever
+   certificate profile a certificate came from. An Admin changes it here and nowhere else. *@
+
+@using Sigyll.Common.Services.Signing
+@inject CaSignatureHashService Hashes
+@inject OperatorAccess Access
+@inject IToastService ToastService
+@inject IDialogService DialogService
+
+<div class="sg-addresses" id="ca-signature-hash">
+    @if (failure != null)
+    {
+        <FluentMessageBar Intent="@MessageBarIntent.Error" AllowDismiss="false">@failure</FluentMessageBar>
+    }
+    else if (view == null)
+    {
+        <div style="opacity: 0.7;">Reading the signature hash…</div>
+    }
+    else if (!view.Applies)
+    {
+        <p class="sg-addresses-lede" id="ca-signature-hash-none">
+            This CA has a @view.Key key, which signs with no hash that can be chosen: the algorithm has its own.
+        </p>
+    }
+    else if (!editing)
+    {
+        <p class="sg-addresses-lede">
+            Every certificate and CRL this CA signs uses this hash, whatever certificate profile the certificate comes
+            from. Those already signed stay as they are.
+        </p>
+        <div>
+            <strong id="ca-signature-hash-value">@CaSignatureHash.Display(view.Hash!)</strong>
+            <span id="ca-signature-hash-source" style="margin-left: 0.5rem; color: var(--colorNeutralForeground3);">
+                @(view.Chosen ? "Chosen for this CA" : $"The one that goes with its {view.Key} key")
+            </span>
+        </div>
+        <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap;">
+            <FluentButton Id="ca-signature-hash-edit" Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
+                          IconStart="@(new Icons.Regular.Size16.Edit())" OnClick="StartEdit" Disabled="@(!Access.CanAdminister)"
+                          title="@(Access.CanAdminister ? "Change the hash this CA signs with" : "Only an Admin can change how a CA signs")">
+                Change the hash
+            </FluentButton>
+        </FluentStack>
+    }
+    else
+    {
+        <FluentSelect TOption="string" TValue="string" Id="ca-signature-hash-choice" Label="Signature hash"
+                      Items="@Options" @bind-Value="choice" OptionText="@OptionLabel" Style="max-width: 26rem; width: 100%;" />
+        @if (view.FixedByKeyService)
+        {
+            <FluentMessageBar Id="ca-signature-hash-key-service" Intent="@MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.75rem;">
+                This CA's key is held in a key service. Some key services sign only with the hash the key was made
+                for; if this one does, signing with another hash fails. Issue a test certificate after changing it.
+            </FluentMessageBar>
+        }
+        @if (error != null)
+        {
+            <FluentMessageBar Id="ca-signature-hash-error" Intent="@MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.75rem;">@error</FluentMessageBar>
+        }
+        <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; margin-top: 0.75rem; flex-wrap: wrap;">
+            <FluentButton Id="ca-signature-hash-save" Appearance="ButtonAppearance.Primary" Size="ButtonSize.Small" OnClick="SaveAsync" Loading="@saving">Save</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" OnClick="@(() => editing = false)" Disabled="@saving">Cancel</FluentButton>
+        </FluentStack>
+    }
+</div>
+
+@code {
+    // The first choice follows the key; it is stored as no choice at all.
+    private const string FollowKey = "";
+
+    /// <summary>The CA whose signature hash is shown.</summary>
+    [Parameter, EditorRequired] public int CaId { get; set; }
+
+    private CaSignatureHashView? view;
+    private string? failure;
+    private string? error;
+    private bool editing;
+    private bool saving;
+    private string choice = FollowKey;
+    private int loadedFor;
+
+    private static readonly string[] Options = [FollowKey, .. CaSignatureHash.Choices];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedFor == CaId) return;
+        loadedFor = CaId;
+        editing = false;
+        await Access.LoadAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            view = await Hashes.GetAsync(CaId);
+            failure = view == null ? "The CA was not found." : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            failure = $"The signature hash could not be read: {ex.Message}";
+        }
+    }
+
+    private string OptionLabel(string option) => option == FollowKey
+        ? $"{CaSignatureHash.Display(view!.KeyDefault!)}, the one that goes with the {view.Key} key"
+        : CaSignatureHash.Display(option);
+
+    private void StartEdit()
+    {
+        choice = view!.Chosen ? view.Hash! : FollowKey;
+        error = null;
+        editing = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (saving) return;
+        error = null;
+
+        var now = choice == FollowKey ? view!.KeyDefault! : choice;
+        if (now != view!.Hash)
+        {
+            var asked = await DialogService.ShowConfirmationAsync(
+                $"{view.CaName} signs with {CaSignatureHash.Display(view.Hash!)} now. From here on every certificate and CRL it signs will use {CaSignatureHash.Display(now)}. " +
+                "Those already signed stay as they are. Anything that reads them must accept the new hash.",
+                "Change how this CA signs", "Change", "Keep it");
+            if (asked.Cancelled)
+                return;
+        }
+
+        saving = true;
+        try
+        {
+            error = await Hashes.SetAsync(CaId, choice == FollowKey ? null : choice);
+            if (error != null)
+                return;
+
+            editing = false;
+            await LoadAsync();
+            ToastService.ShowSuccess($"{view?.CaName} now signs with {CaSignatureHash.Display(view?.Hash ?? now)}.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            error = $"The signature hash could not be changed: {ex.Message}";
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+}

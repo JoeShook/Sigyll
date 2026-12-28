@@ -340,7 +340,9 @@ public class CertificateIssuanceService
             using var keyHolder = GenerateKeyPair(profile);
 
             // Build CertificateRequest
-            var certRequest = CreateCertificateRequest(profile, request.SubjectDn, keyHolder, isSelfSigned);
+            // A certificate that signs itself uses the hash that goes with its own key; any other, its issuing CA's.
+            var hashAlg = issuingCaEntity != null ? CaSignatureHash.Of(issuingCaEntity) : CaSignatureHash.ForKeyOf(profile);
+            var certRequest = CreateCertificateRequest(profile, request.SubjectDn, keyHolder, isSelfSigned, hashAlg);
 
             // Add extensions
             AddExtensions(certRequest, profile, request.SubjectAltNames, addresses, issuingCert);
@@ -879,13 +881,6 @@ public class CertificateIssuanceService
                     issuingCaEntity.EncryptedPfxBytes, issuingCaEntity.PfxPassword, X509KeyStorageFlags.Exportable);
             }
 
-            var hashAlg = profile.HashAlgorithm?.ToUpperInvariant() switch
-            {
-                "SHA384" => HashAlgorithmName.SHA384,
-                "SHA512" => HashAlgorithmName.SHA512,
-                _ => HashAlgorithmName.SHA256
-            };
-
             // The profile's validity is the longest a requester may have; a shorter or back-dated one is theirs to ask for.
             var longestLifetime = TimeSpan.FromDays(profile.ValidityDays);
             var notBefore = request.NotBefore ?? DateTimeOffset.UtcNow;
@@ -902,6 +897,9 @@ public class CertificateIssuanceService
             }
             if (notAfter > issuingCert!.NotAfter)
                 notAfter = new DateTimeOffset(issuingCert.NotAfter.ToUniversalTime(), TimeSpan.Zero);
+
+            // The issuing CA's hash; a throwaway CA is no stored CA and uses the one that goes with its key.
+            var hashAlg = untrusted ? CaSignatureHash.ForKeyOf(issuingCert) : CaSignatureHash.Of(issuingCaEntity);
 
             bool isRsaSubject = csr.PublicKey.Oid.Value == "1.2.840.113549.1.1.1";
 
@@ -1118,6 +1116,8 @@ public class CertificateIssuanceService
         X509Certificate2? parentCert = null;
         bool isSelfSigned = caEntity.ParentId == null;
         ReaddressedExtensions? readdressed = null;
+        // Signed again as whoever signs it signs now: the parent CA's hash, or the CA's own when it signs itself.
+        var hashAlg = CaSignatureHash.Of(caEntity);
 
         if (isSelfSigned && request.UseIssuerAddresses)
         {
@@ -1133,6 +1133,8 @@ public class CertificateIssuanceService
                 existingCert.Dispose();
                 return CertificateIssuanceResult.Failure("Parent CA does not have a private key.");
             }
+
+            hashAlg = CaSignatureHash.Of(parentEntity);
 
             if (request.UseIssuerAddresses)
             {
@@ -1176,21 +1178,21 @@ public class CertificateIssuanceService
                     ? pqcKey.CreateCertificateRequest(existingCert.SubjectName)
                     : new CertificateRequest(existingCert.SubjectName,
                         PublicKey.CreateFromSubjectPublicKeyInfo(pqcKey.ExportSubjectPublicKeyInfo(), out _),
-                        HashAlgorithmName.SHA256);
+                        hashAlg);
             }
             else if (ecdsaKey != null)
             {
                 certRequest = new CertificateRequest(
                     existingCert.SubjectName,
                     ecdsaKey,
-                    HashAlgorithmName.SHA256);
+                    hashAlg);
             }
             else if (rsaKey != null)
             {
                 certRequest = new CertificateRequest(
                     existingCert.SubjectName,
                     rsaKey,
-                    HashAlgorithmName.SHA256,
+                    hashAlg,
                     RSASignaturePadding.Pkcs1);
             }
             else
@@ -1341,12 +1343,8 @@ public class CertificateIssuanceService
     {
         try
         {
-            var hashAlg = profile.HashAlgorithm?.ToUpperInvariant() switch
-            {
-                "SHA384" => HashAlgorithmName.SHA384,
-                "SHA512" => HashAlgorithmName.SHA512,
-                _ => HashAlgorithmName.SHA256
-            };
+            // A certificate that signs itself uses the hash that goes with its own key; any other, its issuing CA's.
+            var hashAlg = issuingCaEntity != null ? CaSignatureHash.Of(issuingCaEntity) : CaSignatureHash.ForKeyOf(profile);
 
             // Generate new key in the remote provider
             var keyLabel = (profile.IsBasicConstraintsCa ? "ca " : "cert ")
@@ -1536,12 +1534,7 @@ public class CertificateIssuanceService
     {
         try
         {
-            var hashAlg = profile.HashAlgorithm?.ToUpperInvariant() switch
-            {
-                "SHA384" => HashAlgorithmName.SHA384,
-                "SHA512" => HashAlgorithmName.SHA512,
-                _ => HashAlgorithmName.SHA256
-            };
+            var hashAlg = CaSignatureHash.Of(issuingCaEntity);
 
             // Generate key pair LOCALLY
             using var keyHolder = GenerateKeyPair(profile);
@@ -1824,16 +1817,10 @@ public class CertificateIssuanceService
         CertificateProfile profile,
         string subjectDn,
         KeyHolder keyHolder,
-        bool selfSigned)
+        bool selfSigned,
+        HashAlgorithmName hashAlg)
     {
         subjectDn = DistinguishedNameText.Normalize(subjectDn);
-
-        var hashAlg = profile.HashAlgorithm?.ToUpperInvariant() switch
-        {
-            "SHA384" => HashAlgorithmName.SHA384,
-            "SHA512" => HashAlgorithmName.SHA512,
-            _ => HashAlgorithmName.SHA256
-        };
 
         if (keyHolder.Pqc != null)
         {
