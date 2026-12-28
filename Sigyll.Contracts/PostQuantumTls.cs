@@ -49,7 +49,9 @@ public static class PostQuantumTls
 
     private static readonly Lazy<TlsClientOffer?> Probed = new(() =>
     {
-        try { return ProbeAsync().GetAwaiter().GetResult(); }
+        // On its own thread: a page asks for this while it is drawn, and waiting there on a task that has to come
+        // back to the page's own context would never end.
+        try { return Task.Run(() => ProbeAsync()).GetAwaiter().GetResult(); }
         catch (Exception e) when (e is IOException or SocketException or InvalidDataException or TimeoutException
                                       or OperationCanceledException)
         {

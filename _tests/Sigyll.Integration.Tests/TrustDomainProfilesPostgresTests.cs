@@ -226,6 +226,108 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
             (await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId)).ShouldBe(3));
     }
 
+    [Fact]
+    public async Task EveryEndpointOfTheRaApi_HoldsAnOrderToTheKeysTheProfileAllows_AndTheCatalogNamesThem()
+    {
+        var lab = await Lab.CreateAsync(app);
+        await lab.WithDbAsync(async db =>
+        {
+            (await db.TrustDomains.SingleAsync(t => t.Id == lab.TrustDomainId)).ApiSoftwareP12 = true;
+            await db.SaveChangesAsync();
+        });
+        using var ra = app.RaClient();
+        using var rsa = RSA.Create(2048);
+        var csr = new CertificateRequest("CN=ra.example.test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSigningRequestPem();
+        List<ApiSanEntry> sans = [new() { Type = "Uri", Value = "https://ra.example.test/fhir" }];
+
+        async Task<List<(HttpStatusCode Status, string? Error, string? Pem)>> OrdersAsync()
+        {
+            var reviewed = await ra.PostAsJsonAsync("/api/ra/issue", new IssuanceApiRequest
+            {
+                CsrPem = csr, ProfileName = lab.Client, TrustDomainName = lab.TrustDomainName, RequesterRef = "tester",
+                RaApprovalRef = "approved in a test", RequestedSans = sans,
+            });
+            var first = (await reviewed.Content.ReadFromJsonAsync<IssuanceApiResult>())!;
+            List<(HttpStatusCode, string?, string?)> answers = [(reviewed.StatusCode, first.Error, first.CertificatePem)];
+            foreach (var withCsr in new[] { true, false })
+            {
+                var reply = await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
+                {
+                    CsrPem = withCsr ? csr : null, KeyAlgorithm = withCsr ? null : "RSA-2048", P12Password = withCsr ? null : Password,
+                    ProfileName = lab.Client, TrustDomainName = lab.TrustDomainName, ClientRef = "client-1", RequestedSans = sans,
+                });
+                var result = (await reply.Content.ReadFromJsonAsync<ClientIssuanceApiResult>())!;
+                answers.Add((reply.StatusCode, result.Error, result.CertificatePem));
+            }
+            return answers;
+        }
+        async Task<CatalogProfile> ListedAsync() =>
+            (await ra.GetFromJsonAsync<CatalogResponse>("/api/ra/catalog"))!.Profiles.Single(p => p.Name == lab.Client);
+
+        // A profile from before the list allows the key it makes, and nothing else.
+        (await ListedAsync()).AllowedKeys.ShouldBe(["ECDSA-P256"]);
+        foreach (var (status, error, _) in await OrdersAsync())
+        {
+            status.ShouldBe(HttpStatusCode.BadRequest);
+            error.ShouldBe($"Certificate Profile '{lab.Client}' does not allow a RSA-2048 key. It allows: ECDSA-P256.");
+        }
+        await lab.WithDbAsync(async db =>
+        {
+            (await db.IssuedCertificates.AnyAsync(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId)).ShouldBeFalse();
+            (await db.CertificateProfiles.SingleAsync(p => p.Name == lab.Client)).AllowedKeys = "RSA-2048";
+            await db.SaveChangesAsync();
+        });
+
+        (await ListedAsync()).AllowedKeys.ShouldBe(["ECDSA-P256", "RSA-2048"]);
+        foreach (var (status, error, pem) in await OrdersAsync())
+        {
+            status.ShouldBe(HttpStatusCode.OK, error);
+            using var issued = X509Certificate2.CreateFromPem(pem!);
+            issued.GetRSAPublicKey().ShouldNotBeNull().KeySize.ShouldBe(2048);
+        }
+    }
+
+    [Fact]
+    public async Task AnOrderUnderTheNameOfAProfileMergedAway_IsIssuedFromTheOneThatStayed_ByBothEndpoints()
+    {
+        var lab = await Lab.CreateAsync(app);
+        var oldName = $"Old client {lab.Tag}";
+        var clientId = 0;
+        await lab.WithDbAsync(async db =>
+        {
+            clientId = (await db.CertificateProfiles.SingleAsync(p => p.Name == lab.Client)).Id;
+            db.CertificateProfileFormerNames.Add(new CertificateProfileFormerName { Name = oldName, CertificateProfileId = clientId });
+            await db.SaveChangesAsync();
+        });
+        using var ra = app.RaClient();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=ra.example.test", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        List<ApiSanEntry> sans = [new() { Type = "Uri", Value = "https://ra.example.test/fhir" }];
+
+        var reviewed = await ra.PostAsJsonAsync("/api/ra/issue", new IssuanceApiRequest
+        {
+            CsrPem = csr, ProfileName = oldName, TrustDomainName = lab.TrustDomainName, RequesterRef = "tester",
+            RaApprovalRef = "approved in a test", RequestedSans = sans,
+        });
+        reviewed.StatusCode.ShouldBe(HttpStatusCode.OK, await reviewed.Content.ReadAsStringAsync());
+        var forClient = await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
+        {
+            CsrPem = csr, ProfileName = oldName, TrustDomainName = lab.TrustDomainName, ClientRef = "client-1", RequestedSans = sans,
+        });
+        forClient.StatusCode.ShouldBe(HttpStatusCode.OK, await forClient.Content.ReadAsStringAsync());
+
+        await lab.WithDbAsync(async db =>
+            (await db.IssuedCertificates.Where(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId).Select(c => c.ProfileId).ToListAsync())
+                .ShouldBe([clientId, clientId]));
+
+        // The old name is held to the same offer as the new one.
+        await lab.OfferOnlyAsync(lab.Root, lab.Server);
+        (await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
+        {
+            CsrPem = csr, ProfileName = oldName, TrustDomainName = lab.TrustDomainName, ClientRef = "client-1", RequestedSans = sans,
+        })).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+    }
+
     /// <summary>A trust domain of its own with four profiles of its own, all offered, and a root CA when asked for.</summary>
     private sealed class Lab
     {

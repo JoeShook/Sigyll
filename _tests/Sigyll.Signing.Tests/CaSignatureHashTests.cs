@@ -199,6 +199,37 @@ public class CaSignatureHashTests
         (await after.AuditEvents.AnyAsync(e => e.Action == AuditActions.CaSignatureHashSet)).ShouldBeFalse();
     }
 
+    /// <summary>A profile that names no curve makes a P-384 key (<see cref="ProfileKeys.DefaultOf"/> says so too).</summary>
+    [Fact]
+    public async Task ARootFromAProfileWithoutACurve_SignsItselfWithTheHashThatGoesWithTheKeyItGot()
+    {
+        int trustDomainId;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var trustDomain = new TrustDomain { Name = "Lab", Enabled = true };
+            db.Add(trustDomain);
+            await db.SaveChangesAsync();
+            trustDomainId = trustDomain.Id;
+        }
+        var profileId = await AddAsync(new CertificateProfile
+        {
+            Name = "Root ECDSA", CertificateType = CertificateType.RootCa, KeyAlgorithm = "ECDSA", KeySize = 0, EcdsaCurve = null,
+            ValidityDays = 3650, KeyUsageFlags = (int)(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign),
+            IsKeyUsageCritical = true, IsBasicConstraintsCa = true,
+        });
+
+        var root = await Core().IssueCertificateAsync(new CertificateIssuanceRequest
+        {
+            ProfileId = profileId, TrustDomainId = trustDomainId, SubjectDn = "CN=New Root",
+            PfxPassword = "a p12 password", SigningProviderOverride = "local",
+        });
+
+        root.Success.ShouldBeTrue(root.Error);
+        var view = (await Service().GetAsync(root.EntityId!.Value)).ShouldNotBeNull();
+        (view.Key, view.Hash).ShouldBe(("ECDSA-P384", "SHA384"));
+        (await CaSignatureAsync(root.EntityId.Value)).ShouldBe(EcdsaSha384);
+    }
+
     [Fact]
     public async Task OnlyAnAdministrator_ChangesHowACaSigns_AndOnlyToAHashItCanUse()
     {
@@ -226,6 +257,113 @@ public class CaSignatureHashTests
         (await after.AuditEvents.AnyAsync(e => e.Action == AuditActions.CaSignatureHashChanged)).ShouldBeFalse();
     }
 
+    /// <summary>
+    /// A CA's CRL carries the CA's hash whatever its key and whether the hash was chosen or follows the key, the
+    /// stored row says the same, and the signature is the CA's.
+    /// </summary>
+    [Theory]
+    [InlineData("RSA", 2048, null, "1.2.840.113549.1.1.11")]
+    [InlineData("RSA", 2048, "SHA384", "1.2.840.113549.1.1.12")]
+    [InlineData("RSA", 2048, "SHA512", "1.2.840.113549.1.1.13")]
+    [InlineData("ECDSA", 384, null, EcdsaSha384)]
+    [InlineData("ECDSA", 384, "SHA256", EcdsaSha256)]   // as the start-up fill leaves a P-384 CA whose profiles all said SHA-256
+    [InlineData("ECDSA", 521, null, EcdsaSha512)]
+    public async Task ACrl_CarriesItsCasHash_ForEveryKindOfKey(string algorithm, int keySize, string? chosen, string signature)
+    {
+        var (trustDomainId, caId) = await SeedCaAsync(algorithm, keySize);
+        if (chosen != null)
+            (await Service().SetAsync(caId, chosen)).ShouldBeNull();
+        var profileId = await AddAsync(Profile("Client", "SHA256"));
+
+        (await CrlSignatureAsync(caId)).ShouldBe(signature);
+        (await IssuedSignatureAsync(trustDomainId, caId, profileId, "CN=beside the CRL")).ShouldBe(signature);
+
+        await using var db = _dbFactory.CreateDbContext();
+        var ca = await db.CaCertificates.SingleAsync(c => c.Id == caId);
+        var stored = await db.Crls.SingleAsync(c => c.CaCertificateId == caId);
+        stored.SignatureAlgorithm.ShouldNotBeNull().Replace("-", "").ToUpperInvariant().ShouldStartWith(CaSignatureHash.NameOf(ca)!);
+        using var certificate = X509Certificate2.CreateFromPem(ca.X509CertificatePem);
+        var publicKey = new Org.BouncyCastle.X509.X509CertificateParser().ReadCertificate(certificate.RawData).GetPublicKey();
+        Should.NotThrow(() => new Org.BouncyCastle.X509.X509CrlParser().ReadCrl(stored.RawBytes).Verify(publicKey));
+    }
+
+    [Fact]
+    public async Task ReSigning_UsesTheHashOfWhoeverSigns_TheParentCasForASubordinate_AndTheRootsOwnForARoot()
+    {
+        var (trustDomainId, rootId) = await SeedCaAsync();
+        var profileId = await AddAsync(new CertificateProfile
+        {
+            Name = "Issuing P-384", CertificateType = CertificateType.IntermediateCa, KeyAlgorithm = "ECDSA", EcdsaCurve = "nistP384",
+            ValidityDays = 365, KeyUsageFlags = (int)(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign),
+            IsKeyUsageCritical = true, IsBasicConstraintsCa = true, HashAlgorithm = "SHA512",
+        });
+        var made = await Core().IssueCertificateAsync(new CertificateIssuanceRequest
+        {
+            IssuingCaCertificateId = rootId, ProfileId = profileId, TrustDomainId = trustDomainId, SubjectDn = "CN=Issuing CA",
+            PfxPassword = "a p12 password", SigningProviderOverride = "local",
+        });
+        made.Success.ShouldBeTrue(made.Error);
+        var subordinateId = made.EntityId!.Value;
+
+        // Signed by its P-256 parent with the parent's hash; its own P-384 key goes with another for what it signs.
+        (await CaSignatureAsync(subordinateId)).ShouldBe(EcdsaSha256);
+        (await CrlSignatureAsync(subordinateId)).ShouldBe(EcdsaSha384);
+
+        // The two CAs choose different hashes, so it shows whose is used.
+        (await Service().SetAsync(rootId, "SHA512")).ShouldBeNull();
+        (await Service().SetAsync(subordinateId, "SHA256")).ShouldBeNull();
+        foreach (var id in new[] { subordinateId, rootId })
+        {
+            var signedAgain = await Core().ResignCertificateAsync(new CertificateResignRequest
+            {
+                ExistingCertificateId = id, EntityType = "CaCertificate", PfxPassword = "a p12 password",
+            });
+            signedAgain.Success.ShouldBeTrue(signedAgain.Error);
+        }
+
+        (await CaSignatureAsync(subordinateId)).ShouldBe(EcdsaSha512, "the parent CA signs it, with the parent's hash");
+        (await CaSignatureAsync(rootId)).ShouldBe(EcdsaSha512, "a root signs itself with its own hash");
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.CaCertificates.SingleAsync(c => c.Id == subordinateId)).SignatureHash.ShouldBe("SHA256", "signing again leaves the choice alone");
+    }
+
+    [Theory]
+    [InlineData("nistP256", EcdsaSha256, "SHA256")]
+    [InlineData("nistP384", EcdsaSha384, "SHA384")]
+    public async Task ANewCa_FollowsItsKey_InItsOwnCertificate_ItsLeaves_AndItsCrl(string curve, string signature, string hash)
+    {
+        int trustDomainId;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var trustDomain = new TrustDomain { Name = "Lab", Enabled = true };
+            db.Add(trustDomain);
+            await db.SaveChangesAsync();
+            trustDomainId = trustDomain.Id;
+        }
+        // Both profiles still name SHA-512 from before; neither decides.
+        var rootProfileId = await AddAsync(new CertificateProfile
+        {
+            Name = "Root", CertificateType = CertificateType.RootCa, KeyAlgorithm = "ECDSA", EcdsaCurve = curve, ValidityDays = 3650,
+            KeyUsageFlags = (int)(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign), IsKeyUsageCritical = true,
+            IsBasicConstraintsCa = true, HashAlgorithm = "SHA512",
+        });
+        var clientId = await AddAsync(Profile("Client", "SHA512"));
+
+        var root = await Core().IssueCertificateAsync(new CertificateIssuanceRequest
+        {
+            ProfileId = rootProfileId, TrustDomainId = trustDomainId, SubjectDn = "CN=New Root",
+            PfxPassword = "a p12 password", SigningProviderOverride = "local",
+        });
+        root.Success.ShouldBeTrue(root.Error);
+        var rootId = root.EntityId!.Value;
+
+        (await CaSignatureAsync(rootId)).ShouldBe(signature);
+        (await IssuedSignatureAsync(trustDomainId, rootId, clientId, "CN=leaf")).ShouldBe(signature);
+        (await CrlSignatureAsync(rootId)).ShouldBe(signature);
+        var view = (await Service().GetAsync(rootId)).ShouldNotBeNull();
+        (view.Hash, view.Chosen).ShouldBe((hash, false));
+    }
+
     // ---- seed ----
 
     private static CertificateProfile Profile(string name, string hash, CertificateType type = CertificateType.EndEntityClient) => new()
@@ -250,11 +388,14 @@ public class CaSignatureHashTests
         return profile.Id;
     }
 
-    /// <summary>A P-256 root with its key, in a trust domain of its own.</summary>
-    private async Task<(int TrustDomainId, int CaId)> SeedCaAsync()
+    /// <summary>A root with its key, P-256 unless said, in a trust domain of its own.</summary>
+    private async Task<(int TrustDomainId, int CaId)> SeedCaAsync(string algorithm = "ECDSA", int keySize = 256)
     {
-        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var request = new CertificateRequest("CN=Root", key, HashAlgorithmName.SHA256);
+        using var rsa = algorithm == "RSA" ? RSA.Create(keySize) : null;
+        using var key = rsa == null ? ECDsa.Create(ECCurve.CreateFromFriendlyName($"nistP{keySize}")) : null;
+        var request = rsa != null
+            ? new CertificateRequest("CN=Root", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            : new CertificateRequest("CN=Root", key!, HashAlgorithmName.SHA256);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
         request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
@@ -266,7 +407,7 @@ public class CaSignatureHashTests
         {
             TrustDomain = trustDomain, Name = "Root", Subject = cert.Subject, X509CertificatePem = cert.ExportCertificatePem(),
             EncryptedPfxBytes = Pkcs12Writer.Write(cert, StoredPassword), PfxPassword = StoredPassword,
-            Thumbprint = cert.Thumbprint, SerialNumber = cert.SerialNumber, KeyAlgorithm = "ECDSA", KeySize = 256,
+            Thumbprint = cert.Thumbprint, SerialNumber = cert.SerialNumber, KeyAlgorithm = algorithm, KeySize = keySize,
             NotBefore = cert.NotBefore.ToUniversalTime(), NotAfter = cert.NotAfter.ToUniversalTime(),
         };
         db.Add(root);
@@ -286,6 +427,13 @@ public class CaSignatureHashTests
         await using var db = _dbFactory.CreateDbContext();
         using var certificate = X509Certificate2.CreateFromPem(
             (await db.IssuedCertificates.SingleAsync(c => c.Id == issued.EntityId)).X509CertificatePem);
+        return certificate.SignatureAlgorithm.Value;
+    }
+
+    private async Task<string?> CaSignatureAsync(int caId)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        using var certificate = X509Certificate2.CreateFromPem((await db.CaCertificates.SingleAsync(c => c.Id == caId)).X509CertificatePem);
         return certificate.SignatureAlgorithm.Value;
     }
 

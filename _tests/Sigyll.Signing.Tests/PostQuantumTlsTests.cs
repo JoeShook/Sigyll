@@ -9,10 +9,21 @@
 #endregion
 
 using System.Buffers.Binary;
+using System.Runtime.Loader;
 using Shouldly;
 using Sigyll.Contracts;
 
 namespace Sigyll.Signing.Tests;
+
+/// <summary>Skipped on Linux, where applying the setting changes the process it is applied in.</summary>
+public sealed class NotOnLinuxFactAttribute : FactAttribute
+{
+    public NotOnLinuxFactAttribute()
+    {
+        if (OperatingSystem.IsLinux())
+            Skip = "On Linux this would change the test process; PostQuantumOnlyContainerTests tries it in a container.";
+    }
+}
 
 public class PostQuantumTlsTests
 {
@@ -98,6 +109,62 @@ public class PostQuantumTlsTests
     {
         Should.NotThrow(() => PostQuantumTls.Apply(false));
         PostQuantumTls.Required.ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Where the setting cannot do its work, the app must say so and not start. Windows and macOS keep the groups in
+    /// the operating system and offer classical ones unless told otherwise. What Linux does is tried in containers
+    /// (PostQuantumOnlyContainerTests): applying it here would change this whole test process.
+    /// </summary>
+    [NotOnLinuxFact]
+    public void With_the_setting_on_a_host_that_still_offers_classical_groups_is_refused_and_told_which()
+    {
+        var offer = PostQuantumTls.Offer.ShouldNotBeNull();
+        offer.PostQuantumOnly.ShouldBeFalse("this machine is set to post-quantum key exchange only, so there is nothing to refuse");
+        try
+        {
+            var refused = Should.Throw<InvalidOperationException>(() => PostQuantumTls.Apply(true));
+
+            refused.Message.ShouldStartWith("Tls:PostQuantumOnly is on, but this process still offers ");
+            foreach (var group in offer.ClassicalGroups)
+                refused.Message.ShouldContain(group);
+            refused.Message.ShouldEndWith("or run Sigyll in its Linux container.");
+            PostQuantumTls.OfferDetail.ShouldContain("Tls:PostQuantumOnly is on");
+        }
+        finally
+        {
+            PostQuantumTls.Apply(false);
+        }
+        PostQuantumTls.OfferDetail.ShouldContain("Tls:PostQuantumOnly is off");
+        PostQuantumTls.Summary.ShouldBeOneOf("Post-quantum preferred, classical still allowed", "Classical only");
+    }
+
+    /// <summary>
+    /// The status pages read the summary while they are drawn, on a circuit that runs one thing at a time: what is
+    /// posted to it waits until the drawing is done. The first reader of a process must not wait for that.
+    /// </summary>
+    [Fact]
+    public void The_summary_can_be_read_first_while_a_page_is_drawn()
+    {
+        // The answer is kept for the life of the process, so this needs a copy of the class nobody has asked yet.
+        var fresh = new AssemblyLoadContext("fresh", isCollectible: false)
+            .LoadFromAssemblyPath(typeof(PostQuantumTls).Assembly.Location).GetType(typeof(PostQuantumTls).FullName!)!;
+        string? summary = null;
+        var drawing = new Thread(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new BusyCircuit());
+            summary = (string?)fresh.GetProperty(nameof(PostQuantumTls.Summary))!.GetValue(null);
+        }) { IsBackground = true };
+        drawing.Start();
+
+        drawing.Join(TimeSpan.FromSeconds(30)).ShouldBeTrue("reading the summary waits for the page it is read on");
+        summary.ShouldNotBeNullOrEmpty();
+    }
+
+    /// <summary>Holds on to what is posted, as a circuit does while it is drawing a page.</summary>
+    private sealed class BusyCircuit : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) { }
     }
 
     /// <summary>A ClientHello handshake message with the given supported_versions and supported_groups extensions.</summary>

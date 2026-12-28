@@ -32,7 +32,8 @@ public class AcmeBuildingBlockTests
         using var jwk = JsonDocument.Parse($$"""{"n":"{{n}}","kid":"2011-04-29","alg":"RS256","kty":"RSA","use":"sig","e":"{{e}}"}""");
         var key = AcmeJwk.Parse(jwk.RootElement);
         key.Thumbprint.ShouldBe(expected);
-        key.CanonicalJson.ShouldNotContain("kid");
+        // The member name with its quotes: the letters alone can turn up in a key's base64.
+        key.CanonicalJson.ShouldNotContain("\"kid\"");
         AcmeJwk.FromCanonicalJson(key.CanonicalJson).Thumbprint.ShouldBe(expected);
         key.Supports("RS256").ShouldBeTrue();
         key.Supports("ES256").ShouldBeFalse();

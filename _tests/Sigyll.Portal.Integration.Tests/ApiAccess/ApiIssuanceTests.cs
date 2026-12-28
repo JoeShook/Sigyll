@@ -165,6 +165,39 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AGrantAskedForUnderAnOldName_IsForTheProfileThatStayed_AndIsNotGivenTwice()
+    {
+        const string Old = "Client (RSA 2048)";
+        await using var host = new ApiIssuanceHost(app);
+        var client = await host.ClientAsync();
+        await host.CaMergedIntoClientAsync(Old);
+
+        await host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, Old));
+
+        foreach (var again in new[] { Old, Client })
+            await Should.ThrowAsync<ApiClientException>(() =>
+                host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, again)));
+        (await client.OrderAsync(KeyOrder())).Status.ShouldBe(HttpStatusCode.Created);
+        (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray()
+            .ShouldHaveSingleItem().GetProperty("profile").GetString().ShouldBe(Client);
+    }
+
+    [Fact]
+    public async Task ACsrWithAKeyTheProfileDoesNotAllow_IsRefusedInTheCasOwnWords()
+    {
+        await using var host = new ApiIssuanceHost(app);
+        var client = await host.ClientAsync((Software, Client));
+        await host.CaAllowsKeysAsync("ECDSA-P384");
+        const string words = $"Certificate Profile '{Client}' does not allow a ECDSA-P256 key. It allows: ECDSA-P384.";
+        host.Ca.RefuseWith = words;
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+        // The portal does not read the key out of the CSR: the CA is asked, and it refuses.
+        (await client.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.BadRequest, "issuance-refused").Text("detail").ShouldBe(words);
+        host.Ca.Requests.Count(r => r.CsrPem is not null).ShouldBe(1);
+    }
+
+    [Fact]
     public async Task Profiles_LeaveOutAGrant_WhoseTrustDomainNoLongerOffersTheProfile()
     {
         // A portal of its own: what its CA offers changes here.
