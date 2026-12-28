@@ -122,6 +122,7 @@ try
     builder.Services.AddScoped<DashboardService>();
     builder.Services.AddScoped<StatusReportService>();
     builder.Services.AddScoped<CertificateProfileService>();
+    builder.Services.AddScoped<CertificateProfileMergeService>();
     builder.Services.AddScoped<TrustDomainService>();
     builder.Services.AddScoped<CertificateManagementService>();
     builder.Services.AddScoped<Sigyll.Common.Services.Audit.AuditTrail>();
@@ -526,7 +527,7 @@ try
 
         await using var db = await dbFactory.CreateDbContextAsync();
         var trustDomains = await db.TrustDomains.Where(t => t.Enabled).ToListAsync();
-        var profiles = await db.CertificateProfiles
+        var profiles = await db.CertificateProfiles.Include(t => t.FormerNames)
             .Where(t => t.CertificateType == CertificateType.EndEntityClient
                      || t.CertificateType == CertificateType.EndEntityServer)
             .ToListAsync();
@@ -594,6 +595,7 @@ try
                 ValidityDays = t.ValidityDays,
                 AllowedKeys = [.. ProfileKeys.AllowedBy(t)],
                 DefaultKey = ProfileKeys.DefaultOf(t),
+                FormerNames = [.. t.FormerNames.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal)],
             }).ToList(),
         };
         return Results.Ok(response);
@@ -618,8 +620,7 @@ try
             return Results.BadRequest(IssuanceApiResult.Failure(
                 $"Unknown or disabled trust domain '{apiRequest.TrustDomainName}'."));
 
-        var profile = await db.CertificateProfiles
-            .FirstOrDefaultAsync(t => t.Name == apiRequest.ProfileName);
+        var profile = await CertificateProfileNames.FindAsync(db, apiRequest.ProfileName);
         if (profile == null)
             return Results.BadRequest(IssuanceApiResult.Failure(
                 $"Unknown profile '{apiRequest.ProfileName}'."));
@@ -877,9 +878,8 @@ static async Task EnsureBootstrapKeyCustodianAsync(UserManager<SigyllUser> userM
 
 static async Task SeedProfilesAsync(SigyllDbContext db)
 {
-    var existing = await db.CertificateProfiles.Select(t => t.Name).ToListAsync();
-    var missing = PresetProfiles().Where(t => !existing.Contains(t.Name)).ToArray();
-    if (missing.Length == 0)
+    var missing = await CertificateProfileNames.NotYetHereAsync(db, PresetProfiles());
+    if (missing.Count == 0)
         return;
 
     db.CertificateProfiles.AddRange(missing);

@@ -189,9 +189,12 @@ public class ApiIssuanceService(
 
         var offered = await catalog.GetCatalogAsync(ct);
         var result = new List<object>();
+        var listed = new HashSet<(string TrustDomain, string Profile)>();
         foreach (var grant in grants)
         {
             if (offered.Find(grant.TrustDomainName, grant.ProfileName) is not var (trustDomain, profile)) continue;
+            // Two grants can mean one profile, when one was made under the name of a profile since merged into it.
+            if (!listed.Add((trustDomain.Name, profile.Name))) continue;
             result.Add(new
             {
                 trustDomain = trustDomain.Name,
@@ -207,6 +210,8 @@ public class ApiIssuanceService(
                 // Null when the CA is too old to say: any key is then put to the CA.
                 allowedKeys = profile.AllowedKeys,
                 defaultKey = profile.DefaultKey,
+                // Names of profiles merged into this one: an order under one of them is an order for this profile.
+                formerNames = profile.FormerNames,
                 uriPrefixes,
             });
         }
@@ -233,7 +238,17 @@ public class ApiIssuanceService(
             .FirstOrDefaultAsync(c => c.ClientId == clientId && c.Status == ApiClientStatus.Approved, ct)
             ?? throw new ApiProblemException(403, "client-not-approved", "The client is not approved.");
 
-        if (!client.Grants.Any(g => g.TrustDomainName == order.TrustDomain && g.ProfileName == order.Profile))
+        // A grant names a profile. When that profile was merged into another at the CA, the grant covers an order
+        // under either name; the catalog says which names mean the same profile.
+        var grantsHere = client.Grants.Where(g => g.TrustDomainName == order.TrustDomain).ToList();
+        var granted = grantsHere.Any(g => g.ProfileName == order.Profile);
+        if (!granted && grantsHere.Count > 0)
+        {
+            var offered = await catalog.GetCatalogAsync(ct);
+            granted = grantsHere.Any(g => offered.SameProfile(g.ProfileName, order.Profile));
+        }
+
+        if (!granted)
             throw new ApiProblemException(403, "not-granted", "The client may not use this trust domain and profile.",
                 "GET /api/v1/profiles lists what the client may ask for.");
 

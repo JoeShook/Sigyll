@@ -36,9 +36,25 @@ public class CatalogResponse
         string? trustDomainName, string? profileName, StringComparison comparison = StringComparison.Ordinal)
     {
         var trustDomain = TrustDomains.FirstOrDefault(t => t.Enabled && string.Equals(t.Name, trustDomainName, comparison));
-        var profile = Profiles.FirstOrDefault(p => string.Equals(p.Name, profileName, comparison));
+        var profile = Profile(profileName, comparison);
         return trustDomain is not null && profile is not null && trustDomain.Offers(profile) ? (trustDomain, profile) : null;
     }
+
+    /// <summary>
+    /// The profile of this name: the one called that, or else the one a profile called that was merged into
+    /// (<see cref="CatalogProfile.FormerNames"/>). Null when there is neither.
+    /// </summary>
+    public CatalogProfile? Profile(string? profileName, StringComparison comparison = StringComparison.Ordinal) =>
+        Profiles.FirstOrDefault(p => string.Equals(p.Name, profileName, comparison))
+        ?? Profiles.FirstOrDefault(p => p.FormerNames.Any(former => string.Equals(former, profileName, comparison)));
+
+    /// <summary>
+    /// Whether two profile names mean the same profile: the same name, or one is the name of a profile that was
+    /// merged into the other. A grant made under a profile's old name covers an order under its new one.
+    /// </summary>
+    public bool SameProfile(string? one, string? other) =>
+        string.Equals(one, other, StringComparison.Ordinal)
+        || (Profile(one) is { } profile && ReferenceEquals(profile, Profile(other)));
 
     /// <summary>
     /// The enabled trust domain and the recipe of those names, when the trust domain offers the recipe; null
@@ -134,6 +150,12 @@ public class CatalogProfile
 
     /// <summary>The key the CA makes when none is asked for: the first of <see cref="AllowedKeys"/>. Null from an older CA.</summary>
     public string? DefaultKey { get; set; }
+
+    /// <summary>
+    /// The names of profiles that were merged into this one. A request, grant or setting that names one of them
+    /// means this profile. Empty from a CA that predates merging.
+    /// </summary>
+    public List<string> FormerNames { get; set; } = [];
 
     /// <summary>Whether a certificate from this profile may have a key of that name. An older CA's profile says yes to all.</summary>
     public bool AllowsKey(string keyName) =>

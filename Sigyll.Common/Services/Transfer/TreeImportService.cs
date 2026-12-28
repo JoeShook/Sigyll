@@ -480,8 +480,8 @@ public class TreeImportService
         // The profiles the file brings, and those its trust domain offers by name.
         var profileNames = manifest.Profiles.Select(p => p.Name)
             .Concat(manifest.TrustDomain.CertificateProfiles ?? []).Distinct().ToList();
-        var existingProfiles = await db.CertificateProfiles.Where(p => profileNames.Contains(p.Name))
-            .ToDictionaryAsync(p => p.Name, ct);
+        // A name a profile here had before it was merged leads to the profile it was merged into.
+        var existingProfiles = await CertificateProfileNames.FindAllAsync(db, profileNames, ct);
 
         var exportedCaName = manifest.ExportedCaThumbprint != null
             ? manifest.Cas.FirstOrDefault(c => string.Equals(c.Thumbprint, manifest.ExportedCaThumbprint, StringComparison.OrdinalIgnoreCase))?.Name

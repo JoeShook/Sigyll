@@ -21,8 +21,17 @@
     </FluentStack>
 
     <FluentDataGrid Items="@profiles.AsQueryable()" Style="margin-top: 0.5rem;" ResizableColumns="true"
-                    GridTemplateColumns="minmax(200px, 2fr) minmax(140px, 1fr) minmax(160px, 2fr) 130px 90px auto">
-        <PropertyColumn Property="@(t => t.Name)" Title="Name" Sortable="true" IsDefaultSortColumn="true" />
+                    GridTemplateColumns="minmax(210px, 2fr) 150px minmax(150px, 1.5fr) 110px 80px 340px">
+        <TemplateColumn Title="Name" Sortable="true" IsDefaultSortColumn="true" SortBy="@ByName" Class="multiline-text">
+            <span title="@context.Name">@context.Name</span>
+            @if (context.FormerNames.Count > 0)
+            {
+                <div class="profile-former-names" style="font-size: 0.75rem; color: var(--colorNeutralForeground3);"
+                     title="Profiles merged into this one. A request that names one of them gets this profile.">
+                    Also answers to: @string.Join(", ", context.FormerNames.Select(f => f.Name).OrderBy(n => n))
+                </div>
+            }
+        </TemplateColumn>
         <TemplateColumn Title="Type">
             @{
                 var (bg, label) = GetTypeBadge(context.CertificateType);
@@ -42,7 +51,8 @@
                 <FluentBadge BackgroundColor="var(--sg-tag)" Style="color: white; font-size: 0.7rem;">Preset</FluentBadge>
             }
         </TemplateColumn>
-        <TemplateColumn Title="Actions">
+        <TemplateColumn Title="Actions" Class="multiline-text">
+            <div class="profile-actions" style="display: flex; flex-wrap: wrap; gap: 0.25rem;">
             <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline"
                           IconStart="@(new Icons.Regular.Size16.Edit())"
                           OnClick="@(() => ShowEditDialog(context))">
@@ -53,6 +63,12 @@
                           OnClick="@(() => CloneProfileAsync(context))" Disabled="@(!Access.CanAdminister)">
                 Clone
             </FluentButton>
+            <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline" Class="profile-merge"
+                          IconStart="@(new Icons.Regular.Size16.Merge())"
+                          OnClick="@(() => ShowMergeDialog(context))" Disabled="@(!Access.CanAdminister)"
+                          title="@(Access.CanAdminister ? "Move everything that uses this profile to another that makes the same certificates, and remove this one" : "Only an Admin can merge certificate profiles")">
+                Merge into…
+            </FluentButton>
             @if (!context.IsPreset)
             {
                 <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline"
@@ -61,6 +77,7 @@
                     Delete
                 </FluentButton>
             }
+            </div>
         </TemplateColumn>
     </FluentDataGrid>
 </FluentCard>
@@ -292,6 +309,97 @@
             @(isEditing ? "Save" : "Create")
         </FluentButton>
         <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => dialogHidden = true)">
+            Cancel
+        </FluentButton>
+    </Footer>
+</SgDialog>
+
+@* Merge dialog *@
+<SgDialog @bind-Hidden="@mergeDialogHidden"
+          Style="--dialog-width: 720px; min-width: min(560px, 95vw); max-width: 95vw; max-height: 80vh;" Resizable="true">
+    <Header>Merge '@mergeFrom?.Name' into…</Header>
+    <Body>
+        <div id="profile-merge" style="display: flex; flex-direction: column; gap: 0.75rem; max-width: 100%; min-width: 0;">
+            <div style="font-size: 0.85rem; color: var(--colorNeutralForeground3);">
+                For two profiles that make the same certificates and differ only in the key. Everything that uses
+                '@mergeFrom?.Name' moves to the profile you choose, that profile answers to the name
+                '@mergeFrom?.Name' from then on, and '@mergeFrom?.Name' is removed. It can't be undone.
+            </div>
+            @if (MergeChoices.Count == 0)
+            {
+                <FluentMessageBar Id="merge-no-choice" Intent="@MessageBarIntent.Info" AllowDismiss="false">
+                    There is no other @GetCertTypeLabel(mergeFrom?.CertificateType ?? CertificateType.EndEntityClient) profile to merge it into.
+                </FluentMessageBar>
+            }
+            else
+            {
+                <FluentSelect TOption="CertificateProfile" TValue="int" Id="merge-into" Label="The profile that stays"
+                              Items="@MergeChoices" OptionValue="@(p => p.Id)" OptionText="@(p => p.Name)"
+                              Value="@mergeIntoId" ValueChanged="OnMergeIntoChangedAsync" Placeholder="Choose a profile"
+                              Style="width: 100%;" />
+            }
+            @if (mergePreview is { } preview)
+            {
+                @if (preview.Differences.Count > 0)
+                {
+                    <FluentMessageBar Id="merge-differences" Intent="@MessageBarIntent.Error" AllowDismiss="false">
+                        These two make different certificates, so they can't be merged:
+                        <ul style="margin: 0.25rem 0 0; padding-left: 1.25rem;">
+                            @foreach (var difference in preview.Differences)
+                            {
+                                <li>@difference</li>
+                            }
+                        </ul>
+                    </FluentMessageBar>
+                }
+                else
+                {
+                    <div id="merge-counts">
+                        <strong>What moves to '@preview.Into.Name'</strong>
+                        <ul style="margin: 0.25rem 0 0; padding-left: 1.25rem;">
+                            <li>@Count(preview.IssuedCertificates, "issued certificate") in its history</li>
+                            <li>@Count(preview.RecipeEntries, "recipe entry", "recipe entries")</li>
+                            <li>@Count(preview.TrustDomainOffers, "trust domain") that @(preview.TrustDomainOffers == 1 ? "offers" : "offer") it@(preview.TrustDomainsGaining > 0 ? $"; {preview.TrustDomainsGaining} of them will newly offer '{preview.Into.Name}'" : "")</li>
+                            <li>@Count(preview.SanListsGained, "SAN list") it does not have yet</li>
+                        </ul>
+                    </div>
+                    <div id="merge-names">
+                        '@preview.Into.Name' will answer to: <strong>@string.Join(", ", preview.FormerNames)</strong>.
+                        The portal, its API clients and their grants that name one of those go on working.
+                    </div>
+                    @if (preview.KeysToAdd.Count > 0)
+                    {
+                        <FluentCheckbox Id="merge-add-keys" @bind-Value="mergeAddKeys"
+                                        Label="@($"Also let '{preview.Into.Name}' allow: {string.Join(", ", preview.KeysToAdd)}")" />
+                        <div style="font-size: 0.8rem; color: var(--colorNeutralForeground3); margin-top: -0.5rem;">
+                            '@preview.From.Name' allows @(preview.KeysToAdd.Count == 1 ? "that key" : "those keys") and '@preview.Into.Name' does not.
+                            Without this, a request for one of them is refused after the merge, and the Profile
+                            check page lists earlier certificates that have one.
+                        </div>
+                    }
+                    @if (preview.ValidityDiffers)
+                    {
+                        <FluentCheckbox Id="merge-accept-validity" @bind-Value="mergeAcceptValidity"
+                                        Label="@($"'{preview.From.Name}' is valid for {preview.From.ValidityDays} days and '{preview.Into.Name}' for {preview.Into.ValidityDays}. Use {preview.Into.ValidityDays} days for both")" />
+                    }
+                    @if (preview.Refusal(mergeAddKeys, mergeAcceptValidity) is { } refusal)
+                    {
+                        <FluentMessageBar Id="merge-refusal" Intent="@MessageBarIntent.Warning" AllowDismiss="false">@refusal</FluentMessageBar>
+                    }
+                }
+            }
+            @if (mergeError != null)
+            {
+                <FluentMessageBar Id="merge-error" Intent="@MessageBarIntent.Error" AllowDismiss="false">@mergeError</FluentMessageBar>
+            }
+        </div>
+    </Body>
+    <Footer>
+        <FluentButton Id="merge-confirm" Appearance="ButtonAppearance.Primary" OnClick="MergeAsync" Loading="@merging"
+                      Disabled="@(mergePreview == null || mergePreview.Refusal(mergeAddKeys, mergeAcceptValidity) != null || !Access.CanAdminister)">
+            @(mergePreview == null ? "Merge" : $"Merge and remove '{mergePreview.From.Name}'")
+        </FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => mergeDialogHidden = true)" Disabled="@merging">
             Cancel
         </FluentButton>
     </Footer>

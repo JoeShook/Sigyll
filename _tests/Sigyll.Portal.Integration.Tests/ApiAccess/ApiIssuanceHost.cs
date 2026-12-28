@@ -80,6 +80,13 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
         await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
     }
 
+    /// <summary>The CA merged profiles of these names into its client profile, and the portal reads the catalog again now.</summary>
+    public async Task CaMergedIntoClientAsync(params string[] formerNames)
+    {
+        Ca.ClientFormerNames = [.. formerNames];
+        await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+    }
+
     /// <summary>The CA changes which recipes <paramref name="trustDomain"/> offers, and the portal reads the catalog again now.</summary>
     public async Task CaOffersRecipesAsync(string trustDomain, params string[] recipes)
     {
@@ -252,6 +259,9 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     /// <summary>The keys the client profile allows, default first; null for a CA that does not say.</summary>
     public List<string>? ClientAllowedKeys { get; set; }
 
+    /// <summary>The names of profiles the CA has merged into the client profile; none unless a test says so.</summary>
+    public List<string> ClientFormerNames { get; set; } = [];
+
     public static string NotOffered(string profile, string trustDomain) =>
         $"Certificate Profile '{profile}' is not offered in Trust Domain '{trustDomain}'. Add it in the trust domain's settings.";
 
@@ -341,6 +351,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                             Name = ClientProfile, Description = "Client certificates", CertificateType = "EndEntityClient",
                             AllowedSanTypes = "URI;DNS", ValidityDays = MaxValidityDays,
                             AllowedKeys = ClientAllowedKeys, DefaultKey = ClientAllowedKeys?[0],
+                            FormerNames = [.. ClientFormerNames],
                         },
                         new CatalogProfile { Name = ServerProfile, CertificateType = "EndEntityServer", AllowedSanTypes = "DNS", ValidityDays = 90 },
                     ],

@@ -59,7 +59,7 @@ public static class TreeArchive
         if (info.Type != typeof(CertificateProfile)) return;
         foreach (var property in info.Properties.ToList())
         {
-            if (property.Name is "id" or "issuedCertificates" or "sanLists")
+            if (property.Name is "id" or "issuedCertificates" or "sanLists" or "formerNames")
                 info.Properties.Remove(property);
         }
     }

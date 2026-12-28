@@ -46,10 +46,10 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
 
     private static object[] Sans(params string[] uris) => [.. uris.Select(u => new { type = "uri", value = u })];
 
-    private static object KeyOrder(string algorithm = "ECDSA-P256", string trustDomain = Software, string? password = Password) => new
+    private static object KeyOrder(string algorithm = "ECDSA-P256", string trustDomain = Software, string? password = Password, string profile = Client) => new
     {
         trustDomain,
-        profile = Client,
+        profile,
         subjectAltNames = Sans("https://fhir.example.test/r4"),
         keyAlgorithm = algorithm,
         p12Password = password,
@@ -127,6 +127,41 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         host.Ca.Requests.Count.ShouldBe(issuedBefore);
 
         (await client.OrderAsync(KeyOrder("ecdsa-p384"))).Status.ShouldBe(HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task AGrantUnderAProfilesOldName_StillWorks_AfterTheCaMergedThatProfileIntoAnother()
+    {
+        const string Old = "Client (RSA 2048)";
+        await using var host = new ApiIssuanceHost(app);
+        // Granted when the CA still had a profile of the old name; the server profile is granted under its own.
+        var client = await host.ClientAsync((Software, Client), (Software, FakeIssuingCa.ServerProfile));
+        await host.WithAsync<PortalDbContext>(async db =>
+        {
+            (await db.ApiClientGrants.SingleAsync(g => g.ApiClientId == client.Client.Id && g.ProfileName == Client)).ProfileName = Old;
+            await db.SaveChangesAsync();
+        });
+
+        // Before the merge the catalog knows no such profile: nothing is listed for the grant, and an order is refused.
+        var before = (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray().ToList();
+        before.Select(p => p.GetProperty("profile").GetString()).ShouldBe([FakeIssuingCa.ServerProfile]);
+
+        await host.CaMergedIntoClientAsync(Old);
+
+        var listed = (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray().ToList();
+        listed.Select(p => p.GetProperty("profile").GetString()).ShouldBe([Client, FakeIssuingCa.ServerProfile]);
+        listed[0].GetProperty("formerNames").EnumerateArray().Select(n => n.GetString()).ShouldBe([Old]);
+        listed[1].GetProperty("formerNames").GetArrayLength().ShouldBe(0);
+
+        // The order may name the profile either way: the grant covers both.
+        (await client.OrderAsync(KeyOrder())).Status.ShouldBe(HttpStatusCode.Created);
+        (await client.OrderAsync(KeyOrder(profile: Old))).Status.ShouldBe(HttpStatusCode.Created);
+        host.Ca.Requests.Select(r => r.ProfileName).ShouldBe([Client, Old]);
+
+        // A profile the client was never granted is still not its to order, whatever was merged.
+        var other = await host.ClientAsync((Software, FakeIssuingCa.ServerProfile));
+        (await other.OrderAsync(KeyOrder())).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        (await other.OrderAsync(KeyOrder(profile: Old))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
     }
 
     [Fact]

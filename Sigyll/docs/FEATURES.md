@@ -298,6 +298,29 @@ kind of key can serve that purpose, so a profile is not tied to one algorithm.
   ECDSA ones. TEFCA profiles keep RSA-2048 only
 - A trust domain export carries each profile's list (`AllowedKeys`)
 
+### Merging two profiles into one
+
+Profiles that were made once per key ("Client (RSA)", "Client (ML-DSA-87)") can become one profile that allows
+those keys. **Merge into…** on a profile's row (Admin only) does it:
+
+- Choose the profile that stays, among those of the same certificate type. The dialog says what would move before
+  anything does: issued certificates in the profile's history, recipe entries, the trust domains that offer it
+  (and how many would newly offer the one that stays), and SAN lists the one that stays does not have yet.
+- Two profiles that make different certificates are not merged, and the dialog lists what differs: certificate
+  type, key usage and its criticality, extended key usage and its criticality, certificate policies, the CA flag,
+  basic-constraints criticality and path length, SAN types, subject template, whether the CRL and issuer addresses
+  are included, the two portal flags (issued without review, needs RA approval), and keys that sign against keys
+  that only encrypt. A different validity alone can be accepted with a tick box; the one that stays keeps its own.
+- A tick box, on by default, lets the one that stays also allow the keys the other allowed. Without it, a recipe
+  entry that asks for such a key stops the merge, and earlier certificates with such a key show on Profile check.
+- The profile that stays **answers to the other's name** from then on (table `CertificateProfileFormerNames`), and
+  to any name the other answered to. The portal, its API clients and their grants know a profile by name, so an
+  order, a grant, a request or an ACME setting that names the merged profile goes on working and gets the profile
+  that stays. `GET /api/v1/profiles` lists the names under `formerNames`. No profile can be given a name that is
+  listed this way, and a preset that was merged is not made again at start-up.
+- All of it happens in one save or not at all, and is in the audit trail (`certificate-profile.merged`) with the
+  counts. The merged profile is removed, a preset included. Nothing is merged on upgrade; an Admin decides.
+
 ### Recipes
 A recipe is a named set of test certificates Sigyll makes in one go for an API client of the portal, keys
 included. Some can be wrong on purpose, to show software that should refuse them.
@@ -957,9 +980,10 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
   offered** on the page; it counts again if the CA offers the pair again. Until then an order for it is answered
   `issuance-refused` with the CA's reason
 - `GET /api/v1/profiles` lists the app's grants whose trust domain still offers the profile:
-  `{"profiles":[{"trustDomain","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[],"allowedKeys":[],"defaultKey","uriPrefixes":[]}],"limits":{"certificatesPerHour","certificatesPerDay","requestsPerMinute"}}`.
+  `{"profiles":[{"trustDomain","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[],"allowedKeys":[],"defaultKey","formerNames":[],"uriPrefixes":[]}],"limits":{"certificatesPerHour","certificatesPerDay","requestsPerMinute"}}`.
   `serverMadeKey` says whether the trust domain lets the CA make the key; `keyAlgorithms` is empty when it does not,
-  and otherwise holds the keys the CA will make from this profile. `allowedKeys` is every key the profile allows,
+  and otherwise holds the keys the CA will make from this profile. `formerNames` holds the names of profiles that
+  were merged into this one: an order may name the profile by any of them, and a grant made under one covers it. `allowedKeys` is every key the profile allows,
   the ones a CSR may carry, with the default first; `defaultKey` is that default. Both are null when the CA is too
   old to say, and the CA then decides.
   `limits` are the ones that hold for this app now (see Limits); a number, or null for no limit

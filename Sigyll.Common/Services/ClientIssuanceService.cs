@@ -80,7 +80,7 @@ public sealed class ClientIssuanceService(
         if (trustDomain == null)
             return ClientIssuanceApiResult.Failure($"Unknown or disabled trust domain '{request.TrustDomainName}'.");
 
-        var profile = await db.CertificateProfiles.FirstOrDefaultAsync(p => p.Name == request.ProfileName, ct);
+        var profile = await CertificateProfileNames.FindAsync(db, request.ProfileName, ct);
         if (profile == null || profile.CertificateType is CertificateType.RootCa or CertificateType.IntermediateCa)
             return ClientIssuanceApiResult.Failure($"Unknown profile '{request.ProfileName}'.");
 
