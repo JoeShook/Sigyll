@@ -30,7 +30,7 @@
         <Empty><p style="opacity: 0.6;">No certificate profiles yet. Add one to start.</p></Empty>
         <ChildContent>
     <FluentDataGrid Items="@shownProfiles.AsQueryable()" Style="margin-top: 0.5rem;" ResizableColumns="true"
-                    GridTemplateColumns="minmax(210px, 2fr) 150px minmax(150px, 1.5fr) 110px 80px 270px">
+                    GridTemplateColumns="minmax(210px, 2fr) 150px minmax(150px, 1.5fr) 110px 80px 310px">
         <TemplateColumn Title="Name" Sortable="true" IsDefaultSortColumn="true" SortBy="@ByName" Class="multiline-text">
             <span title="@context.Name">@context.Name</span>
             @if (context.FormerNames.Count > 0)
@@ -69,7 +69,7 @@
             }
         </TemplateColumn>
         <TemplateColumn Title="Actions" Class="multiline-text">
-            <div class="profile-actions" style="display: flex; flex-wrap: wrap; gap: 0.25rem;">
+            <div class="profile-actions" style="display: flex; flex-wrap: nowrap; gap: 0.25rem;">
             <FluentButton Size="ButtonSize.Small" Appearance="ButtonAppearance.Outline"
                           IconStart="@(new Icons.Regular.Size16.Edit())"
                           OnClick="@(() => ShowEditDialog(context))">

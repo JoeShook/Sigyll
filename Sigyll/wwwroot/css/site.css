@@ -12,6 +12,13 @@ code {
     padding: 8px 16px !important;
 }
 
+/* Every cell of a row is as tall as the row's tallest. The library centres each cell in its row at its own
+   height, so beside a cell that wraps the others end short and the line under the row is drawn in steps.
+   What is in a cell still sits where the library puts it (its align-content). */
+.fluent-data-grid[display-mode=grid] {
+    align-items: stretch;
+}
+
 .fluent-data-grid-row th {
     min-height: 44px !important;
 }
