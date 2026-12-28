@@ -119,7 +119,7 @@
             </div>
         }
         <TrustDomainRecipesSection @ref="offeredRecipes" TrustDomainId="@editTrustDomainId" Open="@(!editDialogHidden)"
-                                   MakesKeys="@editApiSoftwareP12" />
+                                   @bind-MakesKeys="editApiSoftwareP12" />
         <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Certificate Server Base URLs</FluentText>
         @foreach (var url in editTrustDomainBaseUrls)
         {
