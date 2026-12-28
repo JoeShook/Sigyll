@@ -11,6 +11,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Sigyll.Common.Data;
+using Sigyll.Common.Services.Audit;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.ViewModels;
@@ -136,22 +137,55 @@ public class CertificateProfileService
 
     public async Task DeleteAsync(int id, CancellationToken ct = default)
     {
-        await _operator.DemandAsync(Permission.Administer);
+        var identity = await _operator.DemandAsync(Permission.Administer);
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entity = await db.CertificateProfiles.FindAsync([id], ct);
-        if (entity != null && !entity.IsPreset)
+        if (entity == null)
+            return;
+
+        // A profile something was made from, or a recipe makes from, is moved to another profile, not deleted
+        // from under it. A preset goes like any other, and is not made again at the next start.
+        var uses = await UsesAsync(db, id, ct);
+        if (uses.Recipes.Count > 0)
+            throw new InvalidOperationException(
+                $"Certificate profile '{entity.Name}' is used by {(uses.Recipes.Count == 1 ? "recipe" : "recipes")} " +
+                $"{string.Join(", ", uses.Recipes)}. Move what uses it to another profile, or take it out of " +
+                $"{(uses.Recipes.Count == 1 ? "that recipe" : "those recipes")} first.");
+        if (uses.IssuedCertificates > 0)
+            throw new InvalidOperationException(
+                $"{uses.IssuedCertificates} issued {(uses.IssuedCertificates == 1 ? "certificate was" : "certificates were")} " +
+                $"made from certificate profile '{entity.Name}'. Move them to another profile first.");
+
+        // Said here, not left to the database: the trust domains stop offering it in the same save.
+        db.TrustDomainCertificateProfiles.RemoveRange(
+            await db.TrustDomainCertificateProfiles.Where(o => o.CertificateProfileId == id).ToListAsync(ct));
+        db.CertificateProfiles.Remove(entity);
+        var detail = $"Certificate Profile '{entity.Name}'{(entity.IsPreset ? " (a preset)" : "")} deleted."
+            + (uses.TrustDomains.Count > 0 ? $" No longer offered in: {string.Join(", ", uses.TrustDomains)}." : "");
+        db.AuditEvents.Add(new AuditEvent
         {
-            // A recipe names the profile each of its certificates is issued from; it is not left without one.
-            var recipes = await RecipesUsingAsync(db, id, ct);
-            if (recipes.Count > 0)
-                throw new InvalidOperationException(
-                    $"Certificate profile '{entity.Name}' is used by {(recipes.Count == 1 ? "recipe" : "recipes")} " +
-                    $"{string.Join(", ", recipes)}. Take it out of {(recipes.Count == 1 ? "that recipe" : "those recipes")} first.");
-            db.CertificateProfiles.Remove(entity);
-            await db.SaveChangesAsync(ct);
-        }
+            Actor = identity.Name, ActorIsSystem = identity.IsSystem, Action = AuditActions.CertificateProfileDeleted,
+            Succeeded = true, EntityType = "CertificateProfile", EntityId = id, EntityName = entity.Name,
+            Detail = detail.Length > 4000 ? detail[..4000] : detail,
+        });
+        await db.SaveChangesAsync(ct);
     }
+
+    /// <summary>What uses a profile: what stops it being deleted, and the trust domains that would stop offering it.</summary>
+    public async Task<ProfileUses> GetUsesAsync(int profileId, CancellationToken ct = default)
+    {
+        await _operator.DemandAsync(Permission.View);
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        return await UsesAsync(db, profileId, ct);
+    }
+
+    private static async Task<ProfileUses> UsesAsync(SigyllDbContext db, int profileId, CancellationToken ct) =>
+        new(await db.IssuedCertificates.CountAsync(i => i.ProfileId == profileId, ct),
+            await RecipesUsingAsync(db, profileId, ct),
+            await db.TrustDomainCertificateProfiles.Where(o => o.CertificateProfileId == profileId)
+                .Select(o => o.TrustDomain.Name).OrderBy(n => n).ToListAsync(ct));
 
     private static Task<List<string>> RecipesUsingAsync(SigyllDbContext db, int profileId, CancellationToken ct) =>
         db.CertificateRecipeEntries.Where(e => e.CertificateProfileId == profileId)
@@ -166,7 +200,9 @@ public class CertificateProfileService
 
         var issuedCount = await db.IssuedCertificates.CountAsync(i => i.ProfileId == profileId, ct);
         if (issuedCount > 0)
-            impacts.Add(new ImpactItem(issuedCount, "issued certificate(s) reference this profile", ImpactSeverity.Info));
+            impacts.Add(new ImpactItem(issuedCount,
+                "issued certificate(s) were made from this profile; it can't be deleted until they are moved to another",
+                ImpactSeverity.Critical));
 
         var recipes = await RecipesUsingAsync(db, profileId, ct);
         if (recipes.Count > 0)
@@ -176,4 +212,14 @@ public class CertificateProfileService
 
         return impacts;
     }
+}
+
+/// <summary>What uses a certificate profile.</summary>
+/// <param name="IssuedCertificates">Certificates made from it.</param>
+/// <param name="Recipes">Recipes with an entry made from it, by name.</param>
+/// <param name="TrustDomains">Trust domains that offer it, by name. Every trust domain offers a new profile, so this alone does not keep one.</param>
+public sealed record ProfileUses(int IssuedCertificates, IReadOnlyList<string> Recipes, IReadOnlyList<string> TrustDomains)
+{
+    /// <summary>True when it can't be deleted: something was made from it, or a recipe makes from it.</summary>
+    public bool InUse => IssuedCertificates > 0 || Recipes.Count > 0;
 }

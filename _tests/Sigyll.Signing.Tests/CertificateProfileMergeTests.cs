@@ -132,12 +132,14 @@ public class CertificateProfileMergeTests
 
         await using var after = _dbFactory.CreateDbContext();
         var presets = new[] { Profile("Client (ML-DSA-87)", "ML-DSA-87", 87, null), Profile("Client", "RSA", 2048, null), Profile("Server", "RSA", 2048, null) };
-        (await CertificateProfileNames.NotYetHereAsync(after, presets)).Select(p => p.Name).ShouldBe(["Server"]);
+        after.SeededProfilePresets.Add(new SeededProfilePreset { Name = "Client" });
+        await after.SaveChangesAsync();
+        (await CertificateProfileNames.SeedPresetsAsync(after, presets)).Select(p => p.Name).ShouldBe(["Server"]);
 
         var profiles = new CertificateProfileService(_dbFactory, TestOperators.Full, NullLogger<CertificateProfileService>.Instance);
         var taken = await Should.ThrowAsync<ArgumentException>(() => profiles.SaveAsync(Profile("Client (ML-DSA-87)", "RSA", 2048, null)));
         taken.Message.ShouldStartWith("'Client (ML-DSA-87)' was the name of a Certificate Profile merged into 'Client', and requests that name it go to 'Client'. Choose another name.");
-        (await profiles.GetAllAsync()).Single().FormerNames.Single().Name.ShouldBe("Client (ML-DSA-87)");
+        (await profiles.GetAllAsync()).Single(p => p.Name == "Client").FormerNames.Single().Name.ShouldBe("Client (ML-DSA-87)");
     }
 
     [Fact]
@@ -324,6 +326,137 @@ public class CertificateProfileMergeTests
         ProfileKeys.AllowedBy(await after.CertificateProfiles.SingleAsync()).ShouldBe(["RSA-2048"]);
         (await after.AuditEvents.SingleAsync(e => e.Action == AuditActions.CertificateProfileMerged)).Detail!
             .ShouldEndWith("Keys 'Client (ML-DSA-65)' allowed that it does not: ML-DSA-65.");
+    }
+
+    // ---- delete ----
+
+    private CertificateProfileService Profiles() =>
+        new(_dbFactory, TestOperators.Full, NullLogger<CertificateProfileService>.Instance);
+
+    [Fact]
+    public async Task AProfileNothingWasMadeFrom_IsDeleted_APresetIncluded_AndTheTrustDomainsThatOfferedItAreNamed()
+    {
+        int id;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var preset = Profile("Client (ML-DSA-87)", "ML-DSA-87", 87, null);
+            preset.IsPreset = true;
+            db.Add(preset);
+            await db.SaveChangesAsync();
+            db.Add(new TrustDomain { Name = "Lab" });
+            await db.SaveChangesAsync();
+            id = preset.Id;
+        }
+
+        var uses = await Profiles().GetUsesAsync(id);
+        uses.InUse.ShouldBeFalse();
+        uses.TrustDomains.ShouldBe(["Lab"]);
+
+        await Profiles().DeleteAsync(id);
+
+        await using var after = _dbFactory.CreateDbContext();
+        (await after.CertificateProfiles.AnyAsync()).ShouldBeFalse();
+        (await after.TrustDomainCertificateProfiles.AnyAsync()).ShouldBeFalse();
+        var recorded = await after.AuditEvents.SingleAsync(e => e.Action == AuditActions.CertificateProfileDeleted);
+        (recorded.EntityType, recorded.EntityId, recorded.EntityName, recorded.Actor).ShouldBe(("CertificateProfile", id, "Client (ML-DSA-87)", "test"));
+        recorded.Detail.ShouldBe("Certificate Profile 'Client (ML-DSA-87)' (a preset) deleted. No longer offered in: Lab.");
+    }
+
+    [Fact]
+    public async Task AProfileACertificateWasMadeFrom_IsNotDeleted_UntilTheCertificatesAreMovedToAnother()
+    {
+        int fromId, intoId;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var from = Profile("Client (old)", "RSA", 2048, null);
+            var into = Profile("Client", "RSA", 2048, null);
+            var domain = new TrustDomain { Name = "Lab" };
+            db.AddRange(from, into, domain);
+            await db.SaveChangesAsync();
+            var ca = new CaCertificate
+            {
+                TrustDomain = domain, Name = "CA", Subject = "CN=CA", Thumbprint = "AA", SerialNumber = "01",
+                NotBefore = DateTime.UtcNow, NotAfter = DateTime.UtcNow.AddYears(1),
+            };
+            db.AddRange(Issued(ca, "one", from), Issued(ca, "two", from));
+            await db.SaveChangesAsync();
+            (fromId, intoId) = (from.Id, into.Id);
+        }
+
+        var uses = await Profiles().GetUsesAsync(fromId);
+        uses.InUse.ShouldBeTrue();
+        uses.IssuedCertificates.ShouldBe(2);
+
+        var refused = await Should.ThrowAsync<InvalidOperationException>(() => Profiles().DeleteAsync(fromId));
+        refused.Message.ShouldBe("2 issued certificates were made from certificate profile 'Client (old)'. Move them to another profile first.");
+        await using (var still = _dbFactory.CreateDbContext())
+        {
+            (await still.CertificateProfiles.CountAsync()).ShouldBe(2);
+            (await still.IssuedCertificates.CountAsync(c => c.ProfileId == fromId)).ShouldBe(2);
+            (await still.AuditEvents.AnyAsync(e => e.Action == AuditActions.CertificateProfileDeleted)).ShouldBeFalse();
+        }
+
+        // Moving them is the merge; after it the profile is gone and the other has the certificates.
+        (await Service().MergeAsync(fromId, intoId, addKeys: false, acceptValidity: false)).Merged.ShouldBeTrue();
+        await using var after = _dbFactory.CreateDbContext();
+        (await after.CertificateProfiles.Select(p => p.Name).ToListAsync()).ShouldBe(["Client"]);
+        (await after.IssuedCertificates.CountAsync(c => c.ProfileId == intoId)).ShouldBe(2);
+    }
+
+    // ---- presets at start-up ----
+
+    private static CertificateProfile[] Catalogue(params string[] names) =>
+        [.. names.Select(n => { var p = Profile(n, "RSA", 2048, null); p.IsPreset = true; return p; })];
+
+    [Fact]
+    public async Task ANewInstall_IsGivenEveryPreset_Once()
+    {
+        await using (var db = _dbFactory.CreateDbContext())
+            (await CertificateProfileNames.SeedPresetsAsync(db, Catalogue("Client", "Server"))).Select(p => p.Name).ShouldBe(["Client", "Server"]);
+
+        await using var again = _dbFactory.CreateDbContext();
+        (await CertificateProfileNames.SeedPresetsAsync(again, Catalogue("Client", "Server"))).ShouldBeEmpty();
+        (await again.CertificateProfiles.CountAsync()).ShouldBe(2);
+        (await again.SeededProfilePresets.Select(s => s.Name).OrderBy(n => n).ToListAsync()).ShouldBe(["Client", "Server"]);
+    }
+
+    [Fact]
+    public async Task APresetThatWasRenamedOrDeleted_IsNotMadeAgainAtTheNextStart()
+    {
+        await using (var db = _dbFactory.CreateDbContext())
+            await CertificateProfileNames.SeedPresetsAsync(db, Catalogue("Client", "Client (ML-DSA-87)", "Server"));
+
+        var profiles = Profiles();
+        var all = await profiles.GetAllAsync();
+        var renamed = all.Single(p => p.Name == "Client (ML-DSA-87)").Copy();
+        renamed.Id = all.Single(p => p.Name == "Client (ML-DSA-87)").Id;
+        renamed.Name = "Client PQC";
+        await profiles.SaveAsync(renamed);
+        await profiles.DeleteAsync(all.Single(p => p.Name == "Server").Id);
+
+        await using var restart = _dbFactory.CreateDbContext();
+        (await CertificateProfileNames.SeedPresetsAsync(restart, Catalogue("Client", "Client (ML-DSA-87)", "Server"))).ShouldBeEmpty();
+        (await restart.CertificateProfiles.Select(p => p.Name).OrderBy(n => n).ToListAsync()).ShouldBe(["Client", "Client PQC"]);
+    }
+
+    [Fact]
+    public async Task AnInstallFromBeforePresetsWereKeptTrackOf_GetsNothingBack_AndAPresetAddedLaterIsStillGiven()
+    {
+        // As an earlier version left it: profiles, one of them renamed, and no record of what was given.
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.AddRange(Catalogue("Client", "Client PQC"));
+            await db.SaveChangesAsync();
+        }
+
+        await using (var upgrade = _dbFactory.CreateDbContext())
+        {
+            (await CertificateProfileNames.SeedPresetsAsync(upgrade, Catalogue("Client", "Client (ML-DSA-87)"))).ShouldBeEmpty();
+            (await upgrade.CertificateProfiles.Select(p => p.Name).OrderBy(n => n).ToListAsync()).ShouldBe(["Client", "Client PQC"]);
+        }
+
+        await using var later = _dbFactory.CreateDbContext();
+        (await CertificateProfileNames.SeedPresetsAsync(later, Catalogue("Client", "Client (ML-DSA-87)", "Server"))).Select(p => p.Name).ShouldBe(["Server"]);
     }
 
     // ---- seed ----

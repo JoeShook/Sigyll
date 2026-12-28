@@ -29,6 +29,7 @@ public class SigyllDbContext : DbContext
     public DbSet<CertificateRevocation> CertificateRevocations => Set<CertificateRevocation>();
     public DbSet<CertificateProfile> CertificateProfiles => Set<CertificateProfile>();
     public DbSet<CertificateProfileFormerName> CertificateProfileFormerNames => Set<CertificateProfileFormerName>();
+    public DbSet<SeededProfilePreset> SeededProfilePresets => Set<SeededProfilePreset>();
     public DbSet<TrustDomainCertificateProfile> TrustDomainCertificateProfiles => Set<TrustDomainCertificateProfile>();
     public DbSet<CertificateRecipe> CertificateRecipes => Set<CertificateRecipe>();
     public DbSet<CertificateRecipeEntry> CertificateRecipeEntries => Set<CertificateRecipeEntry>();
@@ -330,6 +331,12 @@ public class SigyllDbContext : DbContext
                 .WithMany(crl => crl.Revocations)
                 .HasForeignKey(e => e.CrlId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<SeededProfilePreset>(entity =>
+        {
+            entity.HasKey(e => e.Name);
+            entity.Property(e => e.Name).HasMaxLength(200);
         });
 
         modelBuilder.Entity<CertificateProfileFormerName>(entity =>
