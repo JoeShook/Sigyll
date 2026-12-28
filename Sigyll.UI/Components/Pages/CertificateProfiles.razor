@@ -20,7 +20,16 @@
         </FluentButton>
     </FluentStack>
 
-    <FluentDataGrid Items="@profiles.AsQueryable()" Style="margin-top: 0.5rem;" ResizableColumns="true"
+    <ListFilter @bind-Text="filterText" Noun="profiles" Placeholder="Search name, key, usage or OID"
+                Total="@profiles.Count" Shown="@shownProfiles.Count">
+        <Choices>
+            <ListFilterChoice Label="Type" AllLabel="All types" QueryKey="type" Options="@TypeChoices" @bind-Value="filterType" />
+            <ListFilterChoice Label="Key" AllLabel="All keys" QueryKey="key" Options="@KeyChoices" @bind-Value="filterKey" />
+            <ListFilterChoice Label="Origin" AllLabel="Presets and my own" QueryKey="origin" Options="@OriginChoices" @bind-Value="filterOrigin" />
+        </Choices>
+        <Empty><p style="opacity: 0.6;">No certificate profiles yet. Add one to start.</p></Empty>
+        <ChildContent>
+    <FluentDataGrid Items="@shownProfiles.AsQueryable()" Style="margin-top: 0.5rem;" ResizableColumns="true"
                     GridTemplateColumns="minmax(210px, 2fr) 150px minmax(150px, 1.5fr) 110px 80px 340px">
         <TemplateColumn Title="Name" Sortable="true" IsDefaultSortColumn="true" SortBy="@ByName" Class="multiline-text">
             <span title="@context.Name">@context.Name</span>
@@ -88,6 +97,8 @@
             </div>
         </TemplateColumn>
     </FluentDataGrid>
+        </ChildContent>
+    </ListFilter>
 </FluentCard>
 
 @* Add/Edit Dialog *@

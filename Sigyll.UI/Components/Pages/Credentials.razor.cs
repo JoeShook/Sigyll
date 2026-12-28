@@ -11,6 +11,7 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.FluentUI.AspNetCore.Components;
+using Sigyll.UI.Components.Shared;
 using Sigyll.UI.Services;
 using Sigyll.Common.Data;
 using Sigyll.Vc.Services;
@@ -31,6 +32,27 @@ public partial class Credentials : IDisposable
     [Inject] private OperatorAccess Access { get; set; } = null!;
 
     private List<IssuedCredentialViewModel> credentials = new();
+
+    // The filter above the list: words typed, and one value of each choice ("" is every row).
+    private string filterText = string.Empty;
+    private string filterTrustDomain = string.Empty;
+    private string filterStatus = string.Empty;
+
+    private const string StatusValid = "Valid";
+    private const string StatusRevoked = "Revoked";
+    private static readonly string[] StatusChoices = [StatusValid, StatusRevoked];
+
+    private IReadOnlyList<string> TrustDomainChoices =>
+        [.. credentials.Select(c => c.TrustDomainName).Distinct().OrderBy(n => n, StringComparer.OrdinalIgnoreCase)];
+
+    private List<IssuedCredentialViewModel> shownCredentials =>
+    [
+        .. credentials.Where(c =>
+            (filterTrustDomain.Length == 0 || c.TrustDomainName == filterTrustDomain)
+            && (filterStatus.Length == 0 || c.Revoked == (filterStatus == StatusRevoked))
+            && ListFilterText.Matches(filterText, c.TrustDomainName, c.SchemaName, c.IssuerDid, c.SubjectDid,
+                c.Format, c.CredentialId, c.ClaimsJson, c.Revoked ? "revoked" : "valid"))
+    ];
     private List<TrustDomainOption> trustDomainOptions = new();
     private List<SchemaOption> schemaOptions = new();
     private List<DidOption> issuerOptions = new();

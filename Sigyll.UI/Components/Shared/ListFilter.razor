@@ -1,0 +1,133 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@* The filter bar above a list: a search box, the page's own choices, how many rows are left and a way back to all
+   of them. What is typed and chosen is kept in the address, so a refresh, Back and a copied link show the same rows.
+   The page does the narrowing (ListFilterText.Matches for the words); this draws the bar and the two empty states. *@
+
+@implements IDisposable
+@inject NavigationManager Navigation
+
+@if (Total > 0)
+{
+    <div class="sg-list-filter" role="search" aria-label="@($"Filter {Noun}")">
+        <FluentTextInput Value="@Text" ValueChanged="OnTextChangedAsync" Immediate="true" ImmediateDelay="200"
+                         TextInputType="TextInputType.Search" AutoComplete="off" Spellcheck="false"
+                         Placeholder="@Placeholder" Class="sg-list-filter-search" aria-label="@($"Search {Noun}")">
+            <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" Color="Color.Primary" /></StartTemplate>
+        </FluentTextInput>
+        <CascadingValue Value="this" IsFixed="true">@Choices</CascadingValue>
+        <span class="sg-list-filter-count" role="status" aria-live="polite">
+            @(IsActive ? $"{Shown} of {Total} {Noun}" : $"{Total} {Noun}")
+        </span>
+        @if (IsActive)
+        {
+            <FluentButton Appearance="ButtonAppearance.Subtle" Class="sg-list-filter-clear" OnClick="ClearAsync"
+                          IconStart="@(new Icons.Regular.Size16.FilterDismiss())">
+                Clear
+            </FluentButton>
+        }
+    </div>
+}
+
+@if (Total == 0)
+{
+    @Empty
+}
+else if (Shown == 0)
+{
+    <div class="sg-list-filter-none">
+        <p>No @Noun match@(string.IsNullOrWhiteSpace(Text) ? " these choices" : $" “{Text.Trim()}”").</p>
+        <FluentButton Appearance="ButtonAppearance.Outline" OnClick="ClearAsync">Show all @Total</FluentButton>
+    </div>
+}
+else
+{
+    @ChildContent
+}
+
+@code {
+    /// <summary>What is typed in the search box.</summary>
+    [Parameter] public string Text { get; set; } = string.Empty;
+    [Parameter] public EventCallback<string> TextChanged { get; set; }
+
+    /// <summary>What the rows are called, in the plural and lower case: "profiles".</summary>
+    [Parameter, EditorRequired] public string Noun { get; set; } = "rows";
+    [Parameter] public string Placeholder { get; set; } = "Search";
+
+    /// <summary>Rows before any narrowing, and rows left after it.</summary>
+    [Parameter] public int Total { get; set; }
+    [Parameter] public int Shown { get; set; }
+
+    /// <summary>The page's own choices: <see cref="ListFilterChoice"/> elements.</summary>
+    [Parameter] public RenderFragment? Choices { get; set; }
+    /// <summary>The list itself, drawn while it has a row to show.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    /// <summary>Drawn in place of the list when there is nothing to narrow.</summary>
+    [Parameter] public RenderFragment? Empty { get; set; }
+
+    /// <summary>The name the search text has in the address.</summary>
+    [Parameter] public string QueryKey { get; set; } = "q";
+
+    private readonly List<ListFilterChoice> choices = new();
+
+    private bool IsActive => !string.IsNullOrWhiteSpace(Text) || choices.Any(c => c.IsSet);
+
+    internal void Add(ListFilterChoice choice) => choices.Add(choice);
+    internal void Remove(ListFilterChoice choice) => choices.Remove(choice);
+    internal void Refresh() => StateHasChanged();
+
+    protected override async Task OnInitializedAsync()
+    {
+        Navigation.LocationChanged += OnLocationChanged;
+        await ReadAddressAsync();
+    }
+
+    // Back, Forward and a link to this same page with other choices.
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) =>
+        _ = InvokeAsync(async () =>
+        {
+            await ReadAddressAsync();
+            foreach (var choice in choices.ToList())
+            {
+                await choice.ReadAddressAsync();
+            }
+            StateHasChanged();
+        });
+
+    private async Task ReadAddressAsync()
+    {
+        var inAddress = ListFilterAddress.Read(Navigation.Uri, QueryKey) ?? string.Empty;
+        if (!string.Equals(inAddress, Text.Trim(), StringComparison.Ordinal))
+        {
+            Text = inAddress;
+            await TextChanged.InvokeAsync(inAddress);
+        }
+    }
+
+    private async Task OnTextChangedAsync(string? value)
+    {
+        Text = value ?? string.Empty;
+        await TextChanged.InvokeAsync(Text);
+        ListFilterAddress.Write(Navigation, QueryKey, Text.Trim());
+    }
+
+    // One change of address for all of it: the address this side knows is only brought up to date once the
+    // browser has moved, so a second change made straight after the first would put back what the first took out.
+    private async Task ClearAsync()
+    {
+        var names = new Dictionary<string, object?> { [QueryKey] = null };
+        foreach (var choice in choices.ToList())
+        {
+            names[choice.QueryKey] = null;
+            await choice.SetAsync(string.Empty);
+        }
+        Text = string.Empty;
+        await TextChanged.InvokeAsync(Text);
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(names), new NavigationOptions { ReplaceHistoryEntry = true });
+    }
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

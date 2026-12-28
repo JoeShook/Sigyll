@@ -322,6 +322,34 @@ public class LookScreenshots
                     }
                 }
 
+                if (Wanted($"{shape}-{theme}-profiles-filter"))
+                {
+                    // A link that carries a filter opens the list already narrowed, and says how many are left.
+                    await page.GotoAsync("/certificate-profiles?q=udap&type=Client");
+                    try { await page.WaitForFunctionAsync("() => window.Blazor !== undefined", null, new() { Timeout = 15_000 }); }
+                    catch (TimeoutException) { }
+                    var count = page.Locator(".sg-list-filter-count");
+                    await count.Filter(new() { HasTextRegex = new System.Text.RegularExpressions.Regex(@"^\s*\d+ of \d+ profiles\s*$") }).WaitForAsync(new() { Timeout = 15_000 });
+                    await Assertions.Expect(page.Locator(".sg-list-filter-search input")).ToHaveValueAsync("udap", new() { Timeout = 15_000 });
+                    await page.GetByText("UDAP Client", new() { Exact = true }).First.WaitForAsync(new() { Timeout = 15_000 });
+                    (await page.GetByText("SSL Server", new() { Exact = true }).CountAsync()).ShouldBe(0);
+                    await page.WaitForTimeoutAsync(500);
+                    await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-profiles-filter.png") });
+
+                    // Typing narrows the list and the address follows, so a refresh shows the same rows.
+                    var search = page.Locator(".sg-list-filter-search input");
+                    await search.FillAsync("no such profile");
+                    await page.Locator(".sg-list-filter-none").WaitForAsync(new() { Timeout = 15_000 });
+                    await page.WaitForURLAsync(url => url.Contains("q=no") && url.Contains("type=Client"), new() { Timeout = 15_000 });
+                    await page.WaitForTimeoutAsync(300);
+                    await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-profiles-filter-none.png") });
+
+                    // "Show all" puts every row back and takes the filter out of the address.
+                    await page.Locator(".sg-list-filter-none fluent-button").ClickAsync(new() { Force = true });
+                    await count.Filter(new() { HasTextRegex = new System.Text.RegularExpressions.Regex(@"^\s*\d+ profiles\s*$") }).WaitForAsync(new() { Timeout = 15_000 });
+                    await page.WaitForURLAsync(url => !url.Contains("q=") && !url.Contains("type="), new() { Timeout = 15_000 });
+                }
+
                 if (Wanted($"{shape}-{theme}-dialog-merge-profile"))
                 {
                     // Merging the post-quantum UDAP client preset into the general one: what would move, and the choices.

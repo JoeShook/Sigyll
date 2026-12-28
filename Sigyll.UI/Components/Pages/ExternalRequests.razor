@@ -49,7 +49,9 @@ else if (requests.Count == 0)
 else
 {
     <FluentCard Style="margin-top: 1rem;">
-        <FluentDataGrid Items="@requests.AsQueryable()" Style="font-size: 0.9rem;" GridTemplateColumns="1.2fr 2fr 0.8fr 0.8fr 1fr 2.4fr">
+        <ListFilter @bind-Text="filterText" Noun="requests" Placeholder="Search name, subject, SAN, key or CA"
+                    Total="@requests.Count" Shown="@shownRequests.Count">
+        <FluentDataGrid Items="@shownRequests.AsQueryable()" Style="font-size: 0.9rem;" GridTemplateColumns="1.2fr 2fr 0.8fr 0.8fr 1fr 2.4fr">
             <TemplateColumn Title="Name">
                 <div><strong>@context.Name</strong></div>
                 @if (!string.IsNullOrEmpty(context.ExternalCaName))
@@ -144,6 +146,7 @@ else
                 </FluentStack>
             </TemplateColumn>
         </FluentDataGrid>
+        </ListFilter>
     </FluentCard>
 }
 

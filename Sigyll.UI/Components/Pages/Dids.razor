@@ -20,7 +20,16 @@
         </FluentButton>
     </FluentStack>
 
-    <FluentDataGrid Items="@dids.AsQueryable()" Style="margin-top: 0.5rem;" ResizableColumns="true"
+    <ListFilter @bind-Text="filterText" Noun="DIDs" Placeholder="Search DID, trust domain, template or key"
+                Total="@dids.Count" Shown="@shownDids.Count">
+        <Choices>
+            <ListFilterChoice Label="Trust domain" AllLabel="All trust domains" QueryKey="domain" Options="@TrustDomainChoices" @bind-Value="filterTrustDomain" />
+            <ListFilterChoice Label="Method" AllLabel="All methods" QueryKey="method" Options="@MethodChoices" @bind-Value="filterMethod" />
+            <ListFilterChoice Label="Status" AllLabel="Active and deactivated" QueryKey="status" Options="@StatusChoices" @bind-Value="filterStatus" />
+        </Choices>
+        <Empty><p style="opacity: 0.6;">No DIDs minted yet.</p></Empty>
+        <ChildContent>
+    <FluentDataGrid Items="@shownDids.AsQueryable()" Style="margin-top: 0.5rem;" ResizableColumns="true"
                     GridTemplateColumns="minmax(180px, 1fr) 70px minmax(360px, 3fr) minmax(140px, 1fr) 150px 90px auto">
         <PropertyColumn Property="@(d => d.TrustDomainName)" Title="Trust Domain" Sortable="true" Class="multiline-text" />
         <PropertyColumn Property="@(d => d.Method)" Title="Method" />
@@ -57,6 +66,8 @@
             </FluentStack>
         </TemplateColumn>
     </FluentDataGrid>
+        </ChildContent>
+    </ListFilter>
 </FluentCard>
 
 <SgDialog @bind-Hidden="@mintDialogHidden"

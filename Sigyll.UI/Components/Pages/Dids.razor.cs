@@ -11,6 +11,7 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.FluentUI.AspNetCore.Components;
+using Sigyll.UI.Components.Shared;
 using Sigyll.UI.Services;
 using Sigyll.Common.Data;
 using Sigyll.Did.Services;
@@ -30,6 +31,33 @@ public partial class Dids : IDisposable
     [Inject] private OperatorAccess Access { get; set; } = null!;
 
     private List<DidDocumentViewModel> dids = new();
+
+    // The filter above the list: words typed, and one value of each choice ("" is every row).
+    private string filterText = string.Empty;
+    private string filterTrustDomain = string.Empty;
+    private string filterMethod = string.Empty;
+    private string filterStatus = string.Empty;
+
+    private const string StatusActive = "Active";
+    private const string StatusDeactivated = "Deactivated";
+    private static readonly string[] StatusChoices = [StatusActive, StatusDeactivated];
+
+    private IReadOnlyList<string> TrustDomainChoices =>
+        [.. dids.Select(d => d.TrustDomainName).Distinct().OrderBy(n => n, StringComparer.OrdinalIgnoreCase)];
+
+    private IReadOnlyList<string> MethodChoices =>
+        [.. dids.Select(d => d.Method).Distinct().OrderBy(m => m, StringComparer.OrdinalIgnoreCase)];
+
+    private List<DidDocumentViewModel> shownDids =>
+    [
+        .. dids.Where(d =>
+            (filterTrustDomain.Length == 0 || d.TrustDomainName == filterTrustDomain)
+            && (filterMethod.Length == 0 || d.Method == filterMethod)
+            && (filterStatus.Length == 0 || d.Deactivated == (filterStatus == StatusDeactivated))
+            && ListFilterText.Matches(filterText, d.Did, d.Method, d.TrustDomainName, d.TemplateName,
+                string.Join(' ', d.VerificationMethods.Select(v => v.KeyAlgorithm)),
+                d.Deactivated ? "deactivated" : "active"))
+    ];
     private List<TrustDomainOption> trustDomainOptions = new();
     private List<DidTemplateOption> didTemplateOptions = new();
 

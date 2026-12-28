@@ -15,6 +15,7 @@ using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Services;
 using Sigyll.Common.Services.Pqc;
 using Sigyll.Common.ViewModels;
+using Sigyll.UI.Components.Shared;
 using Sigyll.UI.Services;
 using Sigyll.UI.Security;
 
@@ -31,6 +32,52 @@ public partial class CertificateProfiles
     [SupplyParameterFromQuery] public string? Action { get; set; }
 
     private List<CertificateProfile> profiles = new();
+
+    // The filter above the list: words typed, and one value of each choice ("" is every row).
+    private string filterText = string.Empty;
+    private string filterType = string.Empty;
+    private string filterKey = string.Empty;
+    private string filterOrigin = string.Empty;
+
+    private const string OriginPreset = "Presets";
+    private const string OriginOwn = "My own";
+    private static readonly string[] OriginChoices = [OriginPreset, OriginOwn];
+    private static readonly string[] TypeChoices = [.. Enum.GetValues<CertificateType>().Select(GetCertTypeLabel)];
+
+    /// <summary>The key families at least one profile allows, in the order the form lists them.</summary>
+    private IReadOnlyList<string> KeyChoices =>
+        [.. PqcAlgorithms.ProfileFamilies.Where(family => profiles.Any(p => AllowsFamily(p, family)))];
+
+    private List<CertificateProfile> shownProfiles => [.. profiles.Where(IsShown)];
+
+    private bool IsShown(CertificateProfile profile) =>
+        (filterType.Length == 0 || GetCertTypeLabel(profile.CertificateType) == filterType)
+        && (filterKey.Length == 0 || AllowsFamily(profile, filterKey))
+        && (filterOrigin.Length == 0 || profile.IsPreset == (filterOrigin == OriginPreset))
+        && ListFilterText.Matches(filterText, SearchText(profile));
+
+    private static bool AllowsFamily(CertificateProfile profile, string family) =>
+        ProfileKeys.AllowedBy(profile).Any(key => FamilyOf(key) == family);
+
+    private static string FamilyOf(string keyName) =>
+        PqcAlgorithms.TryGet(keyName, out var pqc) ? pqc.Family : keyName.Split('-')[0];
+
+    /// <summary>Everything about a profile that can be searched for: what the list shows and what Edit shows.</summary>
+    private static string?[] SearchText(CertificateProfile profile) =>
+    [
+        profile.Name,
+        profile.Description,
+        GetCertTypeLabel(profile.CertificateType),
+        string.Join(' ', profile.FormerNames.Select(f => f.Name)),
+        string.Join(' ', ProfileKeys.AllowedBy(profile)),
+        ((X509KeyUsageFlags)profile.KeyUsageFlags).ToString(),
+        profile.ExtendedKeyUsageOids,
+        string.Join(' ', ekuOptions.Where(e => (profile.ExtendedKeyUsageOids ?? string.Empty).Contains(e.Oid, StringComparison.Ordinal)).Select(e => e.Name)),
+        profile.CertificatePolicyOids,
+        profile.SubjectTemplate,
+        string.Join(' ', profile.SanLists.Select(s => s.Name)),
+        profile.IsPreset ? "preset" : null,
+    ];
     private bool dialogHidden = true;
     private bool isEditing;
     private int? editingId;
