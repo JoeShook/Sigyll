@@ -168,7 +168,14 @@ public sealed class FakeCa : HttpMessageHandler
     /// <summary>What the CA offers now. A test may change it, or put another in its place.</summary>
     public CatalogResponse Catalog { get; set; } = new()
     {
-        TrustDomains = [new CatalogTrustDomain { Id = AcmeHost.TrustDomainId, Name = AcmeHost.TrustDomain, Enabled = true }],
+        TrustDomains =
+        [
+            new CatalogTrustDomain
+            {
+                Id = AcmeHost.TrustDomainId, Name = AcmeHost.TrustDomain, Enabled = true,
+                ProfileIds = [AcmeHost.ServerProfileId, AcmeHost.ClientProfileId],
+            },
+        ],
         Profiles =
         [
             new CatalogProfile { Id = AcmeHost.ServerProfileId, Name = AcmeHost.ServerProfile, CertificateType = "EndEntityServer", AllowAutoIssue = true },

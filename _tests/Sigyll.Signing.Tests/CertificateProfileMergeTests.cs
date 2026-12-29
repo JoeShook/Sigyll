@@ -22,7 +22,7 @@ namespace Sigyll.Signing.Tests;
 
 /// <summary>
 /// Merging one certificate profile into another that makes the same certificates: everything that pointed at the
-/// first points at the second, the second answers to the first's name, and two profiles that make different
+/// first points at the second, the first's id leads to the second, and two profiles that make different
 /// certificates are not merged.
 /// </summary>
 public class CertificateProfileMergeTests
@@ -32,7 +32,7 @@ public class CertificateProfileMergeTests
     private CertificateProfileMergeService Service(IOperatorContext? op = null) => new(_dbFactory, op ?? TestOperators.Full);
 
     [Fact]
-    public async Task Merging_MovesEverythingThatUsedTheProfile_AndTheOneThatStaysAnswersToItsName()
+    public async Task Merging_MovesEverythingThatUsedTheProfile_AndItsIdLeadsToTheOneThatStays()
     {
         int fromId, intoId, bothId, onlyFromId, recipeEntryId;
         string fromPublicId, intoPublicId;
@@ -41,7 +41,7 @@ public class CertificateProfileMergeTests
             // The one that goes is a preset with a key of its own, and was itself merged into once.
             var from = Profile("Client (ECDSA P-256)", "ECDSA", 0, "nistP256");
             from.IsPreset = true;
-            from.FormerNames.Add(new CertificateProfileFormerName { Name = "Client (old EC)" });
+            from.FormerNames.Add(new CertificateProfileFormerName { Name = "Client (old EC)", PublicId = "prof_old-ec" });
             var into = Profile("Client", "RSA", 2048, null);
             into.AllowedKeys = "RSA-3072";
             var shared = new SanList { Name = "Shared", Items = "uri:https://a.example.test" };
@@ -88,8 +88,8 @@ public class CertificateProfileMergeTests
         await using var after = _dbFactory.CreateDbContext();
         (await after.CertificateProfiles.AnyAsync(p => p.Id == fromId)).ShouldBeFalse("a preset goes too when it is merged");
         // What refers to the one that went by its id is led to the one that stayed, which keeps its own id.
-        (await CertificateProfileNames.FindAsync(after, fromPublicId, name: null)).ShouldNotBeNull().Id.ShouldBe(intoId);
-        (await CertificateProfileNames.FindAsync(after, intoPublicId, name: null)).ShouldNotBeNull().Id.ShouldBe(intoId);
+        foreach (var id in new[] { fromPublicId, "prof_old-ec", intoPublicId })
+            (await CertificateProfileNames.FindAsync(after, id)).ShouldNotBeNull(id).Id.ShouldBe(intoId);
         (await after.CertificateProfiles.SingleAsync(p => p.Id == intoId)).PublicId.ShouldBe(intoPublicId);
         var stayed = await after.CertificateProfiles.Include(p => p.SanLists).Include(p => p.FormerNames).SingleAsync(p => p.Id == intoId);
         ProfileKeys.AllowedBy(stayed).ShouldBe(["RSA-2048", "RSA-3072", "ECDSA-P256"]);
@@ -105,25 +105,23 @@ public class CertificateProfileMergeTests
             .OrderBy(id => id).ShouldBe(new[] { bothId, onlyFromId }.OrderBy(id => id));
         (await after.TrustDomainCertificateProfiles.AnyAsync(o => o.CertificateProfileId == fromId)).ShouldBeFalse();
 
-        // Whoever knows the profile by a name it had gets the one that stayed.
-        (await CertificateProfileNames.FindAsync(after, "Client (ECDSA P-256)")).ShouldNotBeNull().Id.ShouldBe(intoId);
-        (await CertificateProfileNames.FindAsync(after, "Client (old EC)")).ShouldNotBeNull().Id.ShouldBe(intoId);
-        (await CertificateProfileNames.FindAsync(after, "Client")).ShouldNotBeNull().Id.ShouldBe(intoId);
-        (await CertificateProfileNames.FindAsync(after, "Nobody")).ShouldBeNull();
-        (await CertificateProfileNames.FindAllAsync(after, ["Client (old EC)", "Nobody"])).Keys.ShouldBe(["Client (old EC)"]);
+        // A name is not a reference: neither one the profile has nor one it stands in for finds it.
+        foreach (var notAnId in new[] { "Client (ECDSA P-256)", "Client (old EC)", "Client", "prof_nobody", " ", null })
+            (await CertificateProfileNames.FindAsync(after, notAnId)).ShouldBeNull(notAnId);
 
         var recorded = await after.AuditEvents.SingleAsync(e => e.Action == AuditActions.CertificateProfileMerged);
         (recorded.EntityType, recorded.EntityId, recorded.EntityName, recorded.Actor).ShouldBe(("CertificateProfile", intoId, "Client", "test"));
         recorded.Detail.ShouldBe(
             "Certificate Profile 'Client (ECDSA P-256)' merged into 'Client' and removed. Moved: 2 issued certificate(s), 1 recipe entry(ies), "
             + "2 trust domain offer(s) (1 trust domain(s) now offer 'Client' that did not), 1 SAN list(s). "
-            + "'Client' answers to: Client (ECDSA P-256), Client (old EC). Keys added to those it allows: ECDSA-P256.");
+            + "'Client' stands in for: Client (ECDSA P-256), Client (old EC). Keys added to those it allows: ECDSA-P256.");
     }
 
     [Fact]
-    public async Task AMergedPreset_IsNotMadeAgainAtStartUp_AndItsNameCannotBeTakenByAnotherProfile()
+    public async Task AMergedPreset_IsNotMadeAgainAtStartUp_AndItsNameCanBeGivenToANewProfile()
     {
         int fromId, intoId;
+        string fromPublicId;
         await using (var db = _dbFactory.CreateDbContext())
         {
             var from = Profile("Client (ML-DSA-87)", "ML-DSA-87", 87, null);
@@ -131,7 +129,7 @@ public class CertificateProfileMergeTests
             var into = Profile("Client", "RSA", 2048, null);
             db.AddRange(from, into);
             await db.SaveChangesAsync();
-            (fromId, intoId) = (from.Id, into.Id);
+            (fromId, intoId, fromPublicId) = (from.Id, into.Id, from.PublicId);
         }
 
         (await Service().MergeAsync(fromId, intoId, addKeys: true, acceptValidity: false)).Merged.ShouldBeTrue();
@@ -143,9 +141,20 @@ public class CertificateProfileMergeTests
         (await CertificateProfileNames.SeedPresetsAsync(after, presets)).Select(p => p.Name).ShouldBe(["Server"]);
 
         var profiles = new CertificateProfileService(_dbFactory, TestOperators.Full, NullLogger<CertificateProfileService>.Instance);
-        var taken = await Should.ThrowAsync<ArgumentException>(() => profiles.SaveAsync(Profile("Client (ML-DSA-87)", "RSA", 2048, null)));
-        taken.Message.ShouldStartWith("'Client (ML-DSA-87)' was the name of a Certificate Profile merged into 'Client', and requests that name it go to 'Client'. Choose another name.");
+        var another = await profiles.SaveAsync(Profile("Client (ML-DSA-87)", "RSA", 2048, null));
         (await profiles.GetAllAsync()).Single(p => p.Name == "Client").FormerNames.Single().Name.ShouldBe("Client (ML-DSA-87)");
+        // The name is the new profile's; the merged one's id still means the profile that stayed.
+        another.PublicId.ShouldNotBe(fromPublicId);
+        await using var both = _dbFactory.CreateDbContext();
+        (await CertificateProfileNames.FindAsync(both, another.PublicId)).ShouldNotBeNull().Id.ShouldBe(another.Id);
+        (await CertificateProfileNames.FindAsync(both, fromPublicId)).ShouldNotBeNull().Id.ShouldBe(intoId);
+
+        // That one can be merged as well: two profiles of one name have gone, each leading on by its own id.
+        (await Service().MergeAsync(another.Id, intoId, addKeys: true, acceptValidity: false)).Merged.ShouldBeTrue();
+        await using var again = _dbFactory.CreateDbContext();
+        foreach (var id in new[] { fromPublicId, another.PublicId })
+            (await CertificateProfileNames.FindAsync(again, id)).ShouldNotBeNull(id).Id.ShouldBe(intoId);
+        (await CertificateProfileNames.SeedPresetsAsync(again, presets)).ShouldBeEmpty();
     }
 
     [Fact]
@@ -286,9 +295,10 @@ public class CertificateProfileMergeTests
     }
 
     [Fact]
-    public async Task MergingTwiceInARow_LeavesEveryOldNameLeadingToTheLastProfile()
+    public async Task MergingTwiceInARow_LeavesEveryOldIdLeadingToTheLastProfile()
     {
         int firstId, secondId, lastId;
+        string[] publicIds;
         await using (var db = _dbFactory.CreateDbContext())
         {
             var first = Profile("First", "RSA", 2048, null);
@@ -297,6 +307,7 @@ public class CertificateProfileMergeTests
             db.AddRange(first, second, last);
             await db.SaveChangesAsync();
             (firstId, secondId, lastId) = (first.Id, second.Id, last.Id);
+            publicIds = [first.PublicId, second.PublicId, last.PublicId];
         }
 
         (await Service().MergeAsync(firstId, secondId, addKeys: true, acceptValidity: false)).Merged.ShouldBeTrue();
@@ -305,8 +316,8 @@ public class CertificateProfileMergeTests
         (await Service().MergeAsync(secondId, lastId, addKeys: true, acceptValidity: false)).Merged.ShouldBeTrue();
 
         await using var after = _dbFactory.CreateDbContext();
-        foreach (var name in new[] { "First", "Second", "Last" })
-            (await CertificateProfileNames.FindAsync(after, name)).ShouldNotBeNull(name).Id.ShouldBe(lastId);
+        foreach (var id in publicIds)
+            (await CertificateProfileNames.FindAsync(after, id)).ShouldNotBeNull(id).Id.ShouldBe(lastId);
         ProfileKeys.AllowedBy(await after.CertificateProfiles.SingleAsync()).ShouldBe(["ECDSA-P384", "RSA-2048", "ECDSA-P256"]);
     }
 

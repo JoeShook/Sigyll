@@ -88,11 +88,12 @@ Every certificate Sigyll signs for a profile goes through one class, `Certificat
   that list whoever made it: the key it makes itself for an operator, a CSR's key, and so every portal order and
   recipe entry, which arrive as CSRs. Callers may say so sooner (the portal answers `key-not-allowed` from the
   catalog; a recipe is checked when saved and before a run), but none of them decides.
-- **The name.** Outside the CA a profile is known by name: the portal's grants, requests, ACME setting and the
-  API's orders all carry one. A profile merged into another leaves its name behind as a former name of the one
-  that stays (`CertificateProfileFormerNames`). The CA looks every name it is handed up through
-  `CertificateProfileNames.FindAsync`; the catalog carries `FormerNames`, and the portal asks
-  `CatalogResponse.Find` and `SameProfile`, so a grant under an old name covers an order under the new one.
+- **The id.** Outside the CA a trust domain, a profile and a recipe are known by their public ids and by nothing
+  else: the portal's grants, requests, ACME settings and the API's orders all carry ids, and the CA refuses a call
+  that names one without its id. A name is what people read and may change freely. A profile merged into another
+  leaves its id behind (`CertificateProfileFormerNames`), which `CertificateProfileNames.FindAsync` leads to the
+  one that stays; the catalog carries it as `FormerIds`, so a grant for the merged profile covers the one that
+  stays.
 - **The hash.** The hash a certificate or CRL is signed with is the issuing CA's (`CaSignatureHash`, column
   `CaCertificates.SignatureHash`; null means the one that goes with the CA's key). A profile no longer decides
   it, so two certificates from one CA cannot be signed differently by accident. Everything that signs with a CA's

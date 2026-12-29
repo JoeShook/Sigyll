@@ -553,7 +553,7 @@ public class CaApiClientSignedCallTests
         var (client, ca) = Create(key, key);
 
         (await client.GetCatalogAsync()).ShouldNotBeNull();
-        await client.IssueAsync(new IssuanceApiRequest { CsrPem = "csr", ProfileName = "Client", TrustDomainName = "Example", RequesterRef = "user:1" });
+        await client.IssueAsync(new IssuanceApiRequest { CsrPem = "csr", ProfileId = "prof_client", TrustDomainId = "td_example", RequesterRef = "user:1" });
         (await client.GetCatalogAsync()).ShouldNotBeNull();
 
         ca.Calls.Count.ShouldBe(3);
@@ -565,11 +565,11 @@ public class CaApiClientSignedCallTests
     {
         using var key = CallKeys.New();
         var (client, ca) = Create(key, key);
-        ca.Tamper = body => Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(body).Replace("Client", "Server"));
+        ca.Tamper = body => Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(body).Replace("prof_client", "prof_server"));
 
         // An empty 401 is not a result the client can read; what matters here is that the CA refused it.
         await Should.ThrowAsync<Exception>(() => client.IssueAsync(
-            new IssuanceApiRequest { CsrPem = "csr", ProfileName = "Client", TrustDomainName = "Example", RequesterRef = "user:1" }));
+            new IssuanceApiRequest { CsrPem = "csr", ProfileId = "prof_client", TrustDomainId = "td_example", RequesterRef = "user:1" }));
 
         ca.Calls.Single().Problem.ShouldBe("it was signed for another body");
     }

@@ -32,6 +32,7 @@ public class RecipeTests
 {
     private const string Password = "client-chosen-p12-password";
     private const string TrustDomainName = "Test TD";
+    private const string TrustDomainId = "td_test";
     private readonly TestDbContextFactory _dbFactory = new();
 
     private CertificateRecipeService Recipes(IOperatorContext? operatorContext = null) =>
@@ -49,10 +50,11 @@ public class RecipeTests
                 new CrlGenerationService(_dbFactory, operatorContext, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider())));
     }
 
-    private static RecipeRunApiRequest Run(string recipe = "Client set") => new()
+    /// <summary>A run of the recipe <see cref="SaveAsync"/> made, or of the one with <paramref name="recipeId"/>.</summary>
+    private RecipeRunApiRequest Run(string? recipeId = null) => new()
     {
-        TrustDomainName = TrustDomainName,
-        RecipeName = recipe,
+        TrustDomainId = TrustDomainId,
+        RecipeId = recipeId ?? _recipeId,
         ClientRef = "client-1",
         RequesterRef = "someone@example.test",
         P12Password = Password,
@@ -71,6 +73,8 @@ public class RecipeTests
         result.Entries.Select(e => e.Label).ShouldBe(["rsa", "ec"]);
         result.Entries.ShouldAllBe(e => e.Certificate.Success && e.Fault == null && e.RevokedAt == null && e.Warning == null);
         result.Entries.Select(e => e.Certificate.KeyAlgorithm).ShouldBe(["RSA-2048", "ECDSA-P384"]);
+        // The portal records what the profile was called, and its manifest says it.
+        result.Entries.ShouldAllBe(e => e.ProfileName == "Client");
         foreach (var entry in result.Entries)
         {
             using var loaded = X509CertificateLoader.LoadPkcs12(Convert.FromBase64String(entry.Certificate.Pkcs12Base64!), Password);
@@ -153,7 +157,7 @@ public class RecipeTests
         refused.Success.ShouldBeFalse();
         refused.Refused.ShouldBeTrue();
         refused.Error.ShouldBe(RecipeRunService.NotOffered("Client set", TrustDomainName));
-        (await Runner().RunAsync(Run("No such recipe"))).Refused.ShouldBeTrue();
+        (await Runner().RunAsync(Run("rcp_no-such-recipe"))).Refused.ShouldBeTrue();
 
         await Should.ThrowAsync<OperatorAccessDeniedException>(
             () => Recipes(TestOperators.With(Permission.View, Permission.Operate)).SetOfferedAsync(1, [recipe.Id]));
@@ -384,7 +388,34 @@ public class RecipeTests
     };
 
     [Fact]
-    public async Task ARenamedRecipe_StillAnswersToTheNameItHad_AndNoOtherRecipeMayTakeThatName()
+    public async Task ARun_WithoutTheIdsOfItsTrustDomainAndRecipe_IsRefused_AndANameIsNotAnId()
+    {
+        await SeedAsync(softwareP12: true);
+        await OfferAsync(await SaveAsync(Entry("rsa", "RSA-2048")));
+
+        foreach (var notAnId in new[] { null, "", " ", "Client set" })
+        {
+            var noRecipe = Run();
+            noRecipe.RecipeId = notAnId;
+            var refused = await Runner().RunAsync(noRecipe);
+            refused.Refused.ShouldBeTrue();
+            refused.Error.ShouldBe(string.IsNullOrWhiteSpace(notAnId) ? RecipeRunService.NoRecipeId : RecipeRunService.NotOffered(notAnId, TrustDomainName));
+        }
+        foreach (var notAnId in new[] { null, "", " ", TrustDomainName })
+        {
+            var noTrustDomain = Run();
+            noTrustDomain.TrustDomainId = notAnId;
+            var refused = await Runner().RunAsync(noTrustDomain);
+            refused.Success.ShouldBeFalse();
+            refused.Error.ShouldBe($"Unknown or disabled trust domain '{notAnId}'.");
+        }
+
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ARenamedRecipe_IsRunByItsId_AndAnotherMayTakeTheNameItHad()
     {
         await SeedAsync(softwareP12: true);
         var recipe = await SaveAsync(Entry("rsa", "RSA-2048"));
@@ -393,28 +424,25 @@ public class RecipeTests
         await Recipes().SaveAsync(new CertificateRecipe { Id = recipe.Id, Name = "Client suite", Entries = [Entry("rsa", "RSA-2048")] });
 
         var listed = (await Recipes().GetAllAsync()).Single();
-        listed.Recipe.Name.ShouldBe("Client suite");
-        listed.Recipe.FormerNames.Select(f => f.Name).ShouldBe(["Client set"]);
-
-        // A run asked for under either name is this recipe.
-        (await Runner().RunAsync(Run("Client suite"))).Success.ShouldBeTrue();
-        (await Runner().RunAsync(Run("Client set"))).Success.ShouldBeTrue();
-
-        (await Should.ThrowAsync<RecipeException>(() => Recipes().SaveAsync(
-                new CertificateRecipe { Name = "Client set", Entries = [Entry("rsa", "RSA-2048")] })))
-            .Message.ShouldBe("'Client set' was the name of the recipe now called 'Client suite', and grants made under it still lead there. Choose another name.");
-
+        (listed.Recipe.Name, listed.Recipe.PublicId).ShouldBe(("Client suite", recipe.PublicId));
         await using (var db = _dbFactory.CreateDbContext())
             db.AuditEvents.Where(e => e.Action == AuditActions.RecipeChanged).OrderBy(e => e.Id).Last().Detail
-                .ShouldStartWith("Renamed from 'Client set'; it still answers to that name. ");
+                .ShouldStartWith($"Renamed from 'Client set'; its id {recipe.PublicId} stays. ");
 
-        // Named back, the old name is its name again and the other becomes the one it had.
-        await Recipes().SaveAsync(new CertificateRecipe { Id = recipe.Id, Name = "Client set", Entries = [Entry("rsa", "RSA-2048")] });
-        (await Recipes().GetAllAsync()).Single().Recipe.FormerNames.Select(f => f.Name).ShouldBe(["Client suite"]);
+        // The name it has is taken; the one it had is free. Each recipe is run by its own id.
+        (await Should.ThrowAsync<RecipeException>(() => Recipes().SaveAsync(
+                new CertificateRecipe { Name = "Client suite", Entries = [Entry("ec", "ECDSA-P256")] })))
+            .Message.ShouldBe("There is already a recipe named 'Client suite'.");
+        var successor = await SaveAsync(Entry("ec", "ECDSA-P256"));
+        successor.PublicId.ShouldNotBe(recipe.PublicId);
+        await Recipes().SetOfferedAsync(await TrustDomainIdAsync(), [recipe.Id, successor.Id]);
+        (await Runner().RunAsync(Run(recipe.PublicId))).Entries.Select(e => e.Label).ShouldBe(["rsa"]);
+        (await Runner().RunAsync(Run(successor.PublicId))).Entries.Select(e => e.Label).ShouldBe(["ec"]);
 
-        // An edit that keeps the name records nothing.
-        await Recipes().SaveAsync(new CertificateRecipe { Id = recipe.Id, Name = "Client set", Entries = [Entry("ec", "ECDSA-P256")] });
-        (await Recipes().GetAllAsync()).Single().Recipe.FormerNames.Select(f => f.Name).ShouldBe(["Client suite"]);
+        // An edit that keeps the name is not recorded as a rename.
+        await Recipes().SaveAsync(new CertificateRecipe { Id = recipe.Id, Name = "Client suite", Entries = [Entry("rsa", "RSA-3072")] });
+        await using (var db = _dbFactory.CreateDbContext())
+            db.AuditEvents.Where(e => e.Action == AuditActions.RecipeChanged).OrderBy(e => e.Id).Last().Detail.ShouldStartWith("Makes 1 certificate(s)");
     }
 
     [Fact]
@@ -494,8 +522,14 @@ public class RecipeTests
         db.AuditEvents.Where(e => e.Action == AuditActions.RecipeRun).OrderBy(e => e.Id).Last().Detail.ShouldStartWith("'revoked' renewed in ");
     }
 
-    private Task<CertificateRecipe> SaveAsync(params CertificateRecipeEntry[] entries) =>
-        Recipes().SaveAsync(new CertificateRecipe { Name = "Client set", Entries = [.. entries] });
+    private string? _recipeId;
+
+    private async Task<CertificateRecipe> SaveAsync(params CertificateRecipeEntry[] entries)
+    {
+        var recipe = await Recipes().SaveAsync(new CertificateRecipe { Name = "Client set", Entries = [.. entries] });
+        _recipeId = recipe.PublicId;
+        return recipe;
+    }
 
     private async Task OfferAsync(CertificateRecipe recipe) =>
         await Recipes().SetOfferedAsync(await TrustDomainIdAsync(), [recipe.Id]);
@@ -517,7 +551,7 @@ public class RecipeTests
 
         var trustDomain = new TrustDomain
         {
-            Name = "Test TD", Enabled = true, ApiSoftwareP12 = softwareP12, ApiP12IncludesRoot = includesRoot,
+            PublicId = TrustDomainId, Name = TrustDomainName, Enabled = true, ApiSoftwareP12 = softwareP12, ApiP12IncludesRoot = includesRoot,
         };
         db.TrustDomains.Add(trustDomain);
         db.CertificateProfiles.Add(new CertificateProfile

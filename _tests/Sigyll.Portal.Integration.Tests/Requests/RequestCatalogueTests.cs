@@ -43,7 +43,13 @@ public sealed class CatalogueCa(CatalogResponse? catalog = null) : HttpMessageHa
 
     public static CatalogResponse Catalog => new()
     {
-        TrustDomains = [new CatalogTrustDomain { Id = TrustDomainId, Name = TrustDomain, Enabled = true }],
+        TrustDomains =
+        [
+            new CatalogTrustDomain
+            {
+                Id = TrustDomainId, Name = TrustDomain, Enabled = true, ProfileIds = [UdapClientId, ServerId, ReviewedServerId, MtlsClientId],
+            },
+        ],
         Profiles =
         [
             new CatalogProfile
@@ -68,7 +74,7 @@ public sealed class CatalogueCa(CatalogResponse? catalog = null) : HttpMessageHa
     /// <summary>
     /// The same profiles, in trust domains with lists of their own: <see cref="TrustDomain"/> offers the two
     /// reviewed kinds, <see cref="Partner"/> the plain server kind too, and "mTLS Client" is left only to a
-    /// trust domain that is switched off. <see cref="Catalog"/> names no lists, as an older CA's does not.
+    /// trust domain that is switched off. In <see cref="Catalog"/> the one trust domain offers all four.
     /// </summary>
     public static CatalogResponse CatalogWithLists
     {
@@ -80,17 +86,17 @@ public sealed class CatalogueCa(CatalogResponse? catalog = null) : HttpMessageHa
                 new CatalogTrustDomain
                 {
                     Id = TrustDomainId, Name = TrustDomain, Enabled = true,
-                    ProfileIds = [UdapClientId, ReviewedServerId], ProfileNames = [UdapClient, ReviewedServer],
+                    ProfileIds = [UdapClientId, ReviewedServerId],
                 },
                 new CatalogTrustDomain
                 {
                     Id = PartnerId, Name = Partner, Enabled = true,
-                    ProfileIds = [ServerId, ReviewedServerId], ProfileNames = [Server, ReviewedServer],
+                    ProfileIds = [ServerId, ReviewedServerId],
                 },
                 new CatalogTrustDomain
                 {
                     Id = RetiredId, Name = Retired, Enabled = false,
-                    ProfileIds = [MtlsClientId, ServerId], ProfileNames = [MtlsClient, Server],
+                    ProfileIds = [MtlsClientId, ServerId],
                 },
             ];
             return catalog;
@@ -287,33 +293,33 @@ public class RequestCatalogueTests(PortalApp app)
     }
 
     [Fact]
-    public void ACatalogFromAnOlderCa_OffersEveryProfileInEveryTrustDomain_ButOnlyWhatHasAnIdCanBeRequested()
+    public void ATrustDomain_OffersOnlyTheProfilesItListsById()
     {
-        // As a CA from before trust domains had their own lists sends it: no profile names on a trust domain, no ids.
+        // As a CA from before ids sends it: what a trust domain offers is said by name, which is not read.
         var older = System.Text.Json.JsonSerializer.Deserialize<CatalogResponse>(
             """
-            {"trustDomains":[{"name":"Old Trust","enabled":true},{"name":"Off","enabled":false}],
+            {"trustDomains":[{"name":"Old Trust","enabled":true,"profileNames":["TLS Server"],"formerNames":["Older Trust"]}],
              "profiles":[{"name":"TLS Server","certificateType":"EndEntityServer"},{"name":"UDAP Client","certificateType":"EndEntityClient"}]}
             """, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
 
-        older.TrustDomains[0].ProfileNames.ShouldBeNull();
-        older.Offers("Old Trust", "TLS Server").ShouldBeTrue();
-        older.Offers("Old Trust", "UDAP Client").ShouldBeTrue();
-        older.Offers("Old Trust", "No such profile").ShouldBeFalse();
-        older.Offers("Off", "TLS Server").ShouldBeFalse();
-        // A request says what it is for by id, so what has none is not on the request page.
+        older.TrustDomains[0].ProfileIds.ShouldBeEmpty();
         Offering.From(older).ShouldBeEmpty();
-        older.Profiles[0].Id = CatalogueCa.ServerId;
+        (older.Profiles[0].Id, older.TrustDomains[0].Id) = (CatalogueCa.ServerId, "td_old-trust");
+        older.FindById("td_old-trust", CatalogueCa.ServerId).ShouldBeNull();
         Offering.From(older).ShouldBeEmpty();
-        older.TrustDomains[0].Id = "td_old-trust";
+        older.TrustDomains[0].ProfileIds.Add(CatalogueCa.ServerId);
+        older.FindById("td_old-trust", CatalogueCa.ServerId).ShouldNotBeNull();
         var only = Offering.From(older).ShouldHaveSingleItem();
         (only.Id, only.Name).ShouldBe((CatalogueCa.ServerId, "TLS Server"));
         only.TrustDomains.Select(t => (t.Id, t.Name)).ShouldBe([("td_old-trust", "Old Trust")]);
 
-        // With lists, a pair is offered only where the trust domain names the profile.
+        // A pair is offered only where the trust domain lists the profile, and only by id.
         var lists = CatalogueCa.CatalogWithLists;
-        lists.Offers(CatalogueCa.TrustDomain, CatalogueCa.UdapClient).ShouldBeTrue();
-        lists.Offers(CatalogueCa.Partner, CatalogueCa.UdapClient).ShouldBeFalse();
+        lists.FindById(CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId).ShouldNotBeNull();
+        lists.FindById(CatalogueCa.PartnerId, CatalogueCa.UdapClientId).ShouldBeNull();
+        lists.FindById(CatalogueCa.RetiredId, CatalogueCa.ServerId).ShouldBeNull("the trust domain is switched off");
+        lists.FindById(CatalogueCa.TrustDomain, CatalogueCa.UdapClient).ShouldBeNull("a name is not an id");
+        lists.FindById(null, null).ShouldBeNull();
         lists.ProfilesOfferedIn(lists.TrustDomains[1]).Select(p => p.Name).ShouldBe([CatalogueCa.ReviewedServer, CatalogueCa.Server]);
         Offering.From(lists).Single(o => o.Name == CatalogueCa.ReviewedServer).TrustDomains.Select(t => t.Id)
             .ShouldBe([CatalogueCa.PartnerId, CatalogueCa.TrustDomainId]);

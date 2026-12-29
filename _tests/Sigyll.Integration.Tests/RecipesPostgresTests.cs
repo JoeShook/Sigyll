@@ -44,14 +44,14 @@ public class RecipesPostgresTests(SigyllApp app)
         using var ra = app.RaClient();
         RecipeRunApiRequest Run() => new()
         {
-            TrustDomainName = lab.TrustDomainName, RecipeName = lab.RecipeName, ClientRef = "api-client-1 ('Test app')",
+            TrustDomainId = lab.TrustDomainPublicId, RecipeId = lab.RecipeId, ClientRef ="api-client-1 ('Test app')",
             RequesterRef = "someone@example.test", P12Password = Password, RequestedSans = [new() { Type = "uri", Value = Name }],
         };
 
         // Made, and offered nowhere: the catalog does not have it and a run is refused.
         var before = (await ra.GetFromJsonAsync<CatalogResponse>("/api/ra/catalog"))!;
         before.Recipes.Select(r => r.Name).ShouldNotContain(lab.RecipeName);
-        before.TrustDomains.Single(t => t.Name == lab.TrustDomainName).RecipeNames.ShouldBeEmpty();
+        before.TrustDomains.Single(t => t.Name == lab.TrustDomainName).RecipeIds.ShouldBeEmpty();
         var notOffered = await ra.PostAsJsonAsync("/api/ra/run-recipe-for-client", Run());
         notOffered.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         var refusal = (await notOffered.Content.ReadFromJsonAsync<RecipeRunApiResult>())!;
@@ -61,7 +61,9 @@ public class RecipesPostgresTests(SigyllApp app)
         await lab.OfferAsync();
 
         var catalog = (await ra.GetFromJsonAsync<CatalogResponse>("/api/ra/catalog"))!;
-        var (trustDomain, recipe) = catalog.FindRecipe(lab.TrustDomainName, lab.RecipeName).ShouldNotBeNull();
+        var (trustDomain, recipe) = catalog.FindRecipeById(lab.TrustDomainPublicId, lab.RecipeId).ShouldNotBeNull();
+        recipe.Name.ShouldBe(lab.RecipeName);
+        trustDomain.RecipeIds.ShouldBe([lab.RecipeId]);
         trustDomain.ApiSoftwareP12.ShouldBeTrue();
         recipe.Entries.Select(e => e.Label).ShouldBe(["good", "expired", "revoked", "other-name", "untrusted"]);
         recipe.Entries.ShouldAllBe(e => e.ProfileName == lab.Client);
@@ -80,6 +82,7 @@ public class RecipesPostgresTests(SigyllApp app)
         result.Success.ShouldBeTrue();
         result.Entries.Select(e => e.Label).ShouldBe(["good", "expired", "revoked", "other-name", "untrusted"]);
         result.Entries.ShouldAllBe(e => e.Certificate.Success);
+        result.Entries.ShouldAllBe(e => e.ProfileName == lab.Client);
 
         var now = DateTime.UtcNow;
         var good = result.Entries[0];
@@ -146,6 +149,64 @@ public class RecipesPostgresTests(SigyllApp app)
     }
 
     [Fact]
+    public async Task ARun_GoesByTheIdsAlone_WhateverTheTrustDomainTheProfileAndTheRecipeAreCalledNow()
+    {
+        var lab = await Lab.CreateAsync(app);
+        await lab.OfferAsync();
+        string trustDomainNow = $"Renamed {lab.TrustDomainName}", profileNow = $"Renamed {lab.Client}", recipeNow = $"Renamed {lab.RecipeName}";
+        await lab.WithDbAsync(async db =>
+        {
+            (await db.TrustDomains.SingleAsync(t => t.Id == lab.TrustDomainId)).Name = trustDomainNow;
+            (await db.CertificateProfiles.SingleAsync(p => p.Name == lab.Client)).Name = profileNow;
+            await db.SaveChangesAsync();
+        });
+        await lab.WithRecipesAsync(async recipes =>
+        {
+            var renamed = lab.NewRecipe();
+            renamed.Id = (await recipes.GetAllAsync()).Single(r => r.Recipe.Name == lab.RecipeName).Recipe.Id;
+            renamed.Name = recipeNow;
+            renamed.Entries = [renamed.Entries[0]];
+            (await recipes.SaveAsync(renamed)).PublicId.ShouldBe(lab.RecipeId);
+
+            // The name it had is free for another recipe, which is another recipe: it is not the one that is offered.
+            (await recipes.SaveAsync(lab.NewRecipe())).PublicId.ShouldNotBe(lab.RecipeId);
+        });
+        using var ra = app.RaClient();
+
+        // What a caller from before ids sent, a name in a field of its own, is not read.
+        async Task<(HttpStatusCode Status, RecipeRunApiResult Result)> RunAsync(string? trustDomainId, string? recipeId)
+        {
+            var reply = await ra.PostAsJsonAsync("/api/ra/run-recipe-for-client", new
+            {
+                trustDomainId, recipeId, trustDomainName = trustDomainNow, recipeName = recipeNow, clientRef = "client-1", p12Password = Password,
+                requestedSans = new[] { new { type = "uri", value = Name } },
+            });
+            return (reply.StatusCode, (await reply.Content.ReadFromJsonAsync<RecipeRunApiResult>())!);
+        }
+
+        var ran = await RunAsync(lab.TrustDomainPublicId, lab.RecipeId);
+        ran.Status.ShouldBe(HttpStatusCode.OK, ran.Result.Error);
+        var made = ran.Result.Entries.ShouldHaveSingleItem();
+        made.Certificate.Success.ShouldBeTrue(made.Certificate.Error);
+        made.ProfileName.ShouldBe(profileNow);
+
+        foreach (var notAnId in new[] { null, "", recipeNow, lab.RecipeName, "rcp_00000000000000000000000000000000" })
+        {
+            var refused = await RunAsync(lab.TrustDomainPublicId, notAnId);
+            refused.Status.ShouldBe(HttpStatusCode.Forbidden, notAnId);
+            refused.Result.Error.ShouldBe(string.IsNullOrWhiteSpace(notAnId) ? RecipeRunService.NoRecipeId : RecipeRunService.NotOffered(notAnId, trustDomainNow));
+        }
+        foreach (var notAnId in new[] { null, "", trustDomainNow, lab.TrustDomainName, "td_00000000000000000000000000000000" })
+        {
+            var refused = await RunAsync(notAnId, lab.RecipeId);
+            refused.Status.ShouldBe(HttpStatusCode.BadRequest, notAnId);
+            refused.Result.Error.ShouldBe($"Unknown or disabled trust domain '{notAnId}'.");
+        }
+        await lab.WithDbAsync(async db =>
+            (await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId)).ShouldBe(1));
+    }
+
+    [Fact]
     public async Task ARecipeWithAKeyItsProfileNoLongerAllows_IsRefusedForAnApp_AndLeavesNoCertificateBehind()
     {
         var lab = await Lab.CreateAsync(app);
@@ -160,7 +221,7 @@ public class RecipesPostgresTests(SigyllApp app)
         using var ra = app.RaClient();
         var answer = await ra.PostAsJsonAsync("/api/ra/run-recipe-for-client", new RecipeRunApiRequest
         {
-            TrustDomainName = lab.TrustDomainName, RecipeName = lab.RecipeName, ClientRef = "client-1", P12Password = Password,
+            TrustDomainId = lab.TrustDomainPublicId, RecipeId = lab.RecipeId, ClientRef ="client-1", P12Password = Password,
             RequestedSans = [new ApiSanEntry { Type = "Uri", Value = "https://app.example.test/client" }],
         });
 
@@ -244,6 +305,8 @@ public class RecipesPostgresTests(SigyllApp app)
         public string RecipeName => $"Set {Tag}";
         public string Client => $"Recipe client {Tag}";
         public int TrustDomainId { get; private set; }
+        public string TrustDomainPublicId { get; private set; } = "";
+        public string RecipeId { get; private set; } = "";
 
         public static async Task<Lab> CreateAsync(SigyllApp app, bool withCa = true)
         {
@@ -260,7 +323,7 @@ public class RecipesPostgresTests(SigyllApp app)
                     var trustDomain = new TrustDomain { Name = lab.TrustDomainName, ApiSoftwareP12 = true };
                     db.TrustDomains.Add(trustDomain);
                     await db.SaveChangesAsync();
-                    lab.TrustDomainId = trustDomain.Id;
+                    (lab.TrustDomainId, lab.TrustDomainPublicId) = (trustDomain.Id, trustDomain.PublicId);
                     lab._clientProfileId = client.Id;
 
                     if (withCa)
@@ -274,7 +337,7 @@ public class RecipesPostgresTests(SigyllApp app)
                         issued.Success.ShouldBeTrue(issued.Error);
                     }
                 }
-                await new CertificateRecipeService(dbFactory, operatorContext).SaveAsync(lab.NewRecipe());
+                lab.RecipeId = (await new CertificateRecipeService(dbFactory, operatorContext).SaveAsync(lab.NewRecipe())).PublicId;
             });
             return lab;
         }

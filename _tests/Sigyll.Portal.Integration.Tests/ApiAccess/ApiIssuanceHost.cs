@@ -72,13 +72,6 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
         return CatalogChangedAsync();
     }
 
-    /// <summary>The CA sends the trust domain without a list of profiles, as one from before those lists does: it offers them all.</summary>
-    public Task CaSendsNoProfileListAsync(string trustDomainId)
-    {
-        Ca.OfferedProfiles.TryRemove(trustDomainId, out _);
-        return CatalogChangedAsync();
-    }
-
     /// <summary>
     /// The CA's client profile allows <paramref name="keys"/>, the first its default, and the portal reads the
     /// catalog again now. With none, the CA says nothing about keys, as one from before profiles listed them.
@@ -92,8 +85,8 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
     }
 
     /// <summary>
-    /// The CA merges one profile into another, both by id: the first is gone, and the other answers to its id and
-    /// its name and is offered where it was. The portal reads the catalog again now.
+    /// The CA merges one profile into another, both by id: the first is gone, and the other answers to its id and is
+    /// offered where it was. The portal reads the catalog again now.
     /// </summary>
     public Task CaMergesProfileAsync(string fromId, string intoId)
     {
@@ -101,7 +94,6 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
         var into = Ca.Profiles.Single(p => p.Id == intoId);
         Ca.Profiles.Remove(from);
         into.FormerIds.AddRange([from.Id!, .. from.FormerIds]);
-        into.FormerNames.AddRange([from.Name, .. from.FormerNames]);
         foreach (var offered in Ca.OfferedProfiles.Values)
         {
             if (offered.Remove(fromId) && !offered.Contains(intoId))
@@ -120,9 +112,7 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
     /// <summary>The CA renames a trust domain, whose id stays, and the portal reads the catalog again now.</summary>
     public Task CaRenamesTrustDomainAsync(string id, string to)
     {
-        var trustDomain = Ca.TrustDomains.Single(t => t.Id == id);
-        trustDomain.FormerNames.Add(trustDomain.Name);
-        trustDomain.Name = to;
+        Ca.TrustDomains.Single(t => t.Id == id).Name = to;
         return CatalogChangedAsync();
     }
 
@@ -140,9 +130,7 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
     /// <summary>The CA renames a recipe, whose id stays, and the portal reads the catalog again now.</summary>
     public Task CaRenamesRecipeAsync(string id, string to)
     {
-        var recipe = Ca.Recipes.Single(r => r.Id == id);
-        recipe.FormerNames.Add(recipe.Name);
-        recipe.Name = to;
+        Ca.Recipes.Single(r => r.Id == id).Name = to;
         return CatalogChangedAsync();
     }
 
@@ -358,10 +346,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
         new CatalogProfile { Id = ServerProfileId, Name = ServerProfile, CertificateType = "EndEntityServer", AllowedSanTypes = "DNS", ValidityDays = 90 },
     ];
 
-    /// <summary>
-    /// The profiles each trust domain offers, all by id. A trust domain that is not here is sent without a list, as
-    /// a CA from before trust domains had their own profiles sends it, and offers every profile.
-    /// </summary>
+    /// <summary>The profiles each trust domain offers, all by id. A trust domain that is not here offers none.</summary>
     public ConcurrentDictionary<string, List<string>> OfferedProfiles { get; } = new(
         new[] { SoftwareTrustId, RootTrustId, CsrTrustId }.Select(id => KeyValuePair.Create(id, new List<string> { ClientProfileId, ServerProfileId })));
 
@@ -372,15 +357,13 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     private CatalogProfile? ProfileOf(string? id) =>
         id is null ? null : Profiles.FirstOrDefault(p => p.Id == id) ?? Profiles.FirstOrDefault(p => p.FormerIds.Contains(id));
 
-    /// <summary>The catalog as it is now: what is offered where, by id and by the name each thing has.</summary>
+    /// <summary>The catalog as it is now: what is offered where, by id.</summary>
     private CatalogResponse Catalog()
     {
         foreach (var trustDomain in TrustDomains)
         {
-            trustDomain.ProfileIds = OfferedProfiles.GetValueOrDefault(trustDomain.Id!);
-            trustDomain.ProfileNames = trustDomain.ProfileIds?.Select(id => ProfileOf(id)!.Name).ToList();
+            trustDomain.ProfileIds = OfferedProfiles.GetValueOrDefault(trustDomain.Id!) ?? [];
             trustDomain.RecipeIds = OfferedRecipes.GetValueOrDefault(trustDomain.Id!) ?? [];
-            trustDomain.RecipeNames = [.. trustDomain.RecipeIds.Select(id => Recipes.Single(r => r.Id == id).Name)];
         }
         foreach (var entry in Recipes.SelectMany(r => r.Entries))
             entry.ProfileName = ProfileOf(entry.ProfileId)!.Name;
@@ -478,7 +461,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 if (TrustDomainOf(issue.TrustDomainId) is not { } trustDomain || ProfileOf(issue.ProfileId) is not { } profile)
                     return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(
                         $"There is no trust domain '{issue.TrustDomainId}' or no certificate profile '{issue.ProfileId}'."));
-                if (OfferedProfiles.TryGetValue(trustDomain.Id!, out var offered) && !offered.Contains(profile.Id!))
+                if (OfferedProfiles.GetValueOrDefault(trustDomain.Id!)?.Contains(profile.Id!) != true)
                     return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(NotOffered(profile.Name, trustDomain.Name)));
                 if (issue.CsrPem is null && !trustDomain.ApiSoftwareP12)
                     return Json(HttpStatusCode.Forbidden, ClientIssuanceApiResult.Failure(
@@ -493,7 +476,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 var recipe = Recipes.FirstOrDefault(r => r.Id == run.RecipeId);
                 if (recipe is null || run.TrustDomainId is null || OfferedRecipes.GetValueOrDefault(run.TrustDomainId)?.Contains(recipe.Id!) != true)
                     return Json(HttpStatusCode.Forbidden, RecipeRunApiResult.Failure(
-                        $"Recipe '{run.RecipeName}' is not offered in Trust Domain '{run.TrustDomainName}'. Offer it in the trust domain's settings.", refused: true));
+                        $"Recipe '{recipe?.Name ?? run.RecipeId}' is not offered in Trust Domain '{TrustDomainOf(run.TrustDomainId)?.Name}'. Offer it in the trust domain's settings.", refused: true));
                 return Json(HttpStatusCode.OK, Run(run, recipe));
 
             case "/api/ra/revoke-for-client":
@@ -550,8 +533,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
             }
             made.Certificate = Issue(new ClientIssuanceApiRequest
             {
-                TrustDomainId = run.TrustDomainId, ProfileId = entry.ProfileId,
-                TrustDomainName = run.TrustDomainName, ProfileName = entry.ProfileName, KeyAlgorithm = entry.KeyAlgorithm,
+                TrustDomainId = run.TrustDomainId, ProfileId = entry.ProfileId, KeyAlgorithm = entry.KeyAlgorithm,
                 P12Password = run.P12Password, Subject = run.Subject, RequestedSans = names, ValidityDays = entry.ValidityDays,
             });
             if (entry.Fault == "revoked")

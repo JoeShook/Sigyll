@@ -372,8 +372,6 @@ public class TreeImportService
                 problems.Add("The export names no trust domain.");
             else if (await db.TrustDomains.AnyAsync(t => t.Name == name, ct))
                 problems.Add($"A trust domain named '{name}' already exists here. An export is only imported as a new trust domain.");
-            else if (await TrustDomainNames.TakenAsync(db, name, exceptId: 0, ct) is { } nameTaken)
-                problems.Add(nameTaken);
             if (manifest.Cas.Any(c => c.IssuerOnly))
                 problems.Add("A trust domain export can't hold issuer-only CAs.");
         }
@@ -488,8 +486,7 @@ public class TreeImportService
         // The profiles the file brings, and those its trust domain offers by name.
         var profileNames = manifest.Profiles.Select(p => p.Name)
             .Concat(manifest.TrustDomain.CertificateProfiles ?? []).Distinct().ToList();
-        // A name a profile here had before it was merged leads to the profile it was merged into.
-        var existingProfiles = await CertificateProfileNames.FindAllAsync(db, profileNames, ct);
+        var existingProfiles = await db.CertificateProfiles.Where(p => profileNames.Contains(p.Name)).ToDictionaryAsync(p => p.Name, ct);
         // A profile the file brings that is here under another name is found by its id, which a rename leaves alone.
         var broughtById = manifest.Profiles.Where(p => !existingProfiles.ContainsKey(p.Name))
             .GroupBy(p => p.PublicId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Select(p => p.Name).ToList(), StringComparer.Ordinal);
@@ -499,6 +496,13 @@ public class TreeImportService
             {
                 foreach (var broughtName in broughtById[here.PublicId])
                     existingProfiles[broughtName] = here;
+            }
+            // The id of a profile merged here since leads to the one that stayed; made again, it would take that id over.
+            foreach (var merged in await db.CertificateProfileFormerNames.Include(f => f.CertificateProfile)
+                         .Where(f => f.PublicId != null && broughtById.Keys.Contains(f.PublicId)).ToListAsync(ct))
+            {
+                foreach (var broughtName in broughtById[merged.PublicId!])
+                    existingProfiles.TryAdd(broughtName, merged.CertificateProfile);
             }
         }
 

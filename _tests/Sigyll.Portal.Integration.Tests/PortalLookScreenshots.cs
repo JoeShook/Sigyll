@@ -779,10 +779,8 @@ public class PortalLookScreenshots(PortalApp app)
             profile.Id = "prof_" + profile.Name.ToLowerInvariant().Replace(' ', '-');
         catalog.TrustDomains[0].Id = TestTrustId;
         catalog.TrustDomains[0].ProfileIds = [.. catalog.Profiles.Select(p => p.Id!)];
-        catalog.TrustDomains[0].ProfileNames = [.. catalog.Profiles.Select(p => p.Name)];
         catalog.TrustDomains[0].RecipeIds = [TestSetId];
         catalog.TrustDomains[0].ApiSoftwareP12 = true;
-        catalog.TrustDomains[0].RecipeNames = ["Client test set"];
         catalog.Recipes =
         [
             new Sigyll.Contracts.CatalogRecipe

@@ -29,7 +29,7 @@ namespace Sigyll.Common.Services;
 /// <param name="RecipeEntriesNeedingKeys">Recipe entries that ask for a key <paramref name="Into"/> does not allow, as "recipe: label (key)".</param>
 /// <param name="TrustDomainOffers">Trust domains that offer <paramref name="From"/>.</param>
 /// <param name="TrustDomainsGaining">Those of them that do not offer <paramref name="Into"/> yet, and would.</param>
-/// <param name="FormerNames">The names <paramref name="Into"/> would answer to as well as its own.</param>
+/// <param name="FormerNames">What the profiles <paramref name="Into"/> would stand in for are called: the one merged now and those merged before.</param>
 public sealed record ProfileMergePreview(
     CertificateProfile From, CertificateProfile Into, IReadOnlyList<string> Differences, bool ValidityDiffers,
     IReadOnlyList<string> KeysToAdd, string? KeysProblem, IReadOnlyList<string> RecipeEntriesNeedingKeys,
@@ -61,7 +61,7 @@ public sealed record ProfileMergeResult(string? Error, ProfileMergePreview? Done
 
 /// <summary>
 /// Merges one certificate profile into another that makes the same certificates: everything that pointed at the
-/// first points at the second, the second answers to the first's name, and the first is removed. For profiles that
+/// first points at the second, the first's id leads to the second, and the first is removed. For profiles that
 /// differ only in the key they were made for, now that one profile can allow several keys.
 /// </summary>
 public class CertificateProfileMergeService(
@@ -80,7 +80,7 @@ public class CertificateProfileMergeService(
     /// <summary>
     /// Merges <paramref name="fromId"/> into <paramref name="intoId"/>. Trust domains that offered the first offer
     /// the second, recipe entries and issued certificates of the first belong to the second, the second gains the
-    /// first's SAN lists and answers to its name, and the first is removed, a preset included. With
+    /// first's SAN lists and stands in for it wherever its id is used, and the first is removed, a preset included. With
     /// <paramref name="addKeys"/> the second also allows every key the first did. Nothing is changed unless all of
     /// it is.
     /// </summary>
@@ -124,7 +124,7 @@ public class CertificateProfileMergeService(
             db.Attach(new IssuedCertificate { Id = id, ProfileId = intoId }).Property(c => c.ProfileId).IsModified = true;
         }
 
-        // The name that goes, and any name it answered to, lead to the one that stays.
+        // The id of the one that goes, and of any merged into it before, leads to the one that stays.
         var now = DateTime.UtcNow;
         foreach (var former in from.FormerNames.ToList())
             former.CertificateProfile = into;
@@ -153,7 +153,7 @@ public class CertificateProfileMergeService(
         var detail = $"Certificate Profile '{preview.From.Name}' merged into '{preview.Into.Name}' and removed. "
             + $"Moved: {preview.IssuedCertificates} issued certificate(s), {preview.RecipeEntries} recipe entry(ies), "
             + $"{preview.TrustDomainOffers} trust domain offer(s) ({preview.TrustDomainsGaining} trust domain(s) now offer '{preview.Into.Name}' that did not), "
-            + $"{preview.SanListsGained} SAN list(s). '{preview.Into.Name}' answers to: {string.Join(", ", preview.FormerNames)}.";
+            + $"{preview.SanListsGained} SAN list(s). '{preview.Into.Name}' stands in for: {string.Join(", ", preview.FormerNames)}.";
         if (addKeys && preview.KeysToAdd.Count > 0)
             detail += $" Keys added to those it allows: {string.Join(", ", preview.KeysToAdd)}.";
         else if (preview.KeysToAdd.Count > 0)

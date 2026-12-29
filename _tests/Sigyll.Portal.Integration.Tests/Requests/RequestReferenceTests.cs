@@ -202,7 +202,7 @@ public sealed class RequestReferenceTests : IAsyncLifetime
     {
         // A kind that is neither issued automatically nor always reviewed: the policy's reason says whether the
         // requester is authorized for the trust domain.
-        await CaChangesAsync(catalog => catalog.TrustDomains.Single(t => t.Id == CatalogueCa.TrustDomainId).ProfileIds!.Add(CatalogueCa.MtlsClientId));
+        await CaChangesAsync(catalog => catalog.TrustDomains.Single(t => t.Id == CatalogueCa.TrustDomainId).ProfileIds.Add(CatalogueCa.MtlsClientId));
 
         async Task<string> ReasonAsync(bool enabled, params (string? Id, string Name)[] held)
         {

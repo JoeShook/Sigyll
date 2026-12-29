@@ -31,6 +31,9 @@ namespace Sigyll.Signing.Tests;
 public class ClientIssuanceServiceTests
 {
     private const string Password = "client-chosen-p12-password";
+    private const string TrustDomainId = "td_test";
+    private const string ClientProfileId = "prof_client";
+    private const string CaProfileId = "prof_intermediate";
     private readonly TestDbContextFactory _dbFactory = new();
 
     private ClientIssuanceService Service(IOperatorContext? operatorContext = null)
@@ -42,8 +45,8 @@ public class ClientIssuanceServiceTests
 
     private static ClientIssuanceApiRequest P12Request(string algorithm) => new()
     {
-        TrustDomainName = "Test TD",
-        ProfileName = "Client",
+        TrustDomainId = TrustDomainId,
+        ProfileId = ClientProfileId,
         ClientRef = "client-1",
         RequesterRef = "someone@example.test",
         KeyAlgorithm = algorithm,
@@ -67,7 +70,7 @@ public class ClientIssuanceServiceTests
     }
 
     [Fact]
-    public async Task AnOrderThatNamesAProfileSinceMerged_GetsACertificateFromTheProfileItWasMergedInto()
+    public async Task AnOrderWithTheIdOfAProfileSinceMerged_GetsACertificateFromTheProfileItWasMergedInto()
     {
         await SeedAsync(softwareP12: true);
         int oldId, clientId;
@@ -75,7 +78,7 @@ public class ClientIssuanceServiceTests
         {
             var client = await db.CertificateProfiles.SingleAsync(p => p.Name == "Client");
             var old = client.Copy();
-            (old.Id, old.PublicId, old.Name, old.AllowedKeys, old.KeyAlgorithm, old.KeySize, old.EcdsaCurve) = (0, PublicIds.New(PublicIds.Profile), "Client (ECDSA P-256)", null, "ECDSA", 0, "nistP256");
+            (old.Id, old.PublicId, old.Name, old.AllowedKeys, old.KeyAlgorithm, old.KeySize, old.EcdsaCurve) = (0, "prof_client-p256", "Client (ECDSA P-256)", null, "ECDSA", 0, "nistP256");
             db.CertificateProfiles.Add(old);
             await db.SaveChangesAsync();
             (oldId, clientId) = (old.Id, client.Id);
@@ -85,7 +88,7 @@ public class ClientIssuanceServiceTests
         merged.Merged.ShouldBeTrue(merged.Error);
 
         var request = P12Request("ECDSA-P256");
-        request.ProfileName = "Client (ECDSA P-256)";
+        request.ProfileId = "prof_client-p256";
         var result = await Service().IssueAsync(request);
 
         result.Success.ShouldBeTrue(result.Error);
@@ -270,8 +273,22 @@ public class ClientIssuanceServiceTests
         (await Service().IssueAsync(noSans)).Error!.ShouldContain("At least one");
 
         var caProfile = P12Request("RSA-2048");
-        caProfile.ProfileName = "Intermediate";
+        caProfile.ProfileId = CaProfileId;
         (await Service().IssueAsync(caProfile)).Error!.ShouldContain("Unknown profile");
+
+        // The trust domain and the profile are said by id: none, or a name in its place, finds nothing.
+        foreach (var notAnId in new[] { null, "", " ", "Client" })
+        {
+            var noProfile = P12Request("RSA-2048");
+            noProfile.ProfileId = notAnId;
+            (await Service().IssueAsync(noProfile)).Error.ShouldBe($"Unknown profile '{notAnId}'.");
+        }
+        foreach (var notAnId in new[] { null, "", " ", "Test TD" })
+        {
+            var noTrustDomain = P12Request("RSA-2048");
+            noTrustDomain.TrustDomainId = notAnId;
+            (await Service().IssueAsync(noTrustDomain)).Error.ShouldBe($"Unknown or disabled trust domain '{notAnId}'.");
+        }
 
         await Should.ThrowAsync<OperatorAccessDeniedException>(
             () => Service(TestOperators.With(Permission.View)).IssueAsync(P12Request("RSA-2048")));
@@ -486,11 +503,12 @@ public class ClientIssuanceServiceTests
 
         var trustDomain = new TrustDomain
         {
-            Name = "Test TD", Enabled = true, ApiSoftwareP12 = softwareP12, ApiP12IncludesRoot = includesRoot,
+            PublicId = TrustDomainId, Name = "Test TD", Enabled = true, ApiSoftwareP12 = softwareP12, ApiP12IncludesRoot = includesRoot,
         };
         db.TrustDomains.Add(trustDomain);
         db.CertificateProfiles.Add(new CertificateProfile
         {
+            PublicId = ClientProfileId,
             Name = "Client",
             CertificateType = CertificateType.EndEntityClient,
             KeyAlgorithm = "RSA",
@@ -504,7 +522,7 @@ public class ClientIssuanceServiceTests
         });
         db.CertificateProfiles.Add(new CertificateProfile
         {
-            Name = "Intermediate", CertificateType = CertificateType.IntermediateCa, KeyAlgorithm = "RSA", KeySize = 2048,
+            PublicId = CaProfileId, Name = "Intermediate", CertificateType = CertificateType.IntermediateCa, KeyAlgorithm = "RSA", KeySize = 2048,
         });
         await db.SaveChangesAsync();
 

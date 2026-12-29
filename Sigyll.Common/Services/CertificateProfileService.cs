@@ -76,10 +76,6 @@ public class CertificateProfileService
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
-        // A name a merged profile had still leads to the profile it was merged into.
-        if (await CertificateProfileNames.TakenAsync(db, entity.Name, ct) is { } nameTaken)
-            throw new ArgumentException(nameTaken, nameof(entity));
-
         if (entity.Id > 0)
         {
             var existing = await db.CertificateProfiles.FindAsync([entity.Id], ct);
