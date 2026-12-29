@@ -45,7 +45,7 @@ The token endpoint is the exception: it answers with standard OAuth errors. See
 | 401 | `invalid-token` | No token, or one that is expired or not this portal's | Get a new token |
 | 401 | `invalid-dpop-proof` | The DPoP proof was not accepted | Make a new proof for this exact request |
 | 403 | `client-not-approved` | The app is pending or suspended | Ask the portal's staff |
-| 403 | `not-granted` | The app holds no grant for that trust domain and profile, or for that recipe in that trust domain | Ask the portal's staff for the grant |
+| 403 | `not-granted` | The app holds no grant for that trust domain and profile (or that recipe in that trust domain), the ids are not ones the CA has, or the trust domain no longer offers the profile | Send a pair that `GET /api/v1/profiles` or `GET /api/v1/recipes` lists. For one that is missing, ask the portal's staff |
 | 403 | `recipe-not-offered` | The trust domain no longer offers the recipe | Read `GET /api/v1/recipes` again |
 | 403 | `recipe-refused` | The CA does not let the recipe be run there; `detail` is its reason | Ask the portal's staff |
 | 403 | `name-not-allowed` | A name is not a URI under one of the app's prefixes; `detail` names the prefixes and the name | Ask for a name under a prefix |

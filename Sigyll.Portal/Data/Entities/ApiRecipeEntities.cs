@@ -20,10 +20,19 @@ public class ApiClientRecipeGrant
     public int ApiClientId { get; set; }
     public ApiClient ApiClient { get; set; } = null!;
 
-    /// <summary>The trust domain's name, as the CA's catalog gives it.</summary>
+    /// <summary>
+    /// Which trust domain, by the CA's id for it (<c>td_...</c>). This is what the grant goes by. Null only on a
+    /// grant made before ids whose trust domain the CA no longer has: such a grant gives nothing.
+    /// </summary>
+    public string? TrustDomainId { get; set; }
+
+    /// <summary>Which recipe, by the CA's id for it (<c>rcp_...</c>). Null as <see cref="TrustDomainId"/> is.</summary>
+    public string? RecipeId { get; set; }
+
+    /// <summary>What the trust domain was called when the grant was made. For people to read; nothing is looked up by it.</summary>
     public string TrustDomainName { get; set; } = string.Empty;
 
-    /// <summary>The recipe's name, as the CA's catalog gives it.</summary>
+    /// <summary>What the recipe was called when the grant was made. For people to read; nothing is looked up by it.</summary>
     public string RecipeName { get; set; } = string.Empty;
 
     /// <summary>The staff account that added it, and when.</summary>
@@ -56,6 +65,14 @@ public class ApiRecipeRun
     public int ApiClientId { get; set; }
     public ApiClient ApiClient { get; set; } = null!;
 
+    /// <summary>
+    /// The trust domain and the recipe that was run, by the CA's ids for them. Null only on a run from before ids
+    /// whose trust domain or recipe the CA no longer has.
+    /// </summary>
+    public string? TrustDomainId { get; set; }
+    public string? RecipeId { get; set; }
+
+    /// <summary>What they were called when the recipe was run. For people to read; nothing is looked up by them.</summary>
     public string TrustDomainName { get; set; } = string.Empty;
     public string RecipeName { get; set; } = string.Empty;
 

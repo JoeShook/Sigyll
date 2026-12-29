@@ -24,11 +24,11 @@ namespace Sigyll.Portal.Services.ApiAccess;
 /// <summary>What an API client sends to run a recipe (<c>POST /api/v1/recipes/run</c>).</summary>
 public sealed class RecipeRunOrder
 {
-    /// <summary>Required. With <c>recipe</c>, a pair from <c>GET /api/v1/recipes</c>.</summary>
-    public string? TrustDomain { get; set; }
+    /// <summary>Required. The trust domain's id (<c>td_...</c>). With <c>recipeId</c>, a pair from <c>GET /api/v1/recipes</c>.</summary>
+    public string? TrustDomainId { get; set; }
 
-    /// <summary>Required. The recipe, by its name or one of its former names.</summary>
-    public string? Recipe { get; set; }
+    /// <summary>Required. The recipe's id (<c>rcp_...</c>).</summary>
+    public string? RecipeId { get; set; }
 
     /// <summary>Required. 1 to 50 names: the names of the certificates that are expected to work.</summary>
     public List<CertificateOrderSan>? SubjectAltNames { get; set; }
@@ -57,7 +57,10 @@ public record RecipeCertificateView
     /// <summary>What the certificate is for, in the words of whoever wrote the recipe.</summary>
     public string? Description { get; init; }
 
-    /// <summary>The certificate profile it is made from.</summary>
+    /// <summary>The id of the certificate profile it is made from (<c>prof_...</c>). Null when the CA no longer has the profile.</summary>
+    public string? ProfileId { get; init; }
+
+    /// <summary>What that profile is called.</summary>
     public required string Profile { get; init; }
 
     /// <summary><c>EndEntityClient</c> or <c>EndEntityServer</c>.</summary>
@@ -150,10 +153,16 @@ public sealed record RecipeManifest
     /// <summary>The run's number, also in the <c>Recipe-Run-Id</c> header and in each certificate's <c>recipe.runId</c>.</summary>
     public required string RunId { get; init; }
 
-    /// <summary>The trust domain the run was made in.</summary>
+    /// <summary>The id of the trust domain the run was made in (<c>td_...</c>).</summary>
+    public string? TrustDomainId { get; init; }
+
+    /// <summary>What the trust domain was called when the recipe was run.</summary>
     public required string TrustDomain { get; init; }
 
-    /// <summary>The recipe's name when it was run.</summary>
+    /// <summary>The id of the recipe that was run (<c>rcp_...</c>).</summary>
+    public string? RecipeId { get; init; }
+
+    /// <summary>What the recipe was called when it was run.</summary>
     public required string Recipe { get; init; }
 
     /// <summary>The version of the recipe that was run: it goes up by one each time the recipe is changed.</summary>
@@ -225,7 +234,7 @@ public class ApiRecipeService(
         var result = new List<ApiRecipe>();
         foreach (var grant in grants)
         {
-            if (offered.FindRecipe(grant.TrustDomainName, grant.RecipeName) is not var (trustDomain, recipe)
+            if (offered.FindRecipeById(grant.TrustDomainId, grant.RecipeId) is not var (trustDomain, recipe)
                 || !trustDomain.ApiSoftwareP12)
                 continue;
 
@@ -233,7 +242,9 @@ public class ApiRecipeService(
             var required = certificates.SelectMany(c => c.SanTypes).Distinct().ToList();
             result.Add(new ApiRecipe
             {
+                TrustDomainId = trustDomain.Id!,
                 TrustDomain = trustDomain.Name,
+                RecipeId = recipe.Id!,
                 Recipe = recipe.Name,
                 Description = recipe.Description,
                 // Goes up by one each time the recipe is changed; a run's manifest says which version made it.
@@ -260,7 +271,8 @@ public class ApiRecipeService(
                 Certificates = [.. certificates],
             });
         }
-        return result;
+        // By what each is called now, which is what the answer shows.
+        return [.. result.OrderBy(r => r.TrustDomain, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Recipe, StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <summary>
@@ -281,24 +293,7 @@ public class ApiRecipeService(
             .FirstOrDefaultAsync(c => c.ClientId == clientId && c.Status == ApiClientStatus.Approved, ct)
             ?? throw new ApiProblemException(403, "client-not-approved", "The client is not approved.");
 
-        // A grant made under a name the recipe had covers a run asked for under the name it has now, and the other way.
-        var offered = await catalog.GetCatalogAsync(ct);
-        if (!client.RecipeGrants.Any(g => offered.SameTrustDomain(g.TrustDomainName, order.TrustDomain) && offered.SameRecipe(g.RecipeName, order.Recipe)))
-            throw new ApiProblemException(403, "not-granted", "The client may not run this recipe in this trust domain.",
-                "GET /api/v1/recipes lists the recipes the client may run.");
-
-        if (offered.FindRecipe(order.TrustDomain, order.Recipe) is not var (trustDomain, recipe))
-            throw new ApiProblemException(403, "recipe-not-offered", "The trust domain does not offer this recipe.",
-                "GET /api/v1/recipes lists the recipes the client may run.");
-        if (!trustDomain.ApiSoftwareP12)
-            throw new ApiProblemException(403, "server-made-key-not-allowed", "This trust domain does not make keys for API clients.",
-                "A recipe makes every key, so it cannot be run here.");
-
-        // The names of a certificate that is wrong on purpose are these with something added, so they stay inside the rule.
-        var nameRule = ApiNameRule.Of(client.UriPrefixes);
-        if (nameRule.FirstRefused(sans.Select(s => (s.Type, s.Value))) is { } refused)
-            throw new ApiProblemException(403, ApiNameRule.ProblemCode, "The client may not ask for that name.", nameRule.Refusal(refused));
-
+        // A repeat is answered from the record of the first time, before anything is asked of the catalog.
         // A run that was cut off would otherwise hold its key and count toward the limits for a day.
         var abandoned = now - ApiIssuanceService.AbandonedAfter;
         await db.ApiRecipeRuns
@@ -320,11 +315,34 @@ public class ApiRecipeService(
                 throw Repeat(earlier, requestHash);
         }
 
+        // The run and the grants refer to the trust domain and the recipe by id, whatever either is called now.
+        var (trustDomainId, recipeId) = (order.TrustDomainId!.Trim(), order.RecipeId!.Trim());
+        if (!client.RecipeGrants.Any(g => g.TrustDomainId == trustDomainId && g.RecipeId == recipeId))
+            throw new ApiProblemException(403, "not-granted", "The client may not run this recipe in this trust domain.",
+                "GET /api/v1/recipes lists the recipes the client may run, with the trustDomainId and recipeId to send.");
+
+        var offered = await catalog.GetCatalogAsync(ct);
+        if (offered.IsEmpty)
+            throw new ApiProblemException(502, "ca-unavailable", "The CA could not be reached.", "Nothing was issued. Try again later.");
+        if (offered.FindRecipeById(trustDomainId, recipeId) is not var (trustDomain, recipe))
+            throw new ApiProblemException(403, "recipe-not-offered", "The trust domain does not offer this recipe.",
+                "GET /api/v1/recipes lists the recipes the client may run.");
+        if (!trustDomain.ApiSoftwareP12)
+            throw new ApiProblemException(403, "server-made-key-not-allowed", "This trust domain does not make keys for API clients.",
+                "A recipe makes every key, so it cannot be run here.");
+
+        // The names of a certificate that is wrong on purpose are these with something added, so they stay inside the rule.
+        var nameRule = ApiNameRule.Of(client.UriPrefixes);
+        if (nameRule.FirstRefused(sans.Select(s => (s.Type, s.Value))) is { } refused)
+            throw new ApiProblemException(403, ApiNameRule.ProblemCode, "The client may not ask for that name.", nameRule.Refusal(refused));
+
         await ApiLimitCheck.DemandAsync(db, limits.Value, client, now, ct);
 
         var run = new ApiRecipeRun
         {
             ApiClientId = client.Id,
+            TrustDomainId = trustDomain.Id,
+            RecipeId = recipe.Id,
             TrustDomainName = trustDomain.Name,
             RecipeName = recipe.Name,
             Requester = ApiIssuanceService.Clean(order.Requester),
@@ -352,6 +370,8 @@ public class ApiRecipeService(
         {
             result = await ca.RunRecipeForClientAsync(new RecipeRunApiRequest
             {
+                TrustDomainId = run.TrustDomainId,
+                RecipeId = run.RecipeId,
                 TrustDomainName = run.TrustDomainName,
                 RecipeName = run.RecipeName,
                 ClientRef = clientRef,
@@ -388,6 +408,7 @@ public class ApiRecipeService(
             var record = new ApiCertificate
             {
                 ApiClientId = client.Id,
+                TrustDomainId = run.TrustDomainId,
                 TrustDomainName = run.TrustDomainName,
                 Requester = run.Requester,
                 ServerMadeKey = true,
@@ -433,7 +454,9 @@ public class ApiRecipeService(
         var manifest = new RecipeManifest
         {
             RunId = run.Id.ToString(CultureInfo.InvariantCulture),
+            TrustDomainId = run.TrustDomainId,
             TrustDomain = run.TrustDomainName,
+            RecipeId = run.RecipeId,
             Recipe = run.RecipeName,
             RecipeVersion = result.RecipeVersion,
             Description = recipe.Description,
@@ -471,6 +494,7 @@ public class ApiRecipeService(
         var made = Made(entry);
         var revoked = made && entry.RevokedAt is not null;
 
+        record.ProfileId = described.ProfileId;
         record.ProfileName = entry.ProfileName;
         record.KeyAlgorithm = issued.KeyAlgorithm ?? described.KeyAlgorithm;
         record.SubjectAltNames = JsonSerializer.Serialize(entry.SubjectAltNames.Select(s => new { type = s.Type, value = s.Value }), Json);
@@ -502,6 +526,7 @@ public class ApiRecipeService(
         {
             Label = entry.Label,
             Description = entry.Description,
+            ProfileId = described.ProfileId,
             Profile = entry.ProfileName,
             CertificateType = described.CertificateType,
             KeyAlgorithm = issued.KeyAlgorithm ?? described.KeyAlgorithm,
@@ -535,12 +560,14 @@ public class ApiRecipeService(
     /// <summary>The same with the name of its P12, as the list of recipes gives it.</summary>
     private static ApiRecipeCertificate Listed(CatalogRecipeEntry entry, CatalogResponse offered)
     {
-        var profile = offered.Profiles.FirstOrDefault(p => p.Name == entry.ProfileName);
+        // By id; by name only for an entry the catalog no longer has, which is made up from the CA's answer and has no id.
+        var profile = offered.ProfileById(entry.ProfileId) ?? offered.Profiles.FirstOrDefault(p => p.Name == entry.ProfileName);
         return new ApiRecipeCertificate
         {
             FileName = FileName(entry.Label),
             Label = entry.Label,
             Description = entry.Description,
+            ProfileId = profile?.Id,
             Profile = entry.ProfileName,
             CertificateType = profile?.CertificateType,
             KeyAlgorithm = string.IsNullOrEmpty(entry.KeyAlgorithm) ? null : entry.KeyAlgorithm,
@@ -598,8 +625,8 @@ public class ApiRecipeService(
     /// <summary>Checks the shape of a run and returns its names for the CA. The CA checks what they mean.</summary>
     private static List<ApiSanEntry> Validate(RecipeRunOrder order)
     {
-        if (string.IsNullOrWhiteSpace(order.TrustDomain)) throw Invalid("trustDomain is required.");
-        if (string.IsNullOrWhiteSpace(order.Recipe)) throw Invalid("recipe is required.");
+        if (string.IsNullOrWhiteSpace(order.TrustDomainId)) throw Invalid("trustDomainId is required: the trust domain's id, as GET /api/v1/recipes gives it.");
+        if (string.IsNullOrWhiteSpace(order.RecipeId)) throw Invalid("recipeId is required: the recipe's id, as GET /api/v1/recipes gives it.");
         if (order.SubjectAltNames is not { Count: >= MinSans }) throw Invalid("subjectAltNames needs at least one entry.");
         if (order.SubjectAltNames.Count > MaxSans) throw Invalid($"subjectAltNames can hold at most {MaxSans} entries.");
         if (order.SubjectAltNames.Any(s => s is null || string.IsNullOrWhiteSpace(s.Type) || string.IsNullOrWhiteSpace(s.Value) || s.Value.Length > 2000))
@@ -618,7 +645,7 @@ public class ApiRecipeService(
     {
         var canonical = JsonSerializer.Serialize(new
         {
-            order.TrustDomain, order.Recipe, order.SubjectAltNames, order.Requester, order.Subject,
+            order.TrustDomainId, order.RecipeId, order.SubjectAltNames, order.Requester, order.Subject,
         }, Json);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }

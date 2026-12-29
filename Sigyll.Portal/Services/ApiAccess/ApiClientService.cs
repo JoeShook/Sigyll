@@ -204,39 +204,38 @@ public class ApiClientService(IServiceScopeFactory scopes)
         DecideAsync(staff, id, ApiClientStatus.Suspended, PortalAuditActions.ApiClientSuspended, "suspended", ct);
 
     /// <summary>
-    /// Lets a client ask for certificates from one trust domain and certificate profile, both named as the CA's
-    /// catalog names them. Staff only.
+    /// Lets a client ask for certificates from one trust domain and certificate profile, each given by the id the
+    /// CA's catalog gives it. Staff only.
     /// </summary>
-    public async Task GrantAsync(ClaimsPrincipal staff, int id, string? trustDomain, string? profile, CancellationToken ct = default)
+    public async Task GrantAsync(ClaimsPrincipal staff, int id, string? trustDomainId, string? profileId, CancellationToken ct = default)
     {
         var actor = DemandStaff(staff);
-        trustDomain = trustDomain?.Trim();
-        profile = profile?.Trim();
-        if (string.IsNullOrEmpty(trustDomain) || string.IsNullOrEmpty(profile))
+        if (string.IsNullOrWhiteSpace(trustDomainId) || string.IsNullOrWhiteSpace(profileId))
             throw new ApiClientException("Choose a trust domain and a certificate profile.");
 
         await using var scope = scopes.CreateAsyncScope();
         var catalog = await scope.ServiceProvider.GetRequiredService<CatalogService>().GetCatalogAsync(ct);
-        if (catalog.Find(trustDomain, profile) is not var (_, offered))
+        if (catalog.FindById(trustDomainId.Trim(), profileId.Trim()) is not var (trustDomain, profile))
             throw new ApiClientException("The CA does not offer that trust domain and certificate profile.");
-        // Kept under the name the profile has now, should it be asked for by the name of one merged into it.
-        profile = offered.Name;
 
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         var client = await db.ApiClients.Include(c => c.Grants).FirstOrDefaultAsync(c => c.Id == id, ct)
             ?? throw new ApiClientException("That app no longer exists.");
-        if (client.Grants.Any(g => catalog.SameTrustDomain(g.TrustDomainName, trustDomain) && catalog.SameProfile(g.ProfileName, profile)))
+        // A grant of a profile since merged into this one is a grant of this one.
+        if (client.Grants.Any(g => g.TrustDomainId == trustDomain.Id && ReferenceEquals(catalog.ProfileById(g.ProfileId), profile)))
             throw new ApiClientException("The app already has that.");
 
         client.Grants.Add(new ApiClientGrant
         {
-            TrustDomainName = trustDomain, ProfileName = profile, GrantedBy = actor, GrantedAt = DateTime.UtcNow,
+            TrustDomainId = trustDomain.Id, ProfileId = profile.Id,
+            TrustDomainName = trustDomain.Name, ProfileName = profile.Name, GrantedBy = actor, GrantedAt = DateTime.UtcNow,
         });
         client.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
 
         await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientGrantAdded, await OwnerAsync(db, client, ct),
-            $"API client {client.ClientId} ('{client.Name}') may now ask for '{profile}' certificates in '{trustDomain}'.");
+            $"API client {client.ClientId} ('{client.Name}') may now ask for '{profile.Name}' certificates in '{trustDomain.Name}' " +
+            $"({profile.Id} in {trustDomain.Id}).");
     }
 
     /// <summary>Takes one trust domain and certificate profile away from a client. Staff only.</summary>
@@ -262,34 +261,34 @@ public class ApiClientService(IServiceScopeFactory scopes)
     /// <summary>
     /// Lets a client run one recipe in one trust domain. Staff only, and only a recipe the CA offers there.
     /// </summary>
-    public async Task GrantRecipeAsync(ClaimsPrincipal staff, int id, string? trustDomain, string? recipe, CancellationToken ct = default)
+    public async Task GrantRecipeAsync(ClaimsPrincipal staff, int id, string? trustDomainId, string? recipeId, CancellationToken ct = default)
     {
         var actor = DemandStaff(staff);
-        trustDomain = trustDomain?.Trim();
-        recipe = recipe?.Trim();
-        if (string.IsNullOrEmpty(trustDomain) || string.IsNullOrEmpty(recipe))
+        if (string.IsNullOrWhiteSpace(trustDomainId) || string.IsNullOrWhiteSpace(recipeId))
             throw new ApiClientException("Choose a trust domain and a recipe.");
 
         await using var scope = scopes.CreateAsyncScope();
         var catalog = await scope.ServiceProvider.GetRequiredService<CatalogService>().GetCatalogAsync(ct);
-        if (catalog.FindRecipe(trustDomain, recipe) is null)
+        if (catalog.FindRecipeById(trustDomainId.Trim(), recipeId.Trim()) is not var (trustDomain, recipe))
             throw new ApiClientException("The CA does not offer that recipe in that trust domain.");
 
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         var client = await db.ApiClients.Include(c => c.RecipeGrants).FirstOrDefaultAsync(c => c.Id == id, ct)
             ?? throw new ApiClientException("That app no longer exists.");
-        if (client.RecipeGrants.Any(g => catalog.SameTrustDomain(g.TrustDomainName, trustDomain) && catalog.SameRecipe(g.RecipeName, recipe)))
+        if (client.RecipeGrants.Any(g => g.TrustDomainId == trustDomain.Id && g.RecipeId == recipe.Id))
             throw new ApiClientException("The app already has that.");
 
         client.RecipeGrants.Add(new ApiClientRecipeGrant
         {
-            TrustDomainName = trustDomain, RecipeName = recipe, GrantedBy = actor, GrantedAt = DateTime.UtcNow,
+            TrustDomainId = trustDomain.Id, RecipeId = recipe.Id,
+            TrustDomainName = trustDomain.Name, RecipeName = recipe.Name, GrantedBy = actor, GrantedAt = DateTime.UtcNow,
         });
         client.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
 
         await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientRecipeGranted, await OwnerAsync(db, client, ct),
-            $"API client {client.ClientId} ('{client.Name}') may now run recipe '{recipe}' in '{trustDomain}'.");
+            $"API client {client.ClientId} ('{client.Name}') may now run recipe '{recipe.Name}' in '{trustDomain.Name}' " +
+            $"({recipe.Id} in {trustDomain.Id}).");
     }
 
     /// <summary>Takes one recipe in one trust domain away from a client. Staff only.</summary>

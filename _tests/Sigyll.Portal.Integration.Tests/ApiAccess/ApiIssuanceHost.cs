@@ -18,6 +18,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Sigyll.Contracts;
@@ -60,71 +61,104 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
         HandleCookies = true,
     });
 
-    /// <summary>
-    /// The CA changes what <paramref name="trustDomain"/> offers to <paramref name="profiles"/>, and the portal
-    /// reads the catalog again now, not when its copy runs out.
-    /// </summary>
-    public async Task CaOffersAsync(string trustDomain, params string[] profiles)
+    /// <summary>The portal reads the catalog again now, not when its copy runs out.</summary>
+    public Task CatalogChangedAsync() =>
+        WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+
+    /// <summary>The CA changes what the trust domain offers to these profiles, all by id, and the portal reads the catalog again now.</summary>
+    public Task CaOffersAsync(string trustDomainId, params string[] profileIds)
     {
-        Ca.ProfileNames[trustDomain] = [.. profiles];
-        await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+        Ca.OfferedProfiles[trustDomainId] = [.. profileIds];
+        return CatalogChangedAsync();
+    }
+
+    /// <summary>The CA sends the trust domain without a list of profiles, as one from before those lists does: it offers them all.</summary>
+    public Task CaSendsNoProfileListAsync(string trustDomainId)
+    {
+        Ca.OfferedProfiles.TryRemove(trustDomainId, out _);
+        return CatalogChangedAsync();
     }
 
     /// <summary>
     /// The CA's client profile allows <paramref name="keys"/>, the first its default, and the portal reads the
     /// catalog again now. With none, the CA says nothing about keys, as one from before profiles listed them.
     /// </summary>
-    public async Task CaAllowsKeysAsync(params string[] keys)
+    public Task CaAllowsKeysAsync(params string[] keys)
     {
-        Ca.ClientAllowedKeys = keys.Length == 0 ? null : [.. keys];
-        await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+        var profile = Ca.Profiles.Single(p => p.Id == FakeIssuingCa.ClientProfileId);
+        profile.AllowedKeys = keys.Length == 0 ? null : [.. keys];
+        profile.DefaultKey = profile.AllowedKeys?[0];
+        return CatalogChangedAsync();
     }
 
-    /// <summary>The CA merged profiles of these names into its client profile, and the portal reads the catalog again now.</summary>
-    public async Task CaMergedIntoClientAsync(params string[] formerNames)
+    /// <summary>
+    /// The CA merges one profile into another, both by id: the first is gone, and the other answers to its id and
+    /// its name and is offered where it was. The portal reads the catalog again now.
+    /// </summary>
+    public Task CaMergesProfileAsync(string fromId, string intoId)
     {
-        Ca.ClientFormerNames = [.. formerNames];
-        await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+        var from = Ca.Profiles.Single(p => p.Id == fromId);
+        var into = Ca.Profiles.Single(p => p.Id == intoId);
+        Ca.Profiles.Remove(from);
+        into.FormerIds.AddRange([from.Id!, .. from.FormerIds]);
+        into.FormerNames.AddRange([from.Name, .. from.FormerNames]);
+        foreach (var offered in Ca.OfferedProfiles.Values)
+        {
+            if (offered.Remove(fromId) && !offered.Contains(intoId))
+                offered.Add(intoId);
+        }
+        return CatalogChangedAsync();
     }
 
-    /// <summary>The CA's software trust domain had these names before, and the portal reads the catalog again now.</summary>
-    public async Task CaRenamedSoftwareTrustFromAsync(params string[] formerNames)
+    /// <summary>The CA renames a profile, whose id stays, and the portal reads the catalog again now.</summary>
+    public Task CaRenamesProfileAsync(string id, string to)
     {
-        Ca.SoftwareTrustFormerNames = [.. formerNames];
-        await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+        Ca.Profiles.Single(p => p.Id == id).Name = to;
+        return CatalogChangedAsync();
+    }
+
+    /// <summary>The CA renames a trust domain, whose id stays, and the portal reads the catalog again now.</summary>
+    public Task CaRenamesTrustDomainAsync(string id, string to)
+    {
+        var trustDomain = Ca.TrustDomains.Single(t => t.Id == id);
+        trustDomain.FormerNames.Add(trustDomain.Name);
+        trustDomain.Name = to;
+        return CatalogChangedAsync();
     }
 
     /// <summary>The CA changes a recipe, which makes it the next version, and the portal reads the catalog again now.</summary>
-    public async Task CaChangesRecipeAsync(string name, Action<CatalogRecipe> change)
+    public Task CaChangesRecipeAsync(string id, Action<CatalogRecipe> change)
     {
-        var recipe = Ca.Recipes.Single(r => r.Name == name);
+        var recipe = Ca.Recipes.Single(r => r.Id == id);
         FakeIssuingCa.Stamp(recipe);
         change(recipe);
         recipe.Version++;
         recipe.ChangedAt = DateTime.UtcNow;
-        await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+        return CatalogChangedAsync();
     }
 
-    /// <summary>The CA renames a recipe, which goes on answering to the name it had, and the portal reads the catalog again now.</summary>
-    public async Task CaRenamesRecipeAsync(string from, string to)
+    /// <summary>The CA renames a recipe, whose id stays, and the portal reads the catalog again now.</summary>
+    public Task CaRenamesRecipeAsync(string id, string to)
     {
-        var recipe = Ca.Recipes.Single(r => r.Name == from);
+        var recipe = Ca.Recipes.Single(r => r.Id == id);
+        recipe.FormerNames.Add(recipe.Name);
         recipe.Name = to;
-        recipe.FormerNames.Add(from);
-        foreach (var offered in Ca.RecipeNames.Values)
-        {
-            var at = offered.IndexOf(from);
-            if (at >= 0) offered[at] = to;
-        }
-        await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+        return CatalogChangedAsync();
     }
 
-    /// <summary>The CA changes which recipes <paramref name="trustDomain"/> offers, and the portal reads the catalog again now.</summary>
-    public async Task CaOffersRecipesAsync(string trustDomain, params string[] recipes)
+    /// <summary>The CA changes which recipes the trust domain offers, all by id, and the portal reads the catalog again now.</summary>
+    public Task CaOffersRecipesAsync(string trustDomainId, params string[] recipeIds)
     {
-        Ca.RecipeNames[trustDomain] = [.. recipes];
-        await WithAsync<CatalogService>(catalog => { catalog.Invalidate(); return Task.CompletedTask; });
+        Ca.OfferedRecipes[trustDomainId] = [.. recipeIds];
+        return CatalogChangedAsync();
     }
+
+    /// <summary>
+    /// Waits until this portal has given older rows their ids, which it does once when it starts. A test that makes
+    /// such rows waits first, so that what fills them is what the test calls.
+    /// </summary>
+    public Task ReferenceIdsFilledAsync() =>
+        _factory.Services.GetServices<IHostedService>().OfType<ApiReferenceIds>().Single().ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(20));
 
     public static ClaimsPrincipal Staff { get; } = Principal("staff-id", "ra@example.test", "RA");
     public static ClaimsPrincipal Admin { get; } = Principal("admin-id", "admin@example.test", "PortalAdmin");
@@ -144,9 +178,9 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
 
     /// <summary>
     /// A registered, approved app holding a token, granted each of <paramref name="grants"/>
-    /// (trust domain, profile).
+    /// (trust domain, profile), both by id.
     /// </summary>
-    public async Task<TestApiClient> ClientAsync(params (string TrustDomain, string Profile)[] grants)
+    public async Task<TestApiClient> ClientAsync(params (string TrustDomainId, string ProfileId)[] grants)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var (client, email) = await RegisterAsync(key, grants);
@@ -171,15 +205,15 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
     /// An app registered with <paramref name="key"/> as a self-signed certificate, approved, and granted each of
     /// <paramref name="grants"/>. It holds no token: that is for whoever has the key to get.
     /// </summary>
-    public async Task<(ApiClient Client, string OwnerEmail)> RegisterAsync(ECDsa key, params (string TrustDomain, string Profile)[] grants)
+    public async Task<(ApiClient Client, string OwnerEmail)> RegisterAsync(ECDsa key, params (string TrustDomainId, string ProfileId)[] grants)
     {
         var email = $"owner-{Guid.NewGuid():N}@example.test";
         await _app.CreateUserAsync(email);
         var owner = Principal((await _app.FindUserAsync(email))!.Id, email);
         var client = await WithAsync<ApiClientService, ApiClient>(s => s.RegisterAsync(owner, "Test app", TestKeys.Certificate(key)));
         await WithAsync<ApiClientService>(s => s.ApproveAsync(Staff, client.Id));
-        foreach (var (trustDomain, profile) in grants)
-            await WithAsync<ApiClientService>(s => s.GrantAsync(Staff, client.Id, trustDomain, profile));
+        foreach (var (trustDomainId, profileId) in grants)
+            await WithAsync<ApiClientService>(s => s.GrantAsync(Staff, client.Id, trustDomainId, profileId));
         return (client, email);
     }
 
@@ -258,7 +292,8 @@ public sealed record ApiReply(HttpStatusCode Status, string Body, HttpResponseHe
 /// <summary>
 /// Stands in for the CA's RA API for API clients: a catalog of three trust domains (one makes keys, one makes keys
 /// and puts the root in the P12, one takes CSRs only) and two profiles, issuance under a root and an intermediate
-/// made for the test run, and revocation by serial number.
+/// made for the test run, and revocation by serial number. Like the real one it goes by the ids it is sent; a
+/// request without them is refused, whatever names it carries.
 /// </summary>
 public sealed class FakeIssuingCa : HttpMessageHandler
 {
@@ -267,6 +302,15 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     public const string CsrTrust = "Csr Trust";
     public const string ClientProfile = "Client";
     public const string ServerProfile = "TLS Server";
+
+    public const string SoftwareTrustId = "td_software-trust";
+    public const string RootTrustId = "td_root-trust";
+    public const string CsrTrustId = "td_csr-trust";
+    public const string ClientProfileId = "prof_client";
+    public const string ServerProfileId = "prof_tls-server";
+    public const string TestSetId = "rcp_client-test-set";
+    public const string UntrustedSetId = "rcp_untrusted-issuer-set";
+
     public const int MaxValidityDays = 365;
 
     private readonly ECDsa _intermediateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -295,23 +339,58 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     /// <summary>Every revocation request received, oldest first.</summary>
     public ConcurrentQueue<ClientRevocationApiRequest> Revocations { get; } = new();
 
+    /// <summary>The trust domains the CA has. What each offers is in <see cref="OfferedProfiles"/> and <see cref="OfferedRecipes"/>.</summary>
+    public List<CatalogTrustDomain> TrustDomains { get; } =
+    [
+        new CatalogTrustDomain { Id = SoftwareTrustId, Name = SoftwareTrust, Enabled = true, ApiSoftwareP12 = true },
+        new CatalogTrustDomain { Id = RootTrustId, Name = RootTrust, Enabled = true, ApiSoftwareP12 = true, ApiP12IncludesRoot = true },
+        new CatalogTrustDomain { Id = CsrTrustId, Name = CsrTrust, Enabled = true },
+    ];
+
+    /// <summary>The profiles the CA has. The client one says nothing about keys, as an older CA's does not, until a test says otherwise.</summary>
+    public List<CatalogProfile> Profiles { get; } =
+    [
+        new CatalogProfile
+        {
+            Id = ClientProfileId, Name = ClientProfile, Description = "Client certificates", CertificateType = "EndEntityClient",
+            AllowedSanTypes = "URI;DNS", ValidityDays = MaxValidityDays,
+        },
+        new CatalogProfile { Id = ServerProfileId, Name = ServerProfile, CertificateType = "EndEntityServer", AllowedSanTypes = "DNS", ValidityDays = 90 },
+    ];
+
     /// <summary>
-    /// The profiles each trust domain offers. A trust domain that is not here is sent without a list, as a CA from
-    /// before trust domains had their own profiles sends it, and offers both profiles.
+    /// The profiles each trust domain offers, all by id. A trust domain that is not here is sent without a list, as
+    /// a CA from before trust domains had their own profiles sends it, and offers every profile.
     /// </summary>
-    public ConcurrentDictionary<string, List<string>> ProfileNames { get; } = new();
+    public ConcurrentDictionary<string, List<string>> OfferedProfiles { get; } = new(
+        new[] { SoftwareTrustId, RootTrustId, CsrTrustId }.Select(id => KeyValuePair.Create(id, new List<string> { ClientProfileId, ServerProfileId })));
 
-    /// <summary>The keys the client profile allows, default first; null for a CA that does not say.</summary>
-    public List<string>? ClientAllowedKeys { get; set; }
+    /// <summary>The trust domain a request means: the one with the id it carries.</summary>
+    private CatalogTrustDomain? TrustDomainOf(string? id) => TrustDomains.FirstOrDefault(t => t.Id == id);
 
-    /// <summary>The names of profiles the CA has merged into the client profile; none unless a test says so.</summary>
-    public List<string> ClientFormerNames { get; set; } = [];
+    /// <summary>The profile a request means: the one with the id it carries, or the one that was merged into.</summary>
+    private CatalogProfile? ProfileOf(string? id) =>
+        id is null ? null : Profiles.FirstOrDefault(p => p.Id == id) ?? Profiles.FirstOrDefault(p => p.FormerIds.Contains(id));
 
-    /// <summary>The names the software trust domain had before a rename, which it still answers to; none unless a test says so.</summary>
-    public List<string> SoftwareTrustFormerNames { get; set; } = [];
-
-    /// <summary>The name the CA has for a trust domain it is asked for by a name it had.</summary>
-    private string NameNow(string trustDomain) => SoftwareTrustFormerNames.Contains(trustDomain) ? SoftwareTrust : trustDomain;
+    /// <summary>The catalog as it is now: what is offered where, by id and by the name each thing has.</summary>
+    private CatalogResponse Catalog()
+    {
+        foreach (var trustDomain in TrustDomains)
+        {
+            trustDomain.ProfileIds = OfferedProfiles.GetValueOrDefault(trustDomain.Id!);
+            trustDomain.ProfileNames = trustDomain.ProfileIds?.Select(id => ProfileOf(id)!.Name).ToList();
+            trustDomain.RecipeIds = OfferedRecipes.GetValueOrDefault(trustDomain.Id!) ?? [];
+            trustDomain.RecipeNames = [.. trustDomain.RecipeIds.Select(id => Recipes.Single(r => r.Id == id).Name)];
+        }
+        foreach (var entry in Recipes.SelectMany(r => r.Entries))
+            entry.ProfileName = ProfileOf(entry.ProfileId)!.Name;
+        return new CatalogResponse
+        {
+            TrustDomains = TrustDomains,
+            Recipes = [.. Recipes.Where(r => OfferedRecipes.Values.Any(ids => ids.Contains(r.Id!))).Select(Stamp)],
+            Profiles = Profiles,
+        };
+    }
 
     public static string NotOffered(string profile, string trustDomain) =>
         $"Certificate Profile '{profile}' is not offered in Trust Domain '{trustDomain}'. Add it in the trust domain's settings.";
@@ -320,24 +399,24 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     public const string UntrustedSet = "Untrusted issuer set";
     public const string UntrustedDescription = "The certificate is signed by a CA made for it and thrown away.";
 
-    /// <summary>The recipes the CA has. None is offered anywhere until a test puts it in <see cref="RecipeNames"/>.</summary>
+    /// <summary>The recipes the CA has. None is offered anywhere until a test puts it in <see cref="OfferedRecipes"/>.</summary>
     public List<CatalogRecipe> Recipes { get; } =
     [
         new CatalogRecipe
         {
-            Name = TestSet, Description = "Client certificates that work and some that should be refused.",
+            Id = TestSetId, Name = TestSet, Description = "Client certificates that work and some that should be refused.",
             Entries =
             [
-                new CatalogRecipeEntry { Label = "good-ec", Description = "A good one.", ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30 },
-                new CatalogRecipeEntry { Label = "good-rsa", ProfileName = ClientProfile, KeyAlgorithm = "RSA-2048", ValidityDays = MaxValidityDays },
+                new CatalogRecipeEntry { Label = "good-ec", Description = "A good one.", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30 },
+                new CatalogRecipeEntry { Label = "good-rsa", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "RSA-2048", ValidityDays = MaxValidityDays },
                 new CatalogRecipeEntry
                 {
-                    Label = "revoked", Description = "Revoked as soon as it is made.", ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256",
+                    Label = "revoked", Description = "Revoked as soon as it is made.", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256",
                     ValidityDays = 30, Fault = "revoked", FaultDescription = "The certificate is revoked straight after it is issued.",
                 },
                 new CatalogRecipeEntry
                 {
-                    Label = "expired", ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P384",
+                    Label = "expired", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P384",
                     ValidityDays = 30, Fault = "expired", FaultDescription = "The certificate's validity ended a day ago.",
                 },
             ],
@@ -347,20 +426,20 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     /// <summary>Added to <see cref="Recipes"/> by a test that wants a certificate no CA can revoke.</summary>
     public static CatalogRecipe UntrustedRecipe() => new()
     {
-        Name = UntrustedSet, Description = "One that works and one from a CA no one trusts.",
+        Id = UntrustedSetId, Name = UntrustedSet, Description = "One that works and one from a CA no one trusts.",
         Entries =
         [
-            new CatalogRecipeEntry { Label = "good", ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30 },
+            new CatalogRecipeEntry { Label = "good", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30 },
             new CatalogRecipeEntry
             {
-                Label = "untrusted", ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30,
+                Label = "untrusted", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30,
                 Fault = RecipeFaultCodes.Untrusted, FaultDescription = UntrustedDescription,
             },
         ],
     };
 
-    /// <summary>The recipes each trust domain offers, by name.</summary>
-    public ConcurrentDictionary<string, List<string>> RecipeNames { get; } = new();
+    /// <summary>The recipes each trust domain offers, all by id.</summary>
+    public ConcurrentDictionary<string, List<string>> OfferedRecipes { get; } = new();
 
     /// <summary>Every run of a recipe received, oldest first.</summary>
     public ConcurrentQueue<RecipeRunApiRequest> RecipeRuns { get; } = new();
@@ -374,48 +453,34 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     /// <summary>When set, issuance is refused with this reason.</summary>
     public string? RefuseWith { get; set; }
 
-    /// <summary>When set, the CA cannot be reached.</summary>
+    /// <summary>When set, the CA cannot be reached, except for its catalog: the portal has that from before.</summary>
     public bool Down { get; set; }
+
+    /// <summary>When set, the catalog cannot be read either.</summary>
+    public bool CatalogDown { get; set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         var path = request.RequestUri!.AbsolutePath;
-        if (Down && path != "/api/ra/catalog")
+        if (path == "/api/ra/catalog" ? CatalogDown : Down)
             throw new HttpRequestException("The CA is down.");
 
         switch (path)
         {
             case "/api/ra/catalog":
-                return Json(HttpStatusCode.OK, new CatalogResponse
-                {
-                    TrustDomains =
-                    [
-                        new CatalogTrustDomain { Name = SoftwareTrust, FormerNames = [.. SoftwareTrustFormerNames], Enabled = true, ApiSoftwareP12 = true, ProfileNames = ProfileNames.GetValueOrDefault(SoftwareTrust), RecipeNames = RecipeNames.GetValueOrDefault(SoftwareTrust) ?? [] },
-                        new CatalogTrustDomain { Name = RootTrust, Enabled = true, ApiSoftwareP12 = true, ApiP12IncludesRoot = true, ProfileNames = ProfileNames.GetValueOrDefault(RootTrust), RecipeNames = RecipeNames.GetValueOrDefault(RootTrust) ?? [] },
-                        new CatalogTrustDomain { Name = CsrTrust, Enabled = true, ProfileNames = ProfileNames.GetValueOrDefault(CsrTrust), RecipeNames = RecipeNames.GetValueOrDefault(CsrTrust) ?? [] },
-                    ],
-                    Recipes = [.. Recipes.Where(r => RecipeNames.Values.Any(names => names.Contains(r.Name))).Select(Stamp)],
-                    Profiles =
-                    [
-                        new CatalogProfile
-                        {
-                            Name = ClientProfile, Description = "Client certificates", CertificateType = "EndEntityClient",
-                            AllowedSanTypes = "URI;DNS", ValidityDays = MaxValidityDays,
-                            AllowedKeys = ClientAllowedKeys, DefaultKey = ClientAllowedKeys?[0],
-                            FormerNames = [.. ClientFormerNames],
-                        },
-                        new CatalogProfile { Name = ServerProfile, CertificateType = "EndEntityServer", AllowedSanTypes = "DNS", ValidityDays = 90 },
-                    ],
-                });
+                return Json(HttpStatusCode.OK, Catalog());
 
             case "/api/ra/issue-for-client":
                 var issue = (await request.Content!.ReadFromJsonAsync<ClientIssuanceApiRequest>(ct))!;
                 Requests.Enqueue(issue);
                 if (RefuseWith is not null)
                     return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(RefuseWith));
-                if (ProfileNames.TryGetValue(NameNow(issue.TrustDomainName), out var offered) && !offered.Contains(issue.ProfileName))
-                    return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(NotOffered(issue.ProfileName, issue.TrustDomainName)));
-                if (issue.CsrPem is null && issue.TrustDomainName == CsrTrust)
+                if (TrustDomainOf(issue.TrustDomainId) is not { } trustDomain || ProfileOf(issue.ProfileId) is not { } profile)
+                    return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(
+                        $"There is no trust domain '{issue.TrustDomainId}' or no certificate profile '{issue.ProfileId}'."));
+                if (OfferedProfiles.TryGetValue(trustDomain.Id!, out var offered) && !offered.Contains(profile.Id!))
+                    return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(NotOffered(profile.Name, trustDomain.Name)));
+                if (issue.CsrPem is null && !trustDomain.ApiSoftwareP12)
                     return Json(HttpStatusCode.Forbidden, ClientIssuanceApiResult.Failure(
                         "This trust domain does not make keys for API clients. Send a CSR.", refused: true));
                 return Json(HttpStatusCode.OK, Issue(issue));
@@ -425,8 +490,8 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 RecipeRuns.Enqueue(run);
                 if (RefuseRecipeWith is not null)
                     return Json(HttpStatusCode.BadRequest, RecipeRunApiResult.Failure(RefuseRecipeWith));
-                var recipe = Recipes.FirstOrDefault(r => r.Name == run.RecipeName);
-                if (recipe is null || RecipeNames.GetValueOrDefault(NameNow(run.TrustDomainName))?.Contains(run.RecipeName) != true)
+                var recipe = Recipes.FirstOrDefault(r => r.Id == run.RecipeId);
+                if (recipe is null || run.TrustDomainId is null || OfferedRecipes.GetValueOrDefault(run.TrustDomainId)?.Contains(recipe.Id!) != true)
                     return Json(HttpStatusCode.Forbidden, RecipeRunApiResult.Failure(
                         $"Recipe '{run.RecipeName}' is not offered in Trust Domain '{run.TrustDomainName}'. Offer it in the trust domain's settings.", refused: true));
                 return Json(HttpStatusCode.OK, Run(run, recipe));
@@ -447,7 +512,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     /// <summary>What a real CA's fingerprint stands for, near enough: what the entry says.</summary>
     public static string Fingerprint(CatalogRecipeEntry entry) =>
         Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
-            $"{entry.Label}|{entry.ProfileName}|{entry.KeyAlgorithm}|{entry.ValidityDays}|{entry.Fault}")))[..16];
+            $"{entry.Label}|{entry.ProfileId}|{entry.KeyAlgorithm}|{entry.ValidityDays}|{entry.Fault}")))[..16];
 
     /// <summary>Gives a recipe its first version and every entry its fingerprint as the entry is now.</summary>
     public static CatalogRecipe Stamp(CatalogRecipe recipe)
@@ -485,6 +550,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
             }
             made.Certificate = Issue(new ClientIssuanceApiRequest
             {
+                TrustDomainId = run.TrustDomainId, ProfileId = entry.ProfileId,
                 TrustDomainName = run.TrustDomainName, ProfileName = entry.ProfileName, KeyAlgorithm = entry.KeyAlgorithm,
                 P12Password = run.P12Password, Subject = run.Subject, RequestedSans = names, ValidityDays = entry.ValidityDays,
             });
@@ -562,7 +628,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
         {
             using var withKey = attachKey(leaf);
             var contents = new X509Certificate2Collection { withKey, Intermediate.CopyPublicOnly() };
-            if (issue.TrustDomainName == RootTrust)
+            if (TrustDomainOf(issue.TrustDomainId)!.ApiP12IncludesRoot)
                 contents.Add(Root);
             p12 = Convert.ToBase64String(contents.ExportPkcs12(Pkcs12ExportPbeParameters.Pbes2Aes256Sha256, issue.P12Password));
         }

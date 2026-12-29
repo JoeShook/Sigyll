@@ -14,18 +14,21 @@ using Sigyll.Portal.ApiSample;
 
 // dotnet run --project samples/Sigyll.Portal.ApiSample -- <portal> <client-id> <app-key.pem> [command]
 //
-//   profiles                                 what the app may ask for, and its limits (the default)
-//   certificates                             the app's certificates
-//   recipes                                  the recipes the app may run
-//   order <trust-domain> <profile> <uri>     a certificate for a key made here; writes <serial>.key.pem and <serial>.pem
-//   revoke <serial>                          revokes one of the app's certificates
+//   profiles                                        what the app may ask for, with the ids to order by, and its limits (the default)
+//   certificates                                    the app's certificates
+//   recipes                                         the recipes the app may run
+//   order <trust-domain-id> <profile-id> <uri>      a certificate for a key made here; writes <serial>.key.pem and <serial>.pem
+//   revoke <serial>                                 revokes one of the app's certificates
+//
+// An order takes the trustDomainId (td_...) and profileId (prof_...) that "profiles" shows. The names beside them are
+// for people: they can change, and the ids never do.
 //
 // The key file is the private key whose public half is registered for the app (an elliptic curve key, PEM).
 // When the key was registered with a key ID of its own, give it in SIGYLL_KEY_ID.
 
 if (args.Length < 3)
 {
-    Console.Error.WriteLine("usage: <portal> <client-id> <app-key.pem> [profiles | certificates | recipes | order <trust-domain> <profile> <uri> | revoke <serial>]");
+    Console.Error.WriteLine("usage: <portal> <client-id> <app-key.pem> [profiles | certificates | recipes | order <trust-domain-id> <profile-id> <uri> | revoke <serial>]");
     return 2;
 }
 
@@ -65,8 +68,8 @@ try
             using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var issued = await portal.OrderAsync(new
             {
-                trustDomain = args[4],
-                profile = args[5],
+                trustDomainId = args[4],
+                profileId = args[5],
                 subjectAltNames = new[] { new { type = "uri", value = args[6] } },
                 csr = Csr.For(key, args[6]),
             }, idempotencyKey: Guid.NewGuid().ToString("N"));

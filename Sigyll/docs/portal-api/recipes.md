@@ -22,7 +22,9 @@ What the app may run now, with everything a run takes and everything it makes.
 {
   "recipes": [
     {
+      "trustDomainId": "td_3f9a1c2e5b7d4e6f8a0b1c2d3e4f5a6b",
       "trustDomain": "Example Test Community",
+      "recipeId": "rcp_0e340b8e87744d60ac212d570460328d",
       "recipe": "Client test suite",
       "description": "Client certificates that work and some that should be refused.",
       "version": 3,
@@ -41,6 +43,7 @@ What the app may run now, with everything a run takes and everything it makes.
           "label": "good-ec",
           "fileName": "good-ec.p12",
           "description": "A good one.",
+          "profileId": "prof_7c1d9e2f4a6b4c8d9e0f1a2b3c4d5e6f",
           "profile": "UDAP Client",
           "certificateType": "EndEntityClient",
           "keyAlgorithm": "ECDSA-P384",
@@ -56,6 +59,7 @@ What the app may run now, with everything a run takes and everything it makes.
           "label": "expired",
           "fileName": "expired.p12",
           "description": null,
+          "profileId": "prof_7c1d9e2f4a6b4c8d9e0f1a2b3c4d5e6f",
           "profile": "UDAP Client",
           "certificateType": "EndEntityClient",
           "keyAlgorithm": "ECDSA-P256",
@@ -78,7 +82,8 @@ What the app may run now, with everything a run takes and everything it makes.
 
 | Field | Type | |
 |---|---|---|
-| `trustDomain`, `recipe` | string | The pair to send in a run |
+| `trustDomainId`, `recipeId` | string | The pair to send in a run. An id never changes: keep the ids, not the names |
+| `trustDomain`, `recipe` | string | What they are called now, for people to read. Either can be renamed at the CA |
 | `version` | integer or null | Goes up by one each time the recipe is changed, from 1. See [What changed](#what-changed-in-a-recipe) |
 | `changedAt` | date-time or null | When the recipe was last changed |
 | `issuer` | string or null | SHA-1 thumbprint of the CA that signs in this trust domain. Null when none is chosen |
@@ -126,7 +131,7 @@ stays under the app's URI prefixes.
 
 | Field | Type | |
 |---|---|---|
-| `trustDomain`, `recipe` | string | Required. A pair from `GET /api/v1/recipes` |
+| `trustDomainId`, `recipeId` | string | Required. A pair from `GET /api/v1/recipes` |
 | `subjectAltNames` | array | Required. 1 to 50 of `{"type", "value"}`: the names of the certificates that are expected to work |
 | `p12Password` | string | Required, up to 256 characters. One password, the app's own, for every P12 of the run |
 | `requester` | string | Optional, up to 256 characters |
@@ -134,8 +139,8 @@ stays under the app's URI prefixes.
 
 ```json
 {
-  "trustDomain": "Example Test Community",
-  "recipe": "Client test suite",
+  "trustDomainId": "td_3f9a1c2e5b7d4e6f8a0b1c2d3e4f5a6b",
+  "recipeId": "rcp_0e340b8e87744d60ac212d570460328d",
   "subjectAltNames": [ { "type": "uri", "value": "https://app.example.org/client" } ],
   "p12Password": "the app's own password",
   "requester": "someone@example.org"
@@ -162,7 +167,9 @@ again makes a new set and leaves the old one alone.
 ```json
 {
   "runId": "218",
+  "trustDomainId": "td_3f9a1c2e5b7d4e6f8a0b1c2d3e4f5a6b",
   "trustDomain": "Example Test Community",
+  "recipeId": "rcp_0e340b8e87744d60ac212d570460328d",
   "recipe": "Client test suite",
   "recipeVersion": 3,
   "description": "Client certificates that work and some that should be refused.",
@@ -174,6 +181,7 @@ again makes a new set and leaves the old one alone.
     {
       "label": "good-ec",
       "description": "A good one.",
+      "profileId": "prof_7c1d9e2f4a6b4c8d9e0f1a2b3c4d5e6f",
       "profile": "UDAP Client",
       "certificateType": "EndEntityClient",
       "keyAlgorithm": "ECDSA-P384",

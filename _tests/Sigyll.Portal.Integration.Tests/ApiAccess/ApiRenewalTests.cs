@@ -30,14 +30,14 @@ namespace Sigyll.Portal.Integration.Tests.ApiAccess;
 public class ApiRenewalTests(PortalApp app)
 {
     private const string Password = "a-password-the-app-chose";
-    private const string Software = FakeIssuingCa.SoftwareTrust;
-    private const string TestSet = FakeIssuingCa.TestSet;
-    private const string Client = FakeIssuingCa.ClientProfile;
+    private const string SoftwareId = FakeIssuingCa.SoftwareTrustId;
+    private const string TestSetId = FakeIssuingCa.TestSetId;
+    private const string ClientProfileId = FakeIssuingCa.ClientProfileId;
     private const string Name = "https://fhir.example.test/client/1";
 
     private static object RunOrder() => new
     {
-        trustDomain = Software, recipe = TestSet, p12Password = Password, requester = "someone@example.test",
+        trustDomainId = SoftwareId, recipeId = TestSetId, p12Password = Password, requester = "someone@example.test",
         subjectAltNames = new[] { new { type = "uri", value = Name } },
         subject = new { commonName = "Renewal test", organization = "Example" },
     };
@@ -46,9 +46,9 @@ public class ApiRenewalTests(PortalApp app)
 
     private static async Task<TestApiClient> RecipeClientAsync(ApiIssuanceHost host)
     {
-        await host.CaOffersRecipesAsync(Software, TestSet);
+        await host.CaOffersRecipesAsync(SoftwareId, TestSetId);
         var client = await host.ClientAsync();
-        await host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, TestSet));
+        await host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, TestSetId));
         return client;
     }
 
@@ -81,7 +81,7 @@ public class ApiRenewalTests(PortalApp app)
             made[label].GetProperty("fingerprint").GetString().ShouldBe(entry.GetProperty("fingerprint").GetString());
 
         // The CA changes one entry's key. The recipe is the next version, and only that entry's fingerprint moved.
-        await host.CaChangesRecipeAsync(TestSet, recipe => recipe.Entries.Single(e => e.Label == "good-ec").KeyAlgorithm = "ECDSA-P384");
+        await host.CaChangesRecipeAsync(TestSetId, recipe => recipe.Entries.Single(e => e.Label == "good-ec").KeyAlgorithm = "ECDSA-P384");
         var after = await client.GetAsync("/api/v1/recipes");
         var now = after.Json.GetProperty("recipes")[0];
         now.GetProperty("version").GetInt32().ShouldBe(2);
@@ -104,7 +104,7 @@ public class ApiRenewalTests(PortalApp app)
         var (manifest, made) = await RunAsync(client);
         var old = made["good-ec"];
         var serial = old.GetProperty("serialNumber").GetString()!;
-        await host.CaChangesRecipeAsync(TestSet, recipe => recipe.Entries.Single(e => e.Label == "good-ec").KeyAlgorithm = "ECDSA-P384");
+        await host.CaChangesRecipeAsync(TestSetId, recipe => recipe.Entries.Single(e => e.Label == "good-ec").KeyAlgorithm = "ECDSA-P384");
 
         var renewed = await client.PostAsync(Renew(serial), new { p12Password = Password });
         renewed.Status.ShouldBe(HttpStatusCode.Created, renewed.Body);
@@ -215,7 +215,7 @@ public class ApiRenewalTests(PortalApp app)
         (await client.PostAsync(Renew(serial), new { csr = "-----BEGIN CERTIFICATE REQUEST-----" }))
             .ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request");
 
-        await host.CaChangesRecipeAsync(TestSet, recipe => recipe.Entries.RemoveAll(e => e.Label == "expired"));
+        await host.CaChangesRecipeAsync(TestSetId, recipe => recipe.Entries.RemoveAll(e => e.Label == "expired"));
         (await client.PostAsync(Renew(expired), new { p12Password = Password })).ShouldBeProblem(HttpStatusCode.Conflict, "entry-gone");
 
         await host.WithAsync<PortalDbContext>(async db =>
@@ -231,10 +231,10 @@ public class ApiRenewalTests(PortalApp app)
     public async Task ACertificateAskedForOnItsOwn_IsRenewedFromItsProfile_WithTheSameNamesAndLifetime()
     {
         await using var host = new ApiIssuanceHost(app);
-        var client = await host.ClientAsync((Software, Client));
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId));
         var first = await client.OrderAsync(new
         {
-            trustDomain = Software, profile = Client, keyAlgorithm = "ECDSA-P256", p12Password = Password, validityDays = 10,
+            trustDomainId = SoftwareId, profileId = ClientProfileId, keyAlgorithm = "ECDSA-P256", p12Password = Password, validityDays = 10,
             subjectAltNames = new[] { new { type = "uri", value = Name } }, subject = new { commonName = "On its own" },
         });
         first.Status.ShouldBe(HttpStatusCode.Created, first.Body);
@@ -249,7 +249,8 @@ public class ApiRenewalTests(PortalApp app)
         renewed.Text("pkcs12").ShouldNotBeNullOrEmpty();
 
         var asked = host.Ca.Requests.Last();
-        asked.ProfileName.ShouldBe(Client);
+        (asked.TrustDomainId, asked.ProfileId).ShouldBe((SoftwareId, ClientProfileId));
+        asked.ProfileName.ShouldBe(FakeIssuingCa.ClientProfile);
         asked.KeyAlgorithm.ShouldBe("ECDSA-P256");
         asked.ValidityDays.ShouldBe(10);
         asked.Subject!.CommonName.ShouldBe("On its own");
@@ -260,7 +261,7 @@ public class ApiRenewalTests(PortalApp app)
         string Csr() => new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=csr", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
         var fromCsr = await client.OrderAsync(new
         {
-            trustDomain = Software, profile = Client, csr = Csr(), subjectAltNames = new[] { new { type = "uri", value = Name } },
+            trustDomainId = SoftwareId, profileId = ClientProfileId, csr = Csr(), subjectAltNames = new[] { new { type = "uri", value = Name } },
         });
         fromCsr.Status.ShouldBe(HttpStatusCode.Created, fromCsr.Body);
         (await client.PostAsync(Renew(fromCsr.Text("serialNumber")!), new { p12Password = Password }))
@@ -269,6 +270,65 @@ public class ApiRenewalTests(PortalApp app)
         again.Status.ShouldBe(HttpStatusCode.Created, again.Body);
         again.Json.GetProperty("pkcs12").ValueKind.ShouldBe(JsonValueKind.Null);
         again.Text("replaces").ShouldBe(fromCsr.Text("serialNumber"));
+    }
+
+    [Fact]
+    public async Task ARenewal_GoesByTheIdsOnTheCertificate_WhateverTheCaRenamedOrMergedSince()
+    {
+        const string oldId = "prof_client-rsa-2048";
+        await using var host = new ApiIssuanceHost(app);
+        host.Ca.Profiles.Add(new Sigyll.Contracts.CatalogProfile
+        {
+            Id = oldId, Name = "Client (RSA 2048)", CertificateType = "EndEntityClient", AllowedSanTypes = "URI;DNS", ValidityDays = 90,
+        });
+        await host.CaOffersAsync(SoftwareId, ClientProfileId, oldId);
+        await host.CaOffersRecipesAsync(SoftwareId, TestSetId);
+        var client = await host.ClientAsync((SoftwareId, oldId));
+        await host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, TestSetId));
+        var single = await client.OrderAsync(new
+        {
+            trustDomainId = SoftwareId, profileId = oldId, keyAlgorithm = "ECDSA-P256", p12Password = Password,
+            subjectAltNames = new[] { new { type = "uri", value = Name } },
+        });
+        single.Status.ShouldBe(HttpStatusCode.Created, single.Body);
+        single.Text("profileId").ShouldBe(oldId);
+        var (_, made) = await RunAsync(client);
+
+        await host.CaMergesProfileAsync(oldId, ClientProfileId);
+        await host.CaRenamesTrustDomainAsync(SoftwareId, "Software (renamed)");
+        await host.CaRenamesRecipeAsync(TestSetId, "Client test suite");
+
+        // From the profile that stayed, under the names of now.
+        var renewed = await client.PostAsync(Renew(single.Text("serialNumber")!), new { p12Password = Password });
+        renewed.Status.ShouldBe(HttpStatusCode.Created, renewed.Body);
+        (renewed.Text("trustDomainId"), renewed.Text("profileId")).ShouldBe((SoftwareId, ClientProfileId));
+        (renewed.Text("trustDomain"), renewed.Text("profile")).ShouldBe(("Software (renamed)", FakeIssuingCa.ClientProfile));
+        host.Ca.Requests.Last().ProfileId.ShouldBe(ClientProfileId);
+
+        // One of a set, from the renamed recipe.
+        var ofASet = await client.PostAsync(Renew(made["good-ec"].GetProperty("serialNumber").GetString()!), new { p12Password = Password });
+        ofASet.Status.ShouldBe(HttpStatusCode.Created, ofASet.Body);
+        (ofASet.Text("trustDomainId"), ofASet.Text("profileId")).ShouldBe((SoftwareId, ClientProfileId));
+        var asked = host.Ca.RecipeRuns.Last();
+        (asked.TrustDomainId, asked.RecipeId, asked.RecipeName).ShouldBe((SoftwareId, TestSetId, "Client test suite"));
+
+        // The grant is what allows it: without it, the certificate's own ids give nothing.
+        await host.WithAsync<PortalDbContext>(db => db.ApiClientGrants.Where(g => g.ApiClientId == client.Client.Id).ExecuteDeleteAsync());
+        (await client.PostAsync(Renew(single.Text("serialNumber")!), new { p12Password = Password })).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+    }
+
+    [Fact]
+    public async Task WithoutACatalog_ARenewalSaysTheCaCannotBeReached()
+    {
+        await using var host = new ApiIssuanceHost(app);
+        var client = await RecipeClientAsync(host);
+        var (_, made) = await RunAsync(client);
+        host.Ca.CatalogDown = true;
+        await host.CatalogChangedAsync();
+
+        (await client.PostAsync(Renew(made["good-ec"].GetProperty("serialNumber").GetString()!), new { p12Password = Password }))
+            .ShouldBeProblem(HttpStatusCode.BadGateway, "ca-unavailable");
+        host.Ca.RecipeRuns.Count.ShouldBe(1);
     }
 
     [Fact]

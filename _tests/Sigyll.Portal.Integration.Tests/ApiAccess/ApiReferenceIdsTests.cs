@@ -1,0 +1,237 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Net;
+using Microsoft.EntityFrameworkCore;
+using Sigyll.Contracts;
+using Sigyll.Portal.Data;
+using Sigyll.Portal.Data.Entities;
+using Sigyll.Portal.Services;
+using Sigyll.Portal.Services.ApiAccess;
+
+namespace Sigyll.Portal.Integration.Tests.ApiAccess;
+
+/// <summary>
+/// Rows from before the CA's ids get them from the names they have, once: which name finds which id, what is left
+/// without one and gives nothing, and grants that turn out to be the same grant.
+/// </summary>
+[Collection(PortalAppCollection.Name)]
+public class ApiReferenceIdsTests(PortalApp app)
+{
+    private const string SoftwareId = FakeIssuingCa.SoftwareTrustId;
+    private const string ClientProfileId = FakeIssuingCa.ClientProfileId;
+    private const string ServerProfileId = FakeIssuingCa.ServerProfileId;
+    private const string TestSetId = FakeIssuingCa.TestSetId;
+    private const string Client = FakeIssuingCa.ClientProfile;
+
+    private const string SoftwareNow = "Software (renamed)";
+    private const string SoftwareThen = FakeIssuingCa.SoftwareTrust;
+    private const string RecipeNow = "Client test suite";
+    private const string RecipeThen = FakeIssuingCa.TestSet;
+    private const string MergedProfile = "Client (RSA 2048)";
+    private const string Retired = "Retired Trust";
+    private const string RetiredId = "td_retired-trust";
+
+    /// <summary>
+    /// A portal whose CA renamed its software trust domain and its recipe, merged a profile into the client one and
+    /// switched a trust domain off. It has finished what it does to older rows when it starts.
+    /// </summary>
+    private async Task<ApiIssuanceHost> HostAsync()
+    {
+        var host = new ApiIssuanceHost(app);
+        await host.ReferenceIdsFilledAsync();
+        host.Ca.TrustDomains.Add(new CatalogTrustDomain { Id = RetiredId, Name = Retired, Enabled = false });
+        host.Ca.Profiles.Add(new CatalogProfile { Id = "prof_merged", Name = MergedProfile, CertificateType = "EndEntityClient", ValidityDays = 90 });
+        await host.CaMergesProfileAsync("prof_merged", ClientProfileId);
+        await host.CaOffersRecipesAsync(SoftwareId, TestSetId);
+        await host.CaRenamesTrustDomainAsync(SoftwareId, SoftwareNow);
+        await host.CaRenamesRecipeAsync(TestSetId, RecipeNow);
+        return host;
+    }
+
+    private static async Task<(int Filled, int Left)> FillAsync(ApiIssuanceHost host)
+    {
+        var catalog = await host.WithAsync<CatalogService, CatalogResponse>(c => c.GetCatalogAsync());
+        return await host.WithAsync<PortalDbContext, (int, int)>(db => ApiReferenceIds.FillAsync(db, catalog));
+    }
+
+    private static Task SaveAsync(ApiIssuanceHost host, params object[] rows) => host.WithAsync<PortalDbContext>(async db =>
+    {
+        // One at a time, so the order they are given in is the order of their row numbers.
+        foreach (var row in rows)
+        {
+            db.Add(row);
+            await db.SaveChangesAsync();
+        }
+    });
+
+    private static ApiClientGrant Grant(TestApiClient client, string trustDomain, string profile, string? trustDomainId = null, string? profileId = null) => new()
+    {
+        ApiClientId = client.Client.Id, TrustDomainName = trustDomain, ProfileName = profile,
+        TrustDomainId = trustDomainId, ProfileId = profileId, GrantedBy = "ra@example.test", GrantedAt = DateTime.UtcNow,
+    };
+
+    private static ApiClientRecipeGrant RecipeGrant(TestApiClient client, string trustDomain, string recipe, string? trustDomainId = null, string? recipeId = null) => new()
+    {
+        ApiClientId = client.Client.Id, TrustDomainName = trustDomain, RecipeName = recipe,
+        TrustDomainId = trustDomainId, RecipeId = recipeId, GrantedBy = "ra@example.test", GrantedAt = DateTime.UtcNow,
+    };
+
+    private static ApiCertificate Certificate(TestApiClient client, string trustDomain, string profile) => new()
+    {
+        ApiClientId = client.Client.Id, TrustDomainName = trustDomain, ProfileName = profile, SubjectAltNames = "[]",
+        Status = ApiCertificateStatus.Failed, CreatedAt = DateTime.UtcNow,
+    };
+
+    private static ApiRecipeRun Run(TestApiClient client, string trustDomain, string recipe) => new()
+    {
+        ApiClientId = client.Client.Id, TrustDomainName = trustDomain, RecipeName = recipe,
+        Status = ApiRecipeRunStatus.Failed, Asked = 1, CreatedAt = DateTime.UtcNow,
+    };
+
+    private static Task<List<ApiClientGrant>> GrantsAsync(ApiIssuanceHost host, TestApiClient client) =>
+        host.WithAsync<PortalDbContext, List<ApiClientGrant>>(db =>
+            db.ApiClientGrants.AsNoTracking().Where(g => g.ApiClientId == client.Client.Id).OrderBy(g => g.Id).ToListAsync());
+
+    private static Task<List<ApiClientRecipeGrant>> RecipeGrantsAsync(ApiIssuanceHost host, TestApiClient client) =>
+        host.WithAsync<PortalDbContext, List<ApiClientRecipeGrant>>(db =>
+            db.ApiClientRecipeGrants.AsNoTracking().Where(g => g.ApiClientId == client.Client.Id).OrderBy(g => g.Id).ToListAsync());
+
+    [Fact]
+    public async Task ARow_GetsTheIdsOfWhatItsNamesMean_NowOrBefore_AndKeepsNoIdForANameTheCaDoesNotHave()
+    {
+        await using var host = await HostAsync();
+        var client = await host.ClientAsync();
+        // Rows other tests left count too: what this test adds is measured from here.
+        var (_, leftBefore) = await FillAsync(host);
+
+        await SaveAsync(host,
+            Grant(client, SoftwareNow, FakeIssuingCa.ServerProfile),
+            Grant(client, SoftwareThen, Client),
+            Grant(client, FakeIssuingCa.RootTrust, MergedProfile),
+            Grant(client, "Gone Trust", Client),
+            Grant(client, FakeIssuingCa.CsrTrust, "Gone profile"),
+            RecipeGrant(client, SoftwareThen, RecipeThen),
+            RecipeGrant(client, SoftwareNow, "Gone recipe"),
+            Certificate(client, SoftwareThen, MergedProfile),
+            Certificate(client, Retired, FakeIssuingCa.ServerProfile),
+            Certificate(client, "Gone Trust", "Gone profile"),
+            Run(client, SoftwareNow, RecipeThen),
+            Run(client, "Gone Trust", "Gone recipe"));
+
+        // Ten rows had at least one name the CA knows; five are left with an id missing.
+        (await FillAsync(host)).ShouldBe((10, leftBefore + 5));
+
+        var grants = await GrantsAsync(host, client);
+        grants.Select(g => (g.TrustDomainId, g.ProfileId)).ShouldBe(
+        [
+            (SoftwareId, ServerProfileId), (SoftwareId, ClientProfileId), (FakeIssuingCa.RootTrustId, ClientProfileId),
+            (null, ClientProfileId), (FakeIssuingCa.CsrTrustId, null),
+        ]);
+        // The names are history: they stay what they were.
+        grants.Select(g => g.TrustDomainName).ShouldBe([SoftwareNow, SoftwareThen, FakeIssuingCa.RootTrust, "Gone Trust", FakeIssuingCa.CsrTrust]);
+        grants.Select(g => g.ProfileName).ShouldBe([FakeIssuingCa.ServerProfile, Client, MergedProfile, Client, "Gone profile"]);
+        (await RecipeGrantsAsync(host, client)).Select(g => (g.TrustDomainId, g.RecipeId)).ShouldBe([(SoftwareId, TestSetId), (SoftwareId, null)]);
+
+        var certificates = await host.WithAsync<PortalDbContext, List<ApiCertificate>>(db =>
+            db.ApiCertificates.AsNoTracking().Where(c => c.ApiClientId == client.Client.Id).OrderBy(c => c.Id).ToListAsync());
+        // A trust domain that is switched off is still the one a record means.
+        certificates.Select(c => (c.TrustDomainId, c.ProfileId)).ShouldBe([(SoftwareId, ClientProfileId), (RetiredId, ServerProfileId), (null, null)]);
+        var runs = await host.WithAsync<PortalDbContext, List<ApiRecipeRun>>(db =>
+            db.ApiRecipeRuns.AsNoTracking().Where(r => r.ApiClientId == client.Client.Id).OrderBy(r => r.Id).ToListAsync());
+        runs.Select(r => (r.TrustDomainId, r.RecipeId)).ShouldBe([(SoftwareId, TestSetId), (null, null)]);
+
+        // Doing it again finds nothing more to do.
+        (await FillAsync(host)).ShouldBe((0, leftBefore + 5));
+
+        // The app has the grants whose names meant something, and no more.
+        var listed = (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray()
+            .Select(p => (p.GetProperty("trustDomainId").GetString(), p.GetProperty("profileId").GetString())).ToList();
+        listed.ShouldBe([(SoftwareId, ServerProfileId), (SoftwareId, ClientProfileId), (FakeIssuingCa.RootTrustId, ClientProfileId)], ignoreOrder: true);
+        (await client.GetAsync("/api/v1/recipes")).Json.GetProperty("recipes").EnumerateArray()
+            .ShouldHaveSingleItem().GetProperty("recipeId").GetString().ShouldBe(TestSetId);
+    }
+
+    [Fact]
+    public async Task AGrantLeftWithoutAnId_ListsNothing_AndIsRefused()
+    {
+        await using var host = await HostAsync();
+        var client = await host.ClientAsync();
+        await SaveAsync(host,
+            Grant(client, "Gone Trust", Client),
+            Grant(client, SoftwareNow, "Gone profile"),
+            RecipeGrant(client, "Gone Trust", RecipeNow));
+        await FillAsync(host);
+
+        (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").GetArrayLength().ShouldBe(0);
+        (await client.GetAsync("/api/v1/recipes")).Json.GetProperty("recipes").GetArrayLength().ShouldBe(0);
+        // Half a grant is not a grant of whatever the other half could be.
+        object[] sans = [new { type = "uri", value = "https://fhir.example.test/r4" }];
+        (await client.OrderAsync(new
+        {
+            trustDomainId = SoftwareId, profileId = ClientProfileId, subjectAltNames = sans, keyAlgorithm = "ECDSA-P256", p12Password = "a-password-the-app-chose",
+        })).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        (await client.PostAsync("/api/v1/recipes/run", new
+        {
+            trustDomainId = SoftwareId, recipeId = TestSetId, subjectAltNames = sans, p12Password = "a-password-the-app-chose",
+        })).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        host.Ca.Requests.ShouldBeEmpty();
+        host.Ca.RecipeRuns.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task GrantsThatMeanTheSamePair_BecomeOne_TheEarliest()
+    {
+        await using var host = await HostAsync();
+        var both = await host.ClientAsync();
+        var since = await host.ClientAsync();
+        await SaveAsync(host,
+            // Under the name of then and of now, and under a profile since merged: one pair, three times.
+            Grant(both, SoftwareThen, Client),
+            Grant(both, SoftwareNow, Client),
+            Grant(both, SoftwareNow, MergedProfile),
+            Grant(both, SoftwareNow, FakeIssuingCa.ServerProfile),
+            RecipeGrant(both, SoftwareThen, RecipeThen),
+            RecipeGrant(both, SoftwareNow, RecipeNow),
+            // An older grant, and the same given again by id before the older one got its ids.
+            Grant(since, SoftwareThen, Client),
+            Grant(since, SoftwareNow, Client, SoftwareId, ClientProfileId),
+            RecipeGrant(since, SoftwareThen, RecipeThen),
+            RecipeGrant(since, SoftwareNow, RecipeNow, SoftwareId, TestSetId));
+        var firsts = new[] { (await GrantsAsync(host, both))[0].Id, (await GrantsAsync(host, since))[0].Id };
+        var firstRecipes = new[] { (await RecipeGrantsAsync(host, both))[0].Id, (await RecipeGrantsAsync(host, since))[0].Id };
+
+        await FillAsync(host);
+
+        (await GrantsAsync(host, both)).Select(g => (g.TrustDomainId, g.ProfileId)).ShouldBe([(SoftwareId, ClientProfileId), (SoftwareId, ServerProfileId)]);
+        (await GrantsAsync(host, since)).Select(g => (g.TrustDomainId, g.ProfileId)).ShouldBe([(SoftwareId, ClientProfileId)]);
+        new[] { (await GrantsAsync(host, both))[0].Id, (await GrantsAsync(host, since))[0].Id }.ShouldBe(firsts);
+        foreach (var (client, first) in new[] { both, since }.Zip(firstRecipes))
+        {
+            var kept = (await RecipeGrantsAsync(host, client)).ShouldHaveSingleItem();
+            (kept.Id, kept.TrustDomainId, kept.RecipeId).ShouldBe((first, SoftwareId, TestSetId));
+        }
+    }
+
+    [Fact]
+    public async Task APortalThatStarts_GivesOlderRowsTheirIds()
+    {
+        await using var before = new ApiIssuanceHost(app);
+        await before.ReferenceIdsFilledAsync();
+        var client = await before.ClientAsync();
+        await SaveAsync(before, Grant(client, FakeIssuingCa.SoftwareTrust, Client));
+
+        await using var started = new ApiIssuanceHost(app);
+        await started.ReferenceIdsFilledAsync();
+
+        var grant = (await GrantsAsync(started, client)).ShouldHaveSingleItem();
+        (grant.TrustDomainId, grant.ProfileId).ShouldBe((SoftwareId, ClientProfileId));
+        (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").GetArrayLength().ShouldBe(1);
+    }
+}

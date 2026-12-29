@@ -6,6 +6,7 @@
 @using Sigyll.Portal.Data.Entities
 @using Sigyll.Portal.Services.ApiAccess
 @inject ApiClientService Clients
+@inject Sigyll.Portal.Services.CatalogService Catalog
 @inject AuthenticationStateProvider AuthState
 @inject Microsoft.Extensions.Options.IOptions<ApiIssuanceLimits> Limits
 
@@ -72,17 +73,17 @@ else
             {
                 <p class="panel-empty">Nothing yet. Staff choose the trust domains and certificate profiles when they approve the app.</p>
             }
-            @foreach (var domain in client.Grants.GroupBy(g => g.TrustDomainName).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+            @foreach (var domain in client.Grants.GroupBy(GrantNames.TrustDomainKey).OrderBy(g => _catalog.NameOf(g.First()).TrustDomain, StringComparer.OrdinalIgnoreCase))
             {
                 <div class="grant-domain" data-testid="grant-domain">
                     <div class="grant-domain-head">
                         <span class="grant-domain-kind">Trust domain</span>
-                        <strong>@domain.Key</strong>
+                        <strong>@_catalog.NameOf(domain.First()).TrustDomain</strong>
                     </div>
                     <ul class="grant-profiles">
-                        @foreach (var grant in domain)
+                        @foreach (var grant in domain.OrderBy(g => _catalog.NameOf(g).Profile, StringComparer.OrdinalIgnoreCase))
                         {
-                            <li>@grant.ProfileName</li>
+                            <li>@_catalog.NameOf(grant).Profile</li>
                         }
                     </ul>
                 </div>
@@ -107,17 +108,17 @@ else
                     A recipe makes a set of test certificates in one go and hands them over as P12s with their keys.
                     <code>GET /api/v1/recipes</code> describes each one. Portal staff choose them.
                 </p>
-                @foreach (var domain in client.RecipeGrants.GroupBy(g => g.TrustDomainName).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+                @foreach (var domain in client.RecipeGrants.GroupBy(GrantNames.TrustDomainKey).OrderBy(g => _catalog.NameOf(g.First()).TrustDomain, StringComparer.OrdinalIgnoreCase))
                 {
                     <div class="grant-domain" data-testid="recipe-grant-domain">
                         <div class="grant-domain-head">
                             <span class="grant-domain-kind">Trust domain</span>
-                            <strong>@domain.Key</strong>
+                            <strong>@_catalog.NameOf(domain.First()).TrustDomain</strong>
                         </div>
                         <ul class="grant-profiles">
-                            @foreach (var grant in domain)
+                            @foreach (var grant in domain.OrderBy(g => _catalog.NameOf(g).Recipe, StringComparer.OrdinalIgnoreCase))
                             {
-                                <li>@grant.RecipeName</li>
+                                <li>@_catalog.NameOf(grant).Recipe</li>
                             }
                         </ul>
                     </div>
@@ -198,9 +199,13 @@ else
     private async Task<System.Security.Claims.ClaimsPrincipal> Me() =>
         (await AuthState.GetAuthenticationStateAsync()).User;
 
+    /// <summary>The CA's catalog, for what each grant's trust domain, profile and recipe are called now.</summary>
+    private Sigyll.Contracts.CatalogResponse _catalog = new();
+
     private async Task Load()
     {
-        _client = (await Clients.ListMineAsync(await Me())).FirstOrDefault(c => c.Id == Id);
+        _catalog = await Catalog.GetCatalogAsync();
+        _client =(await Clients.ListMineAsync(await Me())).FirstOrDefault(c => c.Id == Id);
         _loaded = true;
     }
 

@@ -33,6 +33,8 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     private const string Password = "a-password-the-app-chose";
     private const string Software = FakeIssuingCa.SoftwareTrust;
     private const string Client = FakeIssuingCa.ClientProfile;
+    private const string SoftwareId = FakeIssuingCa.SoftwareTrustId;
+    private const string ClientProfileId = FakeIssuingCa.ClientProfileId;
 
     private ApiIssuanceHost _host = null!;
 
@@ -46,19 +48,19 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
 
     private static object[] Sans(params string[] uris) => [.. uris.Select(u => new { type = "uri", value = u })];
 
-    private static object KeyOrder(string algorithm = "ECDSA-P256", string trustDomain = Software, string? password = Password, string profile = Client) => new
+    private static object KeyOrder(string algorithm = "ECDSA-P256", string trustDomainId = SoftwareId, string? password = Password, string profileId = ClientProfileId) => new
     {
-        trustDomain,
-        profile,
+        trustDomainId,
+        profileId,
         subjectAltNames = Sans("https://fhir.example.test/r4"),
         keyAlgorithm = algorithm,
         p12Password = password,
     };
 
-    private static object CsrOrder(ECDsa key, string trustDomain = Software, string requester = "someone@example.test") => new
+    private static object CsrOrder(ECDsa key, string trustDomainId = SoftwareId, string requester = "someone@example.test") => new
     {
-        trustDomain,
-        profile = Client,
+        trustDomainId,
+        profileId = ClientProfileId,
         subjectAltNames = Sans("https://fhir.example.test/r4"),
         requester,
         csr = new CertificateRequest("CN=An app", key, HashAlgorithmName.SHA256).CreateSigningRequestPem(),
@@ -70,14 +72,16 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         var client = await _host.ClientAsync();
         (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").GetArrayLength().ShouldBe(0);
 
-        await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, Client));
-        await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.CsrTrust, Client));
-        await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.RootTrust, Client));
+        await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, ClientProfileId));
+        await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.CsrTrustId, ClientProfileId));
+        await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.RootTrustId, ClientProfileId));
 
         var reply = await client.GetAsync("/api/v1/profiles");
         reply.Status.ShouldBe(HttpStatusCode.OK, reply.Body);
         var profiles = reply.Json.GetProperty("profiles").EnumerateArray().ToList();
         profiles.Select(p => p.GetProperty("trustDomain").GetString()).ShouldBe([FakeIssuingCa.CsrTrust, FakeIssuingCa.RootTrust, Software]);
+        profiles.Select(p => p.GetProperty("trustDomainId").GetString()).ShouldBe([FakeIssuingCa.CsrTrustId, FakeIssuingCa.RootTrustId, SoftwareId]);
+        profiles.ShouldAllBe(p => p.GetProperty("profileId").GetString() == ClientProfileId);
 
         var csrOnly = profiles[0];
         csrOnly.GetProperty("profile").GetString().ShouldBe(Client);
@@ -99,7 +103,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     {
         // A portal of its own: what its CA's profile allows changes here.
         await using var host = new ApiIssuanceHost(app);
-        var client = await host.ClientAsync((Software, Client), (FakeIssuingCa.CsrTrust, Client));
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId), (FakeIssuingCa.CsrTrustId, ClientProfileId));
         async Task<List<JsonElement>> ListedAsync() =>
             (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray().ToList();
         static string?[] Strings(JsonElement entry, string name) =>
@@ -129,98 +133,213 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         (await client.OrderAsync(KeyOrder("ecdsa-p384"))).Status.ShouldBe(HttpStatusCode.Created);
     }
 
-    [Fact]
-    public async Task AGrantUnderAProfilesOldName_StillWorks_AfterTheCaMergedThatProfileIntoAnother()
+    /// <summary>A profile the CA has beside the client one, offered in the software trust domain until it is merged.</summary>
+    private const string OldId = "prof_client-rsa-2048";
+    private const string OldName = "Client (RSA 2048)";
+
+    private static Task CaHasTheOldProfileAsync(ApiIssuanceHost host)
     {
-        const string Old = "Client (RSA 2048)";
-        await using var host = new ApiIssuanceHost(app);
-        // Granted when the CA still had a profile of the old name; the server profile is granted under its own.
-        var client = await host.ClientAsync((Software, Client), (Software, FakeIssuingCa.ServerProfile));
-        await host.WithAsync<PortalDbContext>(async db =>
+        host.Ca.Profiles.Add(new CatalogProfile
         {
-            (await db.ApiClientGrants.SingleAsync(g => g.ApiClientId == client.Client.Id && g.ProfileName == Client)).ProfileName = Old;
-            await db.SaveChangesAsync();
+            Id = OldId, Name = OldName, CertificateType = "EndEntityClient", AllowedSanTypes = "URI;DNS", ValidityDays = FakeIssuingCa.MaxValidityDays,
         });
+        return host.CaOffersAsync(SoftwareId, ClientProfileId, FakeIssuingCa.ServerProfileId, OldId);
+    }
 
-        // Before the merge the catalog knows no such profile: nothing is listed for the grant, and an order is refused.
-        var before = (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray().ToList();
-        before.Select(p => p.GetProperty("profile").GetString()).ShouldBe([FakeIssuingCa.ServerProfile]);
+    [Theory]
+    [InlineData(OldId)]
+    [InlineData(ClientProfileId)]
+    public async Task AfterTheCaMergesAProfileIntoAnother_AGrantOfEither_CoversAnOrderForEither(string grantedId)
+    {
+        await using var host = new ApiIssuanceHost(app);
+        await CaHasTheOldProfileAsync(host);
+        var client = await host.ClientAsync((SoftwareId, grantedId), (SoftwareId, FakeIssuingCa.ServerProfileId));
 
-        await host.CaMergedIntoClientAsync(Old);
+        // Before the merge they are two profiles, and only the one granted is the client's.
+        var otherId = grantedId == OldId ? ClientProfileId : OldId;
+        (await client.OrderAsync(KeyOrder(profileId: grantedId))).Status.ShouldBe(HttpStatusCode.Created);
+        (await client.OrderAsync(KeyOrder(profileId: otherId))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
 
+        await host.CaMergesProfileAsync(OldId, ClientProfileId);
+
+        // The list gives the profile that stayed, once, whichever of the two was granted.
         var listed = (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray().ToList();
-        listed.Select(p => p.GetProperty("profile").GetString()).ShouldBe([Client, FakeIssuingCa.ServerProfile]);
-        listed[0].GetProperty("formerNames").EnumerateArray().Select(n => n.GetString()).ShouldBe([Old]);
-        listed[1].GetProperty("formerNames").GetArrayLength().ShouldBe(0);
+        listed.Select(p => (p.GetProperty("profileId").GetString(), p.GetProperty("profile").GetString())).ShouldBe(
+            [(ClientProfileId, Client), (FakeIssuingCa.ServerProfileId, FakeIssuingCa.ServerProfile)], ignoreOrder: true);
+        listed.Select(p => p.TryGetProperty("formerNames", out _)).ShouldAllBe(has => !has);
 
-        // The order may name the profile either way: the grant covers both.
-        (await client.OrderAsync(KeyOrder())).Status.ShouldBe(HttpStatusCode.Created);
-        (await client.OrderAsync(KeyOrder(profile: Old))).Status.ShouldBe(HttpStatusCode.Created);
-        host.Ca.Requests.Select(r => r.ProfileName).ShouldBe([Client, Old]);
+        // The order may carry either id. What is issued, asked of the CA and recorded is the profile that stayed.
+        foreach (var id in new[] { ClientProfileId, OldId })
+        {
+            var issued = await client.OrderAsync(KeyOrder(profileId: id));
+            issued.Status.ShouldBe(HttpStatusCode.Created, issued.Body);
+            issued.Text("profileId").ShouldBe(ClientProfileId);
+            issued.Text("profile").ShouldBe(Client);
+        }
+        host.Ca.Requests.Select(r => r.ProfileId).ShouldBe([grantedId, ClientProfileId, ClientProfileId]);
 
         // A profile the client was never granted is still not its to order, whatever was merged.
-        var other = await host.ClientAsync((Software, FakeIssuingCa.ServerProfile));
+        var other = await host.ClientAsync((SoftwareId, FakeIssuingCa.ServerProfileId));
         (await other.OrderAsync(KeyOrder())).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
-        (await other.OrderAsync(KeyOrder(profile: Old))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        (await other.OrderAsync(KeyOrder(profileId: OldId))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
     }
 
     [Fact]
-    public async Task AGrantMadeBeforeTheTrustDomainWasRenamed_StillCoversIt_UnderEitherName()
+    public async Task GrantsOfBothProfiles_AreListedOnce_AfterTheCaMergedThem()
     {
-        const string Old = "Software (before)";
         await using var host = new ApiIssuanceHost(app);
-        var client = await host.ClientAsync((Software, Client));
-        await host.WithAsync<PortalDbContext>(async db =>
-        {
-            (await db.ApiClientGrants.SingleAsync(g => g.ApiClientId == client.Client.Id)).TrustDomainName = Old;
-            await db.SaveChangesAsync();
-        });
+        await CaHasTheOldProfileAsync(host);
+        var client = await host.ClientAsync((SoftwareId, OldId), (SoftwareId, ClientProfileId));
+        (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").GetArrayLength().ShouldBe(2);
 
-        // The catalog knows no trust domain of that name yet: nothing is listed, and an order is refused.
-        (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").GetArrayLength().ShouldBe(0);
-        (await client.OrderAsync(KeyOrder())).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        await host.CaMergesProfileAsync(OldId, ClientProfileId);
 
-        await host.CaRenamedSoftwareTrustFromAsync(Old);
-
-        // The list gives the trust domain under the name it has now.
-        var listed = (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray().ToList();
-        listed.ShouldHaveSingleItem().GetProperty("trustDomain").GetString().ShouldBe(Software);
-
-        (await client.OrderAsync(KeyOrder())).Status.ShouldBe(HttpStatusCode.Created);
-        (await client.OrderAsync(KeyOrder(trustDomain: Old))).Status.ShouldBe(HttpStatusCode.Created);
-
-        // It is one trust domain: the same profile can't be granted in it a second time under the new name.
-        await Should.ThrowAsync<ApiClientException>(() =>
-            host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, Client)));
-
-        // An app with no grant there is still refused, whatever the trust domain was called.
-        var other = await host.ClientAsync((FakeIssuingCa.RootTrust, Client));
-        (await other.OrderAsync(KeyOrder(trustDomain: Old))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray()
+            .ShouldHaveSingleItem().GetProperty("profileId").GetString().ShouldBe(ClientProfileId);
     }
 
     [Fact]
-    public async Task AGrantAskedForUnderAnOldName_IsForTheProfileThatStayed_AndIsNotGivenTwice()
+    public async Task ARenameAtTheCa_ChangesNothingForAnApp_ButTheNamesItIsShown()
     {
-        const string Old = "Client (RSA 2048)";
+        const string trustDomainNow = "Software (renamed)";
+        const string profileNow = "Client (renamed)";
         await using var host = new ApiIssuanceHost(app);
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId));
+        var before = await client.OrderAsync(KeyOrder());
+        before.Status.ShouldBe(HttpStatusCode.Created, before.Body);
+
+        await host.CaRenamesTrustDomainAsync(SoftwareId, trustDomainNow);
+        await host.CaRenamesProfileAsync(ClientProfileId, profileNow);
+
+        // The same ids, under the names they have now.
+        var listed = (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray().ShouldHaveSingleItem();
+        listed.GetProperty("trustDomainId").GetString().ShouldBe(SoftwareId);
+        listed.GetProperty("trustDomain").GetString().ShouldBe(trustDomainNow);
+        listed.GetProperty("profileId").GetString().ShouldBe(ClientProfileId);
+        listed.GetProperty("profile").GetString().ShouldBe(profileNow);
+
+        // The same order still works, and its certificate has the names of now; the earlier one keeps those of then.
+        var after = await client.OrderAsync(KeyOrder());
+        after.Status.ShouldBe(HttpStatusCode.Created, after.Body);
+        (after.Text("trustDomain"), after.Text("profile")).ShouldBe((trustDomainNow, profileNow));
+        var earlier = await client.GetAsync($"/api/v1/certificates/{before.Text("serialNumber")}");
+        (earlier.Text("trustDomain"), earlier.Text("profile")).ShouldBe((Software, Client));
+        (earlier.Text("trustDomainId"), earlier.Text("profileId")).ShouldBe((SoftwareId, ClientProfileId));
+
+        // It is one trust domain and one profile: the pair can't be granted a second time under the new names.
+        (await Should.ThrowAsync<ApiClientException>(() =>
+            host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, ClientProfileId))))
+            .Message.ShouldBe("The app already has that.");
+
+        // An app with no grant there is still refused.
+        var other = await host.ClientAsync((FakeIssuingCa.RootTrustId, ClientProfileId));
+        (await other.OrderAsync(KeyOrder())).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+    }
+
+    [Fact]
+    public async Task AGrantAskedForByTheIdOfAMergedProfile_IsForTheProfileThatStayed_AndIsNotGivenTwice()
+    {
+        await using var host = new ApiIssuanceHost(app);
+        await CaHasTheOldProfileAsync(host);
         var client = await host.ClientAsync();
-        await host.CaMergedIntoClientAsync(Old);
+        await host.CaMergesProfileAsync(OldId, ClientProfileId);
 
-        await host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, Old));
+        await host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, OldId));
 
-        foreach (var again in new[] { Old, Client })
-            await Should.ThrowAsync<ApiClientException>(() =>
-                host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, again)));
+        foreach (var again in new[] { OldId, ClientProfileId })
+            (await Should.ThrowAsync<ApiClientException>(() =>
+                host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, again))))
+                .Message.ShouldBe("The app already has that.");
+        var kept = await host.WithAsync<PortalDbContext, ApiClientGrant>(db => db.ApiClientGrants.AsNoTracking().SingleAsync(g => g.ApiClientId == client.Client.Id));
+        (kept.ProfileId, kept.ProfileName).ShouldBe((ClientProfileId, Client));
         (await client.OrderAsync(KeyOrder())).Status.ShouldBe(HttpStatusCode.Created);
         (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray()
             .ShouldHaveSingleItem().GetProperty("profile").GetString().ShouldBe(Client);
     }
 
     [Fact]
+    public async Task AnOrder_ByNameOnly_IsRefused_AndSaysWhichIdToSend()
+    {
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
+        object Named(string? trustDomainId, string? profileId) => new
+        {
+            trustDomain = Software, profile = Client, trustDomainId, profileId,
+            subjectAltNames = Sans("https://fhir.example.test/r4"), keyAlgorithm = "ECDSA-P256", p12Password = Password,
+        };
+
+        (await client.OrderAsync(new
+        {
+            trustDomain = Software, profile = Client,
+            subjectAltNames = Sans("https://fhir.example.test/r4"), keyAlgorithm = "ECDSA-P256", p12Password = Password,
+        })).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request").Text("detail")!.ShouldStartWith("trustDomainId is required");
+        (await client.OrderAsync(Named(SoftwareId, null)))
+            .ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request").Text("detail")!.ShouldStartWith("profileId is required");
+        // A name in the place of an id is an id the CA does not have.
+        (await client.OrderAsync(KeyOrder(trustDomainId: Software, profileId: Client))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        _host.Ca.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ACertificate_SaysWhichTrustDomainAndProfileItIsFrom_ById()
+    {
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
+        var issued = await client.OrderAsync(KeyOrder());
+        issued.Status.ShouldBe(HttpStatusCode.Created, issued.Body);
+
+        var detail = (await client.GetAsync($"/api/v1/certificates/{issued.Text("serialNumber")}")).Json;
+        var summary = (await client.GetAsync("/api/v1/certificates")).Json.GetProperty("certificates").EnumerateArray().ShouldHaveSingleItem();
+
+        foreach (var said in new[] { issued.Json, detail, summary })
+        {
+            said.GetProperty("trustDomainId").GetString().ShouldBe(SoftwareId);
+            said.GetProperty("trustDomain").GetString().ShouldBe(Software);
+            said.GetProperty("profileId").GetString().ShouldBe(ClientProfileId);
+            said.GetProperty("profile").GetString().ShouldBe(Client);
+        }
+        var asked = _host.Ca.Requests.ShouldHaveSingleItem();
+        (asked.TrustDomainId, asked.ProfileId).ShouldBe((SoftwareId, ClientProfileId));
+    }
+
+    [Fact]
+    public async Task WithoutACatalog_AnOrderSaysTheCaCannotBeReached_AndNotThatTheAppHasNoGrant()
+    {
+        await using var host = new ApiIssuanceHost(app);
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId));
+        host.Ca.CatalogDown = true;
+        await host.CatalogChangedAsync();
+
+        (await client.OrderAsync(KeyOrder())).ShouldBeProblem(HttpStatusCode.BadGateway, "ca-unavailable");
+        host.Ca.Requests.ShouldBeEmpty();
+
+        host.Ca.CatalogDown = false;
+        (await client.OrderAsync(KeyOrder())).Status.ShouldBe(HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task ARepeatOfAnOrder_IsAnsweredFromItsRecord_AlsoWithoutACatalog()
+    {
+        await using var host = new ApiIssuanceHost(app);
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var order = CsrOrder(key);
+        var first = await client.OrderAsync(order, idempotencyKey: "once-only");
+        first.Status.ShouldBe(HttpStatusCode.Created);
+
+        host.Ca.CatalogDown = true;
+        await host.CatalogChangedAsync();
+
+        // The certificate was issued: a repeat must say so, never that nothing was issued.
+        var again = await client.OrderAsync(order, idempotencyKey: "once-only");
+        again.Status.ShouldBe(HttpStatusCode.OK);
+        again.Json.GetProperty("serialNumber").GetString().ShouldBe(first.Json.GetProperty("serialNumber").GetString());
+        host.Ca.Requests.ShouldHaveSingleItem();
+    }
+
+    [Fact]
     public async Task ACsrWithAKeyTheProfileDoesNotAllow_IsRefusedInTheCasOwnWords()
     {
         await using var host = new ApiIssuanceHost(app);
-        var client = await host.ClientAsync((Software, Client));
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId));
         await host.CaAllowsKeysAsync("ECDSA-P384");
         const string words = $"Certificate Profile '{Client}' does not allow a ECDSA-P256 key. It allows: ECDSA-P384.";
         host.Ca.RefuseWith = words;
@@ -237,28 +356,37 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         // A portal of its own: what its CA offers changes here.
         await using var host = new ApiIssuanceHost(app);
         const string Server = FakeIssuingCa.ServerProfile;
-        var client = await host.ClientAsync((Software, Client), (Software, Server), (FakeIssuingCa.CsrTrust, Client));
+        const string ServerId = FakeIssuingCa.ServerProfileId;
+        await host.CaSendsNoProfileListAsync(FakeIssuingCa.CsrTrustId);
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId), (SoftwareId, ServerId), (FakeIssuingCa.CsrTrustId, ClientProfileId));
         static List<(string?, string?)> Pairs(ApiReply reply) => reply.Json.GetProperty("profiles").EnumerateArray()
             .Select(p => (p.GetProperty("trustDomain").GetString(), p.GetProperty("profile").GetString())).ToList();
 
         Pairs(await client.GetAsync("/api/v1/profiles")).ShouldBe(
             [(FakeIssuingCa.CsrTrust, Client), (Software, Client), (Software, Server)]);
 
-        await host.CaOffersAsync(Software, Server);
+        await host.CaOffersAsync(SoftwareId, ServerId);
 
         // Csr Trust comes without a list of its own, as from an older CA, and still offers every profile.
         Pairs(await client.GetAsync("/api/v1/profiles")).ShouldBe([(FakeIssuingCa.CsrTrust, Client), (Software, Server)]);
 
-        // The grant is kept, and an order for it gets the CA's own words.
+        // The grant is kept, and an order for it is refused before the CA is asked.
         var listed = (await host.WithAsync<ApiClientService, List<ApiClientListing>>(s => s.ListAllAsync(ApiIssuanceHost.Staff)))
             .Single(l => l.Client.Id == client.Client.Id);
         listed.Client.Grants.Count.ShouldBe(3);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var refused = (await client.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.BadRequest, "issuance-refused");
-        refused.Text("detail").ShouldBe(FakeIssuingCa.NotOffered(Client, Software));
+        (await client.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        host.Ca.Requests.ShouldBeEmpty();
+
+        // While the portal's copy of the catalog still has it, the CA is asked, and its own words are passed on.
+        await host.CaOffersAsync(SoftwareId, ServerId, ClientProfileId);
+        Pairs(await client.GetAsync("/api/v1/profiles")).Count.ShouldBe(3);
+        host.Ca.OfferedProfiles[SoftwareId] = [ServerId];
+        (await client.OrderAsync(CsrOrder(key))).ShouldBeProblem(HttpStatusCode.BadRequest, "issuance-refused")
+            .Text("detail").ShouldBe(FakeIssuingCa.NotOffered(Client, Software));
 
         // Back on offer, the same grant is listed again.
-        await host.CaOffersAsync(Software, Server, Client);
+        await host.CaOffersAsync(SoftwareId, ServerId, ClientProfileId);
         Pairs(await client.GetAsync("/api/v1/profiles")).Count.ShouldBe(3);
     }
 
@@ -266,20 +394,21 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     public async Task AGrant_IsOnlyForAProfileItsTrustDomainOffers_AndStaffSeeOneThatNoLongerIs()
     {
         await using var host = new ApiIssuanceHost(app);
-        const string Server = FakeIssuingCa.ServerProfile;
-        var client = await host.ClientAsync((Software, Client), (Software, Server));
-        await host.CaOffersAsync(Software, Server);
+        const string ServerId = FakeIssuingCa.ServerProfileId;
+        await host.CaSendsNoProfileListAsync(FakeIssuingCa.CsrTrustId);
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId), (SoftwareId, ServerId));
+        await host.CaOffersAsync(SoftwareId, ServerId);
 
         // Each exists in the catalog, but not together.
         (await Should.ThrowAsync<ApiClientException>(() =>
-            host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, Client))))
+            host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, ClientProfileId))))
             .Message.ShouldBe("The CA does not offer that trust domain and certificate profile.");
-        await host.CaOffersAsync(FakeIssuingCa.RootTrust, Client);
+        await host.CaOffersAsync(FakeIssuingCa.RootTrustId, ClientProfileId);
         await Should.ThrowAsync<ApiClientException>(() =>
-            host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.RootTrust, Server)));
-        await host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.RootTrust, Client));
+            host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.RootTrustId, ServerId)));
+        await host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.RootTrustId, ClientProfileId));
         // A trust domain sent without a list offers every profile.
-        await host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.CsrTrust, Server));
+        await host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.CsrTrustId, ServerId));
 
         var email = $"ra-{Guid.NewGuid():N}@example.test";
         var totp = await app.CreateUserAsync(email, authenticator: true, roles: "RA");
@@ -315,20 +444,26 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         var owner = ApiIssuanceHost.Principal((await app.FindUserAsync(client.OwnerEmail))!.Id, client.OwnerEmail);
 
         await Should.ThrowAsync<UnauthorizedAccessException>(() =>
-            _host.WithAsync<ApiClientService>(s => s.GrantAsync(owner, client.Client.Id, Software, Client)));
+            _host.WithAsync<ApiClientService>(s => s.GrantAsync(owner, client.Client.Id, SoftwareId, ClientProfileId)));
         await Should.ThrowAsync<ApiClientException>(() =>
-            _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, "No such trust", Client)));
+            _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, "td_no-such-trust", ClientProfileId)));
         await Should.ThrowAsync<ApiClientException>(() =>
-            _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, "No such profile")));
-
-        await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, Client));
+            _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, "prof_no-such-profile")));
+        // What it is called does not say which it is.
         await Should.ThrowAsync<ApiClientException>(() =>
             _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, Client)));
+
+        await _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, ClientProfileId));
+        await Should.ThrowAsync<ApiClientException>(() =>
+            _host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, ClientProfileId)));
 
         var listed = (await _host.WithAsync<ApiClientService, List<ApiClientListing>>(s => s.ListAllAsync(ApiIssuanceHost.Staff)))
             .Single(l => l.Client.Id == client.Client.Id);
         var grant = listed.Client.Grants.ShouldHaveSingleItem();
         grant.GrantedBy.ShouldBe("ra@example.test");
+        // The grant goes by the ids; the names are kept beside them for people to read.
+        (grant.TrustDomainId, grant.ProfileId).ShouldBe((SoftwareId, ClientProfileId));
+        (grant.TrustDomainName, grant.ProfileName).ShouldBe((Software, Client));
 
         await Should.ThrowAsync<UnauthorizedAccessException>(() =>
             _host.WithAsync<ApiClientService>(s => s.RemoveGrantAsync(owner, client.Client.Id, grant.Id)));
@@ -344,13 +479,13 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task ACsr_GetsACertificate_AndARecord()
     {
-        var client = await _host.ClientAsync((Software, Client));
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 
         var reply = await client.OrderAsync(new
         {
-            trustDomain = Software,
-            profile = Client,
+            trustDomainId = SoftwareId,
+            profileId = ClientProfileId,
             subjectAltNames = new object[]
             {
                 new { type = "URI", value = "https://fhir.example.test/r4" },
@@ -423,10 +558,10 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     public async Task AKeyMadeByTheCa_ComesBackOnceAsAP12ThatLoads(string algorithm, bool withRoot)
     {
         if (algorithm.StartsWith("ML-DSA") && !MLDsa.IsSupported) return;   // not on this platform's crypto library
-        var trustDomain = withRoot ? FakeIssuingCa.RootTrust : Software;
-        var client = await _host.ClientAsync((trustDomain, Client));
+        var trustDomainId = withRoot ? FakeIssuingCa.RootTrustId : SoftwareId;
+        var client = await _host.ClientAsync((trustDomainId, ClientProfileId));
 
-        var reply = await client.OrderAsync(KeyOrder(algorithm, trustDomain));
+        var reply = await client.OrderAsync(KeyOrder(algorithm, trustDomainId));
 
         reply.Status.ShouldBe(HttpStatusCode.Created, reply.Body);
         reply.Headers.CacheControl!.NoStore.ShouldBeTrue();
@@ -461,7 +596,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task AKeyOrder_NeedsTheAppsOwnPassword()
     {
-        var client = await _host.ClientAsync((Software, Client));
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
         var before = _host.Ca.Requests.Count;
 
         (await client.OrderAsync(KeyOrder(password: null))).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request")
@@ -475,24 +610,24 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task AKeyOrder_IsRefusedWhereTheTrustDomainTakesCsrsOnly()
     {
-        var client = await _host.ClientAsync((FakeIssuingCa.CsrTrust, Client));
+        var client = await _host.ClientAsync((FakeIssuingCa.CsrTrustId, ClientProfileId));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 
-        (await client.OrderAsync(KeyOrder(trustDomain: FakeIssuingCa.CsrTrust)))
+        (await client.OrderAsync(KeyOrder(trustDomainId: FakeIssuingCa.CsrTrustId)))
             .ShouldBeProblem(HttpStatusCode.Forbidden, "server-made-key-not-allowed");
-        (await client.OrderAsync(CsrOrder(key, FakeIssuingCa.CsrTrust))).Status.ShouldBe(HttpStatusCode.Created);
+        (await client.OrderAsync(CsrOrder(key, FakeIssuingCa.CsrTrustId))).Status.ShouldBe(HttpStatusCode.Created);
     }
 
     [Fact]
     public async Task AnAppWithUriPrefixes_GetsOnlyNamesUnderThem()
     {
         const string prefix = "https://app.example.test/client/";
-        var client = await _host.ClientAsync((Software, Client));
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
         var owner = ApiIssuanceHost.Principal((await app.FindUserAsync(client.OwnerEmail))!.Id, client.OwnerEmail);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         object Order(params object[] names) => new
         {
-            trustDomain = Software, profile = Client, subjectAltNames = names,
+            trustDomainId = SoftwareId, profileId = ClientProfileId, subjectAltNames = names,
             csr = new CertificateRequest("CN=An app", key, HashAlgorithmName.SHA256).CreateSigningRequestPem(),
         };
 
@@ -536,13 +671,13 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task AnOrder_NeedsAGrant_ForThatTrustDomainAndProfile()
     {
-        var client = await _host.ClientAsync((Software, Client));
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
         var before = _host.Ca.Requests.Count;
 
-        (await client.OrderAsync(KeyOrder(trustDomain: FakeIssuingCa.RootTrust))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        (await client.OrderAsync(KeyOrder(trustDomainId: FakeIssuingCa.RootTrustId))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
         (await client.OrderAsync(new
         {
-            trustDomain = Software, profile = FakeIssuingCa.ServerProfile,
+            trustDomainId = SoftwareId, profileId = FakeIssuingCa.ServerProfileId,
             subjectAltNames = new[] { new { type = "dns", value = "a.example.test" } }, keyAlgorithm = "RSA-2048", p12Password = Password,
         })).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
 
@@ -552,7 +687,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task ABadOrder_IsAProblem_ThatSaysWhatIsWrong()
     {
-        var client = await _host.ClientAsync((Software, Client));
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var csr = new CertificateRequest("CN=An app", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
         var sans = Sans("https://fhir.example.test/r4");
@@ -560,15 +695,15 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         async Task Refused(object body, string says) =>
             (await client.OrderAsync(body)).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request").Text("detail")!.ShouldContain(says);
 
-        await Refused(new { profile = Client, subjectAltNames = sans, csr }, "trustDomain");
-        await Refused(new { trustDomain = Software, subjectAltNames = sans, csr }, "profile");
-        await Refused(new { trustDomain = Software, profile = Client, csr }, "subjectAltNames");
-        await Refused(new { trustDomain = Software, profile = Client, subjectAltNames = new[] { new { type = "uri", value = "" } }, csr }, "subjectAltNames");
-        await Refused(new { trustDomain = Software, profile = Client, subjectAltNames = sans }, "either csr");
-        await Refused(new { trustDomain = Software, profile = Client, subjectAltNames = sans, csr, keyAlgorithm = "RSA-2048", p12Password = Password }, "either csr");
-        await Refused(new { trustDomain = Software, profile = Client, subjectAltNames = sans, csr, p12Password = Password }, "p12Password");
-        await Refused(new { trustDomain = Software, profile = Client, subjectAltNames = sans, keyAlgorithm = "RSA-512", p12Password = Password }, "keyAlgorithm");
-        await Refused(new { trustDomain = Software, profile = Client, subjectAltNames = sans, csr, validityDays = 0 }, "validityDays");
+        await Refused(new { profileId = ClientProfileId, subjectAltNames = sans, csr }, "trustDomainId is required");
+        await Refused(new { trustDomainId = SoftwareId, subjectAltNames = sans, csr }, "profileId is required");
+        await Refused(new { trustDomainId = SoftwareId, profileId = ClientProfileId, csr }, "subjectAltNames");
+        await Refused(new { trustDomainId = SoftwareId, profileId = ClientProfileId, subjectAltNames = new[] { new { type = "uri", value = "" } }, csr }, "subjectAltNames");
+        await Refused(new { trustDomainId = SoftwareId, profileId = ClientProfileId, subjectAltNames = sans }, "either csr");
+        await Refused(new { trustDomainId = SoftwareId, profileId = ClientProfileId, subjectAltNames = sans, csr, keyAlgorithm = "RSA-2048", p12Password = Password }, "either csr");
+        await Refused(new { trustDomainId = SoftwareId, profileId = ClientProfileId, subjectAltNames = sans, csr, p12Password = Password }, "p12Password");
+        await Refused(new { trustDomainId = SoftwareId, profileId = ClientProfileId, subjectAltNames = sans, keyAlgorithm = "RSA-512", p12Password = Password }, "keyAlgorithm");
+        await Refused(new { trustDomainId = SoftwareId, profileId = ClientProfileId, subjectAltNames = sans, csr, validityDays = 0 }, "validityDays");
         (await client.OrderAsync(CsrOrder(key), idempotencyKey: "has a space"))
             .ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request").Text("detail")!.ShouldContain("Idempotency-Key");
 
@@ -584,7 +719,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task ARepeatedOrder_WithTheSameKey_IsAnsweredFromTheRecord()
     {
-        var client = await _host.ClientAsync((Software, Client));
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var order = CsrOrder(key);
 
@@ -607,7 +742,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         _host.Ca.Requests.Count(r => r.ClientRef.Contains(client.Client.ClientId)).ShouldBe(3);
 
         // Another app's use of the same key is its own.
-        var other = await _host.ClientAsync((Software, Client));
+        var other = await _host.ClientAsync((SoftwareId, ClientProfileId));
         (await other.OrderAsync(order, "order-1")).Status.ShouldBe(HttpStatusCode.Created);
 
         // After a day the key is free again.
@@ -622,7 +757,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task ARepeatedKeyOrder_IsNotIssuedTwice_AndItsP12IsNotGivenAgain()
     {
-        var client = await _host.ClientAsync((Software, Client));
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
 
         var first = await client.OrderAsync(KeyOrder(), "p12-1");
         first.Status.ShouldBe(HttpStatusCode.Created, first.Body);
@@ -638,7 +773,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task AnOrderStillBeingAnswered_IsNotStartedAgain_AndAFailedOneCanBeSentAgain()
     {
-        var client = await _host.ClientAsync((Software, Client));
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var order = CsrOrder(key);
 
@@ -666,7 +801,8 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         {
             db.ApiCertificates.Add(new ApiCertificate
             {
-                ApiClientId = client.Client.Id, TrustDomainName = Software, ProfileName = Client, SubjectAltNames = "[]",
+                ApiClientId = client.Client.Id, TrustDomainId = SoftwareId, ProfileId = ClientProfileId,
+                TrustDomainName = Software, ProfileName = Client, SubjectAltNames = "[]",
                 Status = ApiCertificateStatus.Pending, IdempotencyKey = "busy-1", RequestHash = seen[0].RequestHash, CreatedAt = DateTime.UtcNow,
             });
             await db.SaveChangesAsync();
@@ -679,7 +815,8 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         {
             db.ApiCertificates.Add(new ApiCertificate
             {
-                ApiClientId = client.Client.Id, TrustDomainName = Software, ProfileName = Client, SubjectAltNames = "[]",
+                ApiClientId = client.Client.Id, TrustDomainId = SoftwareId, ProfileId = ClientProfileId,
+                TrustDomainName = Software, ProfileName = Client, SubjectAltNames = "[]",
                 Status = ApiCertificateStatus.Pending, IdempotencyKey = "cut-off-1", RequestHash = seen[0].RequestHash,
                 CreatedAt = DateTime.UtcNow - ApiIssuanceService.AbandonedAfter - TimeSpan.FromMinutes(1),
             });
@@ -693,8 +830,8 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task AnApp_SeesAndRevokes_OnlyItsOwnCertificates()
     {
-        var mine = await _host.ClientAsync((Software, Client));
-        var theirs = await _host.ClientAsync((Software, Client));
+        var mine = await _host.ClientAsync((SoftwareId, ClientProfileId));
+        var theirs = await _host.ClientAsync((SoftwareId, ClientProfileId));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var my = (await mine.OrderAsync(CsrOrder(key))).Text("serialNumber")!;
         var their = (await theirs.OrderAsync(CsrOrder(key))).Text("serialNumber")!;
@@ -710,7 +847,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task AnApp_RevokesItsCertificate_Once()
     {
-        var client = await _host.ClientAsync((Software, Client));
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var serial = (await client.OrderAsync(CsrOrder(key))).Text("serialNumber")!;
         var keep = (await client.OrderAsync(CsrOrder(key))).Text("serialNumber")!;
@@ -748,7 +885,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task Staff_SeeWhoAskedForWhat_AndRevoke()
     {
-        var client = await _host.ClientAsync((Software, Client));
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var requester = $"dr-{Guid.NewGuid():N}@example.test";
         var serial = (await client.OrderAsync(CsrOrder(key, requester: requester))).Text("serialNumber")!;
@@ -787,7 +924,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task TheList_ComesInPages_NewestFirst()
     {
-        var client = await _host.ClientAsync((Software, Client));
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var serials = new List<string>();
         for (var i = 0; i < 3; i++)
@@ -808,7 +945,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     public async Task AnAppOverItsCertificateLimit_IsToldWhenToComeBack()
     {
         await using var host = new ApiIssuanceHost(app, limits => limits.CertificatesPerHour = 2);
-        var client = await host.ClientAsync((Software, Client));
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 
         // What the CA refused does not count.
@@ -828,7 +965,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
 
         // Reading is not issuing, and another app has its own count.
         (await client.GetAsync("/api/v1/certificates")).Status.ShouldBe(HttpStatusCode.OK);
-        var other = await host.ClientAsync((Software, Client));
+        var other = await host.ClientAsync((SoftwareId, ClientProfileId));
         (await other.OrderAsync(CsrOrder(key))).Status.ShouldBe(HttpStatusCode.Created);
     }
 
@@ -836,8 +973,8 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     public async Task AnAppWithALimitOfItsOwn_IsHeldToThat_AndToldItsOwnNumbers()
     {
         await using var host = new ApiIssuanceHost(app, limits => limits.CertificatesPerHour = 1);
-        var client = await host.ClientAsync((Software, Client));
-        var other = await host.ClientAsync((Software, Client));
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId));
+        var other = await host.ClientAsync((SoftwareId, ClientProfileId));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         Task SetAsync(int? hour, int? day) =>
             host.WithAsync<ApiClientService>(s => s.SetLimitsAsync(ApiIssuanceHost.Admin, client.Client.Id, hour, day));
@@ -889,7 +1026,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task OnlyAPortalAdmin_SetsAnAppsLimits_AndEveryChangeIsInTheAuditTrail()
     {
-        var client = await _host.ClientAsync((Software, Client));
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
         var owner = ApiIssuanceHost.Principal((await app.FindUserAsync(client.OwnerEmail))!.Id, client.OwnerEmail);
         Task SetAsync(ClaimsPrincipal who, int? hour, int? day) =>
             _host.WithAsync<ApiClientService>(s => s.SetLimitsAsync(who, client.Client.Id, hour, day));
@@ -935,7 +1072,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task ASuspendedApp_IsRefused_WithTheTokenItHolds()
     {
-        var client = await _host.ClientAsync((Software, Client));
+        var client = await _host.ClientAsync((SoftwareId, ClientProfileId));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var serial = (await client.OrderAsync(CsrOrder(key))).Text("serialNumber")!;
         var before = _host.Ca.Requests.Count;

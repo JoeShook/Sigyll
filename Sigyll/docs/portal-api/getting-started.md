@@ -63,7 +63,9 @@ DPoP: eyJ0eXAiOiJkcG9wK2p3dCIs…
 {
   "profiles": [
     {
+      "trustDomainId": "td_3f9a1c2e5b7d4e6f8a0b1c2d3e4f5a6b",
       "trustDomain": "Example Test Community",
+      "profileId": "prof_7c1d9e2f4a6b4c8d9e0f1a2b3c4d5e6f",
       "profile": "UDAP Client",
       "description": "Client certificates for UDAP",
       "certificateType": "EndEntityClient",
@@ -74,7 +76,6 @@ DPoP: eyJ0eXAiOiJkcG9wK2p3dCIs…
       "keyAlgorithms": ["RSA-2048", "RSA-3072", "RSA-4096", "ECDSA-P256", "ECDSA-P384"],
       "allowedKeys": ["RSA-2048", "RSA-3072", "RSA-4096", "ECDSA-P256", "ECDSA-P384"],
       "defaultKey": "RSA-2048",
-      "formerNames": [],
       "uriPrefixes": []
     }
   ],
@@ -103,8 +104,8 @@ Content-Type: application/json
 Idempotency-Key: 3f1c9a52-7c0e-4a55-9d0a-1e0f6d6a2b11
 
 {
-  "trustDomain": "Example Test Community",
-  "profile": "UDAP Client",
+  "trustDomainId": "td_3f9a1c2e5b7d4e6f8a0b1c2d3e4f5a6b",
+  "profileId": "prof_7c1d9e2f4a6b4c8d9e0f1a2b3c4d5e6f",
   "subjectAltNames": [ { "type": "uri", "value": "https://app.example.org/client" } ],
   "csr": "-----BEGIN CERTIFICATE REQUEST-----\nMIIB…\n-----END CERTIFICATE REQUEST-----\n"
 }
@@ -121,7 +122,9 @@ Content-Type: application/json
   "id": "1042",
   "serialNumber": "4A1F0C9B2D77E310",
   "thumbprint": "9B1D…",
+  "trustDomainId": "td_3f9a1c2e5b7d4e6f8a0b1c2d3e4f5a6b",
   "trustDomain": "Example Test Community",
+  "profileId": "prof_7c1d9e2f4a6b4c8d9e0f1a2b3c4d5e6f",
   "profile": "UDAP Client",
   "subject": "CN=https://app.example.org/client",
   "subjectAltNames": [ { "type": "uri", "value": "https://app.example.org/client" } ],
@@ -166,7 +169,7 @@ dotnet run --project samples/Sigyll.Portal.ApiSample -- https://portal.example.o
 
 # A certificate for a key made here; writes <serial>.key.pem and <serial>.pem
 dotnet run --project samples/Sigyll.Portal.ApiSample -- https://portal.example.org <client-id> app-key.pem \
-    order "Example Test Community" "UDAP Client" https://app.example.org/client
+    order td_3f9a1c2e5b7d4e6f8a0b1c2d3e4f5a6b prof_7c1d9e2f4a6b4c8d9e0f1a2b3c4d5e6f https://app.example.org/client
 ```
 
 It is not a library to depend on: copy what is useful. The portal's own tests run this client against a portal on
