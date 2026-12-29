@@ -628,7 +628,7 @@
                                               OptionText="@(s => Sigyll.Common.Validators.IssuanceValidator.SanTypeDisplayName(s))"
                                               @bind-Value="san.Type"
                                               Disabled="@IdentityLocked"
-                                              Style="width: 120px;" />
+                                              Style="width: 160px;" />
                                 <FluentTextInput @bind-Value="san.Value" Style="flex: 1;" ReadOnly="@IdentityLocked"
                                                  Placeholder="@GetSanPlaceholder(san.Type)" />
                                 @if (!IdentityLocked)

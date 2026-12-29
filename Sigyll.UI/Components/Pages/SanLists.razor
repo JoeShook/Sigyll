@@ -62,7 +62,7 @@
         {
             <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end; margin-bottom: 0.25rem;">
                 <FluentSelect TOption="string" TValue="string" Value="@entry.Type" ValueChanged="@(v => entry.Type = v ?? "URI")"
-                              Style="width: 100px;">
+                              Style="width: 160px;">
                     @foreach (var t in sanTypeNames)
                     {
                         <FluentOption Value="@t">@t</FluentOption>
