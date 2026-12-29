@@ -306,6 +306,11 @@ fluent-field[style*="width"] > [slot="input"] {
     width: 100%;
     box-sizing: border-box;
 }
+/* A list of choices is never narrower than FluentUI 5 draws it (160px), or it would lie over what stands beside it. */
+fluent-field:has(> fluent-dropdown) {
+    min-width: 160px;
+    flex-shrink: 0;
+}
 /* Code in a line of text is a little smaller than the words round it and in the link colour, as FluentUI 4's
    page styles had it. */
 code {
