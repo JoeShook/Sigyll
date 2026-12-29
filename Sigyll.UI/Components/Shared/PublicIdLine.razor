@@ -9,7 +9,15 @@
 @inject IJSRuntime JS
 @inject IToastService ToastService
 
-@if (!string.IsNullOrWhiteSpace(Value))
+@if (!string.IsNullOrWhiteSpace(Value) && IconOnly)
+{
+    @* In a table row there is no room for the id itself: the button copies it and its tooltip shows it. *@
+    <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size16.Copy())"
+                  Class="sg-public-id-copy" Style="flex-shrink: 0; min-width: 0;" data-public-id="@Value"
+                  title="@($"Copy this {What}'s id: {Value}. It never changes, whatever the {What} is called.")"
+                  aria-label="@($"Copy the id {Value}")" OnClick="CopyAsync" />
+}
+else if (!string.IsNullOrWhiteSpace(Value))
 {
     <div class="sg-public-id" style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.35rem;">
         <span style="font-size: 0.8rem; opacity: 0.7;">Id</span>
@@ -34,6 +42,9 @@
 
     /// <summary>True where the id is shown beside other details and the sentence about it would be in the way; the button's tooltip says it then.</summary>
     [Parameter] public bool Compact { get; set; }
+
+    /// <summary>True in a table row: only a copy button, with the id in its tooltip.</summary>
+    [Parameter] public bool IconOnly { get; set; }
 
     private async Task CopyAsync()
     {

@@ -32,7 +32,10 @@
     <FluentDataGrid Items="@shownProfiles.AsQueryable()" Style="margin-top: 0.5rem;" ResizableColumns="true"
                     GridTemplateColumns="minmax(190px, 3fr) 145px minmax(130px, 1fr) 110px 84px 286px">
         <TemplateColumn Title="Name" Sortable="true" IsDefaultSortColumn="true" SortBy="@ByName" Class="multiline-text">
-            <span title="@context.Name">@context.Name</span>
+            <span style="display: flex; align-items: center; gap: 0.25rem;">
+                <span title="@context.Name" style="min-width: 0; white-space: normal; overflow-wrap: anywhere;">@context.Name</span>
+                <PublicIdLine Value="@context.PublicId" What="profile" IconOnly="true" />
+            </span>
             @if (!string.IsNullOrWhiteSpace(context.Description))
             {
                 @* What the profile is for, on one line; all of it in the hint. *@
