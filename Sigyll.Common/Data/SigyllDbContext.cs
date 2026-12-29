@@ -119,6 +119,10 @@ public class SigyllDbContext : DbContext
         modelBuilder.Entity<TrustDomain>(entity =>
         {
             entity.HasKey(e => e.Id);
+            entity.Property(e => e.PublicId).HasMaxLength(PublicIds.MaxLength).IsRequired();
+            entity.HasIndex(e => e.PublicId).IsUnique();
+            // Written with the row and never again, whatever a later save carries.
+            entity.Property(e => e.PublicId).Metadata.SetAfterSaveBehavior(Microsoft.EntityFrameworkCore.Metadata.PropertySaveBehavior.Ignore);
             entity.Property(e => e.Name).HasMaxLength(200).IsRequired();
             entity.HasIndex(e => e.Name).IsUnique();
             entity.Property(e => e.VaultNamespace).HasMaxLength(200);
@@ -142,6 +146,10 @@ public class SigyllDbContext : DbContext
         modelBuilder.Entity<CertificateRecipe>(entity =>
         {
             entity.HasKey(e => e.Id);
+            entity.Property(e => e.PublicId).HasMaxLength(PublicIds.MaxLength).IsRequired();
+            entity.HasIndex(e => e.PublicId).IsUnique();
+            // Written with the row and never again, whatever a later save carries.
+            entity.Property(e => e.PublicId).Metadata.SetAfterSaveBehavior(Microsoft.EntityFrameworkCore.Metadata.PropertySaveBehavior.Ignore);
             entity.Property(e => e.Name).HasMaxLength(200).IsRequired();
             entity.HasIndex(e => e.Name).IsUnique();
         });
@@ -371,6 +379,8 @@ public class SigyllDbContext : DbContext
             entity.Property(e => e.Name).HasMaxLength(200).IsRequired();
             entity.HasIndex(e => e.Name).IsUnique();
             entity.Property(e => e.MergedBy).HasMaxLength(256);
+            entity.Property(e => e.PublicId).HasMaxLength(PublicIds.MaxLength);
+            entity.HasIndex(e => e.PublicId).IsUnique();
             entity.HasOne(e => e.CertificateProfile)
                 .WithMany(p => p.FormerNames)
                 .HasForeignKey(e => e.CertificateProfileId)
@@ -381,6 +391,10 @@ public class SigyllDbContext : DbContext
         modelBuilder.Entity<CertificateProfile>(entity =>
         {
             entity.HasKey(e => e.Id);
+            entity.Property(e => e.PublicId).HasMaxLength(PublicIds.MaxLength).IsRequired();
+            entity.HasIndex(e => e.PublicId).IsUnique();
+            // Written with the row and never again, whatever a later save carries.
+            entity.Property(e => e.PublicId).Metadata.SetAfterSaveBehavior(Microsoft.EntityFrameworkCore.Metadata.PropertySaveBehavior.Ignore);
             entity.Property(e => e.Name).HasMaxLength(200).IsRequired();
             entity.HasIndex(e => e.Name).IsUnique();
             entity.Property(e => e.KeyAlgorithm).HasMaxLength(64);

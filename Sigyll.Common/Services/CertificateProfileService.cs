@@ -86,6 +86,7 @@ public class CertificateProfileService
             if (existing != null)
             {
                 // The edit form does not carry these; a profile keeps them through an edit.
+                entity.PublicId = existing.PublicId;
                 entity.IsPreset = existing.IsPreset;
                 entity.AllowAutoIssue = existing.AllowAutoIssue;
                 entity.RequiresRaApproval = existing.RequiresRaApproval;

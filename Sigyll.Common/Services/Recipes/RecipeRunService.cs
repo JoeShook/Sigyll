@@ -77,18 +77,19 @@ public sealed class RecipeRunService(
         CertificateRecipe recipe;
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
-            var foundTrustDomain = await TrustDomainNames.FindEnabledAsync(db, request.TrustDomainName, ct);
+            var foundTrustDomain = await TrustDomainNames.FindEnabledAsync(db, request.TrustDomainId, request.TrustDomainName, ct);
             if (foundTrustDomain is null)
-                return RecipeRunApiResult.Failure($"Unknown or disabled trust domain '{request.TrustDomainName}'.");
+                return RecipeRunApiResult.Failure($"Unknown or disabled trust domain '{request.TrustDomainId ?? request.TrustDomainName}'.");
             trustDomain = foundTrustDomain;
 
-            var foundRecipe = await db.CertificateRecipes.AsNoTracking()
-                .Include(r => r.Entries.OrderBy(e => e.Position)).ThenInclude(e => e.CertificateProfile)
-                .FirstOrDefaultAsync(r => r.Name == request.RecipeName, ct)
-                // A name it had before it was renamed still leads to it.
-                ?? await db.CertificateRecipes.AsNoTracking()
-                    .Include(r => r.Entries.OrderBy(e => e.Position)).ThenInclude(e => e.CertificateProfile)
-                    .FirstOrDefaultAsync(r => r.FormerNames.Any(f => f.Name == request.RecipeName), ct);
+            var withEntries = db.CertificateRecipes.AsNoTracking()
+                .Include(r => r.Entries.OrderBy(e => e.Position)).ThenInclude(e => e.CertificateProfile);
+            // The recipe's id is the reference when the caller sends one; the name is then only what it calls it.
+            var foundRecipe = !string.IsNullOrWhiteSpace(request.RecipeId)
+                ? await withEntries.FirstOrDefaultAsync(r => r.PublicId == request.RecipeId, ct)
+                : await withEntries.FirstOrDefaultAsync(r => r.Name == request.RecipeName, ct)
+                    // A name it had before it was renamed still leads to it.
+                    ?? await withEntries.FirstOrDefaultAsync(r => r.FormerNames.Any(f => f.Name == request.RecipeName), ct);
             if (foundRecipe is null
                 || !await db.TrustDomainCertificateRecipes.AnyAsync(
                     o => o.TrustDomainId == trustDomain.Id && o.CertificateRecipeId == foundRecipe.Id, ct))
@@ -170,7 +171,9 @@ public sealed class RecipeRunService(
             // The client may have hung up; what is issued from here on must still be answered for, so no cancellation.
             result.Certificate = await clientIssuance.IssueAsync(new ClientIssuanceApiRequest
             {
+                TrustDomainId = trustDomain.PublicId,
                 TrustDomainName = trustDomain.Name,
+                ProfileId = entry.CertificateProfile.PublicId,
                 ProfileName = entry.CertificateProfile.Name,
                 ClientRef = $"{request.ClientRef}, recipe '{recipe.Name}', '{entry.Label}'",
                 RequesterRef = request.RequesterRef,

@@ -68,6 +68,7 @@ public class TrustDomainService
     private static readonly Expression<Func<TrustDomain, TrustDomainViewModel>> ToViewModel = c => new TrustDomainViewModel
     {
         Id = c.Id,
+        PublicId = c.PublicId,
         Name = c.Name,
         Description = c.Description,
         BaseUrls = c.BaseUrls.OrderBy(bu => bu.SortOrder)

@@ -20,6 +20,12 @@ public class CertificateProfileFormerName
     /// <summary>The name the merged profile had. No profile may take it while it is listed.</summary>
     public string Name { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The id the merged profile had (<see cref="PublicIds"/>): what refers to it by id is led to the profile that
+    /// stayed. Null for a profile merged before profiles had ids.
+    /// </summary>
+    public string? PublicId { get; set; }
+
     /// <summary>The profile that answers to the name now.</summary>
     public int CertificateProfileId { get; set; }
     public CertificateProfile CertificateProfile { get; set; } = null!;

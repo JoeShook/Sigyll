@@ -44,6 +44,7 @@ public partial class TrustDomainEditor
     [Parameter] public EventCallback<int> OnSaved { get; set; }
 
     private bool addDialogHidden = true;
+    private string? editTrustDomainPublicId;
     private string newTrustDomainName = string.Empty;
     private string newTrustDomainDescription = string.Empty;
     private int newTrustDomainExpiry = 7;
@@ -154,6 +155,7 @@ public partial class TrustDomainEditor
     public void ShowEdit(TrustDomainViewModel trustDomain)
     {
         editTrustDomainId = trustDomain.Id;
+        editTrustDomainPublicId = trustDomain.PublicId;
         editTrustDomainName = trustDomain.Name;
         editTrustDomainDescription = trustDomain.Description ?? string.Empty;
         editTrustDomainExpiry = trustDomain.CrlValidityDays;

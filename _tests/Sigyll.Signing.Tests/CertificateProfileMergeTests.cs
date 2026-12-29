@@ -35,6 +35,7 @@ public class CertificateProfileMergeTests
     public async Task Merging_MovesEverythingThatUsedTheProfile_AndTheOneThatStaysAnswersToItsName()
     {
         int fromId, intoId, bothId, onlyFromId, recipeEntryId;
+        string fromPublicId, intoPublicId;
         await using (var db = _dbFactory.CreateDbContext())
         {
             // The one that goes is a preset with a key of its own, and was itself merged into once.
@@ -68,6 +69,7 @@ public class CertificateProfileMergeTests
             db.Add(new CertificateRecipe { Name = "Test set", Entries = [entry] });
             await db.SaveChangesAsync();
             (fromId, intoId, bothId, onlyFromId, recipeEntryId) = (from.Id, into.Id, both.Id, onlyFrom.Id, entry.Id);
+            (fromPublicId, intoPublicId) = (from.PublicId, into.PublicId);
         }
 
         var preview = (await Service().PreviewAsync(fromId, intoId)).ShouldNotBeNull();
@@ -85,6 +87,10 @@ public class CertificateProfileMergeTests
 
         await using var after = _dbFactory.CreateDbContext();
         (await after.CertificateProfiles.AnyAsync(p => p.Id == fromId)).ShouldBeFalse("a preset goes too when it is merged");
+        // What refers to the one that went by its id is led to the one that stayed, which keeps its own id.
+        (await CertificateProfileNames.FindAsync(after, fromPublicId, name: null)).ShouldNotBeNull().Id.ShouldBe(intoId);
+        (await CertificateProfileNames.FindAsync(after, intoPublicId, name: null)).ShouldNotBeNull().Id.ShouldBe(intoId);
+        (await after.CertificateProfiles.SingleAsync(p => p.Id == intoId)).PublicId.ShouldBe(intoPublicId);
         var stayed = await after.CertificateProfiles.Include(p => p.SanLists).Include(p => p.FormerNames).SingleAsync(p => p.Id == intoId);
         ProfileKeys.AllowedBy(stayed).ShouldBe(["RSA-2048", "RSA-3072", "ECDSA-P256"]);
         stayed.SanLists.Select(s => s.Name).OrderBy(n => n).ShouldBe(["Only on the one that goes", "Shared"]);
@@ -268,7 +274,8 @@ public class CertificateProfileMergeTests
         ];
         string[] notInTheCertificate =
         [
-            nameof(CertificateProfile.Id), nameof(CertificateProfile.Name), nameof(CertificateProfile.Description), nameof(CertificateProfile.IsPreset),
+            nameof(CertificateProfile.Id), nameof(CertificateProfile.PublicId), nameof(CertificateProfile.Name),
+            nameof(CertificateProfile.Description), nameof(CertificateProfile.IsPreset),
             nameof(CertificateProfile.CreatedAt), nameof(CertificateProfile.HashAlgorithm), nameof(CertificateProfile.CdpUrlTemplate),
             nameof(CertificateProfile.AiaUrlTemplate), nameof(CertificateProfile.IssuedCertificates), nameof(CertificateProfile.SanLists),
             nameof(CertificateProfile.FormerNames),

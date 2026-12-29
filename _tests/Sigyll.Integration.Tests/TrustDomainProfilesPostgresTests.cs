@@ -81,7 +81,7 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
         {
             var client = await db.CertificateProfiles.SingleAsync(p => p.Name == lab.Client);
             var old = client.Copy();
-            (old.Id, old.Name, old.IsPreset) = (0, oldName, true);
+            (old.Id, old.PublicId, old.Name, old.IsPreset) = (0, PublicIds.New(PublicIds.Profile), oldName, true);
             old.SanLists.Add(new SanList { Name = $"Names {lab.Tag}", Items = "uri:https://a.example.test" });
             db.CertificateProfiles.Add(old);
 
@@ -180,6 +180,78 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
 
         using var stranger = app.Browser();
         (await stranger.GetAsync("/api/ra/catalog")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task TheCatalogGivesEachThingAnId_AndAnOrderByIdIsIssued_WhateverTheThingIsCalledNow()
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+
+        var catalog = (await ra.GetFromJsonAsync<CatalogResponse>("/api/ra/catalog"))!;
+        var trustDomain = catalog.TrustDomains.Single(t => t.Name == lab.TrustDomainName);
+        var client = catalog.Profiles.Single(p => p.Name == lab.Client);
+        trustDomain.Id.ShouldNotBeNull().ShouldMatch("^td_[0-9a-f]{32}$");
+        client.Id.ShouldNotBeNull().ShouldMatch("^prof_[0-9a-f]{32}$");
+        trustDomain.ProfileIds.ShouldNotBeNull().ShouldContain(client.Id);
+        catalog.Profiles.Select(p => p.Id).Distinct().Count().ShouldBe(catalog.Profiles.Count);
+
+        // Both are renamed, and the save carries other ids too: the names change, the ids do not.
+        var renamedTrustDomain = $"Renamed {lab.TrustDomainName}";
+        var renamedClient = $"Renamed {lab.Client}";
+        await lab.WithDbAsync(async db =>
+        {
+            var storedTrustDomain = await db.TrustDomains.SingleAsync(t => t.Id == lab.TrustDomainId);
+            storedTrustDomain.Name = renamedTrustDomain;
+            storedTrustDomain.PublicId = "td_another";
+            var storedProfile = await db.CertificateProfiles.SingleAsync(p => p.Name == lab.Client);
+            storedProfile.Name = renamedClient;
+            storedProfile.PublicId = "prof_another";
+            await db.SaveChangesAsync();
+        });
+        await lab.WithDbAsync(async db =>
+        {
+            (await db.TrustDomains.AsNoTracking().SingleAsync(t => t.Id == lab.TrustDomainId)).PublicId.ShouldBe(trustDomain.Id);
+            (await db.CertificateProfiles.AsNoTracking().SingleAsync(p => p.Name == renamedClient)).PublicId.ShouldBe(client.Id);
+        });
+        var after = (await ra.GetFromJsonAsync<CatalogResponse>("/api/ra/catalog"))!;
+        after.TrustDomains.Single(t => t.Id == trustDomain.Id).Name.ShouldBe(renamedTrustDomain);
+        after.Profiles.Single(p => p.Id == client.Id).Name.ShouldBe(renamedClient);
+
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var csr = new CertificateRequest("CN=ids.example.test", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        List<ApiSanEntry> sans = [new() { Type = "Uri", Value = "https://ids.example.test/fhir" }];
+
+        // By id, under the names the caller still has: issued by both endpoints.
+        var reviewed = await ra.PostAsJsonAsync("/api/ra/issue", new IssuanceApiRequest
+        {
+            CsrPem = csr, TrustDomainId = trustDomain.Id, TrustDomainName = lab.TrustDomainName, ProfileId = client.Id,
+            ProfileName = lab.Client, RequesterRef = "tester", RaApprovalRef = "approved in a test", RequestedSans = sans,
+        });
+        reviewed.StatusCode.ShouldBe(HttpStatusCode.OK, await reviewed.Content.ReadAsStringAsync());
+        var forClient = await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
+        {
+            CsrPem = csr, TrustDomainId = trustDomain.Id, TrustDomainName = lab.TrustDomainName, ProfileId = client.Id,
+            ProfileName = lab.Client, ClientRef = "client-1", RequestedSans = sans,
+        });
+        forClient.StatusCode.ShouldBe(HttpStatusCode.OK, await forClient.Content.ReadAsStringAsync());
+
+        // By those names alone, nothing answers any more.
+        var byName = await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
+        {
+            CsrPem = csr, TrustDomainName = lab.TrustDomainName, ProfileName = lab.Client, ClientRef = "client-1", RequestedSans = sans,
+        });
+        (await byName.Content.ReadFromJsonAsync<ClientIssuanceApiResult>())!.Error
+            .ShouldBe($"Unknown or disabled trust domain '{lab.TrustDomainName}'.");
+
+        // An id is the reference: one nothing has is not rescued by a name something does have.
+        var wrongId = await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
+        {
+            CsrPem = csr, TrustDomainId = "td_00000000000000000000000000000000", TrustDomainName = renamedTrustDomain,
+            ProfileId = client.Id, ProfileName = renamedClient, ClientRef = "client-1", RequestedSans = sans,
+        });
+        (await wrongId.Content.ReadFromJsonAsync<ClientIssuanceApiResult>())!.Error
+            .ShouldBe("Unknown or disabled trust domain 'td_00000000000000000000000000000000'.");
     }
 
     [Fact]

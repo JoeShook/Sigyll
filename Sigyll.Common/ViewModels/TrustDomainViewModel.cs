@@ -13,6 +13,9 @@ namespace Sigyll.Common.ViewModels;
 public class TrustDomainViewModel
 {
     public int Id { get; set; }
+
+    /// <summary>The id the portal and its API clients know the trust domain by; it never changes.</summary>
+    public string PublicId { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public List<BaseUrlViewModel> BaseUrls { get; set; } = new();

@@ -33,6 +33,16 @@ public static class TrustDomainNames
     }
 
     /// <summary>
+    /// The enabled trust domain a caller outside means. Its id (<see cref="TrustDomain.PublicId"/>) is the
+    /// reference when the caller sends one, and the name is then only what the caller calls it; a caller that
+    /// sends no id is found by name.
+    /// </summary>
+    public static async Task<TrustDomain?> FindEnabledAsync(SigyllDbContext db, string? publicId, string? name, CancellationToken ct = default) =>
+        string.IsNullOrWhiteSpace(publicId)
+            ? await FindEnabledAsync(db, name, ct)
+            : await db.TrustDomains.FirstOrDefaultAsync(t => t.PublicId == publicId && t.Enabled, ct);
+
+    /// <summary>
     /// Why a trust domain other than <paramref name="exceptId"/> can't be called <paramref name="name"/>, or null
     /// when it can: another has the name, or had it and still answers to it.
     /// </summary>

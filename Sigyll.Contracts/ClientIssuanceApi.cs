@@ -21,6 +21,18 @@ public class ClientIssuanceApiRequest
     public string TrustDomainName { get; set; } = string.Empty;
     public string ProfileName { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The trust domain's id from the catalog (<c>td_...</c>). When set it says which trust domain is meant and
+    /// <see cref="TrustDomainName"/> is only what the caller calls it. Null from a caller that predates ids.
+    /// </summary>
+    public string? TrustDomainId { get; set; }
+
+    /// <summary>
+    /// The profile's id from the catalog (<c>prof_...</c>). When set it says which profile is meant and
+    /// <see cref="ProfileName"/> is only what the caller calls it. Null from a caller that predates ids.
+    /// </summary>
+    public string? ProfileId { get; set; }
+
     /// <summary>The API client's identifier, for the CA's audit trail.</summary>
     public string ClientRef { get; set; } = string.Empty;
 

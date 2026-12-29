@@ -20,6 +20,18 @@ public class RecipeRunApiRequest
     public string TrustDomainName { get; set; } = string.Empty;
     public string RecipeName { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The trust domain's id from the catalog (<c>td_...</c>). When set it says which trust domain is meant and
+    /// <see cref="TrustDomainName"/> is only what the caller calls it. Null from a caller that predates ids.
+    /// </summary>
+    public string? TrustDomainId { get; set; }
+
+    /// <summary>
+    /// The recipe's id from the catalog (<c>rcp_...</c>). When set it says which recipe is meant and
+    /// <see cref="RecipeName"/> is only what the caller calls it. Null from a caller that predates ids.
+    /// </summary>
+    public string? RecipeId { get; set; }
+
     /// <summary>The API client's identifier, for the CA's audit trail.</summary>
     public string ClientRef { get; set; } = string.Empty;
 

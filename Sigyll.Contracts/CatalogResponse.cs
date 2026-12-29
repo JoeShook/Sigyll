@@ -121,6 +121,12 @@ public class CatalogResponse
 /// <summary>A trust domain offered to requesters.</summary>
 public class CatalogTrustDomain
 {
+    /// <summary>
+    /// The id that says which trust domain this is (<c>td_...</c>): it never changes and is never given to another, so
+    /// keep this, not the name, to refer to it later. Null from a CA that predates ids.
+    /// </summary>
+    public string? Id { get; set; }
+
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public bool Enabled { get; set; }
@@ -147,6 +153,12 @@ public class CatalogTrustDomain
     /// </summary>
     public List<string> RecipeNames { get; set; } = [];
 
+    /// <summary>The ids of the profiles in <see cref="ProfileNames"/>. Null from a CA that predates ids.</summary>
+    public List<string>? ProfileIds { get; set; }
+
+    /// <summary>The ids of the recipes in <see cref="RecipeNames"/>. Null from a CA that predates ids.</summary>
+    public List<string>? RecipeIds { get; set; }
+
     /// <summary>
     /// The SHA-1 thumbprint of the CA that signs what is ordered here, or null when there is none to say. It
     /// changes when another CA takes over, which changes every certificate made from then on.
@@ -164,6 +176,12 @@ public class CatalogTrustDomain
 /// </summary>
 public class CatalogProfile
 {
+    /// <summary>
+    /// The id that says which profile this is (<c>prof_...</c>): it never changes and is never given to another, so
+    /// keep this, not the name, to refer to it later. Null from a CA that predates ids.
+    /// </summary>
+    public string? Id { get; set; }
+
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
 
@@ -198,6 +216,12 @@ public class CatalogProfile
     /// </summary>
     public List<string> FormerNames { get; set; } = [];
 
+    /// <summary>
+    /// The ids of profiles that were merged into this one. What refers to one of them means this profile. Empty
+    /// from a CA that predates ids.
+    /// </summary>
+    public List<string> FormerIds { get; set; } = [];
+
     /// <summary>Whether a certificate from this profile may have a key of that name. An older CA's profile says yes to all.</summary>
     public bool AllowsKey(string keyName) =>
         AllowedKeys is null || AllowedKeys.Contains(keyName.Trim(), StringComparer.OrdinalIgnoreCase);
@@ -212,6 +236,12 @@ public class CatalogProfile
 /// </summary>
 public class CatalogRecipe
 {
+    /// <summary>
+    /// The id that says which recipe this is (<c>rcp_...</c>): it never changes and is never given to another, so
+    /// keep this, not the name, to refer to it later. Null from a CA that predates ids.
+    /// </summary>
+    public string? Id { get; set; }
+
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
 
@@ -238,6 +268,9 @@ public class CatalogRecipeEntry
 
     /// <summary>The end-entity profile it is issued from: one of <see cref="CatalogResponse.Profiles"/>.</summary>
     public string ProfileName { get; set; } = string.Empty;
+
+    /// <summary>The id of that profile (<see cref="CatalogProfile.Id"/>). Null from a CA that predates ids.</summary>
+    public string? ProfileId { get; set; }
 
     /// <summary>The key the CA makes: one of <see cref="ClientKeyAlgorithms.All"/>.</summary>
     public string KeyAlgorithm { get; set; } = string.Empty;

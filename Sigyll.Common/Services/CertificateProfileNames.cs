@@ -32,6 +32,19 @@ public static class CertificateProfileNames
     }
 
     /// <summary>
+    /// The profile a caller outside means. Its id (<see cref="CertificateProfile.PublicId"/>) is the reference
+    /// when the caller sends one, and the name is then only what the caller calls it; a caller that sends no id
+    /// is found by name.
+    /// </summary>
+    public static async Task<CertificateProfile?> FindAsync(SigyllDbContext db, string? publicId, string? name, CancellationToken ct = default) =>
+        string.IsNullOrWhiteSpace(publicId)
+            ? await FindAsync(db, name, ct)
+            : await db.CertificateProfiles.FirstOrDefaultAsync(p => p.PublicId == publicId, ct)
+                // The id of a profile that was merged into another leads to the one that stayed.
+                ?? await db.CertificateProfileFormerNames.Where(f => f.PublicId == publicId)
+                    .Select(f => f.CertificateProfile).FirstOrDefaultAsync(ct);
+
+    /// <summary>
     /// The profiles of these names, each under the name asked for: a name a merged profile had leads to the
     /// profile that stayed. A name nothing answers to is left out.
     /// </summary>
