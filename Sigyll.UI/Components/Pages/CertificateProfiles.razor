@@ -111,6 +111,7 @@
             @* General *@
             <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.25rem;">General</FluentText>
             <FluentTextInput @bind-Value="editName" Label="Name" Style="width: 100%;" />
+            <PublicIdLine Value="@(isEditing ? editPublicId : null)" What="profile" />
             <FluentTextInput @bind-Value="editDescription" Label="Description" Style="width: 100%;" />
             <FluentSelect TOption="CertificateType" TValue="CertificateType" @bind-Value="editCertType" Label="Certificate Type"
                           Items="@certTypes" OptionText="@(ct => GetCertTypeLabel(ct))"

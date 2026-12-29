@@ -1,0 +1,39 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+                            Joseph.Shook@Surescripts.com
+   See LICENSE in the project root for license information. *@
+
+@* The id the portal and its API clients know a trust domain, a profile or a recipe by, with a button that copies
+   it. It never changes, so it is what a client keeps to refer to the thing; the name is only what it is called. *@
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+@inject IToastService ToastService
+
+@if (!string.IsNullOrWhiteSpace(Value))
+{
+    <div class="sg-public-id" style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.35rem;">
+        <span style="font-size: 0.8rem; opacity: 0.7;">Id</span>
+        <code data-testid="public-id" style="user-select: all; overflow-wrap: anywhere;">@Value</code>
+        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size16.Copy())"
+                      title="Copy the id" aria-label="@($"Copy the id {Value}")" OnClick="CopyAsync">Copy</FluentButton>
+        <span style="font-size: 0.8rem; opacity: 0.7; flex-basis: 100%;">
+            It never changes. The portal and its API clients refer to this @What by it, so renaming changes nothing for them.
+        </span>
+    </div>
+}
+
+@code {
+    /// <summary>The id; nothing is shown without one (a thing not saved yet has none to show).</summary>
+    [Parameter] public string? Value { get; set; }
+
+    /// <summary>What the id is of, as it reads in a sentence: "trust domain", "profile", "recipe".</summary>
+    [Parameter] public string What { get; set; } = "item";
+
+    private async Task CopyAsync()
+    {
+        if (await JS.InvokeAsync<bool>("sigilCopyText", Value))
+            ToastService.ShowSuccess("Id copied");
+        else
+            ToastService.ShowError("The browser would not copy it. Select the text and copy it by hand.");
+    }
+}

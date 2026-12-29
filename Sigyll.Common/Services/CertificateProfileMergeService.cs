@@ -130,7 +130,7 @@ public class CertificateProfileMergeService(
             former.CertificateProfile = into;
         db.CertificateProfileFormerNames.Add(new CertificateProfileFormerName
         {
-            Name = from.Name, CertificateProfileId = intoId, MergedAt = now, MergedBy = identity.Name,
+            Name = from.Name, PublicId = from.PublicId, CertificateProfileId = intoId, MergedAt = now, MergedBy = identity.Name,
         });
 
         // Everything is seen to point at the one that stays before the other is removed, so nothing goes with it.

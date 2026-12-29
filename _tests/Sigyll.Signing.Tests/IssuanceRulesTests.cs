@@ -772,6 +772,74 @@ public class IssuanceRulesTests
         return new CertificateRequest("CN=from a csr", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
     }
 
+    [Fact]
+    public async Task AProfileAndARecipe_KeepTheirIds_ThroughASaveAndARename_AndARunByIdFindsTheRecipe()
+    {
+        await SeedAsync();
+        (await RunRecipeAsync()).Success.ShouldBeTrue();
+
+        string profileId, recipeId, trustDomainId;
+        int recipeRowId;
+        CertificateProfile asTheFormSendsIt;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            asTheFormSendsIt = await db.CertificateProfiles.AsNoTracking().SingleAsync(p => p.Id == _profileId);
+            profileId = asTheFormSendsIt.PublicId;
+            var recipe = await db.CertificateRecipes.SingleAsync();
+            (recipeRowId, recipeId) = (recipe.Id, recipe.PublicId);
+            trustDomainId = (await db.TrustDomains.SingleAsync()).PublicId;
+        }
+        profileId.ShouldMatch("^prof_[0-9a-f]{32}$");
+        recipeId.ShouldMatch("^rcp_[0-9a-f]{32}$");
+        trustDomainId.ShouldMatch("^td_[0-9a-f]{32}$");
+
+        // The profile form builds a new object for a save; whatever id that carries, the profile keeps its own.
+        asTheFormSendsIt.Name = "Client renamed";
+        asTheFormSendsIt.PublicId = PublicIds.New(PublicIds.Profile);
+        var profiles = new CertificateProfileService(_dbFactory, TestOperators.Full, NullLogger<CertificateProfileService>.Instance);
+        (await profiles.SaveAsync(asTheFormSendsIt)).PublicId.ShouldBe(profileId);
+
+        var recipes = new CertificateRecipeService(_dbFactory, TestOperators.Full);
+        var renamed = await recipes.SaveAsync(new CertificateRecipe
+        {
+            Id = recipeRowId, Name = "One client, renamed",
+            Entries = [new CertificateRecipeEntry { Label = "client", CertificateProfileId = _profileId, KeyAlgorithm = "ECDSA-P256" }],
+        });
+        renamed.PublicId.ShouldBe(recipeId);
+
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.CertificateProfiles.SingleAsync(p => p.Id == _profileId)).PublicId.ShouldBe(profileId);
+            (await db.CertificateRecipes.SingleAsync()).PublicId.ShouldBe(recipeId);
+        }
+
+        // By id the recipe is found under whatever name the caller still has for it; an id nothing has finds nothing.
+        var byId = await RecipeRunner().RunAsync(new RecipeRunApiRequest
+        {
+            TrustDomainId = trustDomainId, TrustDomainName = "what the caller calls it", RecipeId = recipeId, RecipeName = "an old name",
+            ClientRef = "client-1", P12Password = Password, RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
+        });
+        byId.Success.ShouldBeTrue(byId.Error);
+
+        var unknown = await RecipeRunner().RunAsync(new RecipeRunApiRequest
+        {
+            TrustDomainId = trustDomainId, RecipeId = "rcp_00000000000000000000000000000000", RecipeName = "One client, renamed",
+            ClientRef = "client-1", P12Password = Password, RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
+        });
+        unknown.Success.ShouldBeFalse();
+        unknown.Refused.ShouldBeTrue();
+    }
+
+    private RecipeRunService RecipeRunner()
+    {
+        var ra = TestOperators.With(Permission.IssueFromRa, Permission.RevokeFromRa);
+        return new RecipeRunService(_dbFactory, ra,
+            new ClientIssuanceService(_dbFactory, ra, Core(ra)),
+            new CertificateManagementService(_dbFactory, ra, NullLogger<CertificateManagementService>.Instance,
+                new ChainValidationService(_dbFactory, ra, new NoHttpClientFactory(), NullLogger<ChainValidationService>.Instance),
+                new CrlGenerationService(_dbFactory, ra, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider())));
+    }
+
     private async Task<RecipeRunApiResult> RunRecipeAsync(string? fault = null, string keyAlgorithm = "ECDSA-P256")
     {
         var recipes = new CertificateRecipeService(_dbFactory, TestOperators.Full);

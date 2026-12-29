@@ -75,7 +75,7 @@ public class ClientIssuanceServiceTests
         {
             var client = await db.CertificateProfiles.SingleAsync(p => p.Name == "Client");
             var old = client.Copy();
-            (old.Id, old.Name, old.AllowedKeys, old.KeyAlgorithm, old.KeySize, old.EcdsaCurve) = (0, "Client (ECDSA P-256)", null, "ECDSA", 0, "nistP256");
+            (old.Id, old.PublicId, old.Name, old.AllowedKeys, old.KeyAlgorithm, old.KeySize, old.EcdsaCurve) = (0, PublicIds.New(PublicIds.Profile), "Client (ECDSA P-256)", null, "ECDSA", 0, "nistP256");
             db.CertificateProfiles.Add(old);
             await db.SaveChangesAsync();
             (oldId, clientId) = (old.Id, client.Id);

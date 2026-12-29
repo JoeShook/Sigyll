@@ -83,6 +83,7 @@ public partial class CertificateProfiles
     private int? editingId;
 
     // Form fields
+    private string? editPublicId;
     private string editName = string.Empty;
     private string editDescription = string.Empty;
     private CertificateType editCertType = CertificateType.EndEntityClient;
@@ -177,6 +178,7 @@ public partial class CertificateProfiles
     {
         isEditing = true;
         editingId = t.Id;
+        editPublicId = t.PublicId;
         PopulateForm(t);
         availableSanLists = await SanListService.GetAllAsync();
         saveError = null;

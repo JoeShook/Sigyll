@@ -489,6 +489,17 @@ public class TreeImportService
             .Concat(manifest.TrustDomain.CertificateProfiles ?? []).Distinct().ToList();
         // A name a profile here had before it was merged leads to the profile it was merged into.
         var existingProfiles = await CertificateProfileNames.FindAllAsync(db, profileNames, ct);
+        // A profile the file brings that is here under another name is found by its id, which a rename leaves alone.
+        var broughtById = manifest.Profiles.Where(p => !existingProfiles.ContainsKey(p.Name))
+            .GroupBy(p => p.PublicId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Select(p => p.Name).ToList(), StringComparer.Ordinal);
+        if (broughtById.Count > 0)
+        {
+            foreach (var here in await db.CertificateProfiles.Where(p => broughtById.Keys.Contains(p.PublicId)).ToListAsync(ct))
+            {
+                foreach (var broughtName in broughtById[here.PublicId])
+                    existingProfiles[broughtName] = here;
+            }
+        }
 
         var exportedCaName = manifest.ExportedCaThumbprint != null
             ? manifest.Cas.FirstOrDefault(c => string.Equals(c.Thumbprint, manifest.ExportedCaThumbprint, StringComparison.OrdinalIgnoreCase))?.Name

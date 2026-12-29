@@ -536,6 +536,7 @@ try
             .ToListAsync();
         // Which of those end-entity profiles each trust domain offers.
         var endEntityNames = profiles.ToDictionary(p => p.Id, p => p.Name);
+        var endEntityIds = profiles.ToDictionary(p => p.Id, p => p.PublicId);
         var trustDomainIds = trustDomains.Select(t => t.Id).ToList();
         var offered = (await db.TrustDomainCertificateProfiles
                 .Where(o => trustDomainIds.Contains(o.TrustDomainId))
@@ -558,6 +559,7 @@ try
                 .Include(r => r.FormerNames)
                 .OrderBy(r => r.Name).ToListAsync();
         var recipeNames = recipes.ToDictionary(r => r.Id, r => r.Name);
+        var recipeIdsOf = recipes.ToDictionary(r => r.Id, r => r.PublicId);
         // The CA that signs what is ordered in each trust domain, as issuance itself picks it.
         var issuers = new Dictionary<int, string?>();
         foreach (var trustDomain in trustDomains)
@@ -567,6 +569,11 @@ try
         {
             TrustDomains = trustDomains.Select(t => new CatalogTrustDomain
             {
+                Id = t.PublicId,
+                ProfileIds = offered[t.Id].Select(id => endEntityIds.GetValueOrDefault(id)).OfType<string>()
+                    .Order(StringComparer.Ordinal).ToList(),
+                RecipeIds = offeredRecipes[t.Id].Select(id => recipeIdsOf.GetValueOrDefault(id)).OfType<string>()
+                    .Order(StringComparer.Ordinal).ToList(),
                 Name = t.Name,
                 Description = t.Description,
                 Enabled = t.Enabled,
@@ -581,6 +588,7 @@ try
             }).ToList(),
             Recipes = recipes.Select(r => new CatalogRecipe
             {
+                Id = r.PublicId,
                 Name = r.Name,
                 Description = r.Description,
                 FormerNames = r.FormerNames.Select(f => f.Name).Order(StringComparer.OrdinalIgnoreCase).ToList(),
@@ -591,6 +599,7 @@ try
                     Label = e.Label,
                     Description = e.Description,
                     ProfileName = e.CertificateProfile.Name,
+                    ProfileId = e.CertificateProfile.PublicId,
                     KeyAlgorithm = e.KeyAlgorithm,
                     ValidityDays = e.ValidityDays ?? e.CertificateProfile.ValidityDays,
                     Fault = e.Fault,
@@ -600,6 +609,7 @@ try
             }).ToList(),
             Profiles = profiles.Select(t => new CatalogProfile
             {
+                Id = t.PublicId,
                 Name = t.Name,
                 Description = t.Description,
                 CertificateType = t.CertificateType.ToString(),
@@ -610,6 +620,7 @@ try
                 AllowedKeys = [.. ProfileKeys.AllowedBy(t)],
                 DefaultKey = ProfileKeys.DefaultOf(t),
                 FormerNames = [.. t.FormerNames.Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal)],
+                FormerIds = [.. t.FormerNames.Select(f => f.PublicId).OfType<string>().OrderBy(n => n, StringComparer.Ordinal)],
             }).ToList(),
         };
         return Results.Ok(response);
@@ -628,15 +639,15 @@ try
 
         await using var db = await dbFactory.CreateDbContextAsync();
 
-        var trustDomain = await TrustDomainNames.FindEnabledAsync(db, apiRequest.TrustDomainName);
+        var trustDomain = await TrustDomainNames.FindEnabledAsync(db, apiRequest.TrustDomainId, apiRequest.TrustDomainName);
         if (trustDomain == null)
             return Results.BadRequest(IssuanceApiResult.Failure(
-                $"Unknown or disabled trust domain '{apiRequest.TrustDomainName}'."));
+                $"Unknown or disabled trust domain '{apiRequest.TrustDomainId ?? apiRequest.TrustDomainName}'."));
 
-        var profile = await CertificateProfileNames.FindAsync(db, apiRequest.ProfileName);
+        var profile = await CertificateProfileNames.FindAsync(db, apiRequest.ProfileId, apiRequest.ProfileName);
         if (profile == null)
             return Results.BadRequest(IssuanceApiResult.Failure(
-                $"Unknown profile '{apiRequest.ProfileName}'."));
+                $"Unknown profile '{apiRequest.ProfileId ?? apiRequest.ProfileName}'."));
 
         // Defense in depth: re-check the RA's claim. Every DNS identifier must be domain-validated
         // unless a human RA approved the request.

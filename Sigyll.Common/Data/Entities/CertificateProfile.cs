@@ -23,6 +23,13 @@ public enum CertificateType : byte
 public class CertificateProfile
 {
     public int Id { get; set; }
+
+    /// <summary>
+    /// What the portal, its API clients and exports know this by (<see cref="PublicIds"/>). Set when the row is
+    /// made, never changed, never given to another.
+    /// </summary>
+    public string PublicId { get; set; } = PublicIds.New(PublicIds.Profile);
+
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public CertificateType CertificateType { get; set; }
@@ -115,7 +122,7 @@ public class CertificateProfile
     /// <summary>The names of profiles merged into this one; it answers to each of them.</summary>
     public ICollection<CertificateProfileFormerName> FormerNames { get; set; } = new List<CertificateProfileFormerName>();
 
-    /// <summary>The profile's settings as a new object that no database context tracks and no row points at.</summary>
+    /// <summary>The profile's settings as a new object that no database context tracks and no row points at. It keeps the ids, so one saved as a new profile takes a new <see cref="PublicId"/> first.</summary>
     public CertificateProfile Copy()
     {
         var copy = (CertificateProfile)MemberwiseClone();

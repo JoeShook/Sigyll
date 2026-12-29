@@ -18,6 +18,13 @@ namespace Sigyll.Common.Data.Entities;
 public class CertificateRecipe
 {
     public int Id { get; set; }
+
+    /// <summary>
+    /// What the portal, its API clients and exports know this by (<see cref="PublicIds"/>). Set when the row is
+    /// made, never changed, never given to another.
+    /// </summary>
+    public string PublicId { get; set; } = PublicIds.New(PublicIds.Recipe);
+
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

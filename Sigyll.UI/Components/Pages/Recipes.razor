@@ -128,7 +128,7 @@ else
     <Body>
         <FluentTextInput Id="recipe-name" @bind-Value="editName" Label="Name" Style="width: 100%;" Disabled="@(!Access.CanAdminister)"
                          Placeholder="UDAP client test set" />
-        <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.15rem;">The portal and its API clients know the recipe by this name.</div>
+        <PublicIdLine Value="@(editingId is null ? null : editPublicId)" What="recipe" />
         <FluentTextInput Id="recipe-description" @bind-Value="editDescription" Label="Description" Style="width: 100%; margin-top: 0.5rem;"
                          Disabled="@(!Access.CanAdminister)" Placeholder="Client certificates that work, and ones a server should refuse" />
 
@@ -250,6 +250,7 @@ else
     private List<CertificateProfile> profiles = [];
     private bool dialogHidden = true;
     private int? editingId;
+    private string? editPublicId;
     private string editName = "";
     private string editDescription = "";
     private List<EntryRow> editEntries = [];
@@ -279,6 +280,7 @@ else
     private void ShowEditDialog(CertificateRecipe recipe)
     {
         editingId = recipe.Id;
+        editPublicId = recipe.PublicId;
         editName = recipe.Name;
         editDescription = recipe.Description ?? "";
         editEntries = [.. recipe.Entries.Select(e => new EntryRow
