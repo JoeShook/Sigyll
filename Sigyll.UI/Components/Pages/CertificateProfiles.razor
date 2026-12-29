@@ -30,7 +30,7 @@
         <Empty><p style="opacity: 0.6;">No certificate profiles yet. Add one to start.</p></Empty>
         <ChildContent>
     <FluentDataGrid Items="@shownProfiles.AsQueryable()" Style="margin-top: 0.5rem;" ResizableColumns="true"
-                    GridTemplateColumns="minmax(260px, 3fr) 150px minmax(150px, 1fr) 110px 80px 310px">
+                    GridTemplateColumns="minmax(190px, 3fr) 145px minmax(130px, 1fr) 110px 84px 286px">
         <TemplateColumn Title="Name" Sortable="true" IsDefaultSortColumn="true" SortBy="@ByName" Class="multiline-text">
             <span title="@context.Name">@context.Name</span>
             @if (!string.IsNullOrWhiteSpace(context.Description))
@@ -267,6 +267,10 @@
                 <FluentCheckbox @bind-Value="editIsBasicConstraintsCa" Label="Basic Constraints: CA" />
                 <FluentCheckbox @bind-Value="editIsBasicConstraintsCritical" Label="Critical" />
             </div>
+            @if (AuthorityProblem is { } authorityProblem)
+            {
+                <FluentMessageBar Id="profile-authority-problem" Intent="MessageBarIntent.Error" AllowDismiss="false">@authorityProblem</FluentMessageBar>
+            }
             @if (editIsBasicConstraintsCa)
             {
                 <SgNumberInput @bind-Value="editPathLengthConstraint" Label="Path Length Constraint (leave empty for unlimited)"
@@ -325,7 +329,7 @@
     </Body>
     <Footer>
         <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveProfileAsync"
-                      Disabled="@(string.IsNullOrWhiteSpace(editName) || certificatePolicyError != null || KeyListProblem != null || !Access.CanAdminister)">
+                      Disabled="@(string.IsNullOrWhiteSpace(editName) || certificatePolicyError != null || KeyListProblem != null || AuthorityProblem != null || !Access.CanAdminister)">
             @(isEditing ? "Save" : "Create")
         </FluentButton>
         <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => dialogHidden = true)">
