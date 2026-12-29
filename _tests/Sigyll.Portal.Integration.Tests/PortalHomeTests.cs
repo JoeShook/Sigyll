@@ -160,6 +160,8 @@ public class PortalHomeTests(PortalApp app)
         past.ShouldContain($"requests/{revoked}\"");
 
         page.Html.ShouldNotContain("someone-else");
+        // The page lists and hands out; a new request starts elsewhere.
+        page.Html.ShouldNotContain("requests/new");
 
         using var visitor = app.Browser();
         (await Browser.GetAsync(visitor, "/certificates")).Url.AbsolutePath.ShouldBe("/Account/Login");
