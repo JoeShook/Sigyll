@@ -124,7 +124,7 @@ else
                 {
                     <FluentStack HorizontalGap="8" Style="margin-bottom: 6px;" VerticalAlignment="VerticalAlignment.Center">
                         <FluentSelect TOption="string" TValue="string" Items="@Offering.KnownSanTypes" OptionText="@CsrParser.SanTypeDisplayName"
-                                      @bind-Value="san.Type" Style="width: 140px;" />
+                                      @bind-Value="san.Type" Style="width: 160px;" />
                         <FluentTextInput @bind-Value="san.Value" Style="flex: 1;" />
                         <FluentButton Appearance="ButtonAppearance.Subtle" OnClick="@(() => _sans.Remove(san))"
                                       IconStart="@(new Icons.Regular.Size20.Delete())" Title="Remove" />

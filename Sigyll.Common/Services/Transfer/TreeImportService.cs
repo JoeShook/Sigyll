@@ -451,6 +451,7 @@ public class TreeImportService
         }
         if (manifest.Profiles.Any(p => string.IsNullOrWhiteSpace(p.Name)))
             problems.Add("A certificate profile in the file has no name.");
+        problems.AddRange(manifest.Profiles.Select(ProfileAuthority.Problem).OfType<string>());
 
         // What is already stored. Thumbprints are unique across all trust domains.
         var thumbprints = certificates.Keys.ToList();

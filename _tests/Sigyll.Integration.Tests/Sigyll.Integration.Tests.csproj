@@ -19,7 +19,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
     <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <!-- Browser walkthroughs (Apache-2.0); opt-in, see Pkcs11TerminalWalkthrough -->
-    <PackageReference Include="Microsoft.Playwright" Version="1.66.0" />
+    <PackageReference Include="Microsoft.Playwright" Version="1.66.1" />
   </ItemGroup>
 
   <ItemGroup>
