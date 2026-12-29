@@ -243,6 +243,25 @@ public class LookScreenshots
                     catch (TimeoutException) { }
                     await page.WaitForTimeoutAsync(2500);
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
+                    if (name == "certificate-profiles" && shape == "desktop")
+                    {
+                        // In a narrower window the whole table is on the page, the last button of a row included.
+                        await page.SetViewportSizeAsync(1280, 900);
+                        await page.ReloadAsync();
+                        try { await page.WaitForFunctionAsync("() => window.Blazor !== undefined", null, new() { Timeout = 15_000 }); }
+                        catch (TimeoutException) { }
+                        await page.WaitForTimeoutAsync(2500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-narrower.png") });
+                        (await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth <= window.innerWidth"))
+                            .ShouldBeTrue($"{shape}-{theme}-{name}: the page scrolls sideways at 1280");
+                        var last = await page.Locator(".profile-delete").First.BoundingBoxAsync();
+                        last.ShouldNotBeNull();
+                        (last.X + last.Width).ShouldBeLessThanOrEqualTo(1280, $"{shape}-{theme}-{name}: Delete is cut off at 1280");
+                        var card = await page.Locator(".fluent-card:has(.fluent-data-grid)").First.BoundingBoxAsync();
+                        card.ShouldNotBeNull();
+                        (last.X + last.Width).ShouldBeLessThanOrEqualTo(card.X + card.Width, $"{shape}-{theme}-{name}: Delete is outside its card at 1280");
+                        await page.SetViewportSizeAsync(width, height);
+                    }
                     if (name == "profile-check")
                     {
                         // Below the profile check: certificates that name other addresses than their CA writes.

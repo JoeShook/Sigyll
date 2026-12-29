@@ -438,6 +438,10 @@ body[data-theme="dark"] fluent-message-bar[intent="info"] {
 }
 
 /* A table's column names are quieter than its rows. */
+/* A table too wide for its card scrolls inside the card; the page itself never scrolls sideways for it. */
+.fluent-card:has(.fluent-data-grid) {
+    overflow-x: auto;
+}
 .fluent-data-grid th,
 .fluent-data-grid th [col-title],
 .fluent-data-grid th [col-title-text],
