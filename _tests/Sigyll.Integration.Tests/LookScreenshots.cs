@@ -82,6 +82,7 @@ public class LookScreenshots
         ("dialog-new-recipe", "/recipes", "New recipe"),
         ("dialog-edit-recipe", "/recipes", "Edit"),
         ("dialog-new-operator", "/admin/operators", "New Operator"),
+        ("dialog-new-san-list", "/san-lists", "New SAN List"),
     ];
 
     // Sizes of the open dialog: its panel, and inside it the header, the part that scrolls and the buttons.
@@ -278,6 +279,18 @@ public class LookScreenshots
                     await page.WaitForTimeoutAsync(2500);
                     await page.Locator("fluent-button", new() { HasText = button }).First.ClickAsync();
                     await page.WaitForTimeoutAsync(1500);
+                    if (name == "dialog-new-san-list")
+                    {
+                        // One name's row: the kind of name stands beside the box for the name and covers none of it.
+                        await page.Locator("fluent-dialog fluent-button", new() { HasText = "Add SAN" }).First.ClickAsync();
+                        await page.WaitForTimeoutAsync(800);
+                        var box = await page.Locator("fluent-dialog fluent-text-input").Last.BoundingBoxAsync();
+                        box.ShouldNotBeNull();
+                        (await page.EvaluateAsync<bool>(
+                            "([x, y]) => !!document.elementFromPoint(x, y)?.closest('fluent-text-input')",
+                            new[] { box.X + 6, box.Y + box.Height / 2 }))
+                            .ShouldBeTrue($"{shape}-{theme}-{name}: the kind of name covers the start of the name");
+                    }
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}.png") });
                     await DialogFitsAsync(page, $"{shape}-{theme}-{name}");
                     if (name == "dialog-edit-recipe" && shape == "desktop")
