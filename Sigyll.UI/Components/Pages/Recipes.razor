@@ -60,6 +60,7 @@ else
                     {
                         <div style="font-size: 0.9rem; margin-top: 0.15rem;">@recipe.Description</div>
                     }
+                    <PublicIdLine Value="@recipe.PublicId" What="recipe" Compact="true" />
                     <div class="recipe-offered" style="font-size: 0.8rem; opacity: 0.75; margin-top: 0.25rem;">
                         @if (listing.OfferedIn.Count == 0)
                         {
