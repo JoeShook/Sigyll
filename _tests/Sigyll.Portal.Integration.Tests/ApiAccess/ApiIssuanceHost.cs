@@ -24,6 +24,7 @@ using Microsoft.IdentityModel.Tokens;
 using Sigyll.Contracts;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
+using Sigyll.Portal.Integration.Tests.Acme;
 using Sigyll.Portal.Services;
 using Sigyll.Portal.Services.ApiAccess;
 using CertificateRequest = System.Security.Cryptography.X509Certificates.CertificateRequest;
@@ -281,7 +282,9 @@ public sealed record ApiReply(HttpStatusCode Status, string Body, HttpResponseHe
 /// Stands in for the CA's RA API for API clients: a catalog of three trust domains (one makes keys, one makes keys
 /// and puts the root in the P12, one takes CSRs only) and two profiles, issuance under a root and an intermediate
 /// made for the test run, and revocation by serial number. Like the real one it goes by the ids it is sent; a
-/// request without them is refused, whatever names it carries.
+/// request without them is refused, whatever names it carries. An order that does not say which client it is for and
+/// which exchange purposes the client is authorized for is refused too, and so is a name with any other purpose. A
+/// recipe run is held to the same, before any of its certificates is made.
 /// </summary>
 public sealed class FakeIssuingCa : HttpMessageHandler
 {
@@ -458,14 +461,22 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 Requests.Enqueue(issue);
                 if (RefuseWith is not null)
                     return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(RefuseWith));
+                if (string.IsNullOrWhiteSpace(issue.ClientRef))
+                    return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure("The order does not say which API client it is for (clientRef)."));
+                if (issue.AuthorizedExchangePurposes is null)
+                    return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure("The order does not say which exchange purposes the client is authorized for."));
                 if (TrustDomainOf(issue.TrustDomainId) is not { } trustDomain || ProfileOf(issue.ProfileId) is not { } profile)
                     return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(
                         $"There is no trust domain '{issue.TrustDomainId}' or no certificate profile '{issue.ProfileId}'."));
                 if (OfferedProfiles.GetValueOrDefault(trustDomain.Id!)?.Contains(profile.Id!) != true)
                     return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(NotOffered(profile.Name, trustDomain.Name)));
                 if (issue.CsrPem is null && !trustDomain.ApiSoftwareP12)
-                    return Json(HttpStatusCode.Forbidden, ClientIssuanceApiResult.Failure(
-                        "This trust domain does not make keys for API clients. Send a CSR.", refused: true));
+                    return Json(HttpStatusCode.Forbidden, new ClientIssuanceApiResult
+                    {
+                        Error = "This trust domain does not make keys for API clients. Send a CSR.", Refused = true, NoServerMadeKeys = true,
+                    });
+                if (FakePurposeRule.Refusal(trustDomain, issue.RequestedSans, issue.AuthorizedExchangePurposes) is { } purpose)
+                    return Json(HttpStatusCode.Forbidden, ClientIssuanceApiResult.Failure(purpose, refused: true));
                 return Json(HttpStatusCode.OK, Issue(issue));
 
             case "/api/ra/run-recipe-for-client":
@@ -477,6 +488,12 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 if (recipe is null || run.TrustDomainId is null || OfferedRecipes.GetValueOrDefault(run.TrustDomainId)?.Contains(recipe.Id!) != true)
                     return Json(HttpStatusCode.Forbidden, RecipeRunApiResult.Failure(
                         $"Recipe '{recipe?.Name ?? run.RecipeId}' is not offered in Trust Domain '{TrustDomainOf(run.TrustDomainId)?.Name}'. Offer it in the trust domain's settings.", refused: true));
+                if (string.IsNullOrWhiteSpace(run.ClientRef))
+                    return Json(HttpStatusCode.BadRequest, RecipeRunApiResult.Failure("The run does not say which API client it is for (clientRef)."));
+                if (run.AuthorizedExchangePurposes is null)
+                    return Json(HttpStatusCode.BadRequest, RecipeRunApiResult.Failure("The run does not say which exchange purposes the client is authorized for."));
+                if (FakePurposeRule.Refusal(TrustDomainOf(run.TrustDomainId)!, run.RequestedSans, run.AuthorizedExchangePurposes) is { } names)
+                    return Json(HttpStatusCode.Forbidden, new RecipeRunApiResult { Error = names, Refused = true, NamesRefused = true });
                 return Json(HttpStatusCode.OK, Run(run, recipe));
 
             case "/api/ra/revoke-for-client":

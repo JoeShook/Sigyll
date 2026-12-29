@@ -29,6 +29,12 @@ public class RecipeRunApiRequest
     /// <summary>Who the client says asked (free text from the client), for the audit trail.</summary>
     public string? RequesterRef { get; set; }
 
+    /// <summary>
+    /// The exchange purpose codes the client is authorized for; an empty list for none. Required: the CA refuses
+    /// a run that leaves it out, and refuses a URI name that carries any other code.
+    /// </summary>
+    public List<string>? AuthorizedExchangePurposes { get; set; }
+
     /// <summary>The password for every returned P12. Always the client's own; the CA never makes one up or keeps it.</summary>
     public string? P12Password { get; set; }
 
@@ -72,6 +78,9 @@ public class RecipeRunApiResult
 
     /// <summary>True when the failure is a refusal by policy (the trust domain does not offer the recipe, or makes no keys for API clients).</summary>
     public bool Refused { get; set; }
+
+    /// <summary>With <see cref="Refused"/>: it is the names the client may not have, for the exchange purpose one carries.</summary>
+    public bool NamesRefused { get; set; }
 
     /// <summary>The version of the recipe that was run; null from a CA too old to say.</summary>
     public int? RecipeVersion { get; set; }

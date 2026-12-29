@@ -17,6 +17,7 @@ using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Issuance;
 using Sigyll.Common.Services.Publishing;
 using Sigyll.Common.Services.Pqc;
 using Sigyll.Common.Services.Signing;
@@ -49,8 +50,10 @@ public class CertificateIssuanceService
         IssuanceValidator? validator = null,
         AuditTrail? audit = null,
         PublishedFiles? publishedFiles = null,
-        Microsoft.Extensions.Options.IOptions<TefcaConformanceSettings>? tefcaSettings = null)
+        Microsoft.Extensions.Options.IOptions<TefcaConformanceSettings>? tefcaSettings = null,
+        Microsoft.Extensions.Options.IOptions<Sigyll.Contracts.ExchangePurposeSanOptions>? exchangePurposeSan = null)
     {
+        _exchangePurposeQueryParameter = exchangePurposeSan?.Value.QueryParameterName;
         _tefcaQueryParameter = tefcaSettings?.Value.ExchangePurposeQueryParameter;
         _dbFactory = dbFactory;
         _operator = operatorContext;
@@ -63,6 +66,25 @@ public class CertificateIssuanceService
 
     private readonly PublishedFiles _publishedFiles;
     private readonly string? _tefcaQueryParameter;
+    private readonly string? _exchangePurposeQueryParameter;
+
+    /// <summary>Puts an order for an end-entity certificate to <see cref="IssuanceGate"/>: why it is refused, or null.</summary>
+    private string? GateRefusal(IssuanceEvidence evidence, TrustDomain trustDomain, CertificateProfile profile,
+        IReadOnlyList<SanEntry> subjectAltNames, DateTimeOffset notBefore, DateTimeOffset notAfter) =>
+        IssuanceGate.Refusal(new IssuanceFacts
+        {
+            Evidence = evidence,
+            TrustDomain = trustDomain,
+            Profile = profile,
+            SubjectAltNames = subjectAltNames,
+            NotBefore = notBefore,
+            NotAfter = notAfter,
+            ExchangePurposeQueryParameter = _exchangePurposeQueryParameter,
+        })?.Why;
+
+    /// <summary>Why the names may not be issued for the exchange purposes they carry, or null. Issues nothing.</summary>
+    internal string? ExchangePurposeRefusal(TrustDomain trustDomain, IEnumerable<SanEntry> names, PurposeAuthority purposes) =>
+        IssuanceGate.ExchangePurposes(trustDomain, names, purposes, _exchangePurposeQueryParameter);
 
     public IssuanceValidator Validator => _validator;
 
@@ -82,7 +104,7 @@ public class CertificateIssuanceService
     public async Task<CertificateIssuanceResult> IssueCertificateAsync(CertificateIssuanceRequest request)
     {
         var identity = await _operator.DemandAsync(Permission.Operate);
-        var result = await IssueAsync(request);
+        var result = await IssueAsync(request, identity.Name);
         await RecordIssuanceAsync(identity, result.Success, result.EntityType, result.EntityId, result.SerialNumber,
             (request.IssuingCaCertificateId is int issuer ? $"Issued by CA #{issuer}" : "Self-signed")
                 + NewCaAddressesNote(result, request.NewCaAddresses),
@@ -132,7 +154,7 @@ public class CertificateIssuanceService
                 detail: $"{how}; subject {requestedSubject}. Failed: {error}", succeeded: false);
     }
 
-    private async Task<CertificateIssuanceResult> IssueAsync(CertificateIssuanceRequest request)
+    private async Task<CertificateIssuanceResult> IssueAsync(CertificateIssuanceRequest request, string operatorName)
     {
 
         await using var db = await _dbFactory.CreateDbContextAsync();
@@ -182,6 +204,15 @@ public class CertificateIssuanceService
 
         if (ProfileAuthority.Problem(profile) is { } signsOthers)
             return CertificateIssuanceResult.Failure(signsOthers);
+
+        // An operator's end-entity certificate passes the same gate as every order from the portal.
+        if (profile.CertificateType is not (CertificateType.RootCa or CertificateType.IntermediateCa))
+        {
+            var startsAt = request.NotBefore ?? DateTimeOffset.UtcNow;
+            if (GateRefusal(IssuanceEvidence.ByOperator(operatorName), trustDomain, profile, request.SubjectAltNames,
+                    startsAt, request.NotAfter ?? startsAt.AddDays(profile.ValidityDays)) is { } refused)
+                return new CertificateIssuanceResult { Success = false, Error = refused, Refused = true };
+        }
 
         // Renewal lineage: the predecessor determines the new certificate's version
         var (renewalVersion, renewalOfId, lineageError) = await ResolveRenewalLineageAsync(
@@ -709,7 +740,7 @@ public class CertificateIssuanceService
             await RecordUntrustedAsync(identity, request, result, note);
         else
             await RecordIssuanceAsync(identity, result.Success, result.EntityType, result.EntityId, result.SerialNumber,
-                $"Issued from a CSR by CA #{request.IssuingCaCertificateId}{note}",
+                $"Issued from a CSR by CA #{request.IssuingCaCertificateId}{note} ({request.Evidence.Describe()})",
                 request.CertificateName, result.Error, result.Warnings);
         await AttachTefcaConformanceAsync(result, request.ProfileId);
         return result;
@@ -727,7 +758,7 @@ public class CertificateIssuanceService
         {
             await _audit.RecordAsync(identity, AuditActions.UntrustedCertificateMade,
                 new AuditTarget("Certificate", null, TrustDomainId: request.TrustDomainId),
-                $"{how}{note}. Failed: {result.Error}", succeeded: false);
+                $"{how}{note} ({request.Evidence.Describe()}). Failed: {result.Error}", succeeded: false);
             return;
         }
 
@@ -735,7 +766,7 @@ public class CertificateIssuanceService
         await _audit.RecordAsync(identity, AuditActions.UntrustedCertificateMade,
             new AuditTarget("Certificate", null, ExtractCnFromDn(certificate.Subject) ?? certificate.Subject, certificate.Subject,
                 certificate.Thumbprint, request.TrustDomainId),
-            $"{how}{note}; serial {result.SerialNumber}; signed by '{certificate.Issuer}', whose key was discarded. " +
+            $"{how}{note} ({request.Evidence.Describe()}); serial {result.SerialNumber}; signed by '{certificate.Issuer}', whose key was discarded. " +
             "Not stored: it is not this CA's certificate, and no CRL will ever list it.");
     }
 
@@ -808,6 +839,13 @@ public class CertificateIssuanceService
 
         if (ProfileAuthority.Problem(profile) is { } signsOthers)
             return CsrIssuanceResult.Failure(signsOthers);
+
+        // The gate every end-entity certificate passes, whichever way it was asked for. The profile's validity is
+        // the longest a requester may have; a shorter or back-dated one is theirs to ask for.
+        var notBefore = request.NotBefore ?? DateTimeOffset.UtcNow;
+        var notAfter = request.NotAfter ?? notBefore.AddDays(profile.ValidityDays);
+        if (GateRefusal(request.Evidence, trustDomain, profile, request.SubjectAltNames, notBefore, notAfter) is { } refused)
+            return CsrIssuanceResult.Refusal(refused);
 
         // Renewal lineage: the predecessor determines the new certificate's version
         var (renewalVersion, renewalOfId, lineageError) = await ResolveRenewalLineageAsync(
@@ -887,15 +925,7 @@ public class CertificateIssuanceService
                     issuingCaEntity.EncryptedPfxBytes, issuingCaEntity.PfxPassword, X509KeyStorageFlags.Exportable);
             }
 
-            // The profile's validity is the longest a requester may have; a shorter or back-dated one is theirs to ask for.
             var longestLifetime = TimeSpan.FromDays(profile.ValidityDays);
-            var notBefore = request.NotBefore ?? DateTimeOffset.UtcNow;
-            var notAfter = request.NotAfter ?? notBefore.AddDays(profile.ValidityDays);
-            if (notAfter <= notBefore)
-                return CsrIssuanceResult.Failure("The certificate would end before it starts.");
-            if (notAfter - notBefore > longestLifetime)
-                return CsrIssuanceResult.Failure(
-                    $"The certificate would be valid for longer than the {profile.ValidityDays} days Certificate Profile '{profile.Name}' allows.");
             if (untrusted)
             {
                 throwaway = ThrowawayIssuer.Create(csr.PublicKey, notBefore, notAfter);

@@ -211,6 +211,7 @@ public class RequestWorkflowService(
             // A request from before ids whose names the CA no longer has holds no id, and the CA refuses it.
             ProfileId = request.ProfileId,
             TrustDomainId = request.TrustDomainId,
+            Route = IssuanceApiRoutes.Request,
             RequesterRef = request.RequesterId,
             RaApprovalRef = raApprovalRef,
             ValidatedIdentifiers = validatedIdentifiers,

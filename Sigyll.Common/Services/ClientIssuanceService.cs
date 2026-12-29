@@ -14,6 +14,7 @@ using Microsoft.EntityFrameworkCore;
 using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
+using Sigyll.Common.Services.Issuance;
 using Sigyll.Common.Services.Pqc;
 using Sigyll.Common.ViewModels;
 using Sigyll.Contracts;
@@ -35,23 +36,36 @@ public sealed class ClientIssuanceService(
 {
     public const int MaxSans = 50;
 
+    /// <summary>Why a client authorized for these exchange purposes may not have the names, or null. Issues nothing.</summary>
+    internal string? NamesRefusal(TrustDomain trustDomain, IEnumerable<SanEntry> names, IReadOnlyCollection<string> authorizedExchangePurposes) =>
+        issuance.ExchangePurposeRefusal(trustDomain, names, new PurposeAuthority.Subscriber(authorizedExchangePurposes));
+
     public Task<ClientIssuanceApiResult> IssueAsync(ClientIssuanceApiRequest request, CancellationToken ct = default) =>
-        IssueAsync(request, window: null, untrustedIssuer: false, ct);
+        IssueAsync(request, window: null, untrustedIssuer: false, recipeId: null, ct);
 
     /// <summary>
     /// As <see cref="IssueAsync(ClientIssuanceApiRequest, CancellationToken)"/>, with the validity set outright
     /// when <paramref name="window"/> is given, and with the certificate signed by a CA made for it and thrown
     /// away when <paramref name="untrustedIssuer"/> is set (<see cref="CsrIssuanceRequest.UntrustedIssuer"/>).
-    /// Only a recipe sets either (<see cref="Recipes.RecipeRunService"/>); nothing a caller of the RA API sends
-    /// reaches them, so a request can't ask for dates or an issuer of its own.
+    /// Only a recipe sets either (<see cref="Recipes.RecipeRunService"/>), and it says which recipe in
+    /// <paramref name="recipeId"/>. Nothing a caller of the RA API sends reaches these, so a request can't ask
+    /// for dates or an issuer of its own. The names are the client's either way, and are held to the same rules.
     /// </summary>
     internal async Task<ClientIssuanceApiResult> IssueAsync(
-        ClientIssuanceApiRequest request, ValidityWindow? window, bool untrustedIssuer = false, CancellationToken ct = default)
+        ClientIssuanceApiRequest request, ValidityWindow? window, bool untrustedIssuer, string? recipeId, CancellationToken ct = default)
     {
+        await operatorContext.DemandAsync(Permission.Operate, Permission.IssueFromRa);
+
+        if (recipeId is null && (window is not null || untrustedIssuer))
+            return ClientIssuanceApiResult.Failure("Only a recipe sets a certificate's dates or has it signed by a throwaway CA.");
+        if (string.IsNullOrWhiteSpace(request.ClientRef))
+            return ClientIssuanceApiResult.Failure("The order does not say which API client it is for (clientRef).");
+        if (request.AuthorizedExchangePurposes is null)
+            return ClientIssuanceApiResult.Failure(
+                "The order does not say which exchange purposes the client is authorized for (authorizedExchangePurposes; an empty list for none).");
+
         if (untrustedIssuer && !string.IsNullOrWhiteSpace(request.CsrPem))
             return ClientIssuanceApiResult.Failure("A certificate signed by a throwaway CA is made with a key made here, not from a CSR.");
-
-        await operatorContext.DemandAsync(Permission.Operate, Permission.IssueFromRa);
 
         var wantsCsr = !string.IsNullOrWhiteSpace(request.CsrPem);
         var wantsKey = !string.IsNullOrWhiteSpace(request.KeyAlgorithm);
@@ -85,8 +99,11 @@ public sealed class ClientIssuanceService(
             return ClientIssuanceApiResult.Failure($"Unknown profile '{request.ProfileId}'.");
 
         if (wantsKey && !trustDomain.ApiSoftwareP12)
-            return ClientIssuanceApiResult.Failure(
-                $"Trust domain '{trustDomain.Name}' does not make keys for API clients. Send a CSR.", refused: true);
+            return new ClientIssuanceApiResult
+            {
+                Error = $"Trust domain '{trustDomain.Name}' does not make keys for API clients. Send a CSR.",
+                Refused = true, NoServerMadeKeys = true,
+            };
 
         // Said before a key is made; the issuance core holds a CSR's key to the same list.
         if (wantsKey && ProfileKeys.Normalize(request.KeyAlgorithm) is { } wantedKey
@@ -115,8 +132,19 @@ public sealed class ClientIssuanceService(
         var note = $"for API client {request.ClientRef}" +
             (string.IsNullOrWhiteSpace(request.RequesterRef) ? "" : $" (requester: {request.RequesterRef.Trim()})");
         var now = DateTimeOffset.UtcNow;
+        var requester = string.IsNullOrWhiteSpace(request.RequesterRef)
+            ? $"API client {request.ClientRef.Trim()}"
+            : $"{request.RequesterRef.Trim()} through API client {request.ClientRef.Trim()}";
         var csrRequest = new CsrIssuanceRequest
         {
+            Evidence = new IssuanceEvidence
+            {
+                Route = recipeId is not null ? IssuanceRoute.Recipe
+                    : request.Renewal ? IssuanceRoute.ApiRenewal : IssuanceRoute.ApiOrder,
+                Requester = requester,
+                Names = new NameAuthority.StaffGrant(request.ClientRef),
+                Purposes = new PurposeAuthority.Subscriber(request.AuthorizedExchangePurposes),
+            },
             IssuingCaCertificateId = issuingCa.Id,
             ProfileId = profile.Id,
             TrustDomainId = trustDomain.Id,
@@ -180,7 +208,7 @@ public sealed class ClientIssuanceService(
     private static ClientIssuanceApiResult ToResult(CsrIssuanceResult issued, string? p12)
     {
         if (!issued.Success)
-            return ClientIssuanceApiResult.Failure(issued.Error ?? "Issuance failed.");
+            return ClientIssuanceApiResult.Failure(issued.Error ?? "Issuance failed.", refused: issued.Refused);
 
         using var certificate = X509Certificate2.CreateFromPem(issued.CertificatePem!);
         return new ClientIssuanceApiResult
@@ -266,7 +294,7 @@ public sealed class ClientIssuanceService(
 
     private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
 
-    internal static SanType? ParseSanType(string? type) => type?.Trim().ToLowerInvariant() switch
+    public static SanType? ParseSanType(string? type) => type?.Trim().ToLowerInvariant() switch
     {
         "uri" => SanType.Uri,
         "dns" => SanType.Dns,

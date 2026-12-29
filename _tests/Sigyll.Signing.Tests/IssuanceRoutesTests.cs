@@ -1,0 +1,575 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Shouldly;
+using Sigyll.Common.Data;
+using Sigyll.Common.Data.Entities;
+using Sigyll.Common.Security;
+using Sigyll.Common.Services;
+using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Issuance;
+using Sigyll.Common.Services.Jobs;
+using Sigyll.Common.Services.Recipes;
+using Sigyll.Common.Services.Signing;
+using Sigyll.Common.ViewModels;
+using Sigyll.Contracts;
+
+namespace Sigyll.Signing.Tests;
+
+/// <summary>
+/// Every way an end-entity certificate is asked for, through the services that issue it: each is held to the rules
+/// of the issuance gate, and issues when the order passes them.
+/// </summary>
+public class IssuanceRoutesTests
+{
+    private const string Password = "routes-test-pw";
+    private const string TrustDomainId = "td_routes";
+    private const string ProfileId = "prof_routes-client";
+    private const string PlainName = "https://fhir.example.test/r4";
+    private const string PurposeName = "https://fhir.example.test/r4/T-TRTMNT";
+    private const string NoPurposesHere = "Trust Domain 'Routes' does not use exchange purposes, so a name may not carry one: T-TRTMNT.";
+    private const string NotAuthorized = "The subscriber is not authorized for exchange purpose(s): T-TRTMNT";
+    private const string TooLong = "The certificate would be valid for longer than the 90 days Certificate Profile 'Client' allows.";
+
+    private readonly TestDbContextFactory _dbFactory = new();
+    private int _trustDomainId, _profileId, _rootProfileId, _caId;
+
+    private static IOperatorContext Portal => TestOperators.With(Permission.IssueFromRa, Permission.RevokeFromRa);
+
+    public static TheoryData<IssuanceRoute> EveryRoute => [.. Enum.GetValues<IssuanceRoute>()];
+
+    /// <summary>The routes that reach the core as a CSR with evidence.</summary>
+    public static TheoryData<IssuanceRoute> EveryPortalRoute => [.. Enum.GetValues<IssuanceRoute>().Where(r => r != IssuanceRoute.Operator)];
+
+    private sealed record Outcome(bool Success, bool Refused, string? Error);
+
+    // ---- every route ----
+
+    [Theory]
+    [MemberData(nameof(EveryRoute))]
+    public async Task AnOrderThatPassesTheRules_IsIssued(IssuanceRoute route)
+    {
+        await SeedAsync();
+
+        (await AskAsync(route, PlainName)).ShouldBe(new Outcome(true, false, null));
+
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.Count().ShouldBe(1);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryRoute))]
+    public async Task ADisabledTrustDomain_IssuesNothing(IssuanceRoute route)
+    {
+        await SeedAsync();
+        await ChangeAsync(t => t.Enabled = false);
+
+        var outcome = await AskAsync(route, PlainName);
+
+        outcome.Success.ShouldBeFalse();
+        // The services for API clients look the trust domain up by its id among the enabled ones, so they never get as far as the gate.
+        if (route is IssuanceRoute.ApiOrder or IssuanceRoute.ApiRenewal or IssuanceRoute.Recipe)
+            outcome.Error.ShouldBe($"Unknown or disabled trust domain '{TrustDomainId}'.");
+        else
+            outcome.ShouldBe(new Outcome(false, true, "Trust Domain 'Routes' is disabled. Enable it to issue from it."));
+        await NothingIsIssuedAsync();
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryRoute))]
+    public async Task ANameWithAnExchangePurpose_IsRefused_WhereTheTrustDomainUsesNone(IssuanceRoute route)
+    {
+        await SeedAsync();
+
+        // Authorized for the code or not makes no difference.
+        (await AskAsync(route, PurposeName, "T-TRTMNT")).ShouldBe(new Outcome(false, true, NoPurposesHere));
+        await NothingIsIssuedAsync();
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryRoute))]
+    public async Task ANameWithConflictingPurposes_IsRefused_EvenWhereTheTrustDomainUsesThem(IssuanceRoute route)
+    {
+        await SeedAsync(usesPurposes: true);
+        const string conflicting = "https://fhir.example.test/T-PYMNT#T-TRTMNT";
+
+        (await AskAsync(route, conflicting, "T-PYMNT", "T-TRTMNT"))
+            .ShouldBe(new Outcome(false, true, $"SAN(s) carry conflicting exchange purposes: {conflicting}"));
+        await NothingIsIssuedAsync();
+    }
+
+    [Theory]
+    [InlineData(IssuanceRoute.PortalRequest)]
+    [InlineData(IssuanceRoute.Acme)]
+    [InlineData(IssuanceRoute.ApiOrder)]
+    [InlineData(IssuanceRoute.ApiRenewal)]
+    [InlineData(IssuanceRoute.Recipe)]
+    public async Task ASubscriber_GetsANameWithAnExchangePurpose_OnlyWhenAuthorizedForTheCode(IssuanceRoute route)
+    {
+        await SeedAsync(usesPurposes: true);
+
+        // None is what the portal sends for an app that acts for no organization.
+        (await AskAsync(route, PurposeName)).ShouldBe(new Outcome(false, true, NotAuthorized));
+        (await AskAsync(route, PurposeName, "T-PYMNT")).ShouldBe(new Outcome(false, true, NotAuthorized));
+        await NothingIsIssuedAsync();
+
+        (await AskAsync(route, PurposeName, "T-PYMNT", "T-TRTMNT")).ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Fact]
+    public async Task AnOperator_MayUseANameWithAnExchangePurpose_WhereTheTrustDomainDoes()
+    {
+        await SeedAsync(usesPurposes: true);
+
+        (await AskAsync(IssuanceRoute.Operator, PurposeName)).ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Theory]
+    [InlineData("https://fhir.example.test/r4/T-TRTMNT")]
+    [InlineData("https://fhir.example.test/r4#T-TRTMNT")]
+    public async Task ARecipeRun_WithANameTheClientIsNotAuthorizedFor_MakesNothing_AlsoNotItsFaultyCertificates(string name)
+    {
+        await SeedAsync(usesPurposes: true);
+        // The name of a certificate that is wrong on purpose gets its label added, which no longer reads as a code.
+        await SaveRecipeAsync(fault: "expired", alsoAGoodOne: true);
+
+        var refused = await RunRecipeAsync(name);
+
+        (refused.Success, refused.Refused, refused.NamesRefused, refused.Error).ShouldBe((false, true, true, NotAuthorized));
+        refused.Entries.ShouldBeEmpty();
+        await NothingIsIssuedAsync();
+        await using var db = _dbFactory.CreateDbContext();
+        var onRecord = await db.AuditEvents.SingleAsync(e => e.Action == AuditActions.RecipeRun);
+        onRecord.Succeeded.ShouldBeFalse();
+        onRecord.Detail!.ShouldContain(NotAuthorized);
+        onRecord.Detail!.ShouldContain("client-1");
+
+        var made = await RunRecipeAsync(name, authorizedCodes: "T-TRTMNT");
+        made.Entries.Select(e => (e.Label, e.Certificate.Success, e.Certificate.Error)).ShouldBe([("client", true, null), ("good", true, null)]);
+    }
+
+    [Fact]
+    public async Task ACertificateOfARecipe_IsRenewed_OnlyWhileTheClientIsAuthorizedForItsName()
+    {
+        await SeedAsync(usesPurposes: true);
+        await SaveRecipeAsync();
+
+        foreach (var codes in new string[][] { [], ["T-PYMNT"] })
+        {
+            var refused = await RunRecipeAsync(PurposeName, onlyLabel: "client", codes);
+            (refused.Success, refused.Refused, refused.NamesRefused, refused.Error).ShouldBe((false, true, true, NotAuthorized));
+        }
+        await NothingIsIssuedAsync();
+
+        ToOutcome((await RunRecipeAsync(PurposeName, onlyLabel: "client", "T-TRTMNT")).Entries.ShouldHaveSingleItem().Certificate)
+            .ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Fact]
+    public async Task ARecipeRun_WithoutAnApiClient_OrWithoutTheClientsPurposes_IsNotTaken()
+    {
+        await SeedAsync(usesPurposes: true);
+        await SaveRecipeAsync();
+        foreach (var client in new[] { null, "", " " })
+        {
+            var noClient = await RunRecipeAsync(PlainName, change: r => r.ClientRef = client!);
+            (noClient.Success, noClient.Refused, noClient.Error).ShouldBe((false, false, "The run does not say which API client it is for (clientRef)."));
+        }
+        var noPurposes = await RunRecipeAsync(PlainName, change: r => r.AuthorizedExchangePurposes = null);
+        (noPurposes.Success, noPurposes.Refused).ShouldBe((false, false));
+        noPurposes.Error!.ShouldContain("authorizedExchangePurposes");
+        await NothingIsIssuedAsync();
+    }
+
+    // ---- how long ----
+
+    [Fact]
+    public async Task AnOperatorsEndEntityCertificate_IsHeldToTheProfilesDays()
+    {
+        await SeedAsync();
+        var start = DateTimeOffset.UtcNow;
+
+        var request = OperatorRequest(PlainName);
+        (request.NotBefore, request.NotAfter) = (start, start.AddDays(91));
+        ToOutcome(await Core().IssueCertificateAsync(request)).ShouldBe(new Outcome(false, true, TooLong));
+
+        // Only an end given: the certificate starts now.
+        (request.NotBefore, request.NotAfter) = (null, start.AddDays(91));
+        ToOutcome(await Core().IssueCertificateAsync(request)).ShouldBe(new Outcome(false, true, TooLong));
+
+        (request.NotBefore, request.NotAfter) = (start, start.AddDays(-1));
+        ToOutcome(await Core().IssueCertificateAsync(request)).ShouldBe(new Outcome(false, true, "The certificate would end before it starts."));
+        await NothingIsIssuedAsync();
+
+        // The dates the admin page fills in: from now, for exactly the profile's days.
+        (request.NotBefore, request.NotAfter) = (start, start.AddDays(90));
+        ToOutcome(await Core().IssueCertificateAsync(request)).ShouldBe(new Outcome(true, false, null));
+
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.AuditEvents.CountAsync(e => e.Action == AuditActions.CertificateIssued && !e.Succeeded && e.Detail!.Contains(TooLong))).ShouldBe(2);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryPortalRoute))]
+    public async Task AnOrderThatReachesTheCore_IsHeldToTheProfilesDays(IssuanceRoute route)
+    {
+        await SeedAsync();
+        var start = DateTimeOffset.UtcNow;
+
+        var tooLong = CsrRequest(TestEvidence.For(route), PlainName);
+        (tooLong.NotBefore, tooLong.NotAfter) = (start, start.AddDays(91));
+        ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(tooLong)).ShouldBe(new Outcome(false, true, TooLong));
+
+        var asLongAsAllowed = CsrRequest(TestEvidence.For(route), PlainName);
+        (asLongAsAllowed.NotBefore, asLongAsAllowed.NotAfter) = (start, start.AddDays(90));
+        ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(asLongAsAllowed)).ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Fact]
+    public async Task ARecipesDates_AreHeldToTheProfileAsItIsNow()
+    {
+        await SeedAsync();
+        await SaveRecipeAsync(validityDays: 60, fault: "expired");
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.CertificateProfiles.SingleAsync(p => p.Id == _profileId)).ValidityDays = 30;
+            await db.SaveChangesAsync();
+        }
+
+        ToOutcome((await RunRecipeAsync(PlainName)).Entries.Single().Certificate).ShouldBe(new Outcome(false, true,
+            "The certificate would be valid for longer than the 30 days Certificate Profile 'Client' allows."));
+        await NothingIsIssuedAsync();
+    }
+
+    // ---- who asked, and on whose word ----
+
+    [Theory]
+    [MemberData(nameof(EveryPortalRoute))]
+    public async Task AnOrder_SaysWhoAsked(IssuanceRoute route)
+    {
+        await SeedAsync();
+        var known = TestEvidence.For(route);
+        var unnamed = new IssuanceEvidence { Route = route, Requester = " ", Names = known.Names, Purposes = known.Purposes };
+
+        ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(CsrRequest(unnamed, PlainName)))
+            .ShouldBe(new Outcome(false, true, "The order does not say who asked for the certificate."));
+        await NothingIsIssuedAsync();
+    }
+
+    [Fact]
+    public async Task AnOrderWithoutAnApiClient_OrWithoutTheClientsPurposes_IsNotTaken()
+    {
+        await SeedAsync(usesPurposes: true);
+        foreach (var renewal in new[] { false, true })
+        {
+            var noClient = Order(PlainName, renewal);
+            noClient.ClientRef = " ";
+            ToOutcome(await Orders().IssueAsync(noClient)).ShouldBe(new Outcome(false, false, "The order does not say which API client it is for (clientRef)."));
+
+            var noPurposes = Order(PlainName, renewal);
+            noPurposes.AuthorizedExchangePurposes = null;
+            var refused = ToOutcome(await Orders().IssueAsync(noPurposes));
+            (refused.Success, refused.Refused).ShouldBe((false, false));
+            refused.Error!.ShouldContain("authorizedExchangePurposes");
+        }
+        await NothingIsIssuedAsync();
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryPortalRoute))]
+    public async Task EvidenceOfAnotherRoute_IsRefusedByTheCore(IssuanceRoute route)
+    {
+        await SeedAsync();
+        // The operator's word, borrowed by an order that is not an operator's.
+        var borrowed = new IssuanceEvidence
+        {
+            Route = route, Requester = "someone", Names = new NameAuthority.Operator(), Purposes = new PurposeAuthority.Operator(),
+        };
+
+        var outcome = ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(CsrRequest(borrowed, PlainName)));
+
+        outcome.Refused.ShouldBeTrue();
+        outcome.Error!.ShouldContain($"An order by the {IssuanceEvidence.RouteName(route)} route cannot have its names taken by the operator's decision");
+        await NothingIsIssuedAsync();
+    }
+
+    [Theory]
+    [InlineData(IssuanceRoute.PortalRequest)]
+    [InlineData(IssuanceRoute.Acme)]
+    public async Task ADnsNameNoOneValidated_IsRefused(IssuanceRoute route)
+    {
+        await SeedAsync();
+        IssuanceEvidence Evidence() => route == IssuanceRoute.Acme ? TestEvidence.Acme(["a.example.test"]) : TestEvidence.Validated("a.example.test");
+
+        var request = CsrRequest(Evidence(), PlainName);
+        request.SubjectAltNames = [new SanEntry(SanType.Dns, "a.example.test"), new SanEntry(SanType.Dns, "b.example.test")];
+        ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(request)).ShouldBe(new Outcome(false, true,
+            "Identifiers are not domain-validated and no RA approval is present: b.example.test"));
+        await NothingIsIssuedAsync();
+
+        request = CsrRequest(Evidence(), PlainName);
+        request.SubjectAltNames = [new SanEntry(SanType.Dns, "a.example.test")];
+        ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(request)).ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Fact]
+    public async Task ThePurposeInAQueryParameter_CountsWhenTheCaIsToldTheParametersName()
+    {
+        await SeedAsync();
+        const string name = "https://fhir.example.test/r4?xp=T-TRTMNT";
+        var told = new CertificateIssuanceService(_dbFactory, TestOperators.Full, NullLogger<CertificateIssuanceService>.Instance,
+            exchangePurposeSan: Options.Create(new ExchangePurposeSanOptions { QueryParameterName = "xp" }));
+
+        ToOutcome(await told.IssueCertificateAsync(OperatorRequest(name))).ShouldBe(new Outcome(false, true, NoPurposesHere));
+        ToOutcome(await told.IssueCertificateFromCsrAsync(CsrRequest(TestEvidence.StaffApproved("T-TRTMNT"), name)))
+            .ShouldBe(new Outcome(false, true, NoPurposesHere));
+        ToOutcome(await Core().IssueCertificateAsync(OperatorRequest(name))).ShouldBe(new Outcome(true, false, null));
+    }
+
+    // ---- what the gate leaves to an operator ----
+
+    [Fact]
+    public async Task AnOperator_CanStillMakeACa_InADisabledTrustDomain_WithDatesOfTheirChoosing()
+    {
+        await SeedAsync();
+        await ChangeAsync(t => t.Enabled = false);
+        var start = DateTimeOffset.UtcNow;
+
+        var made = await Core().IssueCertificateAsync(new CertificateIssuanceRequest
+        {
+            ProfileId = _rootProfileId, TrustDomainId = _trustDomainId, SubjectDn = "CN=Another root", PfxPassword = Password,
+            SigningProviderOverride = "local", NotBefore = start.AddDays(-1), NotAfter = start.AddYears(30),
+        });
+
+        made.Success.ShouldBeTrue(made.Error);
+        await using var db = _dbFactory.CreateDbContext();
+        var ca = await db.CaCertificates.SingleAsync(c => c.Id == made.EntityId);
+        // The profile's own days are ten years.
+        (ca.NotAfter - ca.NotBefore).TotalDays.ShouldBeGreaterThan(29 * 365);
+    }
+
+    // ---- only a recipe ----
+
+    [Fact]
+    public async Task OnlyARecipe_SetsTheDatesOrAThrowawayIssuer()
+    {
+        await SeedAsync();
+        const string onlyARecipe = "Only a recipe sets a certificate's dates or has it signed by a throwaway CA.";
+        var window = new ValidityWindow(DateTimeOffset.UtcNow.AddDays(-10), DateTimeOffset.UtcNow.AddDays(-1));
+
+        ToOutcome(await Orders().IssueAsync(Order(PlainName), window, untrustedIssuer: false, recipeId: null)).ShouldBe(new Outcome(false, false, onlyARecipe));
+        ToOutcome(await Orders().IssueAsync(Order(PlainName), null, untrustedIssuer: true, recipeId: null)).ShouldBe(new Outcome(false, false, onlyARecipe));
+        await NothingIsIssuedAsync();
+
+        // Nothing an app or the portal can put in an order names a recipe, dates or an issuer.
+        typeof(ClientIssuanceApiRequest).GetProperties().Select(p => p.Name).ShouldBe(
+        [
+            nameof(ClientIssuanceApiRequest.TrustDomainId), nameof(ClientIssuanceApiRequest.ProfileId), nameof(ClientIssuanceApiRequest.ClientRef),
+            nameof(ClientIssuanceApiRequest.RequesterRef), nameof(ClientIssuanceApiRequest.CsrPem), nameof(ClientIssuanceApiRequest.KeyAlgorithm),
+            nameof(ClientIssuanceApiRequest.P12Password), nameof(ClientIssuanceApiRequest.Subject), nameof(ClientIssuanceApiRequest.RequestedSans),
+            nameof(ClientIssuanceApiRequest.ValidityDays), nameof(ClientIssuanceApiRequest.Renewal), nameof(ClientIssuanceApiRequest.AuthorizedExchangePurposes),
+        ], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task AKeyTheTrustDomainDoesNotMake_IsToldApartFromTheGatesRefusals()
+    {
+        await SeedAsync();
+        var gate = await Orders().IssueAsync(Order(PurposeName));
+        (gate.Refused, gate.NoServerMadeKeys).ShouldBe((true, false));
+
+        await ChangeAsync(t => t.ApiSoftwareP12 = false);
+        var noKeys = await Orders().IssueAsync(Order(PlainName));
+        (noKeys.Success, noKeys.Refused, noKeys.NoServerMadeKeys).ShouldBe((false, true, true));
+        noKeys.Error.ShouldBe("Trust domain 'Routes' does not make keys for API clients. Send a CSR.");
+    }
+
+    // ---- the audit trail ----
+
+    [Fact]
+    public async Task TheAuditEntry_SaysTheRoute_WhoAsked_AndOnWhoseWordTheNamesAndPurposesWereTaken()
+    {
+        await SeedAsync(usesPurposes: true);
+        await using var db = _dbFactory.CreateDbContext();
+
+        async Task ShouldSayAsync(IssuanceRoute route, string expected, bool succeeded = true, params string[] codes)
+        {
+            var name = codes.Length > 0 ? PurposeName : PlainName;
+            (await AskAsync(route, name, codes)).Success.ShouldBe(succeeded);
+            var entry = await db.AuditEvents.AsNoTracking().Where(e => e.Action == AuditActions.CertificateIssued).OrderByDescending(e => e.Id).FirstAsync();
+            entry.Succeeded.ShouldBe(succeeded);
+            entry.Detail!.ShouldContain(expected);
+        }
+
+        await ShouldSayAsync(IssuanceRoute.PortalRequest,
+            "(route portal-request; asked by user:1; names by staff approval approval-1; exchange purposes authorized for T-TRTMNT)", codes: "T-TRTMNT");
+        await ShouldSayAsync(IssuanceRoute.Acme,
+            "(route acme; asked by acme:1; names by domain validation; exchange purposes none authorized)");
+        await ShouldSayAsync(IssuanceRoute.ApiOrder,
+            "(route api-order; asked by someone@example.test through API client client-1; names by the staff grant to API client client-1; exchange purposes none authorized)");
+        await ShouldSayAsync(IssuanceRoute.ApiRenewal, "(route api-renewal; asked by someone@example.test through API client client-1; ");
+        await ShouldSayAsync(IssuanceRoute.Recipe, "(route recipe; asked by API client client-1, recipe 'One client', 'client'; " +
+            "names by the staff grant to API client client-1, recipe 'One client', 'client'; exchange purposes authorized for T-TRTMNT)", codes: "T-TRTMNT");
+        // A refusal is on record with the same line.
+        await ShouldSayAsync(IssuanceRoute.PortalRequest, "exchange purposes authorized for T-PYMNT); subject", succeeded: false, "T-PYMNT");
+    }
+
+    // ---- asking ----
+
+    private async Task<Outcome> AskAsync(IssuanceRoute route, string uri, params string[] authorizedCodes)
+    {
+        switch (route)
+        {
+            case IssuanceRoute.Operator:
+                return ToOutcome(await Core().IssueCertificateAsync(OperatorRequest(uri)));
+            case IssuanceRoute.PortalRequest or IssuanceRoute.Acme:
+                return ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(CsrRequest(TestEvidence.For(route, authorizedCodes), uri)));
+            case IssuanceRoute.ApiOrder or IssuanceRoute.ApiRenewal:
+                var order = Order(uri, renewal: route == IssuanceRoute.ApiRenewal);
+                order.AuthorizedExchangePurposes = [.. authorizedCodes];
+                return ToOutcome(await Orders().IssueAsync(order));
+            case IssuanceRoute.Recipe:
+                await SaveRecipeAsync();
+                var run = await RunRecipeAsync(uri, onlyLabel: null, authorizedCodes);
+                return run.Success ? ToOutcome(run.Entries.Single().Certificate) : new Outcome(false, run.Refused, run.Error);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(route), route, "Say here how a certificate is asked for by the new route.");
+        }
+    }
+
+    private static Outcome ToOutcome(CertificateIssuanceResult result) => new(result.Success, result.Refused, result.Error);
+    private static Outcome ToOutcome(ClientIssuanceApiResult result) => new(result.Success, result.Refused, result.Error);
+
+    private CertificateIssuanceService Core(IOperatorContext? operatorContext = null) =>
+        new(_dbFactory, operatorContext ?? TestOperators.Full, NullLogger<CertificateIssuanceService>.Instance);
+
+    private ClientIssuanceService Orders() => new(_dbFactory, Portal, Core(Portal));
+
+    private CertificateIssuanceRequest OperatorRequest(string uri) => new()
+    {
+        IssuingCaCertificateId = _caId, ProfileId = _profileId, TrustDomainId = _trustDomainId, SubjectDn = "CN=by an operator",
+        SubjectAltNames = [new SanEntry(SanType.Uri, uri)], PfxPassword = Password, SigningProviderOverride = "local",
+    };
+
+    private CsrIssuanceRequest CsrRequest(IssuanceEvidence evidence, string uri)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        return new CsrIssuanceRequest
+        {
+            Evidence = evidence, IssuingCaCertificateId = _caId, ProfileId = _profileId, TrustDomainId = _trustDomainId,
+            CsrPem = new CertificateRequest("CN=from a csr", key, HashAlgorithmName.SHA256).CreateSigningRequestPem(),
+            SubjectAltNames = [new SanEntry(SanType.Uri, uri)],
+        };
+    }
+
+    private static ClientIssuanceApiRequest Order(string uri, bool renewal = false) => new()
+    {
+        TrustDomainId = TrustDomainId, ProfileId = ProfileId, ClientRef = "client-1", RequesterRef = "someone@example.test",
+        KeyAlgorithm = "ECDSA-P256", P12Password = Password, Renewal = renewal, AuthorizedExchangePurposes = [],
+        RequestedSans = [new ApiSanEntry { Type = "uri", Value = uri }],
+    };
+
+    private async Task SaveRecipeAsync(int? validityDays = null, string? fault = null, bool alsoAGoodOne = false)
+    {
+        await using (var db = _dbFactory.CreateDbContext())
+            if (await db.CertificateRecipes.AnyAsync()) return;
+        var recipes = new CertificateRecipeService(_dbFactory, TestOperators.Full);
+        var recipe = await recipes.SaveAsync(new CertificateRecipe
+        {
+            Name = "One client",
+            Entries =
+            [
+                new CertificateRecipeEntry
+                {
+                    Label = "client", CertificateProfileId = _profileId, KeyAlgorithm = "ECDSA-P256", ValidityDays = validityDays, Fault = fault,
+                },
+                .. alsoAGoodOne ? [new CertificateRecipeEntry { Label = "good", CertificateProfileId = _profileId, KeyAlgorithm = "ECDSA-P256" }] : Array.Empty<CertificateRecipeEntry>(),
+            ],
+        });
+        await recipes.SetOfferedAsync(_trustDomainId, [recipe.Id]);
+    }
+
+    private Task<RecipeRunApiResult> RunRecipeAsync(string uri, string? onlyLabel = null, params string[] authorizedCodes) =>
+        RunRecipeAsync(uri, r => (r.OnlyLabel, r.AuthorizedExchangePurposes) = (onlyLabel, [.. authorizedCodes]));
+
+    private async Task<RecipeRunApiResult> RunRecipeAsync(string uri, Action<RecipeRunApiRequest> change)
+    {
+        string recipeId;
+        await using (var db = _dbFactory.CreateDbContext())
+            recipeId = (await db.CertificateRecipes.SingleAsync()).PublicId;
+        var runner = new RecipeRunService(_dbFactory, Portal, Orders(),
+            new CertificateManagementService(_dbFactory, Portal, NullLogger<CertificateManagementService>.Instance,
+                new ChainValidationService(_dbFactory, Portal, new NoHttpClientFactory(), NullLogger<ChainValidationService>.Instance),
+                new CrlGenerationService(_dbFactory, Portal, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider())));
+        var request = new RecipeRunApiRequest
+        {
+            TrustDomainId = TrustDomainId, RecipeId = recipeId, ClientRef = "client-1", P12Password = Password,
+            AuthorizedExchangePurposes = [], RequestedSans = [new ApiSanEntry { Type = "uri", Value = uri }],
+        };
+        change(request);
+        return await runner.RunAsync(request);
+    }
+
+    private sealed class NoHttpClientFactory : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new();
+    }
+
+    // ---- the CA ----
+
+    private async Task NothingIsIssuedAsync()
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.IssuedCertificates.CountAsync()).ShouldBe(0);
+    }
+
+    private async Task ChangeAsync(Action<TrustDomain> change)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        change(await db.TrustDomains.SingleAsync());
+        await db.SaveChangesAsync();
+    }
+
+    private async Task SeedAsync(bool usesPurposes = false)
+    {
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var trustDomain = new TrustDomain
+            {
+                PublicId = TrustDomainId, Name = "Routes", Enabled = true, ApiSoftwareP12 = true, UsesExchangePurposes = usesPurposes,
+            };
+            var root = new CertificateProfile
+            {
+                Name = "Root", CertificateType = CertificateType.RootCa, KeyAlgorithm = "ECDSA", KeySize = 256, EcdsaCurve = "nistP256",
+                ValidityDays = 3650, IsBasicConstraintsCa = true, KeyUsageFlags = (int)(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign),
+            };
+            var client = new CertificateProfile
+            {
+                PublicId = ProfileId, Name = "Client", CertificateType = CertificateType.EndEntityClient, KeyAlgorithm = "ECDSA", KeySize = 256,
+                EcdsaCurve = "nistP256", AllowedKeys = TestKeys.AnySigning, ValidityDays = 90, KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature,
+            };
+            db.AddRange(trustDomain, root, client);
+            await db.SaveChangesAsync();
+            (_trustDomainId, _rootProfileId, _profileId) = (trustDomain.Id, root.Id, client.Id);
+        }
+
+        var ca = await Core().IssueCertificateAsync(new CertificateIssuanceRequest
+        {
+            ProfileId = _rootProfileId, TrustDomainId = _trustDomainId, SubjectDn = "CN=Routes Root", PfxPassword = Password,
+            SigningProviderOverride = "local",
+        });
+        ca.Success.ShouldBeTrue(ca.Error);
+        _caId = ca.EntityId!.Value;
+    }
+}

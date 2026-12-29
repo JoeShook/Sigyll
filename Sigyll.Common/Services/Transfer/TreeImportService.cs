@@ -138,6 +138,8 @@ public class TreeImportService
                 // A file from before these settings existed leaves them as a new trust domain has them.
                 ApiSoftwareP12 = manifest.TrustDomain.ApiSoftwareP12 ?? false,
                 ApiP12IncludesRoot = manifest.TrustDomain.ApiP12IncludesRoot ?? true,
+                // Before the setting existed nothing refused an exchange purpose, so such a file keeps that.
+                UsesExchangePurposes = manifest.TrustDomain.UsesExchangePurposes ?? true,
                 BaseUrls = manifest.TrustDomain.BaseUrls
                     .Select((url, index) => new TrustDomainBaseUrl { Url = url, SortOrder = index }).ToList()
             };

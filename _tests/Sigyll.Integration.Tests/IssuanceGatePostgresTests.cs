@@ -1,0 +1,328 @@
+#region (c) 2026 Joseph Shook. All rights reserved.
+// /*
+//  Authors:
+//     Joseph Shook   JoeShook@Gmail.com
+//
+//  See LICENSE in the project root for license information.
+// */
+#endregion
+
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
+using Sigyll.Common.Data;
+using Sigyll.Common.Data.Entities;
+using Sigyll.Common.Security;
+using Sigyll.Common.Services;
+using Sigyll.Common.Services.Audit;
+using Sigyll.Common.ViewModels;
+using Sigyll.Contracts;
+using Sigyll.Tests;
+
+namespace Sigyll.Integration.Tests;
+
+/// <summary>
+/// The issuance gate as the portal meets it, over HTTP: an order that does not say what stands behind it is a bad
+/// request (400), one that says so and is not allowed is refused (403), and no order can say more than its endpoint
+/// lets it.
+/// </summary>
+[Collection(SigyllAppCollection.Name)]
+public class IssuanceGatePostgresTests(SigyllApp app)
+{
+    private const string Password = "issuance-gate-pw";
+    private const string PlainName = "https://gate.example.test/fhir";
+    private const string PurposeName = "https://gate.example.test/fhir/T-TRTMNT";
+
+    [Fact]
+    public async Task AReviewedOrder_ThatDoesNotSayWhatStandsBehindIt_IsABadRequest()
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+
+        const string noRoute = "The request does not say how the certificate was asked for (route: 'request' or 'acme').";
+        foreach (var route in new[] { null, "", "Request", "operator", "recipe", "api-order", "api-renewal" })
+            (await AskAsync(ra, Issue, lab.Reviewed(route: route))).ShouldBe((HttpStatusCode.BadRequest, noRoute), $"route '{route}'");
+        (await AskAsync(ra, Issue, lab.Reviewed().Without("route"))).ShouldBe((HttpStatusCode.BadRequest, noRoute));
+
+        const string noPurposes = "The request does not say which exchange purposes the subscriber is authorized for (authorizedExchangePurposes; an empty list for none).";
+        (await AskAsync(ra, Issue, lab.Reviewed().Without("authorizedExchangePurposes"))).ShouldBe((HttpStatusCode.BadRequest, noPurposes));
+        (await AskAsync(ra, Issue, lab.Reviewed().With("authorizedExchangePurposes", null))).ShouldBe((HttpStatusCode.BadRequest, noPurposes));
+
+        // A kind of name the CA does not know is not taken for a DNS name.
+        foreach (var type in new[] { "upn", "", "dirname" })
+            (await AskAsync(ra, Issue, lab.Reviewed(name: "a.example.test", type: type))).ShouldBe((HttpStatusCode.BadRequest,
+                $"Subject Alternative Name '{type}:a.example.test' is not understood. Types are uri, dns, email, ip and npi."));
+
+        (await lab.IssuedAsync()).ShouldBe(0);
+        var issued = await AskAsync(ra, Issue, lab.Reviewed());
+        issued.Status.ShouldBe(HttpStatusCode.OK, issued.Error);
+    }
+
+    [Fact]
+    public async Task AReviewedOrder_TheGateRefuses_IsForbidden_AndOnRecord()
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+
+        // No one named, and nothing sent for it at all.
+        const string noRequester = "The order does not say who asked for the certificate.";
+        foreach (var requester in new[] { null, "", "  " })
+            (await AskAsync(ra, Issue, lab.Reviewed().With("requesterRef", requester))).ShouldBe((HttpStatusCode.Forbidden, noRequester), $"requester '{requester}'");
+        (await AskAsync(ra, Issue, lab.Reviewed().Without("requesterRef"))).ShouldBe((HttpStatusCode.Forbidden, noRequester));
+
+        // Staff approve requests, not ACME orders.
+        var approvedAcme = await AskAsync(ra, Issue, lab.Reviewed(route: IssuanceApiRoutes.Acme));
+        approvedAcme.Status.ShouldBe(HttpStatusCode.Forbidden);
+        approvedAcme.Error.ShouldBe("An order by the acme route cannot have its names taken by staff approval approved in a test " +
+                                    "and its exchange purposes none authorized.");
+
+        // Without an approval, a DNS name must be validated; by either route.
+        foreach (var route in new[] { IssuanceApiRoutes.Request, IssuanceApiRoutes.Acme })
+        {
+            var unvalidated = lab.Reviewed(route: route, name: "a.example.test", type: "Dns").Without("raApprovalRef");
+            const string notValidated = "Identifiers are not domain-validated and no RA approval is present: a.example.test";
+            (await AskAsync(ra, Issue, unvalidated)).ShouldBe((HttpStatusCode.Forbidden, notValidated));
+            (await AskAsync(ra, Issue, unvalidated.With("validatedIdentifiers", null))).ShouldBe((HttpStatusCode.Forbidden, notValidated));
+            (await AskAsync(ra, Issue, unvalidated.With("raApprovalRef", " "))).ShouldBe((HttpStatusCode.Forbidden, notValidated));
+        }
+        (await lab.IssuedAsync()).ShouldBe(0);
+
+        // The refusals are in the audit trail, with what the order said of itself.
+        await lab.WithDbAsync(async db => (await db.AuditEvents.Where(e => e.Action == AuditActions.CertificateIssued && !e.Succeeded).Select(e => e.Detail!).ToListAsync())
+            .ShouldContain(d => d.Contains("(route acme; asked by tester; names by staff approval approved in a test; exchange purposes none authorized)")));
+
+        var validated = await AskAsync(ra, Issue, lab.Reviewed(route: IssuanceApiRoutes.Acme, name: "a.example.test", type: "Dns").Without("raApprovalRef")
+            .With("validatedIdentifiers", new JsonArray("a.example.test")));
+        validated.Status.ShouldBe(HttpStatusCode.OK, validated.Error);
+    }
+
+    [Fact]
+    public async Task ANameWithAnExchangePurpose_IsHeldToTheTrustDomainAndTheSubscriber_ByBothEndpoints()
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+        JsonObject[] Orders(params string[] codes) =>
+        [
+            lab.Reviewed(name: PurposeName).With("authorizedExchangePurposes", List(codes)),
+            lab.ForClient(name: PurposeName).With("authorizedExchangePurposes", List(codes)),
+            lab.ForClient(name: PurposeName).With("authorizedExchangePurposes", List(codes)).With("renewal", true),
+        ];
+        static string Endpoint(JsonObject order) => order.ContainsKey("clientRef") ? IssueForClient : Issue;
+
+        // Off, as in every new trust domain: refused, authorized or not.
+        foreach (var order in Orders("T-TRTMNT"))
+            (await AskAsync(ra, Endpoint(order), order)).ShouldBe((HttpStatusCode.Forbidden,
+                $"Trust Domain '{lab.TrustDomainName}' does not use exchange purposes, so a name may not carry one: T-TRTMNT."));
+
+        await lab.WithServicesAsync((dbFactory, operatorContext) =>
+            new TrustDomainService(dbFactory, operatorContext, NullLogger<TrustDomainService>.Instance).SetUsesExchangePurposesAsync(lab.TrustDomainId, true));
+
+        foreach (var order in Orders())
+            (await AskAsync(ra, Endpoint(order), order)).ShouldBe((HttpStatusCode.Forbidden, "The subscriber is not authorized for exchange purpose(s): T-TRTMNT"));
+        (await lab.IssuedAsync()).ShouldBe(0);
+        foreach (var order in Orders("T-TRTMNT"))
+        {
+            var issued = await AskAsync(ra, Endpoint(order), order);
+            issued.Status.ShouldBe(HttpStatusCode.OK, issued.Error);
+        }
+
+        static JsonArray List(string[] codes) => [.. codes.Select(c => JsonValue.Create(c))];
+    }
+
+    [Fact]
+    public async Task TheCatalog_SaysWhereNamesMayCarryAnExchangePurpose()
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+        async Task<bool> SaidAsync()
+        {
+            using var catalog = JsonDocument.Parse(await ra.GetStringAsync("/api/ra/catalog"));
+            return catalog.RootElement.GetProperty("trustDomains").EnumerateArray()
+                .Single(t => t.GetProperty("id").GetString() == lab.TrustDomainPublicId).GetProperty("usesExchangePurposes").GetBoolean();
+        }
+
+        (await SaidAsync()).ShouldBeFalse();
+        await lab.WithDbAsync(async db =>
+        {
+            (await db.TrustDomains.SingleAsync(t => t.Id == lab.TrustDomainId)).UsesExchangePurposes = true;
+            await db.SaveChangesAsync();
+        });
+        (await SaidAsync()).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task AnOrderForAnApiClient_SaysWhichClientAndWhichPurposes()
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+
+        const string noClient = "The order does not say which API client it is for (clientRef).";
+        foreach (var client in new[] { null, "", "  " })
+            (await AskAsync(ra, IssueForClient, lab.ForClient().With("clientRef", client))).ShouldBe((HttpStatusCode.BadRequest, noClient));
+        (await AskAsync(ra, IssueForClient, lab.ForClient().Without("clientRef"))).ShouldBe((HttpStatusCode.BadRequest, noClient));
+
+        const string noPurposes = "The order does not say which exchange purposes the client is authorized for (authorizedExchangePurposes; an empty list for none).";
+        (await AskAsync(ra, IssueForClient, lab.ForClient().Without("authorizedExchangePurposes"))).ShouldBe((HttpStatusCode.BadRequest, noPurposes));
+        (await AskAsync(ra, IssueForClient, lab.ForClient().With("authorizedExchangePurposes", null))).ShouldBe((HttpStatusCode.BadRequest, noPurposes));
+        (await lab.IssuedAsync()).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task AnOrderForAnApiClient_CannotAskForARecipesStanding_ItsDatesOrItsIssuer()
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+        JsonObject Asking(string name) => lab.ForClient(name: name)
+            .With("route", "recipe").With("recipeId", "rcp_1").With("untrustedIssuer", true)
+            .With("names", new JsonObject { ["recipeId"] = "rcp_1" }).With("evidence", new JsonObject { ["route"] = "Recipe" })
+            .With("notBefore", "2020-01-01T00:00:00Z").With("notAfter", "2020-02-01T00:00:00Z")
+            .With("window", new JsonObject { ["notBefore"] = "2020-01-01T00:00:00Z", ["notAfter"] = "2020-02-01T00:00:00Z" });
+        await lab.WithDbAsync(async db =>
+        {
+            (await db.TrustDomains.SingleAsync(t => t.Id == lab.TrustDomainId)).UsesExchangePurposes = true;
+            await db.SaveChangesAsync();
+        });
+
+        // A recipe may use the name; this order may not, whatever else it says.
+        (await AskAsync(ra, IssueForClient, Asking(PurposeName))).ShouldBe((HttpStatusCode.Forbidden, "The subscriber is not authorized for exchange purpose(s): T-TRTMNT"));
+
+        // With a name it may have, the rest is not read: the trust domain's own CA signs, from now.
+        var reply = await ra.PostAsJsonAsync(IssueForClient, Asking(PlainName));
+        reply.StatusCode.ShouldBe(HttpStatusCode.OK, await reply.Content.ReadAsStringAsync());
+        using var issued = X509Certificate2.CreateFromPem((await reply.Content.ReadFromJsonAsync<ClientIssuanceApiResult>())!.CertificatePem!);
+        issued.Issuer.ShouldBe($"CN={lab.RootName}");
+        issued.NotBefore.ToUniversalTime().ShouldBe(DateTime.UtcNow, TimeSpan.FromMinutes(5));
+        (issued.NotAfter.ToUniversalTime() - issued.NotBefore.ToUniversalTime()).TotalDays.ShouldBe(90, 0.01);
+        await lab.WithDbAsync(async db => (await db.AuditEvents
+                .Where(e => e.Action == AuditActions.CertificateIssued && e.Succeeded && e.Detail!.Contains(issued.SerialNumber)).SingleAsync()).Detail!
+            .ShouldContain("(route api-order; asked by API client client-1; names by the staff grant to API client client-1; exchange purposes none authorized)"));
+    }
+
+    // ---- asking ----
+
+    private const string Issue = "/api/ra/issue";
+    private const string IssueForClient = "/api/ra/issue-for-client";
+
+    private static async Task<(HttpStatusCode Status, string? Error)> AskAsync(HttpClient ra, string endpoint, JsonObject order)
+    {
+        var reply = await ra.PostAsJsonAsync(endpoint, order);
+        var text = await reply.Content.ReadAsStringAsync();
+        text.ShouldStartWith("{", customMessage: $"{(int)reply.StatusCode} with no answer to read");
+        using var body = JsonDocument.Parse(text);
+        return (reply.StatusCode, body.RootElement.GetProperty("error").GetString());
+    }
+
+    /// <summary>A trust domain of its own with a root CA and one end-entity profile of 90 days.</summary>
+    private sealed class Lab
+    {
+        private SigyllApp _app = null!;
+        private readonly string _tag = Guid.NewGuid().ToString("N")[..8];
+        private string _profileId = "";
+
+        public string TrustDomainName => $"Gate {_tag}";
+        public string RootName => $"Gate Root {_tag}";
+        public int TrustDomainId { get; private set; }
+        public string TrustDomainPublicId { get; private set; } = "";
+
+        /// <summary>A person's request that staff approved, as the portal sends it.</summary>
+        public JsonObject Reviewed(string? route = IssuanceApiRoutes.Request, string name = PlainName, string type = "Uri") => new()
+        {
+            ["csrPem"] = Csr(), ["trustDomainId"] = TrustDomainPublicId, ["profileId"] = _profileId, ["route"] = route, ["requesterRef"] = "tester",
+            ["raApprovalRef"] = "approved in a test", ["authorizedExchangePurposes"] = new JsonArray(), ["requestedSans"] = Names(name, type),
+        };
+
+        /// <summary>An API client's order, as the portal sends it.</summary>
+        public JsonObject ForClient(string name = PlainName) => new()
+        {
+            ["csrPem"] = Csr(), ["trustDomainId"] = TrustDomainPublicId, ["profileId"] = _profileId, ["clientRef"] = "client-1",
+            ["authorizedExchangePurposes"] = new JsonArray(), ["requestedSans"] = Names(name, "uri"),
+        };
+
+        private static JsonArray Names(string name, string type) => [new JsonObject { ["type"] = type, ["value"] = name }];
+
+        private static string Csr()
+        {
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            return new CertificateRequest("CN=gate.example.test", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        }
+
+        public static async Task<Lab> CreateAsync(SigyllApp app)
+        {
+            var lab = new Lab { _app = app };
+            await lab.WithServicesAsync(async (dbFactory, operatorContext) =>
+            {
+                var root = new CertificateProfile
+                {
+                    Name = lab.RootName, CertificateType = CertificateType.RootCa, KeyAlgorithm = "ECDSA", KeySize = 256, EcdsaCurve = "nistP256",
+                    ValidityDays = 3650, IsBasicConstraintsCa = true, KeyUsageFlags = (int)(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign),
+                };
+                var client = new CertificateProfile
+                {
+                    Name = $"Gate Client {lab._tag}", CertificateType = CertificateType.EndEntityClient, KeyAlgorithm = "ECDSA", KeySize = 256,
+                    EcdsaCurve = "nistP256", ValidityDays = 90, KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature,
+                };
+                var trustDomain = new TrustDomain { Name = lab.TrustDomainName };
+                await using (var db = await dbFactory.CreateDbContextAsync())
+                {
+                    db.AddRange(root, client, trustDomain);
+                    await db.SaveChangesAsync();
+                }
+                (lab.TrustDomainId, lab.TrustDomainPublicId, lab._profileId) = (trustDomain.Id, trustDomain.PublicId, client.PublicId);
+                var made = await new CertificateIssuanceService(dbFactory, operatorContext, NullLogger<CertificateIssuanceService>.Instance)
+                    .IssueCertificateAsync(new CertificateIssuanceRequest
+                    {
+                        ProfileId = root.Id, TrustDomainId = trustDomain.Id, SubjectDn = $"CN={lab.RootName}", PfxPassword = Password,
+                    });
+                made.Success.ShouldBeTrue(made.Error);
+            });
+            return lab;
+        }
+
+        public async Task<int> IssuedAsync()
+        {
+            var count = 0;
+            await WithDbAsync(async db => count = await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificate.TrustDomainId == TrustDomainId));
+            return count;
+        }
+
+        public Task WithDbAsync(Func<SigyllDbContext, Task> work) => WithServicesAsync(async (dbFactory, _) =>
+        {
+            await using var db = await dbFactory.CreateDbContextAsync();
+            await work(db);
+        });
+
+        public Task WithServicesAsync(Func<IDbContextFactory<SigyllDbContext>, IOperatorContext, Task> work) =>
+            _app.WithServicesAsync(async services =>
+            {
+                var operatorContext = new OperatorContext();
+                operatorContext.RunAs(OperatorIdentity.System("test", Enum.GetValues<Permission>()));
+                await work(services.GetRequiredService<IDbContextFactory<SigyllDbContext>>(), operatorContext);
+                return true;
+            });
+    }
+}
+
+/// <summary>Changes one field of an order, leaving the one it was made from alone.</summary>
+internal static class OrderJson
+{
+    public static JsonObject With(this JsonObject order, string field, JsonNode? value)
+    {
+        var changed = order.DeepClone().AsObject();
+        changed[field] = value;
+        return changed;
+    }
+
+    public static JsonObject Without(this JsonObject order, string field)
+    {
+        var changed = order.DeepClone().AsObject();
+        changed.Remove(field).ShouldBeTrue(field);
+        return changed;
+    }
+}

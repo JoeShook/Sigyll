@@ -29,7 +29,10 @@ public class IssuanceApiRequest
     /// (<c>prof_...</c>). The id of a profile that was merged into another means the one that stayed.</summary>
     public string? ProfileId { get; set; }
 
-    /// <summary>Opaque portal reference for the requesting user/organization, recorded for audit.</summary>
+    /// <summary>How the certificate was asked for: one of <see cref="IssuanceApiRoutes"/>. Required.</summary>
+    public string? Route { get; set; }
+
+    /// <summary>Portal reference for the requesting user or organization, recorded in the CA's audit trail. Required.</summary>
     public string RequesterRef { get; set; } = string.Empty;
 
     /// <summary>Set by the portal when a human RA approved the request. Null for auto-issued
@@ -43,9 +46,20 @@ public class IssuanceApiRequest
     /// <summary>Subject Alternative Names requested for the certificate.</summary>
     public List<ApiSanEntry> RequestedSans { get; set; } = [];
 
-    /// <summary>Exchange purpose codes the subscriber is authorized for. When set, the CA refuses a URI SAN carrying
-    /// any other exchange purpose (see <see cref="ExchangePurposeSan"/>). Null skips the check.</summary>
+    /// <summary>Exchange purpose codes the subscriber is authorized for; an empty list for none. Required: the CA
+    /// refuses a request that leaves it out, and refuses a URI SAN carrying any other exchange purpose
+    /// (see <see cref="ExchangePurposeSan"/>).</summary>
     public List<string>? AuthorizedExchangePurposes { get; set; }
+}
+
+/// <summary>The values of <see cref="IssuanceApiRequest.Route"/>.</summary>
+public static class IssuanceApiRoutes
+{
+    /// <summary>A person's request in the portal, issued on domain validation or after staff approved it.</summary>
+    public const string Request = "request";
+
+    /// <summary>An ACME order. Its names stand on domain validation only.</summary>
+    public const string Acme = "acme";
 }
 
 /// <summary>A single Subject Alternative Name entry on the wire.</summary>

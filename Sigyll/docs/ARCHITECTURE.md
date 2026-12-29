@@ -105,6 +105,42 @@ Every certificate Sigyll signs for a profile goes through one class, `Certificat
   certificates already issued and lists the ones that differ, so certificates from before the check can be found and
   replaced.
 
+### The issuance gate
+
+An end-entity certificate can be asked for in six ways: by an operator on the admin site, by a person's request in
+the portal, by ACME, by an API client's order, by an API client's renewal, and by a recipe. Each used to carry its
+own copy of the rules, written into a page, an endpoint or one route's service, and a rule added to one was simply
+absent from the others. They now pass one list, `IssuanceGate.Rules` (`Sigyll.Common/Services/Issuance`), run
+inside the core by both of its issuing methods before anything is signed.
+
+- **An order says what stands behind it.** `IssuanceEvidence` names the route, who asked, on whose word the names
+  are the requester's to have (`NameAuthority`: the operator's decision, domain validation, a staff approval, the
+  or the staff grant to an API client), and on whose word an exchange purpose is allowed
+  (`PurposeAuthority`). Every member is required and none has a value that means "not checked", so code that
+  reaches the core without saying does not compile. The endpoints of the RA API only translate what the portal
+  sent into that evidence; they decide nothing.
+- **The rules, in order.**
+
+  | Rule | What it holds every route to |
+  |---|---|
+  | `evidence-fits-route` | The names and purposes are vouched for in a way the route allows: ACME by domain validation only, an API client by its staff grant, on an order, a renewal and a recipe run alike (a recipe says which certificates are made; their names are the client's) |
+  | `requester-named` | Who asked is named; it goes into the audit entry with the route and both authorities |
+  | `trust-domain-enabled` | The trust domain is enabled |
+  | `validity-within-profile` | The certificate is valid for no longer than the profile's days |
+  | `dns-names-validated` | Where names stand on domain validation, every DNS name was validated |
+  | `exchange-purposes` | A name carries an exchange purpose only in a trust domain that uses them, never two that conflict, and, where a subscriber is behind the order, only a code that subscriber is authorized for |
+
+- **The trust domain says whether exchange purposes are used.** `TrustDomains.UsesExchangePurposes`
+  (`V35__trust_domain_exchange_purposes.sql`) is a setting only an Admin changes. Off, a name that carries a code
+  is refused on every route, an operator's included.
+- **A refusal is told apart from a fault.** A rule's refusal comes back with `Refused` set, and the RA API answers
+  403 for it and 400 for a request it could not carry out.
+- **To add a rule,** add it to `IssuanceGate.Rules`. To add a route, add it to `IssuanceRoute` and say in
+  `evidence-fits-route` what may vouch for it; there is no other place to put either.
+
+What the gate does not hold yet: re-signing an existing certificate with its own key, and CA certificates, which
+only an operator makes.
+
 ### Published addresses belong to the CA
 
 Each CA has a list of published addresses (table `CaPublishedAddresses`, class `CaAddresses`), of two kinds: where

@@ -443,6 +443,7 @@ public class CaSignatureHashTests
         var csr = new CertificateRequest(subject, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSigningRequestPem();
         var issued = await Core().IssueCertificateFromCsrAsync(new CsrIssuanceRequest
         {
+            Evidence = TestEvidence.StaffApproved(),
             IssuingCaCertificateId = caId, ProfileId = profileId, TrustDomainId = trustDomainId, CsrPem = csr,
         });
         issued.Success.ShouldBeTrue(issued.Error);

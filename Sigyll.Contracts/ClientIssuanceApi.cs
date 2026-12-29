@@ -48,6 +48,15 @@ public class ClientIssuanceApiRequest
 
     /// <summary>How long the certificate is to be valid. Null: the profile's own. Never longer than the profile's.</summary>
     public int? ValidityDays { get; set; }
+
+    /// <summary>Set when the client is renewing a certificate it holds, not ordering a new one.</summary>
+    public bool Renewal { get; set; }
+
+    /// <summary>
+    /// The exchange purpose codes the client is authorized for; an empty list for none. Required: the CA refuses
+    /// an order that leaves it out, and refuses a URI name that carries any other code.
+    /// </summary>
+    public List<string>? AuthorizedExchangePurposes { get; set; }
 }
 
 /// <summary>The parts of a subject name an API client may set.</summary>
@@ -89,6 +98,9 @@ public class ClientIssuanceApiResult
 
     /// <summary>True when the failure is a refusal by policy (the trust domain does not allow it), not a bad request.</summary>
     public bool Refused { get; set; }
+
+    /// <summary>With <see cref="Refused"/>: the order asked the CA for a key, and the trust domain makes none for API clients.</summary>
+    public bool NoServerMadeKeys { get; set; }
 
     public string? CertificatePem { get; set; }
 

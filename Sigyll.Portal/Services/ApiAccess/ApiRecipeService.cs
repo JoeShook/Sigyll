@@ -374,6 +374,7 @@ public class ApiRecipeService(
                 RecipeId = run.RecipeId,
                 ClientRef = clientRef,
                 RequesterRef = run.Requester,
+                AuthorizedExchangePurposes = await ApiClientService.AuthorizedExchangePurposesAsync(db, client.OrganizationId, CancellationToken.None),
                 P12Password = order.P12Password,
                 Subject = order.Subject,
                 RequestedSans = sans,
@@ -392,6 +393,8 @@ public class ApiRecipeService(
         {
             var reason = result.Error ?? "The CA did not run the recipe.";
             await FailAsync(db, run, reason);
+            if (result.NamesRefused)
+                throw new ApiProblemException(400, "issuance-refused", "The CA did not issue the certificates.", reason);
             throw result.Refused
                 ? new ApiProblemException(403, "recipe-refused", "The CA does not let this recipe be run here.", reason)
                 : new ApiProblemException(400, "recipe-failed", "The CA did not run the recipe. Nothing was issued.", reason);

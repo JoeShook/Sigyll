@@ -260,7 +260,8 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
             var reply = await ra.PostAsJsonAsync(endpoint, new
             {
                 csrPem = csr, trustDomainId, profileId, trustDomainName = renamedTrustDomain, profileName = renamedClient,
-                requesterRef = "tester", raApprovalRef = "approved in a test", clientRef = "client-1", requestedSans = sans,
+                route = IssuanceApiRoutes.Request, requesterRef = "tester", raApprovalRef = "approved in a test", clientRef = "client-1",
+                authorizedExchangePurposes = Array.Empty<string>(), requestedSans = sans,
             });
             using var body = System.Text.Json.JsonDocument.Parse(await reply.Content.ReadAsStringAsync());
             return (reply.StatusCode, body.RootElement.GetProperty("error").GetString());
@@ -290,12 +291,12 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
 
         IssuanceApiRequest Reviewed(string profile) => new()
         {
-            CsrPem = csr, ProfileId = profile, TrustDomainId = lab.TrustDomainPublicId, RequesterRef = "tester",
-            RaApprovalRef = "approved in a test", RequestedSans = sans,
+            CsrPem = csr, ProfileId = profile, TrustDomainId = lab.TrustDomainPublicId, Route = IssuanceApiRoutes.Request, RequesterRef = "tester",
+            RaApprovalRef = "approved in a test", AuthorizedExchangePurposes = [], RequestedSans = sans,
         };
         ClientIssuanceApiRequest ForClient(string profile) => new()
         {
-            CsrPem = csr, ProfileId = profile, TrustDomainId = lab.TrustDomainPublicId, ClientRef = "client-1", RequestedSans = sans,
+            CsrPem = csr, ProfileId = profile, TrustDomainId = lab.TrustDomainPublicId, ClientRef = "client-1", AuthorizedExchangePurposes = [], RequestedSans = sans,
         };
 
         var issued = await ra.PostAsJsonAsync("/api/ra/issue", Reviewed(lab.ClientId));
@@ -341,8 +342,8 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
         {
             var reviewed = await ra.PostAsJsonAsync("/api/ra/issue", new IssuanceApiRequest
             {
-                CsrPem = csr, ProfileId = lab.ClientId, TrustDomainId = lab.TrustDomainPublicId, RequesterRef = "tester",
-                RaApprovalRef = "approved in a test", RequestedSans = sans,
+                CsrPem = csr, ProfileId = lab.ClientId, TrustDomainId = lab.TrustDomainPublicId, Route = IssuanceApiRoutes.Request, RequesterRef = "tester",
+                RaApprovalRef = "approved in a test", AuthorizedExchangePurposes = [], RequestedSans = sans,
             });
             var first = (await reviewed.Content.ReadFromJsonAsync<IssuanceApiResult>())!;
             List<(HttpStatusCode, string?, string?)> answers = [(reviewed.StatusCode, first.Error, first.CertificatePem)];
@@ -351,7 +352,7 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
                 var reply = await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
                 {
                     CsrPem = withCsr ? csr : null, KeyAlgorithm = withCsr ? null : "RSA-2048", P12Password = withCsr ? null : Password,
-                    ProfileId = lab.ClientId, TrustDomainId = lab.TrustDomainPublicId, ClientRef = "client-1", RequestedSans = sans,
+                    ProfileId = lab.ClientId, TrustDomainId = lab.TrustDomainPublicId, ClientRef = "client-1", AuthorizedExchangePurposes = [], RequestedSans = sans,
                 });
                 var result = (await reply.Content.ReadFromJsonAsync<ClientIssuanceApiResult>())!;
                 answers.Add((reply.StatusCode, result.Error, result.CertificatePem));
@@ -403,13 +404,13 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
 
         var reviewed = await ra.PostAsJsonAsync("/api/ra/issue", new IssuanceApiRequest
         {
-            CsrPem = csr, ProfileId = oldId, TrustDomainId = lab.TrustDomainPublicId, RequesterRef = "tester",
-            RaApprovalRef = "approved in a test", RequestedSans = sans,
+            CsrPem = csr, ProfileId = oldId, TrustDomainId = lab.TrustDomainPublicId, Route = IssuanceApiRoutes.Request, RequesterRef = "tester",
+            RaApprovalRef = "approved in a test", AuthorizedExchangePurposes = [], RequestedSans = sans,
         });
         reviewed.StatusCode.ShouldBe(HttpStatusCode.OK, await reviewed.Content.ReadAsStringAsync());
         var forClient = await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
         {
-            CsrPem = csr, ProfileId = oldId, TrustDomainId = lab.TrustDomainPublicId, ClientRef = "client-1", RequestedSans = sans,
+            CsrPem = csr, ProfileId = oldId, TrustDomainId = lab.TrustDomainPublicId, ClientRef = "client-1", AuthorizedExchangePurposes = [], RequestedSans = sans,
         });
         forClient.StatusCode.ShouldBe(HttpStatusCode.OK, await forClient.Content.ReadAsStringAsync());
 
@@ -421,7 +422,7 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
         await lab.OfferOnlyAsync(lab.Root, lab.Server);
         (await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
         {
-            CsrPem = csr, ProfileId = oldId, TrustDomainId = lab.TrustDomainPublicId, ClientRef = "client-1", RequestedSans = sans,
+            CsrPem = csr, ProfileId = oldId, TrustDomainId = lab.TrustDomainPublicId, ClientRef = "client-1", AuthorizedExchangePurposes = [], RequestedSans = sans,
         })).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
     }
 

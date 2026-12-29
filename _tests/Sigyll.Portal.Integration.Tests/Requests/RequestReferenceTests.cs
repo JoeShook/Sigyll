@@ -161,10 +161,44 @@ public sealed class RequestReferenceTests : IAsyncLifetime
         approved.Status.ShouldBe(RequestStatus.Issued, approved.FailureReason);
         var asked = _ca.Requests.ShouldHaveSingleItem();
         (asked.TrustDomainId, asked.ProfileId).ShouldBe((CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId));
+        // The CA is told how it was asked for, by whom, who approved it, and that no exchange purpose is authorized.
+        (asked.Route, asked.RequesterRef).ShouldBe((IssuanceApiRoutes.Request, requesterId));
+        asked.RaApprovalRef.ShouldNotBeNull().ShouldStartWith("ra:ra-user:");
+        asked.AuthorizedExchangePurposes.ShouldNotBeNull().ShouldBeEmpty();
         // The row keeps what the two were called when the request was sent.
         var stored = await StoredAsync(request.Id);
         (stored.TrustDomainId, stored.ProfileId).ShouldBe((CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId));
         (stored.TrustDomainName, stored.ProfileName).ShouldBe((CatalogueCa.TrustDomain, CatalogueCa.UdapClient));
+    }
+
+    [Fact]
+    public async Task ANameWithAnExchangePurpose_IsIssuedForAnAuthorizedOrganization_OnlyWhereTheTrustDomainUsesThem()
+    {
+        var (requesterId, _) = await RequesterAsync();
+        var organization = new Organization { Name = $"Clinic {Guid.NewGuid():N}" };
+        organization.Memberships.Add(new OrganizationMembership { UserId = requesterId });
+        organization.ExchangePurposes.Add(new OrganizationExchangePurpose { Code = "T-TRTMNT", ApprovedBy = "ra" });
+        await WithAsync<PortalDbContext, int>(db => { db.Organizations.Add(organization); return db.SaveChangesAsync(); });
+
+        async Task<CertificateRequest> ApprovedAsync()
+        {
+            var request = await WithAsync<RequestWorkflowService, CertificateRequest>(workflow => workflow.SubmitAsync(
+                requesterId, null, CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId, "CN=app.example.test",
+                [new ApiSanEntry { Type = "Uri", Value = "https://fhir.example.test/r4/T-TRTMNT" }],
+                PemEncoding.WriteString("CERTIFICATE REQUEST", TestAcmeClient.Csr(["app.example.test"], "CN=app.example.test"))));
+            return await WithAsync<RequestWorkflowService, CertificateRequest>(w => w.ApproveAsync(request.Id, "ra-user", "Looks right."));
+        }
+
+        // Staff may approve it, and the CA still says no.
+        var refused = await ApprovedAsync();
+        refused.Status.ShouldBe(RequestStatus.Failed);
+        refused.FailureReason.ShouldBe(FakePurposeRule.NotUsed(CatalogueCa.TrustDomain, "T-TRTMNT"));
+        refused.SerialNumber.ShouldBeNull();
+
+        await CaChangesAsync(catalog => catalog.TrustDomains.Single(t => t.Id == CatalogueCa.TrustDomainId).UsesExchangePurposes = true);
+        var issued = await ApprovedAsync();
+        issued.Status.ShouldBe(RequestStatus.Issued, issued.FailureReason);
+        _ca.Requests.ShouldAllBe(r => r.AuthorizedExchangePurposes!.Single() == "T-TRTMNT");
     }
 
     [Fact]

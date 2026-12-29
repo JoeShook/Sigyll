@@ -51,6 +51,7 @@ public class ClientIssuanceServiceTests
         RequesterRef = "someone@example.test",
         KeyAlgorithm = algorithm,
         P12Password = Password,
+        AuthorizedExchangePurposes = [],
         RequestedSans = [new ApiSanEntry { Type = "uri", Value = "https://fhir.example.test/r4" }],
     };
 

@@ -150,6 +150,7 @@ public class TrustDomainProfilesTests
         var csr = new CertificateRequest("CN=csr.example.test", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
         CsrIssuanceRequest FromCsr() => new()
         {
+            Evidence = TestEvidence.StaffApproved(),
             IssuingCaCertificateId = lab.IntermediateCaId, ProfileId = lab.ClientId, TrustDomainId = lab.TrustDomainId, CsrPem = csr,
         };
 

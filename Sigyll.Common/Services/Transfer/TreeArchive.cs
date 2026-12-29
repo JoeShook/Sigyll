@@ -193,6 +193,9 @@ public sealed class ManifestTrustDomain
     /// <summary>Whether that P12 holds the root too. Null in a file from before the setting existed.</summary>
     public bool? ApiP12IncludesRoot { get; set; }
 
+    /// <summary>Whether names may carry an exchange purpose. Null in a file from before the setting existed.</summary>
+    public bool? UsesExchangePurposes { get; set; }
+
     /// <summary>
     /// The names of the certificate profiles the trust domain offers. Null in a file from before a trust domain
     /// had its own list; the imported trust domain then offers every profile, as a new one does.

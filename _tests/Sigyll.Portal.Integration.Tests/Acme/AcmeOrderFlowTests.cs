@@ -14,6 +14,7 @@ using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Sigyll.Contracts;
 using Sigyll.Portal.Data.Entities;
 using Sigyll.Portal.Services;
 using Sigyll.Portal.Services.Acme;
@@ -110,6 +111,10 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
         asked.RequestedSans.Select(s => s.Value).Order().ShouldBe(names.Order());
         (asked.TrustDomainId, asked.ProfileId).ShouldBe((AcmeHost.TrustDomainId, AcmeHost.ServerProfileId));
         asked.RaApprovalRef.ShouldBeNull();
+        // It says how it was asked for, who asked, and that no exchange purpose is authorized.
+        asked.Route.ShouldBe(IssuanceApiRoutes.Acme);
+        asked.RequesterRef.ShouldStartWith("acme:");
+        asked.AuthorizedExchangePurposes.ShouldNotBeNull().ShouldBeEmpty();
 
         var download = await client.PostAsync(finalized.Text("certificate"), null);
         download.Status.ShouldBe(HttpStatusCode.OK);

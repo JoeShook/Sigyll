@@ -514,6 +514,7 @@ public class TefcaConformanceTests
         var service = new CertificateIssuanceService(factory, TestOperators.Full, NullLogger<CertificateIssuanceService>.Instance);
         return service.IssueCertificateFromCsrAsync(new CsrIssuanceRequest
         {
+            Evidence = TestEvidence.StaffApproved("T-TRTMNT"),
             IssuingCaCertificateId = seed.IntermediateId,
             ProfileId = seed.ProfileId,
             TrustDomainId = seed.TrustDomainId,
@@ -526,7 +527,7 @@ public class TefcaConformanceTests
         TestDbContextFactory factory, string profileName, CertificateType type = CertificateType.EndEntityClient)
     {
         await using var db = factory.CreateDbContext();
-        var trustDomain = new TrustDomain { Name = "TEFCA", Enabled = true };
+        var trustDomain = new TrustDomain { Name = "TEFCA", Enabled = true, UsesExchangePurposes = true };
         db.TrustDomains.Add(trustDomain);
         var profile = new CertificateProfile
         {

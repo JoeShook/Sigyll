@@ -518,6 +518,7 @@ public class PqcChainPolicyTests
 
     private static CsrIssuanceRequest CsrRequest(Seed seed, int issuerId, string csrPem) => new()
     {
+        Evidence = TestEvidence.StaffApproved(),
         IssuingCaCertificateId = issuerId,
         ProfileId = seed.CsrLeafProfileId,
         TrustDomainId = seed.TrustDomainId,

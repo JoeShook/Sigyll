@@ -40,6 +40,13 @@ public class ApiClient
     /// <summary>The portal account (Identity user id) that registered the app and manages its keys.</summary>
     public string OwnerUserId { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The organization the app acts for, when staff have said so. The app is then authorized for the exchange
+    /// purposes that organization is authorized for; with none, for no exchange purpose.
+    /// </summary>
+    public int? OrganizationId { get; set; }
+    public Organization? Organization { get; set; }
+
     public ApiClientStatus Status { get; set; } = ApiClientStatus.Pending;
 
     /// <summary>The staff account that last approved or suspended it, and when.</summary>

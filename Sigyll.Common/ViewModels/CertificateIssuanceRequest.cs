@@ -167,6 +167,9 @@ public class CertificateIssuanceResult
     public bool Success { get; set; }
     public string? Error { get; set; }
 
+    /// <summary>With a failure: the order was understood and a rule of the issuance gate refused it.</summary>
+    public bool Refused { get; set; }
+
     /// <summary>
     /// The database ID of the newly created certificate entity.
     /// </summary>

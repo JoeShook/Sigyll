@@ -45,7 +45,7 @@ public class RecipesPostgresTests(SigyllApp app)
         RecipeRunApiRequest Run() => new()
         {
             TrustDomainId = lab.TrustDomainPublicId, RecipeId = lab.RecipeId, ClientRef ="api-client-1 ('Test app')",
-            RequesterRef = "someone@example.test", P12Password = Password, RequestedSans = [new() { Type = "uri", Value = Name }],
+            RequesterRef = "someone@example.test", AuthorizedExchangePurposes = [], P12Password = Password, RequestedSans = [new() { Type = "uri", Value = Name }],
         };
 
         // Made, and offered nowhere: the catalog does not have it and a run is refused.
@@ -178,7 +178,8 @@ public class RecipesPostgresTests(SigyllApp app)
         {
             var reply = await ra.PostAsJsonAsync("/api/ra/run-recipe-for-client", new
             {
-                trustDomainId, recipeId, trustDomainName = trustDomainNow, recipeName = recipeNow, clientRef = "client-1", p12Password = Password,
+                trustDomainId, recipeId, trustDomainName = trustDomainNow, recipeName = recipeNow, clientRef = "client-1",
+                authorizedExchangePurposes = Array.Empty<string>(), p12Password = Password,
                 requestedSans = new[] { new { type = "uri", value = Name } },
             });
             return (reply.StatusCode, (await reply.Content.ReadFromJsonAsync<RecipeRunApiResult>())!);
@@ -221,7 +222,7 @@ public class RecipesPostgresTests(SigyllApp app)
         using var ra = app.RaClient();
         var answer = await ra.PostAsJsonAsync("/api/ra/run-recipe-for-client", new RecipeRunApiRequest
         {
-            TrustDomainId = lab.TrustDomainPublicId, RecipeId = lab.RecipeId, ClientRef ="client-1", P12Password = Password,
+            TrustDomainId = lab.TrustDomainPublicId, RecipeId = lab.RecipeId, ClientRef ="client-1", AuthorizedExchangePurposes = [], P12Password = Password,
             RequestedSans = [new ApiSanEntry { Type = "Uri", Value = "https://app.example.test/client" }],
         });
 
@@ -230,6 +231,69 @@ public class RecipesPostgresTests(SigyllApp app)
             .ShouldContain($"Certificate Profile '{lab.Client}' does not allow a RSA-2048 key.");
         await lab.WithDbAsync(async db =>
             (await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId && !c.IsRevoked)).ShouldBe(0));
+    }
+
+    [Fact]
+    public async Task ARun_SaysWhichClientAndWhichPurposes_AndANameItMayNotHave_MakesNoCertificateAtAll()
+    {
+        const string purposeName = "https://app.example.test/client/T-TRTMNT";
+        var lab = await Lab.CreateAsync(app);
+        await lab.OfferAsync();
+        using var ra = app.RaClient();
+        System.Text.Json.Nodes.JsonObject Run(string name = purposeName, string? onlyLabel = null, params string[] codes) => new()
+        {
+            ["trustDomainId"] = lab.TrustDomainPublicId, ["recipeId"] = lab.RecipeId, ["clientRef"] = "client-1", ["p12Password"] = Password,
+            ["authorizedExchangePurposes"] = new System.Text.Json.Nodes.JsonArray([.. codes.Select(c => System.Text.Json.Nodes.JsonValue.Create(c))]),
+            ["requestedSans"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["type"] = "uri", ["value"] = name }),
+            ["onlyLabel"] = onlyLabel,
+        };
+        async Task<(HttpStatusCode Status, RecipeRunApiResult Result)> AskAsync(System.Text.Json.Nodes.JsonObject run)
+        {
+            var reply = await ra.PostAsJsonAsync("/api/ra/run-recipe-for-client", run);
+            return (reply.StatusCode, (await reply.Content.ReadFromJsonAsync<RecipeRunApiResult>())!);
+        }
+        async Task ShouldBeAsync(System.Text.Json.Nodes.JsonObject run, HttpStatusCode status, string error)
+        {
+            var (answered, result) = await AskAsync(run);
+            (answered, result.Error, result.Entries.Count).ShouldBe((status, error, 0));
+            result.NamesRefused.ShouldBe(status == HttpStatusCode.Forbidden);
+        }
+
+        // Not said: a bad request.
+        const string noClient = "The run does not say which API client it is for (clientRef).";
+        foreach (var client in new[] { null, "", "  " })
+            await ShouldBeAsync(Run(Name).With("clientRef", client), HttpStatusCode.BadRequest, noClient);
+        await ShouldBeAsync(Run(Name).Without("clientRef"), HttpStatusCode.BadRequest, noClient);
+        const string noPurposes = "The run does not say which exchange purposes the client is authorized for (authorizedExchangePurposes; an empty list for none).";
+        await ShouldBeAsync(Run(Name).With("authorizedExchangePurposes", null), HttpStatusCode.BadRequest, noPurposes);
+        await ShouldBeAsync(Run(Name).Without("authorizedExchangePurposes"), HttpStatusCode.BadRequest, noPurposes);
+
+        // Said, and not allowed: refused, for the whole set and for one certificate of it.
+        foreach (var label in new[] { null, "good" })
+            await ShouldBeAsync(Run(onlyLabel: label, codes: "T-TRTMNT"), HttpStatusCode.Forbidden,
+                $"Trust Domain '{lab.TrustDomainName}' does not use exchange purposes, so a name may not carry one: T-TRTMNT.");
+        await lab.WithDbAsync(async db =>
+        {
+            (await db.TrustDomains.SingleAsync(t => t.Id == lab.TrustDomainId)).UsesExchangePurposes = true;
+            await db.SaveChangesAsync();
+        });
+        foreach (var label in new[] { null, "good" })
+        {
+            await ShouldBeAsync(Run(onlyLabel: label), HttpStatusCode.Forbidden, "The subscriber is not authorized for exchange purpose(s): T-TRTMNT");
+            await ShouldBeAsync(Run(onlyLabel: label, codes: "T-PYMNT"), HttpStatusCode.Forbidden, "The subscriber is not authorized for exchange purpose(s): T-TRTMNT");
+        }
+        await lab.WithDbAsync(async db =>
+            (await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId)).ShouldBe(0));
+
+        // Authorized: every certificate, and one of them on its own.
+        foreach (var (label, count) in new[] { (null, 5), ("good", 1) })
+        {
+            var (status, made) = await AskAsync(Run(onlyLabel: label, codes: "T-TRTMNT"));
+            status.ShouldBe(HttpStatusCode.OK, made.Error);
+            made.Entries.Count.ShouldBe(count);
+            made.Entries.ShouldAllBe(e => e.Certificate.Success);
+            made.Entries.Single(e => e.Label == "good").SubjectAltNames.ShouldHaveSingleItem().Value.ShouldBe(purposeName);
+        }
     }
 
     [Fact]

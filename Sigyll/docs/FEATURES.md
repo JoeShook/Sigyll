@@ -382,6 +382,28 @@ included. Some can be wrong on purpose, to show software that should refuse them
   certificate, the throwaway root as the chain and in the P12, nothing stored, RSA, ECDSA and ML-DSA)
 
 ### Certificate Issuance Engine (`CertificateIssuanceService`)
+- **One gate for every route** (`IssuanceGate`, `Sigyll.Common/Services/Issuance`): an operator's order, a portal
+  request, ACME, an API order, an API renewal and a recipe pass the same ordered rules before an end-entity
+  certificate is signed. `Sigyll/docs/ARCHITECTURE.md` lists them. What changed for operators: the admin site now
+  holds an end-entity certificate to the profile's validity days and refuses to issue in a disabled trust domain
+- **"Names may carry an exchange purpose"** on a trust domain (Admin only, audited as
+  `trust-domain.exchange-purposes-changed`): off, a URI name that carries a TEFCA exchange purpose code is refused
+  on every route. Trust domains that existed before the setting have it on; a new one starts with it off. The
+  catalogue carries it as `usesExchangePurposes`, and a trust domain export carries it
+- **The RA API says what stands behind an order**: `POST /api/ra/issue` requires `route` (`request` or `acme`),
+  `requesterRef` and `authorizedExchangePurposes` (an empty list for none), and `POST /api/ra/issue-for-client`
+  requires `clientRef` and `authorizedExchangePurposes`; a request without them is refused. A Subject Alternative
+  Name of a type the CA does not know is refused on every route (it used to be read as a DNS name on one).
+  `POST /api/ra/run-recipe-for-client` requires the same two: a recipe says which certificates are made, but
+  their names are the client's, so they are held to the same rule as an order's
+- **An app acts for an organization** (portal, API clients page, "Organization it acts for"; staff only, audited
+  as `api-client.organization-changed`; `ApiClients.OrganizationId`, `V23__api_client_organization.sql`). On an
+  order, a renewal and a recipe run the portal tells the CA the exchange purposes that organization is authorized
+  for, while it is enabled. An app that acts for none is authorized for none, so a name of its that carries an
+  exchange purpose is refused (`issuance-refused`, with the CA's reason). Until now nothing checked an app's names
+  for exchange purposes at all
+- The audit entry of a certificate issued from a CSR names the route, who asked, and on whose word the names and
+  exchange purposes were taken
 - Located in `Sigyll.Common` for reuse by CLI/API consumers
 - Uses .NET `CertificateRequest` API with BouncyCastle extension helpers
 - **RSA + ECDSA** key generation

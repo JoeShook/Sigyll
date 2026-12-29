@@ -41,15 +41,21 @@ public class DropFormerNamesUpgradeTests(SigyllApp app)
         try
         {
             await FlywaySchema.ApplyAsync(before, "sigil", to: 33);
-            string trustDomainId, recipeId, profileId;
+            // In SQL: the model has columns of later versions, which this database does not have yet.
+            const string trustDomainId = "td_labs";
+            await FlywaySchema.ExecuteAsync(before,
+                $"""
+                INSERT INTO sigil."TrustDomains" ("PublicId", "Name", "Enabled", "CreatedAt", "CrlValidityDays")
+                    VALUES ('{trustDomainId}', 'Labs', TRUE, now(), 7);
+                """);
+            string recipeId, profileId;
             await using (var db = Context(before))
             {
-                var trustDomain = new TrustDomain { Name = "Labs" };
                 var recipe = new CertificateRecipe { Name = "Client suite" };
                 var profile = new CertificateProfile { Name = "Client", CertificateType = CertificateType.EndEntityClient };
-                db.AddRange(trustDomain, recipe, profile);
+                db.AddRange(recipe, profile);
                 await db.SaveChangesAsync();
-                (trustDomainId, recipeId, profileId) = (trustDomain.PublicId, recipe.PublicId, profile.PublicId);
+                (recipeId, profileId) = (recipe.PublicId, profile.PublicId);
             }
             await FlywaySchema.ExecuteAsync(before,
                 """

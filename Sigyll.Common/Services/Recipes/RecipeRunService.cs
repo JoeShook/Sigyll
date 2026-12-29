@@ -59,6 +59,11 @@ public sealed class RecipeRunService(
     {
         var identity = await operatorContext.DemandAsync(Permission.Operate, Permission.IssueFromRa);
 
+        if (string.IsNullOrWhiteSpace(request.ClientRef))
+            return RecipeRunApiResult.Failure("The run does not say which API client it is for (clientRef).");
+        if (request.AuthorizedExchangePurposes is null)
+            return RecipeRunApiResult.Failure(
+                "The run does not say which exchange purposes the client is authorized for (authorizedExchangePurposes; an empty list for none).");
         if (string.IsNullOrEmpty(request.P12Password))
             return RecipeRunApiResult.Failure("A P12 password is required: Sigyll makes the keys.");
         if (request.RequestedSans.Count == 0)
@@ -141,6 +146,17 @@ public sealed class RecipeRunService(
                         $"{string.Join(", ", (missing.Count > 0 ? missing : wanted).Select(IssuanceValidator.SanTypeDisplayName))} " +
                         $"for '{entry.Label}' (profile '{profile.Name}').");
 
+                // Asked of the names as the client sent them. A faulted entry's own name has its label added, which
+                // hides the exchange purpose, so asked entry by entry the faulted ones would be made and the rest not.
+                if (clientIssuance.NamesRefusal(trustDomain, own, request.AuthorizedExchangePurposes) is { } namesRefused)
+                {
+                    await _audit.RecordAsync(identity, AuditActions.RecipeRun,
+                        CertificateRecipeService.Target(recipe) with { TrustDomainId = trustDomain.Id },
+                        $"Refused in '{trustDomain.Name}' for API client {request.ClientRef}, '{entry.Label}': {namesRefused}",
+                        succeeded: false, ct: CancellationToken.None);
+                    return new RecipeRunApiResult { Error = namesRefused, Refused = true, NamesRefused = true };
+                }
+
                 var fault = RecipeFault.Find(entry.Fault);
                 if (entry.Fault is not null && fault is null)
                     return RecipeRunApiResult.Failure($"Recipe '{recipe.Name}' has an unknown fault '{entry.Fault}' on '{entry.Label}'.");
@@ -179,12 +195,13 @@ public sealed class RecipeRunService(
                 ProfileId = entry.CertificateProfile.PublicId,
                 ClientRef = $"{request.ClientRef}, recipe '{recipe.Name}', '{entry.Label}'",
                 RequesterRef = request.RequesterRef,
+                AuthorizedExchangePurposes = request.AuthorizedExchangePurposes,
                 KeyAlgorithm = entry.KeyAlgorithm,
                 P12Password = request.P12Password,
                 Subject = request.Subject,
                 RequestedSans = wire,
                 ValidityDays = plan.Window is null ? plan.ValidityDays : null,
-            }, plan.Window, plan.UntrustedIssuer, CancellationToken.None);
+            }, plan.Window, plan.UntrustedIssuer, recipe.PublicId, CancellationToken.None);
 
             if (!result.Certificate.Success || plan.RevokeWith is not { } reason)
                 continue;

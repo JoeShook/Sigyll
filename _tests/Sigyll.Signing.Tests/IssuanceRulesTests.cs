@@ -575,7 +575,7 @@ public class IssuanceRulesTests
                 new CrlGenerationService(_dbFactory, ra, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider())));
         var result = await runner.RunAsync(new RecipeRunApiRequest
         {
-            TrustDomainId = TrustDomainPublicId, RecipeId = recipe.PublicId,ClientRef = "client-1", P12Password = Password,
+            TrustDomainId = TrustDomainPublicId, RecipeId = recipe.PublicId,ClientRef = "client-1", AuthorizedExchangePurposes = [], P12Password = Password,
             RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
         });
 
@@ -813,13 +813,14 @@ public class IssuanceRulesTests
 
     private CsrIssuanceRequest CsrRequest() => new()
     {
+        Evidence = TestEvidence.StaffApproved(),
         IssuingCaCertificateId = _caId, ProfileId = _profileId, TrustDomainId = _trustDomainId,
         CsrPem = NewCsr(), SubjectAltNames = [new SanEntry(SanType.Uri, SanUri)],
     };
 
     private static ClientIssuanceApiRequest Order() => new()
     {
-        TrustDomainId = TrustDomainPublicId, ProfileId = ProfilePublicId,ClientRef = "client-1",
+        TrustDomainId = TrustDomainPublicId, ProfileId = ProfilePublicId, ClientRef = "client-1", AuthorizedExchangePurposes = [],
         RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
     };
 
@@ -880,7 +881,7 @@ public class IssuanceRulesTests
         var byId = await RecipeRunner().RunAsync(new RecipeRunApiRequest
         {
             TrustDomainId = trustDomainId, RecipeId = recipeId,
-            ClientRef = "client-1", P12Password = Password, RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
+            ClientRef = "client-1", AuthorizedExchangePurposes = [], P12Password = Password, RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
         });
         byId.Success.ShouldBeTrue(byId.Error);
         byId.Entries.ShouldHaveSingleItem().ProfileName.ShouldBe("Client renamed");
@@ -888,7 +889,7 @@ public class IssuanceRulesTests
         var unknown = await RecipeRunner().RunAsync(new RecipeRunApiRequest
         {
             TrustDomainId = trustDomainId, RecipeId = "rcp_00000000000000000000000000000000",
-            ClientRef = "client-1", P12Password = Password, RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
+            ClientRef = "client-1", AuthorizedExchangePurposes = [], P12Password = Password, RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
         });
         unknown.Success.ShouldBeFalse();
         unknown.Refused.ShouldBeTrue();
@@ -926,7 +927,7 @@ public class IssuanceRulesTests
                 new CrlGenerationService(_dbFactory, ra, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider())));
         return await runner.RunAsync(new RecipeRunApiRequest
         {
-            TrustDomainId = TrustDomainPublicId, RecipeId = recipe.PublicId,ClientRef = "client-1", P12Password = Password,
+            TrustDomainId = TrustDomainPublicId, RecipeId = recipe.PublicId,ClientRef = "client-1", AuthorizedExchangePurposes = [], P12Password = Password,
             RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
         });
     }
