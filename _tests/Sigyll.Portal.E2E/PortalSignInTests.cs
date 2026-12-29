@@ -129,6 +129,9 @@ public class PortalSignInTests(BrowserFixture browser, ITestOutputHelper output)
         await ExpectRefusedAsync(page);
 
         await page.GotoAsync(await mailbox.LinkAsync(email, "ConfirmEmail", alreadyRead: 0));
+        // The link alone confirms nothing: the page asks for the password the account was made with.
+        await page.GetByTestId("confirm-password").FillAsync(password);
+        await page.GetByTestId("confirm-submit").ClickAsync();
         await Assertions.Expect(page.GetByTestId("confirm-ok")).ToBeVisibleAsync();
 
         await EnterPasswordAsync(page, email, password);
