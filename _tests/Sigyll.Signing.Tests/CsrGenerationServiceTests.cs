@@ -314,6 +314,9 @@ public class CsrGenerationServiceTests
 
         SanExtensionBuilder.Build([new SanEntry(SanType.Dns, "")]).ShouldBeNull();
         Should.Throw<ArgumentException>(() => SanExtensionBuilder.Build([new SanEntry(SanType.Uri, "not a uri")]));
+        Should.Throw<ArgumentException>(() => SanExtensionBuilder.Build([new SanEntry(SanType.Uri, "https://a.example/x\ty")]));
+        Should.Throw<ArgumentException>(() => SanExtensionBuilder.Build([new SanEntry(SanType.Dns, "a.example\nb.example")]));
+        Should.Throw<ArgumentException>(() => SanExtensionBuilder.Build([new SanEntry(SanType.Email, "a\0@b.example")]));
         Should.Throw<ArgumentException>(() => SanExtensionBuilder.Build([new SanEntry(SanType.IpAddress, "999.1.1.1")]));
     }
 

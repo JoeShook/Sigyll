@@ -53,6 +53,9 @@ public class RequestWorkflowService(
         // authorizations apply and whose certificates a bulk revocation finds.
         organizationId ??= await SoleOrganizationAsync(requesterId, ct);
 
+        // Kept as the certificate will carry them, so every check and the RA read the same names.
+        sans = [.. sans.Select(s => new ApiSanEntry { Type = s.Type, Value = s.Value?.Trim() ?? string.Empty })];
+
         var request = new CertificateRequest
         {
             RequesterId = requesterId,

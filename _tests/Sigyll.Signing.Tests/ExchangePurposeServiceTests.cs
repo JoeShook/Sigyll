@@ -117,6 +117,19 @@ public class ExchangePurposeServiceTests
     }
 
     [Fact]
+    public void Check_ReadsASanAsTheCertificateWillCarryIt()
+    {
+        var (service, _) = Create();
+
+        var check = service.Check(
+            [new ApiSanEntry { Type = "Uri", Value = "https://fhir.example.org/r4/T-PYMNT " }],
+            new HashSet<string> { "T-TRTMNT" });
+
+        check.Passes.ShouldBeFalse();
+        check.Unauthorized.ShouldBe(["T-PYMNT"]);
+    }
+
+    [Fact]
     public async Task RevokeByExchangePurpose_SendsMatchingSerials_MarksRequestsRevoked_AndAudits()
     {
         var orgId = await SeedOrgAsync();

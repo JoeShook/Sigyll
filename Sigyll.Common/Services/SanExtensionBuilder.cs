@@ -31,7 +31,7 @@ public static class SanExtensionBuilder
 
     /// <summary>
     /// Builds a non-critical SAN extension from the entries. Values are trimmed but otherwise
-    /// untouched. URIs must be absolute, IP addresses must parse and NPIs must be 10 digits with a
+    /// untouched; one with white space or a control character inside it is refused. URIs must be absolute, IP addresses must parse and NPIs must be 10 digits with a
     /// valid check digit (encoded as an otherName, see <see cref="NpiNumber"/>); DNS and email are
     /// taken as-is.
     /// Returns null when there are no non-empty entries.
@@ -44,6 +44,8 @@ public static class SanExtensionBuilder
         {
             var value = entry.Value?.Trim();
             if (string.IsNullOrEmpty(value)) continue;
+            if (value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+                throw new ArgumentException($"'{value}' has white space or a control character in it.");
 
             switch (entry.Type)
             {
