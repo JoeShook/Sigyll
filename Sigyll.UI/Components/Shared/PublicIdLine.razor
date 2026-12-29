@@ -15,10 +15,13 @@
         <span style="font-size: 0.8rem; opacity: 0.7;">Id</span>
         <code data-testid="public-id" style="user-select: all; overflow-wrap: anywhere;">@Value</code>
         <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" IconStart="@(new Icons.Regular.Size16.Copy())"
-                      title="Copy the id" aria-label="@($"Copy the id {Value}")" OnClick="CopyAsync">Copy</FluentButton>
-        <span style="font-size: 0.8rem; opacity: 0.7; flex-basis: 100%;">
-            It never changes. The portal and its API clients refer to this @What by it, so renaming changes nothing for them.
-        </span>
+                      title="@($"Copy the id. It never changes: the portal and its API clients refer to this {What} by it, whatever it is called.")" aria-label="@($"Copy the id {Value}")" OnClick="CopyAsync">Copy</FluentButton>
+        @if (!Compact)
+        {
+            <span style="font-size: 0.8rem; opacity: 0.7; flex-basis: 100%;">
+                It never changes. The portal and its API clients refer to this @What by it, so renaming changes nothing for them.
+            </span>
+        }
     </div>
 }
 
@@ -28,6 +31,9 @@
 
     /// <summary>What the id is of, as it reads in a sentence: "trust domain", "profile", "recipe".</summary>
     [Parameter] public string What { get; set; } = "item";
+
+    /// <summary>True where the id is shown beside other details and the sentence about it would be in the way; the button's tooltip says it then.</summary>
+    [Parameter] public bool Compact { get; set; }
 
     private async Task CopyAsync()
     {
