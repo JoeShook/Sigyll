@@ -591,6 +591,10 @@ public partial class CertificateProfiles
             editCertType is CertificateType.RootCa or CertificateType.IntermediateCa)
         : null;
 
+    // Stops a save: a client or server profile whose certificates could sign others.
+    private string? AuthorityProblem => ProfileAuthority.Problem(
+        editName.Trim(), editCertType, editIsBasicConstraintsCa, (X509KeyUsageFlags)editKeyUsageFlags);
+
     // Shown under the picker as soon as the algorithm and the key usages disagree, not at issuance.
     private string? KeyUsageMismatch => PqcAlgorithms.KeyUsageMismatch(
         editKeyAlgorithm,

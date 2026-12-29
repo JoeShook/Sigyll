@@ -266,6 +266,10 @@
                 <FluentCheckbox @bind-Value="editIsBasicConstraintsCa" Label="Basic Constraints: CA" />
                 <FluentCheckbox @bind-Value="editIsBasicConstraintsCritical" Label="Critical" />
             </div>
+            @if (AuthorityProblem is { } authorityProblem)
+            {
+                <FluentMessageBar Id="profile-authority-problem" Intent="MessageBarIntent.Error" AllowDismiss="false">@authorityProblem</FluentMessageBar>
+            }
             @if (editIsBasicConstraintsCa)
             {
                 <SgNumberInput @bind-Value="editPathLengthConstraint" Label="Path Length Constraint (leave empty for unlimited)"
@@ -324,7 +328,7 @@
     </Body>
     <Footer>
         <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveProfileAsync"
-                      Disabled="@(string.IsNullOrWhiteSpace(editName) || certificatePolicyError != null || KeyListProblem != null || !Access.CanAdminister)">
+                      Disabled="@(string.IsNullOrWhiteSpace(editName) || certificatePolicyError != null || KeyListProblem != null || AuthorityProblem != null || !Access.CanAdminister)">
             @(isEditing ? "Save" : "Create")
         </FluentButton>
         <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => dialogHidden = true)">

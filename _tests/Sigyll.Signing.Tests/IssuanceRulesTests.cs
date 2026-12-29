@@ -672,6 +672,61 @@ public class IssuanceRulesTests
         ProfileKeys.AllowedBy(saved).ShouldBe(["RSA-2048", "ECDSA-P384", "ML-DSA-65"]);
     }
 
+    [Theory]
+    [InlineData(true, false, "is marked as a CA")]
+    [InlineData(false, true, "has the Certificate Signing key usage")]
+    [InlineData(true, true, "is marked as a CA and has the Certificate Signing key usage")]
+    public async Task AClientOrServerProfile_NeverMakesACertificateThatSignsOthers(bool markedCa, bool signs, string what)
+    {
+        await SeedAsync();
+        var refusal = $"Certificate Profile 'Client' is for a client or server certificate but {what}. " +
+                      "Only a Root CA or Intermediate CA profile makes a certificate that can sign others.";
+
+        // Not saved that way.
+        var profiles = new CertificateProfileService(_dbFactory, TestOperators.Full, NullLogger<CertificateProfileService>.Instance);
+        var usage = X509KeyUsageFlags.DigitalSignature | (signs ? X509KeyUsageFlags.KeyCertSign : X509KeyUsageFlags.None);
+        foreach (var type in new[] { CertificateType.EndEntityClient, CertificateType.EndEntityServer })
+        {
+            (await Should.ThrowAsync<ArgumentException>(() => profiles.SaveAsync(new CertificateProfile
+            {
+                Name = "Client", CertificateType = type, KeyAlgorithm = "RSA", KeySize = 2048,
+                IsBasicConstraintsCa = markedCa, KeyUsageFlags = (int)usage,
+            }))).Message.ShouldStartWith(refusal);
+        }
+
+        // And one stored that way before the rule issues nothing, whoever asks.
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var stored = await db.CertificateProfiles.SingleAsync(p => p.Id == _profileId);
+            stored.IsBasicConstraintsCa = markedCa;
+            stored.KeyUsageFlags = (int)usage;
+            await db.SaveChangesAsync();
+        }
+
+        (await Core().IssueCertificateAsync(OperatorRequest())).Error.ShouldBe(refusal);
+        (await Core().IssueCertificateFromCsrAsync(CsrRequest())).Error.ShouldBe(refusal);
+
+        var orderWithCsr = Order();
+        orderWithCsr.CsrPem = NewCsr();
+        (await Orders().IssueAsync(orderWithCsr)).Error.ShouldBe(refusal);
+
+        var orderWithKey = Order();
+        orderWithKey.KeyAlgorithm = "RSA-2048";
+        orderWithKey.P12Password = Password;
+        (await Orders().IssueAsync(orderWithKey)).Error.ShouldBe(refusal);
+
+        await using var after = _dbFactory.CreateDbContext();
+        after.IssuedCertificates.Count().ShouldBe(0);
+    }
+
+    [Fact]
+    public void ACaProfile_MaySign()
+    {
+        ProfileAuthority.Problem("Root", CertificateType.RootCa, true, X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign).ShouldBeNull();
+        ProfileAuthority.Problem("Intermediate", CertificateType.IntermediateCa, true, X509KeyUsageFlags.KeyCertSign).ShouldBeNull();
+        ProfileAuthority.Problem("Client", CertificateType.EndEntityClient, false, X509KeyUsageFlags.DigitalSignature).ShouldBeNull();
+    }
+
     [Fact]
     public async Task AKeyBesidesTheDefault_IsIssued_ByEveryWayIn_WhenTheProfileAllowsIt()
     {
