@@ -1,7 +1,26 @@
 # Changelog
 
 Changes to the API that an app can see, newest first. The number is the portal's version, shown on its System
-page. Within `/api/v1` changes are additive: see [Versioning](README.md#versioning).
+page. Within `/api/v1` changes are additive, with the one exception marked **Breaking** below: see
+[Versioning](README.md#versioning).
+
+## 1.73.0
+
+**Breaking.** Trust domains, certificate profiles and recipes are referred to by id, not by name. An id is given
+by the CA when the thing is made (`td_…`, `prof_…`, `rcp_…`), never changes, and is never given to another.
+
+- **Changed, breaking:** [`POST /api/v1/certificates`](certificates.md#ask-for-a-certificate) takes
+  `trustDomainId` and `profileId`. `trustDomain` and `profile` are no longer read; an order without the ids is
+  refused with `invalid-request`.
+- **Changed, breaking:** [`POST /api/v1/recipes/run`](recipes.md#run-a-recipe) takes `trustDomainId` and
+  `recipeId` in place of `trustDomain` and `recipe`, in the same way.
+- **New fields:** `trustDomainId` and `profileId` in `GET /api/v1/profiles` and on every certificate;
+  `trustDomainId` and `recipeId` in `GET /api/v1/recipes` and in a run's manifest; `profileId` on each
+  certificate of a recipe. The name fields stay, for people to read.
+- **Removed:** `formerNames` from `GET /api/v1/profiles`. The id of a profile merged into another keeps working
+  and means the profile that stayed.
+- **What to change in an app:** read the ids from `GET /api/v1/profiles` and `GET /api/v1/recipes`, keep those,
+  and send them. Stop keeping or comparing names.
 
 ## 1.71.0
 

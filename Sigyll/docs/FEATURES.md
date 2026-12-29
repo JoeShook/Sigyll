@@ -313,11 +313,15 @@ those keys. **Delete** on a profile's row (Admin only), then **Move to another p
   that only encrypt. A different validity alone can be accepted with a tick box; the one that stays keeps its own.
 - A tick box, on by default, lets the one that stays also allow the keys the other allowed. Without it, a recipe
   entry that asks for such a key stops the merge, and earlier certificates with such a key show on Profile check.
-- The profile that stays **answers to the other's name** from then on (table `CertificateProfileFormerNames`), and
-  to any name the other answered to. The portal, its API clients and their grants know a profile by name, so an
-  order, a grant, a request or an ACME setting that names the merged profile goes on working and gets the profile
-  that stays. `GET /api/v1/profiles` lists the names under `formerNames`. No profile can be given a name that is
-  listed this way, and a preset that was merged is not made again at start-up.
+- The profile that stays **answers to the other's id and name** from then on (table
+  `CertificateProfileFormerNames`), and to any the other answered to. An API client's grant, order or certificate
+  that holds the merged profile's id goes on working and means the profile that stays. A portal request or an ACME
+  setting, which still go by name, do the same through the name. No profile can be given a name that is listed
+  this way, and a preset that was merged is not made again at start-up.
+- **Ids.** A trust domain, a certificate profile and a recipe each get a public id when they are made (`td_`,
+  `prof_`, `rcp_` and 32 hex digits; column `PublicId`). It never changes and is never given to another, and it
+  shows with a copy button where each is edited. The catalogue the portal reads carries the ids, and the portal's
+  API clients, their grants and their certificates refer to all three by id. A name is what people read.
 - All of it happens in one save or not at all, and is in the audit trail (`certificate-profile.merged`) with the
   counts. The merged profile is removed, a preset included. Nothing is merged on upgrade; an Admin decides.
 
@@ -984,10 +988,10 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
   offered** on the page; it counts again if the CA offers the pair again. Until then an order for it is answered
   `issuance-refused` with the CA's reason
 - `GET /api/v1/profiles` lists the app's grants whose trust domain still offers the profile:
-  `{"profiles":[{"trustDomain","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[],"allowedKeys":[],"defaultKey","formerNames":[],"uriPrefixes":[]}],"limits":{"certificatesPerHour","certificatesPerDay","requestsPerMinute"}}`.
+  `{"profiles":[{"trustDomainId","trustDomain","profileId","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[],"allowedKeys":[],"defaultKey","uriPrefixes":[]}],"limits":{"certificatesPerHour","certificatesPerDay","requestsPerMinute"}}`.
   `serverMadeKey` says whether the trust domain lets the CA make the key; `keyAlgorithms` is empty when it does not,
-  and otherwise holds the keys the CA will make from this profile. `formerNames` holds the names of profiles that
-  were merged into this one: an order may name the profile by any of them, and a grant made under one covers it. `allowedKeys` is every key the profile allows,
+  and otherwise holds the keys the CA will make from this profile. `trustDomainId` and `profileId` are what an order sends and what a grant goes by;
+  the names are what each is called now. The id of a profile merged into another means the one that stayed. `allowedKeys` is every key the profile allows,
   the ones a CSR may carry, with the default first; `defaultKey` is that default. Both are null when the CA is too
   old to say, and the CA then decides.
   `limits` are the ones that hold for this app now (see Limits); a number, or null for no limit
@@ -1003,7 +1007,7 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
 
 | Field | |
 |---|---|
-| `trustDomain`, `profile` | required; a pair the app is granted |
+| `trustDomainId`, `profileId` | required; the ids of a pair the app is granted |
 | `subjectAltNames` | required, 1 to 50 of `{"type","value"}`; `type` is `uri`, `dns`, `email`, `ip` or `npi`. Written to the certificate as sent and in the order sent |
 | `csr` | a PKCS #10 request in PEM. The app keeps its private key |
 | `keyAlgorithm`, `p12Password` | in place of `csr`: the CA makes the key and returns it once as a P12 under the app's password. One of the profile's `keyAlgorithms`: `RSA-2048`, `RSA-3072`, `RSA-4096`, `ECDSA-P256`, `ECDSA-P384`, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, less what the profile does not allow |
@@ -1025,7 +1029,7 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
   Otherwise it is the CSR's own subject; with an empty CSR subject, or a key made by the CA and no `subject`, it is
   `CN=<first subject alternative name>`. A Certificate Profile's subject template is not applied here
 - The answer is `201 Created` with `Location: /api/v1/certificates/{serialNumber}` and the record:
-  `id`, `serialNumber`, `thumbprint`, `trustDomain`, `profile`, `subject`, `subjectAltNames`, `keyAlgorithm`,
+  `id`, `serialNumber`, `thumbprint`, `trustDomainId`, `trustDomain`, `profileId`, `profile`, `subject`, `subjectAltNames`, `keyAlgorithm`,
   `serverMadeKey`, `notBefore`, `notAfter`, `status` (`issued` or `revoked`), `requester`, `createdAt`, `revokedAt`,
   `revocationReason`, `certificate` (PEM), `chain` (PEM, issuing CA first), and for a key made by the CA `pkcs12`
   (base64) with `pkcs12IncludesRoot`. An answer that carries a P12 is sent with `Cache-Control: no-store`
@@ -1064,7 +1068,7 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
 
 ```
 {"recipes":[{
-  "trustDomain", "recipe", "description", "version", "changedAt", "issuer", "p12IncludesRoot", "uriPrefixes":[],
+  "trustDomainId", "trustDomain", "recipeId", "recipe", "description", "version", "changedAt", "issuer", "p12IncludesRoot", "uriPrefixes":[],
   "inputs":{
     "subjectAltNames":{"min":1,"max":50,"types":["uri"],"requiredTypes":["uri"]},
     "p12Password":{"required":true,"maxLength":256},
@@ -1091,7 +1095,7 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
 
 | Field | |
 |---|---|
-| `trustDomain`, `recipe` | a pair from `GET /api/v1/recipes` |
+| `trustDomainId`, `recipeId` | the ids of a pair from `GET /api/v1/recipes` |
 | `subjectAltNames` | 1 to 50 of `{"type","value"}`, as for a certificate. They are the names of the certificates that are expected to work |
 | `p12Password` | required: one password, the app's own, for every P12 of the run. It is never made up, defaulted or kept |
 | `requester` | optional, who asked: free text, recorded and not checked |
@@ -1102,7 +1106,7 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
   (`true` or `false`) headers. The zip holds `<label>.p12` for every certificate that was made and `manifest.json`:
 
 ```
-{"runId", "trustDomain", "recipe", "recipeVersion", "description", "requester", "createdAt", "complete", "p12IncludesRoot",
+{"runId", "trustDomainId", "trustDomain", "recipeId", "recipe", "recipeVersion", "description", "requester", "createdAt", "complete", "p12IncludesRoot",
  "certificates":[{
    "label", "description", "profile", "certificateType", "keyAlgorithm", "validityDays", "sanTypes":[],
    "expectedToWork", "fault":{"code","description"}, "revocable", "namePatterns", "fingerprint",

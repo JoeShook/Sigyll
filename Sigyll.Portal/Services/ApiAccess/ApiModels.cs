@@ -30,10 +30,16 @@ public sealed record ApiLimits
 /// <summary>One trust domain and certificate profile the app may ask for certificates from.</summary>
 public sealed record ApiProfile
 {
-    /// <summary>The trust domain's name. With <c>profile</c>, the pair to send in an order.</summary>
+    /// <summary>The trust domain's id (<c>td_...</c>). With <c>profileId</c>, the pair to send in an order. It never changes; keep it, not the name.</summary>
+    public required string TrustDomainId { get; init; }
+
+    /// <summary>What the trust domain is called now. For people to read: it can be renamed.</summary>
     public required string TrustDomain { get; init; }
 
-    /// <summary>The certificate profile's name.</summary>
+    /// <summary>The certificate profile's id (<c>prof_...</c>). It never changes; keep it, not the name.</summary>
+    public required string ProfileId { get; init; }
+
+    /// <summary>What the certificate profile is called now. For people to read: it can be renamed.</summary>
     public required string Profile { get; init; }
 
     /// <summary>The profile's description at the CA.</summary>
@@ -62,9 +68,6 @@ public sealed record ApiProfile
 
     /// <summary>The profile's default key. Null when the CA is too old to say.</summary>
     public string? DefaultKey { get; init; }
-
-    /// <summary>Names of profiles that were merged into this one. An order may name the profile by any of them.</summary>
-    public required IReadOnlyList<string> FormerNames { get; init; }
 
     /// <summary>The app's name rule, the same in every entry: every name it asks for must be a URI starting with one of these. Empty when it has no such rule.</summary>
     public required IReadOnlyList<string> UriPrefixes { get; init; }
@@ -106,10 +109,16 @@ public record ApiCertificateSummary
     /// <summary>The certificate's SHA-1 thumbprint, hex.</summary>
     public string? Thumbprint { get; init; }
 
-    /// <summary>The trust domain it was issued in.</summary>
+    /// <summary>The id of the trust domain it was issued in. Null only for a certificate from before ids whose trust domain the CA no longer has.</summary>
+    public string? TrustDomainId { get; init; }
+
+    /// <summary>What that trust domain was called when the certificate was asked for.</summary>
     public required string TrustDomain { get; init; }
 
-    /// <summary>The certificate profile it was issued from.</summary>
+    /// <summary>The id of the certificate profile it was issued from. Null as <c>trustDomainId</c> is.</summary>
+    public string? ProfileId { get; init; }
+
+    /// <summary>What that profile was called when the certificate was asked for.</summary>
     public required string Profile { get; init; }
 
     /// <summary>The distinguished name in the certificate.</summary>
@@ -239,10 +248,16 @@ public sealed record ApiRecipeInputs
 /// <summary>A recipe the app may run in a trust domain: what a run takes and every certificate it makes.</summary>
 public sealed record ApiRecipe
 {
-    /// <summary>With <c>recipe</c>, the pair to send in a run.</summary>
+    /// <summary>The trust domain's id (<c>td_...</c>). With <c>recipeId</c>, the pair to send in a run. It never changes; keep it, not the name.</summary>
+    public required string TrustDomainId { get; init; }
+
+    /// <summary>What the trust domain is called now. For people to read: it can be renamed.</summary>
     public required string TrustDomain { get; init; }
 
-    /// <summary>The recipe's name.</summary>
+    /// <summary>The recipe's id (<c>rcp_...</c>). It never changes; keep it, not the name.</summary>
+    public required string RecipeId { get; init; }
+
+    /// <summary>What the recipe is called now. For people to read: it can be renamed.</summary>
     public required string Recipe { get; init; }
 
     /// <summary>What the recipe is for, in the words of whoever wrote it.</summary>

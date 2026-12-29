@@ -18,21 +18,21 @@
     {
         <p class="panel-empty" data-testid="no-recipe-grants">None. This app cannot run a recipe until it is given one.</p>
     }
-    @foreach (var domain in Client.RecipeGrants.GroupBy(g => g.TrustDomainName).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+    @foreach (var domain in Client.RecipeGrants.GroupBy(GrantNames.TrustDomainKey).OrderBy(g => CatalogNow.NameOf(g.First()).TrustDomain, StringComparer.OrdinalIgnoreCase))
     {
         <div class="grant-domain" data-testid="recipe-grant-domain">
             <div class="grant-domain-head">
                 <span class="grant-domain-kind">Trust domain</span>
-                <strong>@domain.Key</strong>
+                <strong>@CatalogNow.NameOf(domain.First()).TrustDomain</strong>
             </div>
             <ul class="grant-profiles">
-                @foreach (var grant in domain.OrderBy(g => g.RecipeName, StringComparer.OrdinalIgnoreCase))
+                @foreach (var grant in domain.OrderBy(g => CatalogNow.NameOf(g).Recipe, StringComparer.OrdinalIgnoreCase))
                 {
                     var held = grant;
-                    var offered = CatalogNow.FindRecipe(held.TrustDomainName, held.RecipeName);
+                    var offered = CatalogNow.FindRecipeById(held.TrustDomainId, held.RecipeId);
                     <li>
                         <span>
-                            @(offered?.Recipe.Name ?? held.RecipeName)
+                            @CatalogNow.NameOf(held).Recipe
                             @if (offered is var (trustDomain, recipe))
                             {
                                 @if (!string.Equals(recipe.Name, held.RecipeName, StringComparison.Ordinal))
@@ -53,7 +53,7 @@
                             }
                         </span>
                         <FluentButton Appearance="ButtonAppearance.Subtle" Disabled="@_busy" Style="flex-shrink: 0;"
-                                      Title="@($"Remove {held.RecipeName} in {held.TrustDomainName}")"
+                                      Title="@($"Remove {CatalogNow.NameOf(held).Recipe} in {CatalogNow.NameOf(held).TrustDomain}")"
                                       OnClick="@(() => Remove(held))">Remove</FluentButton>
                     </li>
                 }
@@ -98,7 +98,7 @@
     /// <summary>Called after a recipe is added or removed, with what to tell the person.</summary>
     [Parameter] public EventCallback<string> Changed { get; set; }
 
-    private sealed record Choice(string TrustDomain, string Recipe, int Certificates);
+    private sealed record Choice(string TrustDomainId, string TrustDomain, string RecipeId, string Recipe, int Certificates);
 
     private bool _adding;
     private bool _busy;
@@ -114,11 +114,11 @@
         _error = null;
         _choice = "";
         var catalog = await Catalog.GetCatalogAsync();
-        var offered = catalog.TrustDomains.Where(t => t.Enabled && t.ApiSoftwareP12)
+        var offered = catalog.TrustDomains.Where(t => t.Enabled && t.ApiSoftwareP12 && t.Id is not null)
             .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
-            .SelectMany(t => catalog.RecipesOfferedIn(t).Select(r => new Choice(t.Name, r.Name, r.Entries.Count)))
+            .SelectMany(t => catalog.RecipesOfferedIn(t).Where(r => r.Id is not null).Select(r => new Choice(t.Id!, t.Name, r.Id!, r.Name, r.Entries.Count)))
             .ToList();
-        _choices = [.. offered.Where(c => !Client.RecipeGrants.Any(g => catalog.SameTrustDomain(g.TrustDomainName, c.TrustDomain) && catalog.SameRecipe(g.RecipeName, c.Recipe)))];
+        _choices = [.. offered.Where(c => !Client.RecipeGrants.Any(g => g.TrustDomainId == c.TrustDomainId && g.RecipeId == c.RecipeId))];
         _adding = true;
         if (offered.Count == 0)
             _error = "No trust domain offers a recipe yet. In the admin app, an Admin edits a trust domain, switches on \"Make keys for the portal's API clients\" and ticks the recipe under \"Recipes offered in this trust domain\".";
@@ -131,7 +131,7 @@
     private Task Add() => Do(async me =>
     {
         var chosen = _choices[int.Parse(_choice, System.Globalization.CultureInfo.InvariantCulture)];
-        await Clients.GrantRecipeAsync(me, Client.Id, chosen.TrustDomain, chosen.Recipe);
+        await Clients.GrantRecipeAsync(me, Client.Id, chosen.TrustDomainId, chosen.RecipeId);
         _adding = false;
         return $"'{Client.Name}' may now run recipe '{chosen.Recipe}' in '{chosen.TrustDomain}'.";
     });
@@ -139,7 +139,7 @@
     private Task Remove(ApiClientRecipeGrant grant) => Do(async me =>
     {
         await Clients.RemoveRecipeGrantAsync(me, Client.Id, grant.Id);
-        return $"'{Client.Name}' may no longer run recipe '{grant.RecipeName}' in '{grant.TrustDomainName}'.";
+        return $"'{Client.Name}' may no longer run recipe '{CatalogNow.NameOf(grant).Recipe}' in '{CatalogNow.NameOf(grant).TrustDomain}'.";
     });
 
     private async Task Do(Func<System.Security.Claims.ClaimsPrincipal, Task<string>> work)

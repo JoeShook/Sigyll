@@ -27,6 +27,41 @@ public class CatalogResponse
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsEmpty => TrustDomains.Count == 0 && Profiles.Count == 0;
 
+    /// <summary>The enabled trust domain with that id; null when there is none.</summary>
+    public CatalogTrustDomain? TrustDomainById(string? id) =>
+        string.IsNullOrEmpty(id) ? null : TrustDomains.FirstOrDefault(t => t.Enabled && t.Id == id);
+
+    /// <summary>The trust domain with that id, enabled or not: for showing what a record refers to, never for deciding what may be issued.</summary>
+    public CatalogTrustDomain? AnyTrustDomainById(string? id) =>
+        string.IsNullOrEmpty(id) ? null : TrustDomains.FirstOrDefault(t => t.Id == id);
+
+    /// <summary>
+    /// The profile with that id, or the one a profile with that id was merged into
+    /// (<see cref="CatalogProfile.FormerIds"/>). Null when there is neither.
+    /// </summary>
+    public CatalogProfile? ProfileById(string? id) =>
+        string.IsNullOrEmpty(id) ? null
+            : Profiles.FirstOrDefault(p => p.Id == id) ?? Profiles.FirstOrDefault(p => p.FormerIds.Contains(id, StringComparer.Ordinal));
+
+    /// <summary>The recipe with that id; null when there is none.</summary>
+    public CatalogRecipe? RecipeById(string? id) =>
+        string.IsNullOrEmpty(id) ? null : Recipes.FirstOrDefault(r => r.Id == id);
+
+    /// <summary>
+    /// The enabled trust domain and the profile with those ids, when the trust domain offers the profile; null
+    /// otherwise. What refers to a trust domain and a profile by id asks "may this be issued" here.
+    /// </summary>
+    public (CatalogTrustDomain TrustDomain, CatalogProfile Profile)? FindById(string? trustDomainId, string? profileId) =>
+        TrustDomainById(trustDomainId) is { } trustDomain && ProfileById(profileId) is { } profile && trustDomain.Offers(profile)
+            ? (trustDomain, profile)
+            : null;
+
+    /// <summary>The enabled trust domain and the recipe with those ids, when the trust domain offers the recipe; null otherwise.</summary>
+    public (CatalogTrustDomain TrustDomain, CatalogRecipe Recipe)? FindRecipeById(string? trustDomainId, string? recipeId) =>
+        TrustDomainById(trustDomainId) is { } trustDomain && RecipeById(recipeId) is { } recipe && trustDomain.Offers(recipe)
+            ? (trustDomain, recipe)
+            : null;
+
     /// <summary>
     /// The enabled trust domain and the profile of those names, when the trust domain offers the profile; null
     /// when either is not in the catalog or the trust domain does not offer the profile. Everything that asks
@@ -64,7 +99,7 @@ public class CatalogResponse
     {
         var trustDomain = TrustDomain(trustDomainName);
         var recipe = Recipe(recipeName);
-        return trustDomain is not null && recipe is not null && trustDomain.RecipeNames.Contains(recipe.Name, StringComparer.Ordinal)
+        return trustDomain is not null && recipe is not null && trustDomain.Offers(recipe)
             ? (trustDomain, recipe)
             : null;
     }
@@ -103,7 +138,7 @@ public class CatalogResponse
 
     /// <summary>The recipes <paramref name="trustDomain"/> offers, by name.</summary>
     public List<CatalogRecipe> RecipesOfferedIn(CatalogTrustDomain trustDomain) =>
-        Recipes.Where(r => trustDomain.RecipeNames.Contains(r.Name, StringComparer.Ordinal))
+        Recipes.Where(trustDomain.Offers)
             .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
     /// <summary>Whether <see cref="Find"/> finds the pair.</summary>
@@ -166,7 +201,14 @@ public class CatalogTrustDomain
     public string? IssuerThumbprint { get; set; }
 
     /// <summary>Whether a certificate from <paramref name="profile"/> can be requested in this trust domain.</summary>
-    public bool Offers(CatalogProfile profile) => ProfileNames is null || ProfileNames.Contains(profile.Name, StringComparer.Ordinal);
+    public bool Offers(CatalogProfile profile) => ProfileIds is not null && profile.Id is not null
+        ? ProfileIds.Contains(profile.Id, StringComparer.Ordinal)
+        : ProfileNames is null || ProfileNames.Contains(profile.Name, StringComparer.Ordinal);
+
+    /// <summary>Whether <paramref name="recipe"/> can be run in this trust domain.</summary>
+    public bool Offers(CatalogRecipe recipe) => RecipeIds is not null && recipe.Id is not null
+        ? RecipeIds.Contains(recipe.Id, StringComparer.Ordinal)
+        : RecipeNames.Contains(recipe.Name, StringComparer.Ordinal);
 }
 
 /// <summary>

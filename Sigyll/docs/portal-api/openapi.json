@@ -1213,13 +1213,27 @@
             ],
             "description": "The certificate's SHA-1 thumbprint, hex."
           },
+          "trustDomainId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The id of the trust domain it was issued in. Null only for a certificate from before ids whose trust domain the CA no longer has."
+          },
           "trustDomain": {
             "type": "string",
-            "description": "The trust domain it was issued in."
+            "description": "What that trust domain was called when the certificate was asked for."
+          },
+          "profileId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The id of the certificate profile it was issued from. Null as `trustDomainId` is."
           },
           "profile": {
             "type": "string",
-            "description": "The certificate profile it was issued from."
+            "description": "What that profile was called when the certificate was asked for."
           },
           "subject": {
             "type": [
@@ -1416,13 +1430,27 @@
             ],
             "description": "The certificate's SHA-1 thumbprint, hex."
           },
+          "trustDomainId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The id of the trust domain it was issued in. Null only for a certificate from before ids whose trust domain the CA no longer has."
+          },
           "trustDomain": {
             "type": "string",
-            "description": "The trust domain it was issued in."
+            "description": "What that trust domain was called when the certificate was asked for."
+          },
+          "profileId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The id of the certificate profile it was issued from. Null as `trustDomainId` is."
           },
           "profile": {
             "type": "string",
-            "description": "The certificate profile it was issued from."
+            "description": "What that profile was called when the certificate was asked for."
           },
           "subject": {
             "type": [
@@ -1628,22 +1656,31 @@
       },
       "ApiProfile": {
         "required": [
+          "trustDomainId",
           "trustDomain",
+          "profileId",
           "profile",
           "sanTypes",
           "keyAlgorithms",
-          "formerNames",
           "uriPrefixes"
         ],
         "type": "object",
         "properties": {
+          "trustDomainId": {
+            "type": "string",
+            "description": "The trust domain's id (`td_...`). With `profileId`, the pair to send in an order. It never changes; keep it, not the name."
+          },
           "trustDomain": {
             "type": "string",
-            "description": "The trust domain's name. With `profile`, the pair to send in an order."
+            "description": "What the trust domain is called now. For people to read: it can be renamed."
+          },
+          "profileId": {
+            "type": "string",
+            "description": "The certificate profile's id (`prof_...`). It never changes; keep it, not the name."
           },
           "profile": {
             "type": "string",
-            "description": "The certificate profile's name."
+            "description": "What the certificate profile is called now. For people to read: it can be renamed."
           },
           "description": {
             "type": [
@@ -1707,13 +1744,6 @@
             ],
             "description": "The profile's default key. Null when the CA is too old to say."
           },
-          "formerNames": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Names of profiles that were merged into this one. An order may name the profile by any of them."
-          },
           "uriPrefixes": {
             "type": "array",
             "items": {
@@ -1754,7 +1784,9 @@
       },
       "ApiRecipe": {
         "required": [
+          "trustDomainId",
           "trustDomain",
+          "recipeId",
           "recipe",
           "uriPrefixes",
           "inputs",
@@ -1762,13 +1794,21 @@
         ],
         "type": "object",
         "properties": {
+          "trustDomainId": {
+            "type": "string",
+            "description": "The trust domain's id (`td_...`). With `recipeId`, the pair to send in a run. It never changes; keep it, not the name."
+          },
           "trustDomain": {
             "type": "string",
-            "description": "With `recipe`, the pair to send in a run."
+            "description": "What the trust domain is called now. For people to read: it can be renamed."
+          },
+          "recipeId": {
+            "type": "string",
+            "description": "The recipe's id (`rcp_...`). It never changes; keep it, not the name."
           },
           "recipe": {
             "type": "string",
-            "description": "The recipe's name."
+            "description": "What the recipe is called now. For people to read: it can be renamed."
           },
           "description": {
             "type": [
@@ -1850,9 +1890,16 @@
             ],
             "description": "What the certificate is for, in the words of whoever wrote the recipe."
           },
+          "profileId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The id of the certificate profile it is made from (`prof_...`). Null when the CA no longer has the profile."
+          },
           "profile": {
             "type": "string",
-            "description": "The certificate profile it is made from."
+            "description": "What that profile is called."
           },
           "certificateType": {
             "type": [
@@ -2127,19 +2174,19 @@
       "CertificateOrder": {
         "type": "object",
         "properties": {
-          "trustDomain": {
+          "trustDomainId": {
             "type": [
               "null",
               "string"
             ],
-            "description": "Required. With `profile`, a pair from `GET /api/v1/profiles`."
+            "description": "Required. The trust domain's id (`td_...`). With `profileId`, a pair from `GET /api/v1/profiles`."
           },
-          "profile": {
+          "profileId": {
             "type": [
               "null",
               "string"
             ],
-            "description": "Required. The certificate profile, by its name or one of its former names."
+            "description": "Required. The certificate profile's id (`prof_...`)."
           },
           "subjectAltNames": {
             "type": [
@@ -2361,13 +2408,27 @@
             "type": "string",
             "description": "The run's number, also in the `Recipe-Run-Id` header and in each certificate's `recipe.runId`."
           },
+          "trustDomainId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The id of the trust domain the run was made in (`td_...`)."
+          },
           "trustDomain": {
             "type": "string",
-            "description": "The trust domain the run was made in."
+            "description": "What the trust domain was called when the recipe was run."
+          },
+          "recipeId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The id of the recipe that was run (`rcp_...`)."
           },
           "recipe": {
             "type": "string",
-            "description": "The recipe's name when it was run."
+            "description": "What the recipe was called when it was run."
           },
           "recipeVersion": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
@@ -2546,9 +2607,16 @@
                   ],
                   "description": "What the certificate is for, in the words of whoever wrote the recipe."
                 },
+                "profileId": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "The id of the certificate profile it is made from (`prof_...`). Null when the CA no longer has the profile."
+                },
                 "profile": {
                   "type": "string",
-                  "description": "The certificate profile it is made from."
+                  "description": "What that profile is called."
                 },
                 "certificateType": {
                   "type": [
@@ -2749,9 +2817,16 @@
             ],
             "description": "What the certificate is for, in the words of whoever wrote the recipe."
           },
+          "profileId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The id of the certificate profile it is made from (`prof_...`). Null when the CA no longer has the profile."
+          },
           "profile": {
             "type": "string",
-            "description": "The certificate profile it is made from."
+            "description": "What that profile is called."
           },
           "certificateType": {
             "type": [
@@ -2826,19 +2901,19 @@
       "RecipeRunOrder": {
         "type": "object",
         "properties": {
-          "trustDomain": {
+          "trustDomainId": {
             "type": [
               "null",
               "string"
             ],
-            "description": "Required. With `recipe`, a pair from `GET /api/v1/recipes`."
+            "description": "Required. The trust domain's id (`td_...`). With `recipeId`, a pair from `GET /api/v1/recipes`."
           },
-          "recipe": {
+          "recipeId": {
             "type": [
               "null",
               "string"
             ],
-            "description": "Required. The recipe, by its name or one of its former names."
+            "description": "Required. The recipe's id (`rcp_...`)."
           },
           "subjectAltNames": {
             "type": [

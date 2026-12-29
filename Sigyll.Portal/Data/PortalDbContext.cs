@@ -247,7 +247,9 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
 
         builder.Entity<ApiClientGrant>(e =>
         {
-            e.HasIndex(g => new { g.ApiClientId, g.TrustDomainName, g.ProfileName }).IsUnique();
+            e.HasIndex(g => new { g.ApiClientId, g.TrustDomainId, g.ProfileId }).IsUnique();
+            e.Property(g => g.TrustDomainId).HasMaxLength(64);
+            e.Property(g => g.ProfileId).HasMaxLength(64);
             e.Property(g => g.TrustDomainName).HasMaxLength(200).IsRequired();
             e.Property(g => g.ProfileName).HasMaxLength(200).IsRequired();
             e.Property(g => g.GrantedBy).HasMaxLength(256).IsRequired();
@@ -257,7 +259,9 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
 
         builder.Entity<ApiClientRecipeGrant>(e =>
         {
-            e.HasIndex(g => new { g.ApiClientId, g.TrustDomainName, g.RecipeName }).IsUnique();
+            e.HasIndex(g => new { g.ApiClientId, g.TrustDomainId, g.RecipeId }).IsUnique();
+            e.Property(g => g.TrustDomainId).HasMaxLength(64);
+            e.Property(g => g.RecipeId).HasMaxLength(64);
             e.Property(g => g.TrustDomainName).HasMaxLength(200).IsRequired();
             e.Property(g => g.RecipeName).HasMaxLength(200).IsRequired();
             e.Property(g => g.GrantedBy).HasMaxLength(256).IsRequired();
@@ -269,6 +273,8 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
         {
             e.HasIndex(r => new { r.ApiClientId, r.CreatedAt });
             e.HasIndex(r => new { r.ApiClientId, r.IdempotencyKey }).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
+            e.Property(r => r.TrustDomainId).HasMaxLength(64);
+            e.Property(r => r.RecipeId).HasMaxLength(64);
             e.Property(r => r.TrustDomainName).HasMaxLength(200).IsRequired();
             e.Property(r => r.RecipeName).HasMaxLength(200).IsRequired();
             e.Property(r => r.Requester).HasMaxLength(256);
@@ -289,6 +295,8 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
             e.HasIndex(c => new { c.ApiClientId, c.CreatedAt });
             e.HasIndex(c => c.SerialNumber).IsUnique().HasFilter("\"SerialNumber\" IS NOT NULL");
             e.HasIndex(c => new { c.ApiClientId, c.IdempotencyKey }).IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
+            e.Property(c => c.TrustDomainId).HasMaxLength(64);
+            e.Property(c => c.ProfileId).HasMaxLength(64);
             e.Property(c => c.TrustDomainName).HasMaxLength(200).IsRequired();
             e.Property(c => c.ProfileName).HasMaxLength(200).IsRequired();
             e.Property(c => c.Requester).HasMaxLength(256);

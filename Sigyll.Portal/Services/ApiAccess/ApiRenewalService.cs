@@ -86,7 +86,17 @@ public class ApiRenewalService(
         var sans = JsonSerializer.Deserialize<List<ApiSanEntry>>(old.SubjectAltNames, Json) ?? [];
         var subject = renewal.Subject
             ?? (old.RequestedSubject is null ? null : JsonSerializer.Deserialize<ClientSubject>(old.RequestedSubject, Json));
+        // A repeat is answered from the record of the first time, before anything is asked of the catalog.
+        if (await ApiIssuanceService.EarlierAsync(db, client.Id, idempotencyKey, now, ct) is { } earlier)
+        {
+            var repeat = ApiIssuanceService.Repeat(earlier, requestHash);
+            return new CertificateRenewalResult(repeat.Certificate, null, false, Replayed: true, null, null);
+        }
+
         var offered = await catalog.GetCatalogAsync(ct);
+        // Without the catalog nothing can be said about what the certificate's ids mean now.
+        if (offered.IsEmpty)
+            throw new ApiProblemException(502, "ca-unavailable", "The CA could not be reached.", "Nothing was issued. Try again later.");
 
         // What the certificate is made from now. A recipe's entry and a profile are both read as they are today.
         CatalogTrustDomain? trustDomain;
@@ -96,10 +106,11 @@ public class ApiRenewalService(
         if (old.RecipeRun is { } run)
         {
             var grants = await db.ApiClientRecipeGrants.AsNoTracking().Where(g => g.ApiClientId == client.Id).ToListAsync(ct);
-            if (!grants.Any(g => offered.SameTrustDomain(g.TrustDomainName, run.TrustDomainName) && offered.SameRecipe(g.RecipeName, run.RecipeName)))
+            if (run.TrustDomainId is null || run.RecipeId is null
+                || !grants.Any(g => g.TrustDomainId == run.TrustDomainId && g.RecipeId == run.RecipeId))
                 throw new ApiProblemException(403, "not-granted", "The client may no longer run this certificate's recipe in its trust domain.",
                     "GET /api/v1/recipes lists the recipes the client may run.");
-            if (offered.FindRecipe(run.TrustDomainName, run.RecipeName) is not var (recipeTrustDomain, found))
+            if (offered.FindRecipeById(run.TrustDomainId, run.RecipeId) is not var (recipeTrustDomain, found))
                 throw new ApiProblemException(403, "recipe-not-offered", "The trust domain no longer offers this certificate's recipe.",
                     "GET /api/v1/recipes lists the recipes the client may run.");
             if (!recipeTrustDomain.ApiSoftwareP12)
@@ -118,11 +129,14 @@ public class ApiRenewalService(
         else
         {
             var grants = await db.ApiClientGrants.AsNoTracking().Where(g => g.ApiClientId == client.Id).ToListAsync(ct);
-            if (!grants.Any(g => offered.SameTrustDomain(g.TrustDomainName, old.TrustDomainName) && offered.SameProfile(g.ProfileName, old.ProfileName)))
+            // A profile merged into another answers to both ids, so a grant of either covers a certificate from either.
+            var held = offered.ProfileById(old.ProfileId);
+            if (old.TrustDomainId is null || held is null
+                || !grants.Any(g => g.TrustDomainId == old.TrustDomainId && ReferenceEquals(offered.ProfileById(g.ProfileId), held)))
                 throw new ApiProblemException(403, "not-granted", "The client may no longer use this certificate's trust domain and profile.",
                     "GET /api/v1/profiles lists what the client may ask for.");
-            // When the catalog no longer has them the CA is asked all the same, and says why not in its own words.
-            (trustDomain, profile) = offered.Find(old.TrustDomainName, old.ProfileName) is var (t, p) ? (t, p) : (null, null);
+            // When the trust domain no longer offers the profile the CA is asked all the same, and says why not in its own words.
+            (trustDomain, profile) = offered.FindById(old.TrustDomainId, held.Id) is var (t, p) ? (t, p) : (null, held);
             if (old.ServerMadeKey && profile is not null && old.KeyAlgorithm is { } key && !profile.AllowsKey(key))
                 throw new ApiProblemException(400, "key-not-allowed", "The profile no longer allows this certificate's key.",
                     $"Profile '{profile.Name}' allows: {string.Join(", ", profile.AllowedKeys!)}. Ask for a new certificate with one of them.");
@@ -132,17 +146,13 @@ public class ApiRenewalService(
         if (nameRule.FirstRefused(sans.Select(s => (s.Type, s.Value))) is { } refused)
             throw new ApiProblemException(403, ApiNameRule.ProblemCode, "The client may no longer ask for this certificate's names.", nameRule.Refusal(refused));
 
-        if (await ApiIssuanceService.EarlierAsync(db, client.Id, idempotencyKey, now, ct) is { } earlier)
-        {
-            var repeat = ApiIssuanceService.Repeat(earlier, requestHash);
-            return new CertificateRenewalResult(repeat.Certificate, null, false, Replayed: true, null, null);
-        }
-
         await ApiLimitCheck.DemandAsync(db, limits.Value, client, now, ct);
 
         var record = new ApiCertificate
         {
             ApiClientId = client.Id,
+            TrustDomainId = old.TrustDomainId,
+            ProfileId = entry?.ProfileId ?? profile?.Id ?? old.ProfileId,
             TrustDomainName = trustDomain?.Name ?? old.TrustDomainName,
             ProfileName = entry?.ProfileName ?? profile?.Name ?? old.ProfileName,
             Requester = ApiIssuanceService.Clean(renewal.Requester) ?? old.Requester,
@@ -180,8 +190,10 @@ public class ApiRenewalService(
             {
                 var result = await ca.RunRecipeForClientAsync(new RecipeRunApiRequest
                 {
-                    TrustDomainName = old.RecipeRun!.TrustDomainName,
-                    RecipeName = old.RecipeRun.RecipeName,
+                    TrustDomainId = old.RecipeRun!.TrustDomainId,
+                    RecipeId = old.RecipeRun.RecipeId,
+                    TrustDomainName = trustDomain?.Name ?? old.RecipeRun.TrustDomainName,
+                    RecipeName = recipe.Name,
                     ClientRef = clientRef,
                     RequesterRef = record.Requester,
                     P12Password = renewal.P12Password,
@@ -212,6 +224,8 @@ public class ApiRenewalService(
             {
                 var issued = await ca.IssueForClientAsync(new ClientIssuanceApiRequest
                 {
+                    TrustDomainId = record.TrustDomainId,
+                    ProfileId = record.ProfileId,
                     TrustDomainName = record.TrustDomainName,
                     ProfileName = record.ProfileName,
                     ClientRef = clientRef,

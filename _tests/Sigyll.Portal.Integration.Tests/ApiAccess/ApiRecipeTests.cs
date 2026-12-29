@@ -31,6 +31,8 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
     private const string Password = "a-password-the-app-chose";
     private const string Software = FakeIssuingCa.SoftwareTrust;
     private const string TestSet = FakeIssuingCa.TestSet;
+    private const string SoftwareId = FakeIssuingCa.SoftwareTrustId;
+    private const string TestSetId = FakeIssuingCa.TestSetId;
     private const string Recipes = "/api/v1/recipes";
     private const string RunPath = "/api/v1/recipes/run";
     private const string Name = "https://fhir.example.test/client/1";
@@ -40,27 +42,27 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _host = new ApiIssuanceHost(app);
-        await _host.CaOffersRecipesAsync(Software, TestSet);
+        await _host.CaOffersRecipesAsync(SoftwareId, TestSetId);
     }
 
     public async Task DisposeAsync() => await _host.DisposeAsync();
 
-    private static object Order(string trustDomain = Software, string recipe = TestSet, string? password = Password,
+    private static object Order(string trustDomainId = SoftwareId, string recipeId = TestSetId, string? password = Password,
         string name = Name, string? requester = "someone@example.test") => new
     {
-        trustDomain,
-        recipe,
+        trustDomainId,
+        recipeId,
         subjectAltNames = new[] { new { type = "uri", value = name } },
         p12Password = password,
         requester,
     };
 
-    /// <summary>An approved app that may run <see cref="TestSet"/> in each of <paramref name="trustDomains"/>.</summary>
-    private static async Task<TestApiClient> ClientAsync(ApiIssuanceHost host, params string[] trustDomains)
+    /// <summary>An approved app that may run <see cref="TestSet"/> in each of <paramref name="trustDomainIds"/>.</summary>
+    private static async Task<TestApiClient> ClientAsync(ApiIssuanceHost host, params string[] trustDomainIds)
     {
         var client = await host.ClientAsync();
-        foreach (var trustDomain in trustDomains)
-            await host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, trustDomain, TestSet));
+        foreach (var trustDomainId in trustDomainIds)
+            await host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, trustDomainId, TestSetId));
         return client;
     }
 
@@ -104,22 +106,24 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
 
         // Only staff, and only a recipe the trust domain offers.
         await Should.ThrowAsync<UnauthorizedAccessException>(() =>
-            _host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(owner, client.Client.Id, Software, TestSet)));
+            _host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(owner, client.Client.Id, SoftwareId, TestSetId)));
         (await Should.ThrowAsync<ApiClientException>(() =>
-            _host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.RootTrust, TestSet))))
+            _host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.RootTrustId, TestSetId))))
             .Message.ShouldBe("The CA does not offer that recipe in that trust domain.");
         await Should.ThrowAsync<ApiClientException>(() =>
-            _host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, "No such recipe")));
+            _host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, "rcp_no-such-recipe")));
 
-        await _host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, TestSet));
+        await _host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, TestSetId));
         (await Should.ThrowAsync<ApiClientException>(() =>
-            _host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, TestSet))))
+            _host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, TestSetId))))
             .Message.ShouldBe("The app already has that.");
 
         var listed = (await _host.WithAsync<ApiClientService, List<ApiClientListing>>(s => s.ListAllAsync(ApiIssuanceHost.Staff)))
             .Single(l => l.Client.Id == client.Client.Id);
         var grant = listed.Client.RecipeGrants.ShouldHaveSingleItem();
         grant.GrantedBy.ShouldBe("ra@example.test");
+        (grant.TrustDomainId, grant.RecipeId).ShouldBe((SoftwareId, TestSetId));
+        (grant.TrustDomainName, grant.RecipeName).ShouldBe((Software, TestSet));
         // A recipe is its own grant: it gives no certificate profile.
         listed.Client.Grants.ShouldBeEmpty();
         (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").GetArrayLength().ShouldBe(0);
@@ -132,66 +136,71 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
 
         var events = await app.AuditEventsAsync(client.OwnerEmail);
         events.Single(e => e.Action == PortalAuditActions.ApiClientRecipeGranted).Detail!
-            .ShouldEndWith($"may now run recipe '{TestSet}' in '{Software}'.");
+            .ShouldEndWith($"may now run recipe '{TestSet}' in '{Software}' ({TestSetId} in {SoftwareId}).");
         events.Single(e => e.Action == PortalAuditActions.ApiClientRecipeRemoved).Detail!
             .ShouldEndWith($"may no longer run recipe '{TestSet}' in '{Software}'.");
     }
 
     [Fact]
-    public async Task ARecipeRenamedOnTheCa_IsStillTheAppsToRun_UnderEitherName()
+    public async Task ARenameAtTheCa_ChangesNothingForAnApp_ButTheNamesItIsShown()
     {
+        const string recipeNow = "Client test suite";
+        const string trustDomainNow = "Software (renamed)";
         await using var host = new ApiIssuanceHost(app);
-        await host.CaOffersRecipesAsync(Software, TestSet);
-        var client = await ClientAsync(host, Software);
+        await host.CaOffersRecipesAsync(SoftwareId, TestSetId);
+        var client = await ClientAsync(host, SoftwareId);
 
-        const string renamed = "Client test suite";
-        await host.CaRenamesRecipeAsync(TestSet, renamed);
+        await host.CaRenamesRecipeAsync(TestSetId, recipeNow);
+        await host.CaRenamesTrustDomainAsync(SoftwareId, trustDomainNow);
 
-        // The grant was made under the old name; the list gives the recipe under the name it has now.
+        // The same ids, under the names they have now.
         var reply = await client.GetAsync(Recipes);
         reply.Status.ShouldBe(HttpStatusCode.OK, reply.Body);
-        var listed = reply.Json.GetProperty("recipes").EnumerateArray().ToList();
-        listed.Select(r => r.GetProperty("recipe").GetString()).ShouldBe([renamed]);
+        var listed = reply.Json.GetProperty("recipes").EnumerateArray().ShouldHaveSingleItem();
+        listed.GetProperty("trustDomainId").GetString().ShouldBe(SoftwareId);
+        listed.GetProperty("trustDomain").GetString().ShouldBe(trustDomainNow);
+        listed.GetProperty("recipeId").GetString().ShouldBe(TestSetId);
+        listed.GetProperty("recipe").GetString().ShouldBe(recipeNow);
 
-        (await RunAsync(client, Order(recipe: renamed, name: "https://fhir.example.test/client/new"))).Response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await RunAsync(client, Order(recipe: TestSet, name: "https://fhir.example.test/client/old"))).Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        // The same run still works, and its manifest has the names of now.
+        var manifest = (await RunAsync(client, Order())).Manifest;
+        manifest.GetProperty("recipeId").GetString().ShouldBe(TestSetId);
+        manifest.GetProperty("recipe").GetString().ShouldBe(recipeNow);
+        manifest.GetProperty("trustDomainId").GetString().ShouldBe(SoftwareId);
+        manifest.GetProperty("trustDomain").GetString().ShouldBe(trustDomainNow);
 
         // It is one recipe: it can't be granted a second time under the new name.
         (await Should.ThrowAsync<ApiClientException>(() =>
-                host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, renamed))))
+                host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, TestSetId))))
             .Message.ShouldBe("The app already has that.");
     }
 
     [Fact]
-    public async Task ARecipeGrantMadeBeforeTheTrustDomainWasRenamed_StillListsAndRuns()
+    public async Task ARun_ByNameOnly_IsRefused_AndSaysWhichIdToSend()
     {
-        const string old = "Software (before)";
-        await using var host = new ApiIssuanceHost(app);
-        await host.CaOffersRecipesAsync(Software, TestSet);
-        var client = await ClientAsync(host, Software);
-        await host.WithAsync<PortalDbContext>(async db =>
+        var client = await ClientAsync(_host, SoftwareId);
+
+        (await client.PostAsync(RunPath, new
         {
-            foreach (var grant in await db.ApiClientRecipeGrants.Where(g => g.ApiClientId == client.Client.Id).ToListAsync())
-                grant.TrustDomainName = old;
-            await db.SaveChangesAsync();
-        });
-        (await client.GetAsync(Recipes)).Json.GetProperty("recipes").GetArrayLength().ShouldBe(0);
-
-        await host.CaRenamedSoftwareTrustFromAsync(old);
-
-        var listed = (await client.GetAsync(Recipes)).Json.GetProperty("recipes").EnumerateArray().ToList();
-        listed.ShouldHaveSingleItem().GetProperty("trustDomain").GetString().ShouldBe(Software);
-        (await RunAsync(client, Order(name: "https://fhir.example.test/client/new"))).Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            trustDomain = Software, recipe = TestSet, p12Password = Password, subjectAltNames = new[] { new { type = "uri", value = Name } },
+        })).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request").Text("detail")!.ShouldStartWith("trustDomainId is required");
+        (await client.PostAsync(RunPath, new
+        {
+            trustDomainId = SoftwareId, recipe = TestSet, p12Password = Password, subjectAltNames = new[] { new { type = "uri", value = Name } },
+        })).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request").Text("detail")!.ShouldStartWith("recipeId is required");
+        // A name in the place of an id is an id nothing was granted for.
+        (await client.PostAsync(RunPath, Order(Software, TestSet))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        _host.Ca.RecipeRuns.ShouldBeEmpty();
     }
 
     [Fact]
     public async Task Recipes_SayWhatARunTakes_AndEveryCertificateItMakes()
     {
         await using var host = new ApiIssuanceHost(app);
-        await host.CaOffersRecipesAsync(Software, TestSet);
-        await host.CaOffersRecipesAsync(FakeIssuingCa.RootTrust, TestSet);
-        await host.CaOffersRecipesAsync(FakeIssuingCa.CsrTrust, TestSet);
-        var client = await ClientAsync(host, Software, FakeIssuingCa.RootTrust, FakeIssuingCa.CsrTrust);
+        await host.CaOffersRecipesAsync(SoftwareId, TestSetId);
+        await host.CaOffersRecipesAsync(FakeIssuingCa.RootTrustId, TestSetId);
+        await host.CaOffersRecipesAsync(FakeIssuingCa.CsrTrustId, TestSetId);
+        var client = await ClientAsync(host, SoftwareId, FakeIssuingCa.RootTrustId, FakeIssuingCa.CsrTrustId);
         await host.WithAsync<ApiClientService>(s => s.SetNameRuleAsync(ApiIssuanceHost.Staff, client.Client.Id, "https://fhir.example.test/client/"));
 
         var reply = await client.GetAsync(Recipes);
@@ -203,6 +212,8 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
 
         var recipe = recipes[1];
         recipe.GetProperty("recipe").GetString().ShouldBe(TestSet);
+        recipe.GetProperty("recipeId").GetString().ShouldBe(TestSetId);
+        recipe.GetProperty("trustDomainId").GetString().ShouldBe(SoftwareId);
         recipe.GetProperty("description").GetString().ShouldBe("Client certificates that work and some that should be refused.");
         recipe.GetProperty("p12IncludesRoot").GetBoolean().ShouldBeFalse();
         recipe.GetProperty("uriPrefixes").EnumerateArray().Select(p => p.GetString()).ShouldBe(["https://fhir.example.test/client/"]);
@@ -220,6 +231,7 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
         good.GetProperty("fileName").GetString().ShouldBe("good-ec.p12");
         good.GetProperty("description").GetString().ShouldBe("A good one.");
         good.GetProperty("profile").GetString().ShouldBe(FakeIssuingCa.ClientProfile);
+        good.GetProperty("profileId").GetString().ShouldBe(FakeIssuingCa.ClientProfileId);
         good.GetProperty("certificateType").GetString().ShouldBe("EndEntityClient");
         good.GetProperty("keyAlgorithm").GetString().ShouldBe("ECDSA-P256");
         good.GetProperty("validityDays").GetInt32().ShouldBe(30);
@@ -236,17 +248,17 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
         revoked.GetProperty("namePatterns").GetProperty("dns").GetString().ShouldBe("revoked.{name}");
 
         // No longer on offer: the grant stays, and the recipe leaves the list until it is offered again.
-        await host.CaOffersRecipesAsync(Software);
+        await host.CaOffersRecipesAsync(SoftwareId);
         (await client.GetAsync(Recipes)).Json.GetProperty("recipes").GetArrayLength().ShouldBe(1);
         (await client.PostAsync(RunPath, Order())).ShouldBeProblem(HttpStatusCode.Forbidden, "recipe-not-offered");
-        (await client.PostAsync(RunPath, Order(FakeIssuingCa.CsrTrust))).ShouldBeProblem(HttpStatusCode.Forbidden, "server-made-key-not-allowed");
+        (await client.PostAsync(RunPath, Order(FakeIssuingCa.CsrTrustId))).ShouldBeProblem(HttpStatusCode.Forbidden, "server-made-key-not-allowed");
         host.Ca.RecipeRuns.ShouldBeEmpty();
     }
 
     [Fact]
     public async Task ARun_ComesBackAsAZipOfP12s_WithAManifestThatSaysEverything()
     {
-        var client = await ClientAsync(_host, Software);
+        var client = await ClientAsync(_host, SoftwareId);
         await _host.WithAsync<ApiClientService>(s => s.SetNameRuleAsync(ApiIssuanceHost.Staff, client.Client.Id, "https://fhir.example.test/client/"));
 
         var ran = await RunAsync(client, Order());
@@ -259,6 +271,7 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
 
         // What the CA was asked: the names as sent, the app's own password, who asked.
         var asked = _host.Ca.RecipeRuns.Last();
+        (asked.TrustDomainId, asked.RecipeId).ShouldBe((SoftwareId, TestSetId));
         asked.TrustDomainName.ShouldBe(Software);
         asked.RecipeName.ShouldBe(TestSet);
         asked.ClientRef.ShouldBe($"{client.Client.ClientId} ('Test app')");
@@ -268,7 +281,9 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
 
         var manifest = ran.Manifest;
         manifest.GetProperty("runId").GetString().ShouldBe(runId);
+        manifest.GetProperty("trustDomainId").GetString().ShouldBe(SoftwareId);
         manifest.GetProperty("trustDomain").GetString().ShouldBe(Software);
+        manifest.GetProperty("recipeId").GetString().ShouldBe(TestSetId);
         manifest.GetProperty("recipe").GetString().ShouldBe(TestSet);
         manifest.GetProperty("requester").GetString().ShouldBe("someone@example.test");
         manifest.GetProperty("complete").GetBoolean().ShouldBeTrue();
@@ -276,6 +291,7 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
         manifest.GetRawText().ShouldNotContain(Password);
         manifest.GetRawText().ShouldNotContain("PRIVATE KEY");
         manifest.GetProperty("certificates").GetArrayLength().ShouldBe(4);
+        manifest.GetProperty("certificates").EnumerateArray().ShouldAllBe(c => c.GetProperty("profileId").GetString() == FakeIssuingCa.ClientProfileId);
 
         // Every P12 opens with the one password and holds the certificate the manifest describes.
         foreach (var (fileName, p12) in ran.Files)
@@ -323,6 +339,8 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
             .Include(r => r.Certificates).SingleAsync(r => r.ApiClientId == client.Client.Id));
         run.Id.ToString().ShouldBe(runId);
         run.Status.ShouldBe(ApiRecipeRunStatus.Completed);
+        (run.TrustDomainId, run.RecipeId).ShouldBe((SoftwareId, TestSetId));
+        run.Certificates.ShouldAllBe(c => c.TrustDomainId == SoftwareId && c.ProfileId == FakeIssuingCa.ClientProfileId);
         (run.Asked, run.Made).ShouldBe((4, 4));
         run.Requester.ShouldBe("someone@example.test");
         run.Certificates.Count.ShouldBe(4);
@@ -358,17 +376,17 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task ARun_NeedsTheAppsOwnPassword_AndNamesTheAppMayAskFor()
     {
-        var client = await ClientAsync(_host, Software);
+        var client = await ClientAsync(_host, SoftwareId);
 
         (await client.PostAsync(RunPath, Order(password: null))).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request")
             .Text("detail").ShouldBe("p12Password is required.");
         (await client.PostAsync(RunPath, Order(password: ""))).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request");
-        (await client.PostAsync(RunPath, new { trustDomain = Software, recipe = TestSet, p12Password = Password }))
+        (await client.PostAsync(RunPath, new { trustDomainId = SoftwareId, recipeId = TestSetId, p12Password = Password }))
             .ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request").Text("detail").ShouldBe("subjectAltNames needs at least one entry.");
-        (await client.PostAsync(RunPath, new { trustDomain = Software, subjectAltNames = new[] { new { type = "uri", value = Name } }, p12Password = Password }))
-            .ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request").Text("detail").ShouldBe("recipe is required.");
-        (await client.PostAsync(RunPath, Order(recipe: "Another recipe"))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
-        (await client.PostAsync(RunPath, Order(FakeIssuingCa.RootTrust))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        (await client.PostAsync(RunPath, new { trustDomainId = SoftwareId, subjectAltNames = new[] { new { type = "uri", value = Name } }, p12Password = Password }))
+            .ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request").Text("detail")!.ShouldStartWith("recipeId is required");
+        (await client.PostAsync(RunPath, Order(recipeId: "rcp_another-recipe"))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        (await client.PostAsync(RunPath, Order(FakeIssuingCa.RootTrustId))).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
 
         await _host.WithAsync<ApiClientService>(s => s.SetNameRuleAsync(ApiIssuanceHost.Staff, client.Client.Id, "https://fhir.example.test/client/"));
         var refused = (await client.PostAsync(RunPath, Order(name: "https://other.example.test/client/1")))
@@ -385,10 +403,10 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
     {
         await using var host = new ApiIssuanceHost(app);
         host.Ca.Recipes.Add(FakeIssuingCa.UntrustedRecipe());
-        await host.CaOffersRecipesAsync(Software, FakeIssuingCa.UntrustedSet);
+        await host.CaOffersRecipesAsync(SoftwareId, FakeIssuingCa.UntrustedSetId);
         var client = await host.ClientAsync();
         await host.WithAsync<ApiClientService>(s =>
-            s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, FakeIssuingCa.UntrustedSet));
+            s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, FakeIssuingCa.UntrustedSetId));
 
         // Before a run, the recipe says so.
         var described = (await client.GetAsync(Recipes)).Json.GetProperty("recipes").EnumerateArray().Single()
@@ -400,7 +418,7 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
         described["untrusted"].GetProperty("fault").GetProperty("description").GetString().ShouldBe(FakeIssuingCa.UntrustedDescription);
 
         // So does the manifest, and the certificate when it is read later.
-        var ran = await RunAsync(client, Order(recipe: FakeIssuingCa.UntrustedSet));
+        var ran = await RunAsync(client, Order(recipeId: FakeIssuingCa.UntrustedSetId));
         Certificate(ran.Manifest, "good").GetProperty("revocable").GetBoolean().ShouldBeTrue();
         var untrusted = Certificate(ran.Manifest, "untrusted");
         untrusted.GetProperty("revocable").GetBoolean().ShouldBeFalse();
@@ -440,12 +458,12 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
     public async Task ARun_CountsOnce_TowardsTheAppsLimit()
     {
         await using var host = new ApiIssuanceHost(app, limits => limits.CertificatesPerHour = 2);
-        await host.CaOffersRecipesAsync(Software, TestSet);
-        var client = await ClientAsync(host, Software);
-        await host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, Software, FakeIssuingCa.ClientProfile));
+        await host.CaOffersRecipesAsync(SoftwareId, TestSetId);
+        var client = await ClientAsync(host, SoftwareId);
+        await host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, FakeIssuingCa.ClientProfileId));
         object single = new
         {
-            trustDomain = Software, profile = FakeIssuingCa.ClientProfile, keyAlgorithm = "ECDSA-P256", p12Password = Password,
+            trustDomainId = SoftwareId, profileId = FakeIssuingCa.ClientProfileId, keyAlgorithm = "ECDSA-P256", p12Password = Password,
             subjectAltNames = new[] { new { type = "uri", value = Name } },
         };
 
@@ -473,7 +491,7 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
             .Text("detail").ShouldBe("At most 3 requests for certificates in any hour. A run of a recipe counts as one, and so does a renewal.");
 
         // Two runs fill the limit too, in an app of its own.
-        var other = await ClientAsync(host, Software);
+        var other = await ClientAsync(host, SoftwareId);
         await RunAsync(other, Order());
         await RunAsync(other, Order());
         (await other.PostAsync(RunPath, Order())).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited");
@@ -482,7 +500,7 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
     [Fact]
     public async Task ARepeatedRun_IsNotRunAgain_AndSaysWhichCertificatesItMade()
     {
-        var client = await ClientAsync(_host, Software);
+        var client = await ClientAsync(_host, SoftwareId);
         var key = Guid.NewGuid().ToString("N");
 
         var ran = await RunAsync(client, Order(), key);
@@ -502,7 +520,7 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
             var copy = await db.ApiRecipeRuns.AsNoTracking().SingleAsync(r => r.ApiClientId == client.Client.Id);
             var run = new ApiRecipeRun
             {
-                ApiClientId = copy.ApiClientId, TrustDomainName = copy.TrustDomainName, RecipeName = copy.RecipeName, Requester = copy.Requester,
+                ApiClientId = copy.ApiClientId, TrustDomainId = copy.TrustDomainId, RecipeId = copy.RecipeId, TrustDomainName = copy.TrustDomainName, RecipeName = copy.RecipeName, Requester = copy.Requester,
                 Status = ApiRecipeRunStatus.Pending, Asked = 4, IdempotencyKey = pending, RequestHash = copy.RequestHash, CreatedAt = DateTime.UtcNow,
             };
             db.ApiRecipeRuns.Add(run);
@@ -522,8 +540,8 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
     public async Task ACertificateThatFails_DoesNotHideTheOthers_AndIsOnRecord()
     {
         await using var host = new ApiIssuanceHost(app);
-        await host.CaOffersRecipesAsync(Software, TestSet);
-        var client = await ClientAsync(host, Software);
+        await host.CaOffersRecipesAsync(SoftwareId, TestSetId);
+        var client = await ClientAsync(host, SoftwareId);
         host.Ca.FailLabels.Add("good-rsa");
 
         var ran = await RunAsync(client, Order());
@@ -557,8 +575,8 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
     public async Task ARunThatMakesNothing_IsAProblem_AndCanBeSentAgain()
     {
         await using var host = new ApiIssuanceHost(app);
-        await host.CaOffersRecipesAsync(Software, TestSet);
-        var client = await ClientAsync(host, Software);
+        await host.CaOffersRecipesAsync(SoftwareId, TestSetId);
+        var client = await ClientAsync(host, SoftwareId);
         var key = Guid.NewGuid().ToString("N");
         Task<ApiRecipeRun> LastRun() => host.WithAsync<PortalDbContext, ApiRecipeRun>(db => db.ApiRecipeRuns.AsNoTracking()
             .Include(r => r.Certificates).OrderByDescending(r => r.Id).FirstAsync(r => r.ApiClientId == client.Client.Id));
@@ -580,16 +598,22 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
             .Text("detail").ShouldBe(host.Ca.RefuseRecipeWith);
         (await LastRun()).Error.ShouldBe(host.Ca.RefuseRecipeWith);
         host.Ca.RefuseRecipeWith = null;
-        host.Ca.RecipeNames[Software] = [];   // the CA stopped offering it; the portal's copy of the catalog still has it
+        host.Ca.OfferedRecipes[SoftwareId] = [];   // the CA stopped offering it; the portal's copy of the catalog still has it
         (await client.PostAsync(RunPath, Order(), key)).ShouldBeProblem(HttpStatusCode.Forbidden, "recipe-refused")
             .Text("detail")!.ShouldContain("is not offered in Trust Domain");
-        host.Ca.RecipeNames[Software] = [TestSet];
+        host.Ca.OfferedRecipes[SoftwareId] = [TestSetId];
 
         // The CA does not answer.
         host.Ca.Down = true;
         (await client.PostAsync(RunPath, Order(), key)).ShouldBeProblem(HttpStatusCode.BadGateway, "ca-unavailable");
         (await LastRun()).Status.ShouldBe(ApiRecipeRunStatus.Failed);
         host.Ca.Down = false;
+
+        // Nor does its catalog: what the ids mean cannot be said, and that is not the app's grant being gone.
+        host.Ca.CatalogDown = true;
+        await host.CatalogChangedAsync();
+        (await client.PostAsync(RunPath, Order(), key)).ShouldBeProblem(HttpStatusCode.BadGateway, "ca-unavailable");
+        host.Ca.CatalogDown = false;
 
         // None of those holds the key: the same request goes through once the CA can do it.
         (await RunAsync(client, Order(), key)).Files.Count.ShouldBe(4);

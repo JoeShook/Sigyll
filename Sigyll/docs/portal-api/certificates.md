@@ -13,7 +13,8 @@ Every route that answers with a certificate answers with this object. A list lea
 | `id` | string | The portal's number for the record. Use `serialNumber` to address a certificate |
 | `serialNumber` | string | Uppercase hex. The certificate's address: `/api/v1/certificates/{serialNumber}` |
 | `thumbprint` | string | SHA-1 thumbprint, hex |
-| `trustDomain`, `profile` | string | Where and from what it was issued |
+| `trustDomainId`, `profileId` | string or null | The ids of the trust domain it was issued in and the profile it was issued from. Null only for a certificate from before 1.73.0 whose trust domain or profile the CA no longer has |
+| `trustDomain`, `profile` | string | What those were called when the certificate was asked for |
 | `subject` | string | The distinguished name in the certificate |
 | `subjectAltNames` | array of `{type, value}` | The names in the certificate, in order. `type` is `uri`, `dns`, `email`, `ip` or `npi` |
 | `keyAlgorithm` | string or null | For example `ECDSA-P256` |
@@ -45,7 +46,9 @@ from these and no others.
 {
   "profiles": [
     {
+      "trustDomainId": "td_3f9a1c2e5b7d4e6f8a0b1c2d3e4f5a6b",
       "trustDomain": "Example Test Community",
+      "profileId": "prof_7c1d9e2f4a6b4c8d9e0f1a2b3c4d5e6f",
       "profile": "UDAP Client",
       "description": "Client certificates for UDAP",
       "certificateType": "EndEntityClient",
@@ -56,7 +59,6 @@ from these and no others.
       "keyAlgorithms": ["RSA-2048", "ECDSA-P256", "ECDSA-P384"],
       "allowedKeys": ["RSA-2048", "ECDSA-P256", "ECDSA-P384"],
       "defaultKey": "RSA-2048",
-      "formerNames": [],
       "uriPrefixes": ["https://app.example.org/client/"]
     }
   ],
@@ -66,7 +68,8 @@ from these and no others.
 
 | Field | |
 |---|---|
-| `trustDomain`, `profile` | The pair to send in an order |
+| `trustDomainId`, `profileId` | The pair to send in an order. An id never changes and is never given to another trust domain or profile: keep the ids, not the names |
+| `trustDomain`, `profile` | What they are called now, for people to read. Either can be renamed at the CA |
 | `certificateType` | `EndEntityClient` or `EndEntityServer` |
 | `sanTypes` | The types of name the profile expects, lowercase |
 | `maxValidityDays` | The longest `validityDays` an order may ask for, and what it gets when it asks for none |
@@ -75,12 +78,16 @@ from these and no others.
 | `keyAlgorithms` | The keys the CA will make from this profile. Empty when `serverMadeKey` is false |
 | `allowedKeys` | Every key the profile allows, which is what a CSR may carry; the default first. Null when the CA is too old to say |
 | `defaultKey` | The profile's default key. Null as `allowedKeys` is |
-| `formerNames` | Names of profiles that were merged into this one. An order may name the profile by any of them |
 | `uriPrefixes` | The app's [name rule](#names-an-app-may-ask-for), the same in every entry. Empty when it has none |
 | `limits` | The [limits](limits-and-idempotency.md) that hold for the app now. A number, or null for no limit |
 
 A grant is kept when the CA stops offering its pair, and counts again if the CA offers it again. Until then the
 pair is not listed.
+
+**Ids, not names.** A grant, an order and a certificate refer to a trust domain and a profile by id. Renaming
+either at the CA changes the name in these answers and nothing else. When the CA merges one profile into
+another, the id of the one that went away keeps working and means the one that stayed; `GET /api/v1/profiles`
+lists the one that stayed.
 
 ### Names an app may ask for
 
@@ -96,8 +103,8 @@ One certificate per call.
 
 | Field | Type | |
 |---|---|---|
-| `trustDomain` | string | Required. With `profile`, a pair from `GET /api/v1/profiles` |
-| `profile` | string | Required |
+| `trustDomainId` | string | Required. With `profileId`, a pair from `GET /api/v1/profiles` |
+| `profileId` | string | Required |
 | `subjectAltNames` | array | Required. 1 to 50 of `{"type", "value"}`. Written to the certificate as sent, in the order sent |
 | `csr` | string | A PKCS #10 request, PEM. The app keeps its private key |
 | `keyAlgorithm` | string | In place of `csr`: the CA makes the key. One of the profile's `keyAlgorithms` |
@@ -119,8 +126,8 @@ gets `CN=<first name>`.
 
 ```json
 {
-  "trustDomain": "Example Test Community",
-  "profile": "UDAP Client",
+  "trustDomainId": "td_3f9a1c2e5b7d4e6f8a0b1c2d3e4f5a6b",
+  "profileId": "prof_7c1d9e2f4a6b4c8d9e0f1a2b3c4d5e6f",
   "subjectAltNames": [ { "type": "uri", "value": "https://app.example.org/client/1" } ],
   "keyAlgorithm": "ECDSA-P256",
   "p12Password": "the app's own password",

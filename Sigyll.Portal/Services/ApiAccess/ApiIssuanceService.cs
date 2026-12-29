@@ -76,11 +76,11 @@ public sealed record EffectiveApiLimits(int CertificatesPerHour, int Certificate
 /// <summary>What an API client sends to ask for a certificate (<c>POST /api/v1/certificates</c>).</summary>
 public sealed class CertificateOrder
 {
-    /// <summary>Required. With <c>profile</c>, a pair from <c>GET /api/v1/profiles</c>.</summary>
-    public string? TrustDomain { get; set; }
+    /// <summary>Required. The trust domain's id (<c>td_...</c>). With <c>profileId</c>, a pair from <c>GET /api/v1/profiles</c>.</summary>
+    public string? TrustDomainId { get; set; }
 
-    /// <summary>Required. The certificate profile, by its name or one of its former names.</summary>
-    public string? Profile { get; set; }
+    /// <summary>Required. The certificate profile's id (<c>prof_...</c>).</summary>
+    public string? ProfileId { get; set; }
 
     /// <summary>Required. 1 to 50 names, written to the certificate as sent, in the order sent.</summary>
     public List<CertificateOrderSan>? SubjectAltNames { get; set; }
@@ -212,12 +212,14 @@ public class ApiIssuanceService(
         var listed = new HashSet<(string TrustDomain, string Profile)>();
         foreach (var grant in grants)
         {
-            if (offered.Find(grant.TrustDomainName, grant.ProfileName) is not var (trustDomain, profile)) continue;
-            // Two grants can mean one profile, when one was made under the name of a profile since merged into it.
-            if (!listed.Add((trustDomain.Name, profile.Name))) continue;
+            if (offered.FindById(grant.TrustDomainId, grant.ProfileId) is not var (trustDomain, profile)) continue;
+            // Two grants can mean one profile, when one is of a profile since merged into the other.
+            if (!listed.Add((trustDomain.Id!, profile.Id!))) continue;
             result.Add(new ApiProfile
             {
+                TrustDomainId = trustDomain.Id!,
                 TrustDomain = trustDomain.Name,
+                ProfileId = profile.Id!,
                 Profile = profile.Name,
                 Description = profile.Description,
                 CertificateType = profile.CertificateType,
@@ -230,12 +232,11 @@ public class ApiIssuanceService(
                 // Null when the CA is too old to say: any key is then put to the CA.
                 AllowedKeys = profile.AllowedKeys,
                 DefaultKey = profile.DefaultKey,
-                // Names of profiles merged into this one: an order under one of them is an order for this profile.
-                FormerNames = profile.FormerNames,
                 UriPrefixes = uriPrefixes,
             });
         }
-        return result;
+        // By what each is called now, which is what the answer shows.
+        return [.. result.OrderBy(p => p.TrustDomain, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Profile, StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <summary>
@@ -258,43 +259,40 @@ public class ApiIssuanceService(
             .FirstOrDefaultAsync(c => c.ClientId == clientId && c.Status == ApiClientStatus.Approved, ct)
             ?? throw new ApiProblemException(403, "client-not-approved", "The client is not approved.");
 
-        // A grant names a trust domain and a profile. When the trust domain was renamed, or the profile merged
-        // into another, at the CA, the grant covers an order under either name; the catalog says which names mean
-        // the same thing.
-        var granted = client.Grants.Any(g => g.TrustDomainName == order.TrustDomain && g.ProfileName == order.Profile);
-        if (!granted && client.Grants.Count > 0)
-        {
-            var offered = await catalog.GetCatalogAsync(ct);
-            granted = client.Grants.Any(g =>
-                offered.SameTrustDomain(g.TrustDomainName, order.TrustDomain) && offered.SameProfile(g.ProfileName, order.Profile));
-        }
+        // A repeat is answered from the record of the first time, before anything is asked of the catalog: what
+        // was issued then stays issued whatever the CA offers, or can say, now.
+        if (await EarlierAsync(db, client.Id, idempotencyKey, now, ct) is { } earlier)
+            return Repeat(earlier, requestHash);
 
-        if (!granted)
+        // The order and the grants refer to the trust domain and the profile by id. The catalog says what the ids
+        // mean now: a profile merged into another answers to both ids, so a grant of either covers an order for either.
+        var offered = await catalog.GetCatalogAsync(ct);
+        if (offered.IsEmpty && client.Grants.Count > 0)
+            throw new ApiProblemException(502, "ca-unavailable", "The CA could not be reached.", "Nothing was issued. Try again later.");
+        if (offered.FindById(order.TrustDomainId!.Trim(), order.ProfileId!.Trim()) is not var (trustDomain, profile)
+            || !client.Grants.Any(g => g.TrustDomainId == trustDomain.Id && ReferenceEquals(offered.ProfileById(g.ProfileId), profile)))
             throw new ApiProblemException(403, "not-granted", "The client may not use this trust domain and profile.",
-                "GET /api/v1/profiles lists what the client may ask for.");
+                "GET /api/v1/profiles lists what the client may ask for, with the trustDomainId and profileId to send.");
 
         var nameRule = ApiNameRule.Of(client.UriPrefixes);
         if (nameRule.FirstRefused(sans.Select(s => (s.Type, s.Value))) is { } refused)
             throw new ApiProblemException(403, ApiNameRule.ProblemCode, "The client may not ask for that name.", nameRule.Refusal(refused));
 
-        // Said here, before a record is made, when the catalog knows; the CA holds every key to the list either way.
-        if (serverMadeKey
-            && (await catalog.GetCatalogAsync(ct)).Find(order.TrustDomain, order.Profile) is var (_, orderedProfile)
-            && !orderedProfile.AllowsKey(order.KeyAlgorithm!))
+        // Said here, before a record is made; the CA holds every key to the list either way.
+        if (serverMadeKey && !profile.AllowsKey(order.KeyAlgorithm!))
             throw new ApiProblemException(400, "key-not-allowed", "The profile does not allow that key.",
-                $"Profile '{orderedProfile.Name}' allows: {string.Join(", ", orderedProfile.AllowedKeys!)}. " +
+                $"Profile '{profile.Name}' allows: {string.Join(", ", profile.AllowedKeys!)}. " +
                 "GET /api/v1/profiles lists each profile's keyAlgorithms.");
-
-        if (await EarlierAsync(db, client.Id, idempotencyKey, now, ct) is { } earlier)
-            return Repeat(earlier, requestHash);
 
         await ApiLimitCheck.DemandAsync(db, limits.Value, client, now, ct);
 
         var record = new ApiCertificate
         {
             ApiClientId = client.Id,
-            TrustDomainName = order.TrustDomain!,
-            ProfileName = order.Profile!,
+            TrustDomainId = trustDomain.Id,
+            ProfileId = profile.Id,
+            TrustDomainName = trustDomain.Name,
+            ProfileName = profile.Name,
             Requester = Clean(order.Requester),
             ServerMadeKey = serverMadeKey,
             KeyAlgorithm = serverMadeKey ? order.KeyAlgorithm!.Trim().ToUpperInvariant() : null,
@@ -321,6 +319,8 @@ public class ApiIssuanceService(
         {
             issued = await ca.IssueForClientAsync(new ClientIssuanceApiRequest
             {
+                TrustDomainId = record.TrustDomainId,
+                ProfileId = record.ProfileId,
                 TrustDomainName = record.TrustDomainName,
                 ProfileName = record.ProfileName,
                 ClientRef = $"{client.ClientId} ('{client.Name}')",
@@ -359,13 +359,7 @@ public class ApiIssuanceService(
             (serverMadeKey ? " with a key made by the CA, returned as a P12" : " from its CSR") +
             (record.Requester is null ? "." : $"; requester: {record.Requester}."));
 
-        var includesRoot = false;
-        if (serverMadeKey)
-        {
-            var offered = await catalog.GetCatalogAsync(CancellationToken.None);
-            includesRoot = offered.TrustDomain(record.TrustDomainName)?.ApiP12IncludesRoot ?? false;
-        }
-        return new CertificateOrderResult(record, issued.Pkcs12Base64, includesRoot, Replayed: false);
+        return new CertificateOrderResult(record, issued.Pkcs12Base64, serverMadeKey && trustDomain.ApiP12IncludesRoot, Replayed: false);
     }
 
     /// <summary>The client's own certificates, newest first: issued and revoked ones unless a status is named.</summary>
@@ -601,8 +595,8 @@ public class ApiIssuanceService(
     /// <summary>Checks the shape of an order and returns its SANs for the CA. The CA checks what they mean.</summary>
     private static List<ApiSanEntry> Validate(CertificateOrder order)
     {
-        if (string.IsNullOrWhiteSpace(order.TrustDomain)) throw Invalid("trustDomain is required.");
-        if (string.IsNullOrWhiteSpace(order.Profile)) throw Invalid("profile is required.");
+        if (string.IsNullOrWhiteSpace(order.TrustDomainId)) throw Invalid("trustDomainId is required: the trust domain's id, as GET /api/v1/profiles gives it.");
+        if (string.IsNullOrWhiteSpace(order.ProfileId)) throw Invalid("profileId is required: the certificate profile's id, as GET /api/v1/profiles gives it.");
         if (order.SubjectAltNames is not { Count: > 0 }) throw Invalid("subjectAltNames needs at least one entry.");
         if (order.SubjectAltNames.Count > 50) throw Invalid("subjectAltNames can hold at most 50 entries.");
         if (order.SubjectAltNames.Any(s => s is null || string.IsNullOrWhiteSpace(s.Type) || string.IsNullOrWhiteSpace(s.Value) || s.Value.Length > 2000))
@@ -636,7 +630,7 @@ public class ApiIssuanceService(
     {
         var canonical = JsonSerializer.Serialize(new
         {
-            order.TrustDomain, order.Profile, order.SubjectAltNames, order.ValidityDays, order.Requester, order.Subject,
+            order.TrustDomainId, order.ProfileId, order.SubjectAltNames, order.ValidityDays, order.Requester, order.Subject,
             order.Csr, order.KeyAlgorithm,
         }, Json);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));

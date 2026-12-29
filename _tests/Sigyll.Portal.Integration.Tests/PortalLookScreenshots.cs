@@ -253,6 +253,24 @@ public class PortalLookScreenshots(PortalApp app)
                     await domains.First.ScrollIntoViewIfNeededAsync();
                     await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-api-client-grants.png") });
 
+                    // A profile is chosen by the name it has and given by its id; it is then listed, and no longer
+                    // there to choose. Taking it away again is the other half of the page.
+                    var testTrust = domains.Filter(new() { HasText = "Test Trust" });
+                    var profiles = testTrust.Locator(".grant-profiles li");
+                    await Assertions.Expect(profiles).ToHaveCountAsync(2);
+                    var profile = member.GetByTestId("grant-profile");
+                    (await profile.Locator("option").AllInnerTextsAsync()).ShouldBe(["Choose", "Internal Server", "mTLS Client"]);
+                    await profile.SelectOptionAsync(new SelectOptionValue { Label = "Internal Server" });
+                    (await profile.InputValueAsync()).ShouldBe("prof_internal-server");
+                    await testTrust.Locator("fluent-button", new() { HasTextRegex = new System.Text.RegularExpressions.Regex(@"^\s*Grant\s*$") }).ClickAsync();
+                    await Assertions.Expect(profiles).ToHaveCountAsync(3);
+                    await Assertions.Expect(member.GetByText("may now issue from 'Internal Server' in 'Test Trust'.")).ToBeVisibleAsync();
+                    await Assertions.Expect(profile.Locator("option")).ToHaveCountAsync(2);
+                    var added = profiles.Filter(new() { HasText = "Internal Server" });
+                    await added.Locator("fluent-button").ClickAsync();
+                    await Assertions.Expect(profiles).ToHaveCountAsync(2);
+                    await Assertions.Expect(added).ToHaveCountAsync(0);
+
                     // An app's client ID has a Copy button that puts it on the clipboard and says so.
                     await member.Context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
                     var copy = member.Locator("[data-testid='api-client-row'] [data-copy]").First;
@@ -645,15 +663,23 @@ public class PortalLookScreenshots(PortalApp app)
 
         // What the app may issue from, and two certificates it asked for: one in use, one revoked.
         var db = scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Data.PortalDbContext>();
-        foreach (var (trustDomain, profile) in new[] { ("Test Trust", "UDAP Client"), ("Test Trust", "TLS Server"), ("Partner Sandbox", "UDAP Client") })
+        // Partner Sandbox is not in the CA's catalog: its grant is shown under the name it was made with, as no longer offered.
+        foreach (var (trustDomainId, trustDomain, profileId, profile) in new[]
+        {
+            (TestTrustId, "Test Trust", UdapClientId, "UDAP Client"),
+            (TestTrustId, "Test Trust", ServerId, "TLS Server"),
+            ("td_partner-sandbox", "Partner Sandbox", UdapClientId, "UDAP Client"),
+        })
             db.ApiClientGrants.Add(new Sigyll.Portal.Data.Entities.ApiClientGrant
             {
-                ApiClientId = approved.Id, TrustDomainName = trustDomain, ProfileName = profile,
+                ApiClientId = approved.Id, TrustDomainId = trustDomainId, ProfileId = profileId,
+                TrustDomainName = trustDomain, ProfileName = profile,
                 GrantedBy = email, GrantedAt = DateTime.UtcNow,
             });
         Sigyll.Portal.Data.Entities.ApiCertificate Asked(string serial, bool serverMadeKey) => new()
         {
-            ApiClientId = approved.Id, TrustDomainName = "Test Trust", ProfileName = "UDAP Client",
+            ApiClientId = approved.Id, TrustDomainId = TestTrustId, ProfileId = UdapClientId,
+            TrustDomainName = "Test Trust", ProfileName = "UDAP Client",
             Requester = "someone@example.test", ServerMadeKey = serverMadeKey, KeyAlgorithm = serverMadeKey ? "ECDSA-P256" : "RSA-2048",
             Subject = "CN=https://fhir.example.test/r4", SubjectAltNames = """[{"type":"uri","value":"https://fhir.example.test/r4"}]""",
             Status = Sigyll.Portal.Data.Entities.ApiCertificateStatus.Issued, SerialNumber = serial,
@@ -671,7 +697,8 @@ public class PortalLookScreenshots(PortalApp app)
         untrusted.RecipeFault = Sigyll.Contracts.RecipeFaultCodes.Untrusted;
         untrusted.RecipeRun = new Sigyll.Portal.Data.Entities.ApiRecipeRun
         {
-            ApiClientId = approved.Id, TrustDomainName = "Test Trust", RecipeName = "Client test set",
+            ApiClientId = approved.Id, TrustDomainId = TestTrustId, RecipeId = TestSetId,
+            TrustDomainName = "Test Trust", RecipeName = "Client test set",
             Status = Sigyll.Portal.Data.Entities.ApiRecipeRunStatus.Completed, Asked = 1, Made = 1, CreatedAt = DateTime.UtcNow,
         };
         db.ApiCertificates.AddRange(
@@ -679,22 +706,33 @@ public class PortalLookScreenshots(PortalApp app)
         await db.SaveChangesAsync();
     }
 
-    /// <summary>The usual catalog, with a recipe offered in its trust domain, which makes keys for API clients.</summary>
+    private const string TestTrustId = "td_test-trust";
+    private const string UdapClientId = "prof_udap-client";
+    private const string ServerId = "prof_tls-server";
+    private const string TestSetId = "rcp_client-test-set";
+
+    /// <summary>The usual catalog, with ids, and a recipe offered in its trust domain, which makes keys for API clients.</summary>
     private static Sigyll.Contracts.CatalogResponse CatalogWithARecipe()
     {
         var catalog = Requests.CatalogueCa.Catalog;
+        foreach (var profile in catalog.Profiles)
+            profile.Id = "prof_" + profile.Name.ToLowerInvariant().Replace(' ', '-');
+        catalog.TrustDomains[0].Id = TestTrustId;
+        catalog.TrustDomains[0].ProfileIds = [.. catalog.Profiles.Select(p => p.Id!)];
+        catalog.TrustDomains[0].ProfileNames = [.. catalog.Profiles.Select(p => p.Name)];
+        catalog.TrustDomains[0].RecipeIds = [TestSetId];
         catalog.TrustDomains[0].ApiSoftwareP12 = true;
         catalog.TrustDomains[0].RecipeNames = ["Client test set"];
         catalog.Recipes =
         [
             new Sigyll.Contracts.CatalogRecipe
             {
-                Name = "Client test set",
+                Id = TestSetId, Name = "Client test set",
                 Entries =
                 [
-                    new() { Label = "good-ec", ProfileName = Requests.CatalogueCa.UdapClient, KeyAlgorithm = "ECDSA-P256", ValidityDays = 365 },
-                    new() { Label = "expired", ProfileName = Requests.CatalogueCa.UdapClient, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30, Fault = "expired" },
-                    new() { Label = "revoked", ProfileName = Requests.CatalogueCa.UdapClient, KeyAlgorithm = "RSA-2048", ValidityDays = 365, Fault = "revoked" },
+                    new() { Label = "good-ec", ProfileId = UdapClientId, ProfileName = Requests.CatalogueCa.UdapClient, KeyAlgorithm = "ECDSA-P256", ValidityDays = 365 },
+                    new() { Label = "expired", ProfileId = UdapClientId, ProfileName = Requests.CatalogueCa.UdapClient, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30, Fault = "expired" },
+                    new() { Label = "revoked", ProfileId = UdapClientId, ProfileName = Requests.CatalogueCa.UdapClient, KeyAlgorithm = "RSA-2048", ValidityDays = 365, Fault = "revoked" },
                 ],
             },
         ];

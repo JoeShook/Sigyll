@@ -26,6 +26,8 @@ public class ApiSampleTests(PortalApp app)
 {
     private const string Software = FakeIssuingCa.SoftwareTrust;
     private const string Client = FakeIssuingCa.ClientProfile;
+    private const string SoftwareId = FakeIssuingCa.SoftwareTrustId;
+    private const string ClientProfileId = FakeIssuingCa.ClientProfileId;
     private const string Name = "https://fhir.example.test/sample/1";
 
     private static async Task<PortalApiClient> SampleAsync(ApiIssuanceHost host, ECDsa key, params (string, string)[] grants)
@@ -40,16 +42,17 @@ public class ApiSampleTests(PortalApp app)
     {
         await using var host = new ApiIssuanceHost(app);
         using var appKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        using var sample = await SampleAsync(host, appKey, (Software, Client));
+        using var sample = await SampleAsync(host, appKey, (SoftwareId, ClientProfileId));
 
         var profiles = await sample.ProfilesAsync();
-        profiles.GetProperty("profiles").EnumerateArray()
-            .ShouldContain(p => p.GetProperty("trustDomain").GetString() == Software && p.GetProperty("profile").GetString() == Client);
+        // An app finds what it wants by name once, and from then on keeps and sends the ids.
+        var offered = profiles.GetProperty("profiles").EnumerateArray()
+            .Single(p => p.GetProperty("trustDomain").GetString() == Software && p.GetProperty("profile").GetString() == Client);
 
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var order = new
         {
-            trustDomain = Software, profile = Client,
+            trustDomainId = offered.GetProperty("trustDomainId").GetString(), profileId = offered.GetProperty("profileId").GetString(),
             subjectAltNames = new[] { new { type = "uri", value = Name } },
             csr = Csr.For(key, Name),
         };
@@ -82,18 +85,19 @@ public class ApiSampleTests(PortalApp app)
     public async Task TheSample_RunsARecipe_AndReadsTheZip()
     {
         await using var host = new ApiIssuanceHost(app);
-        await host.CaOffersRecipesAsync(Software, FakeIssuingCa.TestSet);
+        await host.CaOffersRecipesAsync(SoftwareId, FakeIssuingCa.TestSetId);
         using var appKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var (client, _) = await host.RegisterAsync(appKey);
-        await host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Id, Software, FakeIssuingCa.TestSet));
+        await host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Id, SoftwareId, FakeIssuingCa.TestSetId));
         using var sample = new PortalApiClient(host.Plain(), new Uri("https://localhost/"), client.ClientId, appKey);
 
         var recipes = await sample.RecipesAsync();
-        recipes.GetProperty("recipes").EnumerateArray().ShouldContain(r => r.GetProperty("recipe").GetString() == FakeIssuingCa.TestSet);
+        var recipe = recipes.GetProperty("recipes").EnumerateArray().Single(r => r.GetProperty("recipe").GetString() == FakeIssuingCa.TestSet);
 
         var run = await sample.RunRecipeAsync(new
         {
-            trustDomain = Software, recipe = FakeIssuingCa.TestSet, p12Password = "a-password-the-app-chose",
+            trustDomainId = recipe.GetProperty("trustDomainId").GetString(), recipeId = recipe.GetProperty("recipeId").GetString(),
+            p12Password = "a-password-the-app-chose",
             subjectAltNames = new[] { new { type = "uri", value = Name } },
         }, idempotencyKey: "sample-run-1");
 
@@ -113,7 +117,7 @@ public class ApiSampleTests(PortalApp app)
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var refused = await Should.ThrowAsync<PortalApiException>(() => sample.OrderAsync(new
         {
-            trustDomain = Software, profile = Client,
+            trustDomainId = SoftwareId, profileId = ClientProfileId,
             subjectAltNames = new[] { new { type = "uri", value = Name } },
             csr = Csr.For(key, Name),
         }));
