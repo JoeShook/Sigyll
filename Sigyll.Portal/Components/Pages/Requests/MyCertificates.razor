@@ -13,6 +13,8 @@
         <h1>Certificates</h1>
         <p class="home-who">Every certificate this portal has issued to you.</p>
     </div>
+    <FluentAnchorButton Href="requests/new" Appearance="ButtonAppearance.Primary"
+                  IconStart="@(new Icons.Regular.Size20.AddCircle())">Request a certificate</FluentAnchorButton>
 </header>
 
 @if (_current is null || _past is null)
