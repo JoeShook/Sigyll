@@ -9,6 +9,7 @@
 @using Sigyll.Portal.Data.Entities
 @using Sigyll.Portal.Services
 @inject PortalDbContext Db
+@inject CatalogService Catalog
 @inject AuthenticationStateProvider AuthState
 
 <PageTitle>Requests</PageTitle>
@@ -36,8 +37,8 @@ else
     <FluentDataGrid Items="@_requests.AsQueryable()" GridTemplateColumns="0.5fr 2fr 1.2fr 1.2fr 10.5rem 1.2fr 0.6fr">
         <PropertyColumn Property="@(r => r.Id)" Title="#" Sortable="true" />
         <PropertyColumn Property="@(r => r.SubjectDn)" Title="Subject" />
-        <PropertyColumn Property="@(r => r.ProfileName)" Title="Certificate Profile" />
-        <PropertyColumn Property="@(r => r.TrustDomainName)" Title="Trust domain" />
+        <TemplateColumn Title="Certificate Profile">@_catalog.NameOf(context).Profile</TemplateColumn>
+        <TemplateColumn Title="Trust domain">@_catalog.NameOf(context).TrustDomain</TemplateColumn>
         <TemplateColumn Title="Status">
             <span class="state state-@RequestWording.Tone(context.Status)">@RequestWording.Label(context.Status)</span>
         </TemplateColumn>
@@ -52,11 +53,14 @@ else
 
 @code {
     private List<CertificateRequest>? _requests;
+    /// <summary>What the CA offers now: a request shows the names its trust domain and profile have today.</summary>
+    private Sigyll.Contracts.CatalogResponse _catalog = new();
 
     protected override async Task OnInitializedAsync()
     {
         var state = await AuthState.GetAuthenticationStateAsync();
         var userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
+        _catalog = await Catalog.GetCatalogAsync();
         _requests = await Db.CertificateRequests
             .Where(r => r.RequesterId == userId)
             .OrderByDescending(r => r.Id)

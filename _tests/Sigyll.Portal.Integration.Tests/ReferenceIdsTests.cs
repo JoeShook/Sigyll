@@ -12,17 +12,17 @@ using Microsoft.EntityFrameworkCore;
 using Sigyll.Contracts;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
+using Sigyll.Portal.Integration.Tests.ApiAccess;
 using Sigyll.Portal.Services;
-using Sigyll.Portal.Services.ApiAccess;
 
-namespace Sigyll.Portal.Integration.Tests.ApiAccess;
+namespace Sigyll.Portal.Integration.Tests;
 
 /// <summary>
 /// Rows from before the CA's ids get them from the names they have, once: which name finds which id, what is left
-/// without one and gives nothing, and grants that turn out to be the same grant.
+/// without one and gives nothing, and grants or an organization's trust domains that turn out to be the same one.
 /// </summary>
 [Collection(PortalAppCollection.Name)]
-public class ApiReferenceIdsTests(PortalApp app)
+public class ReferenceIdsTests(PortalApp app)
 {
     private const string SoftwareId = FakeIssuingCa.SoftwareTrustId;
     private const string ClientProfileId = FakeIssuingCa.ClientProfileId;
@@ -58,7 +58,7 @@ public class ApiReferenceIdsTests(PortalApp app)
     private static async Task<(int Filled, int Left)> FillAsync(ApiIssuanceHost host)
     {
         var catalog = await host.WithAsync<CatalogService, CatalogResponse>(c => c.GetCatalogAsync());
-        return await host.WithAsync<PortalDbContext, (int, int)>(db => ApiReferenceIds.FillAsync(db, catalog));
+        return await host.WithAsync<PortalDbContext, (int, int)>(db => ReferenceIds.FillAsync(db, catalog));
     }
 
     private static Task SaveAsync(ApiIssuanceHost host, params object[] rows) => host.WithAsync<PortalDbContext>(async db =>
@@ -220,12 +220,109 @@ public class ApiReferenceIdsTests(PortalApp app)
     }
 
     [Fact]
+    public async Task ARequestAndAnAcmeOrder_GetTheIdsOfWhatTheirNamesMean_NowOrBefore()
+    {
+        await using var host = await HostAsync();
+        var (_, leftBefore) = await FillAsync(host);
+        var requester = $"requester-{Guid.NewGuid():N}";
+        var account = new AcmeAccount { Id = Guid.NewGuid(), KeyThumbprint = Guid.NewGuid().ToString("N"), KeyJson = "{}" };
+        (string TrustDomain, string Profile)[] named =
+        [
+            (SoftwareNow, FakeIssuingCa.ServerProfile),
+            (SoftwareThen, MergedProfile),
+            (Retired, Client),
+            ("Gone Trust", Client),
+            ("Gone Trust", "Gone profile"),
+        ];
+        await SaveAsync(host, account);
+        foreach (var (trustDomain, profile) in named)
+        {
+            await SaveAsync(host,
+                new CertificateRequest
+                {
+                    RequesterId = requester, TrustDomainName = trustDomain, ProfileName = profile, SubjectDn = "CN=older.example.test",
+                    CsrPem = "-----BEGIN CERTIFICATE REQUEST-----", Status = RequestStatus.Rejected,
+                },
+                new AcmeOrder
+                {
+                    Id = Guid.NewGuid(), AccountId = account.Id, TrustDomainName = trustDomain, ProfileName = profile,
+                    Status = AcmeOrderStatus.Invalid, CreatedAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow,
+                });
+        }
+
+        // Of each kind, four have a name the CA knows and two are left with an id missing.
+        (await FillAsync(host)).ShouldBe((8, leftBefore + 4));
+
+        (string?, string?, string, string)[] expected =
+        [
+            (SoftwareId, ServerProfileId, SoftwareNow, FakeIssuingCa.ServerProfile),
+            (SoftwareId, ClientProfileId, SoftwareThen, MergedProfile),
+            (RetiredId, ClientProfileId, Retired, Client),
+            (null, ClientProfileId, "Gone Trust", Client),
+            (null, null, "Gone Trust", "Gone profile"),
+        ];
+        async Task ShouldBeAsExpectedAsync()
+        {
+            var requests = await host.WithAsync<PortalDbContext, List<CertificateRequest>>(db =>
+                db.CertificateRequests.AsNoTracking().Where(r => r.RequesterId == requester).ToListAsync());
+            requests.Select(r => (r.TrustDomainId, r.ProfileId, r.TrustDomainName, r.ProfileName)).ShouldBe(expected, ignoreOrder: true);
+            var orders = await host.WithAsync<PortalDbContext, List<AcmeOrder>>(db =>
+                db.AcmeOrders.AsNoTracking().Where(o => o.AccountId == account.Id).ToListAsync());
+            orders.Select(o => (o.TrustDomainId, o.ProfileId, o.TrustDomainName, o.ProfileName)).ShouldBe(expected, ignoreOrder: true);
+        }
+        await ShouldBeAsExpectedAsync();
+
+        (await FillAsync(host)).ShouldBe((0, leftBefore + 4));
+        await ShouldBeAsExpectedAsync();
+    }
+
+    [Fact]
+    public async Task AnOrganizationsTrustDomains_GetTheirIds_WhateverTheCase_AndOneItHasTwiceBecomesOne()
+    {
+        await using var host = await HostAsync();
+        var (_, leftBefore) = await FillAsync(host);
+        var listed = new Organization { Name = $"Listed {Guid.NewGuid():N}" };
+        var since = new Organization { Name = $"Since {Guid.NewGuid():N}" };
+        await SaveAsync(host, listed, since);
+        static OrganizationTrustDomain Held(Organization organization, string name, string? id = null) =>
+            new() { OrganizationId = organization.Id, TrustDomainName = name, TrustDomainId = id };
+        await SaveAsync(host,
+            // The name of then and of now, typed as people type: one trust domain.
+            Held(listed, SoftwareThen.ToLowerInvariant()),
+            Held(listed, SoftwareNow.ToUpperInvariant()),
+            Held(listed, FakeIssuingCa.CsrTrust),
+            Held(listed, "Gone Trust"),
+            // An older row, and the same trust domain given again by id before the older one got its id.
+            Held(since, SoftwareThen),
+            Held(since, SoftwareNow, SoftwareId));
+        async Task<List<(int Id, string? TrustDomainId, string Name)>> OfAsync(Organization organization) =>
+            [.. (await host.WithAsync<PortalDbContext, List<OrganizationTrustDomain>>(db =>
+                db.OrganizationTrustDomains.AsNoTracking().Where(t => t.OrganizationId == organization.Id).OrderBy(t => t.Id).ToListAsync()))
+                .Select(t => (t.Id, t.TrustDomainId, t.TrustDomainName))];
+        var (firstListed, firstSince) = ((await OfAsync(listed))[0].Id, (await OfAsync(since))[0].Id);
+
+        (await FillAsync(host)).ShouldBe((4, leftBefore + 1));
+
+        var kept = await OfAsync(listed);
+        kept.Select(t => (t.TrustDomainId, t.Name)).ShouldBe(
+            [(SoftwareId, SoftwareThen.ToLowerInvariant()), (FakeIssuingCa.CsrTrustId, FakeIssuingCa.CsrTrust), (null, "Gone Trust")]);
+        kept[0].Id.ShouldBe(firstListed);
+        // Each organization holds its own: what one has twice takes nothing from another.
+        (await OfAsync(since)).ShouldBe([(firstSince, SoftwareId, SoftwareThen)]);
+
+        (await FillAsync(host)).ShouldBe((0, leftBefore + 1));
+        (await OfAsync(listed)).ShouldBe(kept);
+    }
+
+    [Fact]
     public async Task APortalThatStarts_GivesOlderRowsTheirIds()
     {
         await using var before = new ApiIssuanceHost(app);
         await before.ReferenceIdsFilledAsync();
         var client = await before.ClientAsync();
-        await SaveAsync(before, Grant(client, FakeIssuingCa.SoftwareTrust, Client));
+        var organization = new Organization { Name = $"Older {Guid.NewGuid():N}" };
+        organization.TrustDomains.Add(new OrganizationTrustDomain { TrustDomainName = FakeIssuingCa.SoftwareTrust });
+        await SaveAsync(before, Grant(client, FakeIssuingCa.SoftwareTrust, Client), organization);
 
         await using var started = new ApiIssuanceHost(app);
         await started.ReferenceIdsFilledAsync();
@@ -233,5 +330,7 @@ public class ApiReferenceIdsTests(PortalApp app)
         var grant = (await GrantsAsync(started, client)).ShouldHaveSingleItem();
         (grant.TrustDomainId, grant.ProfileId).ShouldBe((SoftwareId, ClientProfileId));
         (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").GetArrayLength().ShouldBe(1);
+        (await started.WithAsync<PortalDbContext, OrganizationTrustDomain>(db =>
+            db.OrganizationTrustDomains.AsNoTracking().SingleAsync(t => t.OrganizationId == organization.Id))).TrustDomainId.ShouldBe(SoftwareId);
     }
 }

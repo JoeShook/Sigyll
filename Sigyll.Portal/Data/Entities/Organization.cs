@@ -23,8 +23,8 @@ public class Organization
     /// <summary>Semicolon-delimited DNS domains this org has been validated to control.</summary>
     public string? ValidatedDomains { get; set; }
 
-    /// <summary>Semicolon-delimited trust-domain names this org is authorized to request under.</summary>
-    public string? AuthorizedTrustDomains { get; set; }
+    /// <summary>The trust domains this org is authorized to request under.</summary>
+    public ICollection<OrganizationTrustDomain> TrustDomains { get; set; } = new List<OrganizationTrustDomain>();
 
     public bool Enabled { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

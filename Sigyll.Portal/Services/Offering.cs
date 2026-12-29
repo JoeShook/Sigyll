@@ -18,10 +18,13 @@ namespace Sigyll.Portal.Services;
 /// </summary>
 public sealed record Offering(CatalogProfile Profile)
 {
+    /// <summary>The profile's id: what a request for this kind of certificate says, and what the request page's address carries.</summary>
+    public string Id => Profile.Id!;
+
     public string Name => Profile.Name;
 
-    /// <summary>The trust domains a certificate of this kind can be requested in, by name.</summary>
-    public IReadOnlyList<string> TrustDomains { get; init; } = [];
+    /// <summary>The trust domains a certificate of this kind can be requested in, ordered by name.</summary>
+    public IReadOnlyList<CatalogTrustDomain> TrustDomains { get; init; } = [];
 
     public string? Description => string.IsNullOrWhiteSpace(Profile.Description) ? null : Profile.Description.Trim();
 
@@ -73,8 +76,8 @@ public sealed record Offering(CatalogProfile Profile)
 
     /// <summary>Every profile at least one trust domain offers; a profile no trust domain offers cannot be requested.</summary>
     public static IReadOnlyList<Offering> From(CatalogResponse catalog) =>
-        catalog.Profiles.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(p => new Offering(p) { TrustDomains = catalog.TrustDomainsOffering(p).Select(t => t.Name).ToList() })
+        catalog.Profiles.Where(p => p.Id is not null).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(p => new Offering(p) { TrustDomains = catalog.TrustDomainsOffering(p).Where(t => t.Id is not null).ToList() })
             .Where(o => o.TrustDomains.Count > 0)
             .ToList();
 }

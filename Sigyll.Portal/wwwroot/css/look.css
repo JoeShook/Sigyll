@@ -1140,6 +1140,8 @@ body[data-theme="dark"] .state {
     margin-bottom: 0.3rem;
     overflow-wrap: anywhere;
 }
+.grant-profiles li fluent-button { flex-shrink: 0; white-space: nowrap; overflow-wrap: normal; }
+.grant-profiles li .state { margin-left: 0.4rem; }
 .grant-form {
     display: flex;
     flex-wrap: wrap;

@@ -50,9 +50,10 @@ public class PortalLookScreenshots(PortalApp app)
         ("certificates", "/certificates"),
         ("about", "/about"),
         ("new-request", "/requests/new"),
-        ("new-request-chosen", "/requests/new?profile=TLS%20Server"),
+        ("new-request-chosen", "/requests/new?profile=prof_tls-server"),
         ("my-requests", "/requests"),
         ("ra-queue", "/ra/queue"),
+        ("organizations", "/ra/organizations"),
         ("exchange-purposes", "/ra/exchange-purposes"),
         ("api-access", "/api-access"),
         ("api-clients", "/ra/api-clients"),
@@ -116,6 +117,7 @@ public class PortalLookScreenshots(PortalApp app)
         // Someone who has asked for nothing yet: their home says how to start.
         var newcomer = $"new-{Guid.NewGuid():N}@example.test";
         await app.CreateUserAsync(newcomer);
+        await SeedOrganizationsAsync(email, newcomer);
         await MakeSignInKeyAsync(email);
         await MakeCaCallKeyAsync(email);
 
@@ -236,6 +238,47 @@ public class PortalLookScreenshots(PortalApp app)
                         await Assertions.Expect(button).ToContainTextAsync("Copied");
                         (await member.EvaluateAsync<string>("navigator.clipboard.readText()")).ShouldBe(await button.GetAttributeAsync("data-copy"));
                     }
+                }
+                if (Wanted($"{shape}-{theme}-organization-added"))
+                {
+                    // Staff add an organization, choose a trust domain for it by the name it has, and add a person.
+                    await member.GotoAsync("/ra/organizations");
+                    // The page is drawn again when its circuit starts; wait for that before typing.
+                    await member.WaitForTimeoutAsync(2000);
+                    var name = $"Added {shape} {theme} {Guid.NewGuid():N}";
+                    await TypeIntoInputAsync(member.Locator("#organization-name"), name);
+                    await member.Locator("#organization-add").ClickAsync();
+                    await Assertions.Expect(member.GetByTestId("organization-message")).ToContainTextAsync($"'{name}' is added.");
+                    var added = member.Locator($"section[aria-label='{name}']");
+
+                    await added.GetByTestId("organization-trust-domain-choice").SelectOptionAsync(new SelectOptionValue { Label = "Test Trust" });
+                    (await added.GetByTestId("organization-trust-domain-choice").InputValueAsync()).ShouldBe(TestTrustId);
+                    await added.Locator("fluent-button", new() { HasText = "Authorize" }).ClickAsync();
+                    await Assertions.Expect(added.GetByTestId("organization-trust-domain")).ToContainTextAsync("Test Trust");
+                    await Assertions.Expect(added.GetByTestId("organization-trust-domains")).ToContainTextAsync("It has every trust domain the CA offers.");
+
+                    await TypeIntoInputAsync(added.Locator("fluent-text-input"), newcomer);
+                    await added.Locator("fluent-button", new() { HasText = "Add the person" }).ClickAsync();
+                    await Assertions.Expect(added.GetByTestId("organization-member")).ToContainTextAsync(newcomer);
+                    // Adding the same person again is refused, and the page says why.
+                    await TypeIntoInputAsync(added.Locator("fluent-text-input"), newcomer);
+                    await added.Locator("fluent-button", new() { HasText = "Add the person" }).ClickAsync();
+                    await Assertions.Expect(member.GetByTestId("organization-error")).ToContainTextAsync("is already in");
+
+                    // Nothing on the page is wider than the screen.
+                    (await member.EvaluateAsync<string[]>(
+                        """
+                        () => [...document.querySelectorAll('main section, main section *')]
+                            .filter(e => e.getBoundingClientRect().right > window.innerWidth + 1)
+                            .map(e => `${e.tagName} ${e.textContent.trim().slice(0, 40)}`)
+                        """)).ShouldBeEmpty();
+                    await added.ScrollIntoViewIfNeededAsync();
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-organization-added.png") });
+                    var seeded = member.Locator("section[aria-label='Example Clinic']").First;
+                    await Assertions.Expect(seeded.GetByTestId("organization-trust-domain")).ToHaveCountAsync(2);
+                    await Assertions.Expect(seeded.GetByTestId("organization-member")).ToHaveCountAsync(2);
+                    await seeded.ScrollIntoViewIfNeededAsync();
+                    await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-organization-seeded.png") });
                 }
                 if (Wanted($"{shape}-{theme}-api-client-grants"))
                 {
@@ -545,7 +588,7 @@ public class PortalLookScreenshots(PortalApp app)
     /// </summary>
     private static async Task EverySelectOpensInFullAsync(IPage page)
     {
-        foreach (var (path, first) in new (string, string?)[] { ("/ra/staff", null), ("/requests/new?profile=TLS%20Server", "Add a name") })
+        foreach (var (path, first) in new (string, string?)[] { ("/ra/staff", null), ("/requests/new?profile=prof_tls-server", "Add a name") })
         {
             await page.GotoAsync(path);
             await page.WaitForTimeoutAsync(2500);
@@ -572,6 +615,23 @@ public class PortalLookScreenshots(PortalApp app)
                 await page.Keyboard.PressAsync("Escape");
             }
         }
+    }
+
+    /// <summary>
+    /// Two organizations for the Organizations page: one with these people and two trust domains, one of which the
+    /// CA no longer has, and one with nothing yet.
+    /// </summary>
+    private async Task SeedOrganizationsAsync(params string[] people)
+    {
+        var clinic = new Sigyll.Portal.Data.Entities.Organization { Name = "Example Clinic" };
+        foreach (var person in people)
+            clinic.Memberships.Add(new Sigyll.Portal.Data.Entities.OrganizationMembership { UserId = (await app.FindUserAsync(person))!.Id });
+        foreach (var (id, name) in new[] { (TestTrustId, "Test Trust"), ("td_partner-sandbox", "Partner Sandbox") })
+            clinic.TrustDomains.Add(new Sigyll.Portal.Data.Entities.OrganizationTrustDomain { TrustDomainId = id, TrustDomainName = name });
+        using var scope = app.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Data.PortalDbContext>();
+        db.Organizations.AddRange(clinic, new Sigyll.Portal.Data.Entities.Organization { Name = "Example Laboratory" });
+        await db.SaveChangesAsync();
     }
 
     /// <summary>Certificates and requests of the account's own, for its home and Certificates pages to show.</summary>

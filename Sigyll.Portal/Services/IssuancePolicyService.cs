@@ -34,10 +34,15 @@ public class IssuancePolicyService
         if (profile is null)
             return new PolicyDecision(PolicyDecisionKind.Denied, "Unknown or unavailable profile.");
 
+        // Said on every request a person reviews, for the RA's context.
+        var membershipNote = requesterAuthorizedForTrustDomain
+            ? "requester is authorized for the trust domain"
+            : "requester is not yet authorized for the trust domain";
+
         // Profiles explicitly flagged for RA always require human review (e.g. UDAP client certs).
         if (profile.RequiresRaApproval)
             return new PolicyDecision(PolicyDecisionKind.RequiresRaApproval,
-                $"Profile '{profile.Name}' requires Registration Authority approval.");
+                $"Profile '{profile.Name}' requires Registration Authority approval ({membershipNote}).");
 
         // TLS server certs with DNS SANs can auto-issue after domain validation — regardless of
         // org membership (domain control is the proof, as with ACME).
@@ -50,10 +55,7 @@ public class IssuancePolicyService
                 "TLS server certificate with DNS SANs — eligible for domain-validated auto-issue.",
                 ValidationMethod: "http-01");
 
-        // Everything else is reviewed by a human. Note membership in the reason for the RA's context.
-        var membershipNote = requesterAuthorizedForTrustDomain
-            ? "requester is authorized for the trust domain"
-            : "requester is not yet authorized for the trust domain";
+        // Everything else is reviewed by a human.
         return new PolicyDecision(PolicyDecisionKind.RequiresRaApproval,
             $"Manual RA review required ({membershipNote}).");
     }

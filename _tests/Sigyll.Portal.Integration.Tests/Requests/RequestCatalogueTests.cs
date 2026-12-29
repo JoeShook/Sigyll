@@ -31,28 +31,37 @@ public sealed class CatalogueCa(CatalogResponse? catalog = null) : HttpMessageHa
     public const string Server = "TLS Server";
     public const string ReviewedServer = "Internal Server";
     public const string UdapClient = "UDAP Client";
+    public const string MtlsClient = "mTLS Client";
+
+    public const string TrustDomainId = "td_test-trust";
+    public const string PartnerId = "td_partner-trust";
+    public const string RetiredId = "td_retired-trust";
+    public const string ServerId = "prof_tls-server";
+    public const string ReviewedServerId = "prof_internal-server";
+    public const string UdapClientId = "prof_udap-client";
+    public const string MtlsClientId = "prof_mtls-client";
 
     public static CatalogResponse Catalog => new()
     {
-        TrustDomains = [new CatalogTrustDomain { Name = TrustDomain, Enabled = true }],
+        TrustDomains = [new CatalogTrustDomain { Id = TrustDomainId, Name = TrustDomain, Enabled = true }],
         Profiles =
         [
             new CatalogProfile
             {
-                Name = UdapClient, Description = "For an app that registers with a FHIR server through UDAP.",
+                Id = UdapClientId, Name = UdapClient, Description = "For an app that registers with a FHIR server through UDAP.",
                 CertificateType = "EndEntityClient", AllowedSanTypes = "URI", RequiresRaApproval = true, ValidityDays = 365,
             },
             new CatalogProfile
             {
-                Name = Server, Description = "A server certificate for HTTPS.",
+                Id = ServerId, Name = Server, Description = "A server certificate for HTTPS.",
                 CertificateType = "EndEntityServer", AllowedSanTypes = "DNS", AllowAutoIssue = true, ValidityDays = 90,
             },
             new CatalogProfile
             {
-                Name = ReviewedServer, CertificateType = "EndEntityServer", AllowedSanTypes = "DNS;IPAddress",
+                Id = ReviewedServerId, Name = ReviewedServer, CertificateType = "EndEntityServer", AllowedSanTypes = "DNS;IPAddress",
                 AllowAutoIssue = true, RequiresRaApproval = true, ValidityDays = 730,
             },
-            new CatalogProfile { Name = "mTLS Client", CertificateType = "EndEntityClient", AllowedSanTypes = "DNS;URI" },
+            new CatalogProfile { Id = MtlsClientId, Name = MtlsClient, CertificateType = "EndEntityClient", AllowedSanTypes = "DNS;URI" },
         ],
     };
 
@@ -68,9 +77,21 @@ public sealed class CatalogueCa(CatalogResponse? catalog = null) : HttpMessageHa
             var catalog = Catalog;
             catalog.TrustDomains =
             [
-                new CatalogTrustDomain { Name = TrustDomain, Enabled = true, ProfileNames = [UdapClient, ReviewedServer] },
-                new CatalogTrustDomain { Name = Partner, Enabled = true, ProfileNames = [Server, ReviewedServer] },
-                new CatalogTrustDomain { Name = Retired, Enabled = false, ProfileNames = ["mTLS Client", Server] },
+                new CatalogTrustDomain
+                {
+                    Id = TrustDomainId, Name = TrustDomain, Enabled = true,
+                    ProfileIds = [UdapClientId, ReviewedServerId], ProfileNames = [UdapClient, ReviewedServer],
+                },
+                new CatalogTrustDomain
+                {
+                    Id = PartnerId, Name = Partner, Enabled = true,
+                    ProfileIds = [ServerId, ReviewedServerId], ProfileNames = [Server, ReviewedServer],
+                },
+                new CatalogTrustDomain
+                {
+                    Id = RetiredId, Name = Retired, Enabled = false,
+                    ProfileIds = [MtlsClientId, ServerId], ProfileNames = [MtlsClient, Server],
+                },
             ];
             return catalog;
         }
@@ -111,7 +132,7 @@ public class RequestCatalogueTests(PortalApp app)
         groups[1].ShouldContain("For a server");
         groups[1].ShouldContain(CatalogueCa.Server);
         groups[1].ShouldContain("A server certificate for HTTPS.");
-        groups[1].ShouldContain("requests/new?profile=TLS%20Server");
+        groups[1].ShouldContain($"requests/new?profile={CatalogueCa.ServerId}\"");
         groups[1].ShouldContain("Issued on domain proof");
         groups[1].ShouldContain("Valid 90 days. Names: DNS.");
         groups[1].ShouldContain(CatalogueCa.ReviewedServer);
@@ -133,7 +154,7 @@ public class RequestCatalogueTests(PortalApp app)
         await using var portal = Portal();
         using var browser = await SignedInAsync(portal);
 
-        var page = await Browser.GetAsync(browser, "/requests/new?profile=" + Uri.EscapeDataString(CatalogueCa.UdapClient));
+        var page = await Browser.GetAsync(browser, "/requests/new?profile=" + CatalogueCa.UdapClientId);
 
         page.Status.ShouldBe(HttpStatusCode.OK);
         var start = page.Html.IndexOf("data-testid=\"request-chosen\"", StringComparison.Ordinal);
@@ -149,16 +170,20 @@ public class RequestCatalogueTests(PortalApp app)
         page.Html.ShouldNotContain("data-testid=\"catalogue-group\"");
     }
 
-    [Fact]
-    public async Task AKindThePortalDoesNotOffer_GetsTheListAgain_AndIsToldSo()
+    [Theory]
+    [InlineData("prof_no-such-profile")]
+    // The name of a kind that is on offer: the address goes by the id, so a name finds nothing.
+    [InlineData(CatalogueCa.UdapClient)]
+    public async Task AKindThePortalDoesNotOffer_GetsTheListAgain_AndIsToldSo(string profile)
     {
         await using var portal = Portal();
         using var browser = await SignedInAsync(portal);
 
-        var page = await Browser.GetAsync(browser, "/requests/new?profile=Root%20CA");
+        var page = await Browser.GetAsync(browser, "/requests/new?profile=" + Uri.EscapeDataString(profile));
 
         page.Html.ShouldContain("data-testid=\"catalogue-unknown\"");
-        page.Html.ShouldContain("Root CA");
+        page.Html.ShouldContain("This portal does not offer that kind of certificate.");
+        page.Html.ShouldNotContain("data-testid=\"request-chosen\"");
         page.Html.ShouldContain("data-testid=\"catalogue-group\"");
         page.Html.ShouldNotContain("BEGIN CERTIFICATE REQUEST");
     }
@@ -174,27 +199,27 @@ public class RequestCatalogueTests(PortalApp app)
         list.Html.Split("data-testid=\"catalogue-offering\"").Length.ShouldBe(4);
         list.Html.ShouldContain(CatalogueCa.UdapClient);
         list.Html.ShouldContain(CatalogueCa.ReviewedServer);
-        list.Html.ShouldContain("requests/new?profile=TLS%20Server");
+        list.Html.ShouldContain($"requests/new?profile={CatalogueCa.ServerId}\"");
         // Only a trust domain that is switched off still has it.
-        list.Html.ShouldNotContain("mTLS Client");
+        list.Html.ShouldNotContain(CatalogueCa.MtlsClient);
 
         // One trust domain offers it: stated, not asked for, and the other is not named.
-        var one = await Browser.GetAsync(browser, "/requests/new?profile=" + Uri.EscapeDataString(CatalogueCa.UdapClient));
+        var one = await Browser.GetAsync(browser, "/requests/new?profile=" + CatalogueCa.UdapClientId);
         one.Html.ShouldContain($"Trust domain: <strong>{CatalogueCa.TrustDomain}</strong>");
         one.Html.ShouldNotContain(CatalogueCa.Partner);
 
-        var other = await Browser.GetAsync(browser, "/requests/new?profile=" + Uri.EscapeDataString(CatalogueCa.Server));
+        var other = await Browser.GetAsync(browser, "/requests/new?profile=" + CatalogueCa.ServerId);
         other.Html.ShouldContain($"Trust domain: <strong>{CatalogueCa.Partner}</strong>");
         other.Html.ShouldNotContain(CatalogueCa.TrustDomain);
 
         // Two offer it: both to choose from, and never the one that is switched off.
-        var two = await Browser.GetAsync(browser, "/requests/new?profile=" + Uri.EscapeDataString(CatalogueCa.ReviewedServer));
+        var two = await Browser.GetAsync(browser, "/requests/new?profile=" + CatalogueCa.ReviewedServerId);
         two.Html.ShouldNotContain("Trust domain: <strong>");
         two.Html.ShouldContain(CatalogueCa.TrustDomain);
         two.Html.ShouldContain(CatalogueCa.Partner);
         two.Html.ShouldNotContain(CatalogueCa.Retired);
 
-        var none = await Browser.GetAsync(browser, "/requests/new?profile=mTLS%20Client");
+        var none = await Browser.GetAsync(browser, "/requests/new?profile=" + CatalogueCa.MtlsClientId);
         none.Html.ShouldContain("data-testid=\"catalogue-unknown\"");
         none.Html.ShouldNotContain("BEGIN CERTIFICATE REQUEST");
     }
@@ -210,19 +235,32 @@ public class RequestCatalogueTests(PortalApp app)
         using var scope = portal.Services.CreateScope();
         var workflow = scope.ServiceProvider.GetRequiredService<RequestWorkflowService>();
 
-        var refused = await Should.ThrowAsync<InvalidOperationException>(() => workflow.SubmitAsync(
-            userId, null, CatalogueCa.Partner, CatalogueCa.UdapClient, "CN=app", sans, "-----BEGIN CERTIFICATE REQUEST-----"));
-        refused.Message.ShouldBe($"'{CatalogueCa.UdapClient}' certificates are not offered in trust domain '{CatalogueCa.Partner}'.");
-        await Should.ThrowAsync<InvalidOperationException>(() => workflow.SubmitAsync(
-            userId, null, CatalogueCa.Retired, CatalogueCa.Server, "CN=app", sans, "-----BEGIN CERTIFICATE REQUEST-----"));
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+
+        foreach (var (trustDomain, profile) in new[]
+        {
+            (CatalogueCa.PartnerId, CatalogueCa.UdapClientId),        // both there, not offered together
+            (CatalogueCa.RetiredId, CatalogueCa.ServerId),            // offered in a trust domain that is switched off
+            (CatalogueCa.TrustDomainId, "prof_no-such-profile"),
+            ("td_no-such-trust-domain", CatalogueCa.UdapClientId),
+            (CatalogueCa.TrustDomain, CatalogueCa.UdapClientId),      // a name is not an id
+            (CatalogueCa.TrustDomainId, CatalogueCa.UdapClient),
+            ("", ""),
+        })
+        {
+            var refused = await Should.ThrowAsync<InvalidOperationException>(() => workflow.SubmitAsync(
+                userId, null, trustDomain, profile, "CN=app", sans, "-----BEGIN CERTIFICATE REQUEST-----"), $"{trustDomain} and {profile}");
+            refused.Message.ShouldBe("That kind of certificate is not offered in that trust domain.");
+        }
+        (await db.CertificateRequests.AnyAsync(r => r.RequesterId == userId)).ShouldBeFalse();
 
         var taken = await workflow.SubmitAsync(
-            userId, null, CatalogueCa.TrustDomain, CatalogueCa.UdapClient, "CN=app", sans, "-----BEGIN CERTIFICATE REQUEST-----");
-        taken.Id.ShouldBeGreaterThan(0);
-        taken.TrustDomainName.ShouldBe(CatalogueCa.TrustDomain);
+            userId, null, CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId, "CN=app", sans, "-----BEGIN CERTIFICATE REQUEST-----");
+        var stored = await db.CertificateRequests.AsNoTracking().SingleAsync(r => r.Id == taken.Id);
+        (stored.TrustDomainId, stored.ProfileId).ShouldBe((CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId));
+        (stored.TrustDomainName, stored.ProfileName).ShouldBe((CatalogueCa.TrustDomain, CatalogueCa.UdapClient));
 
         // The staff queue is shared with the other tests: leave nothing waiting in it.
-        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         await db.CertificateRequests.Where(r => r.Id == taken.Id).ExecuteDeleteAsync();
     }
 
@@ -238,7 +276,7 @@ public class RequestCatalogueTests(PortalApp app)
 
         // White space around a name is not part of it: with it left on, a purpose code at the end would go unread.
         var taken = await workflow.SubmitAsync(
-            userId, null, CatalogueCa.TrustDomain, CatalogueCa.UdapClient, "CN=app",
+            userId, null, CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId, "CN=app",
             [new() { Type = "Uri", Value = " https://fhir.example.test/r4/T-TRTMNT \t" }], "-----BEGIN CERTIFICATE REQUEST-----");
 
         taken.RequestedSansJson.ShouldContain("\"https://fhir.example.test/r4/T-TRTMNT\"");
@@ -249,9 +287,9 @@ public class RequestCatalogueTests(PortalApp app)
     }
 
     [Fact]
-    public void ACatalogFromAnOlderCa_OffersEveryProfileInEveryTrustDomain()
+    public void ACatalogFromAnOlderCa_OffersEveryProfileInEveryTrustDomain_ButOnlyWhatHasAnIdCanBeRequested()
     {
-        // As a CA from before trust domains had their own lists sends it: no profile names on a trust domain.
+        // As a CA from before trust domains had their own lists sends it: no profile names on a trust domain, no ids.
         var older = System.Text.Json.JsonSerializer.Deserialize<CatalogResponse>(
             """
             {"trustDomains":[{"name":"Old Trust","enabled":true},{"name":"Off","enabled":false}],
@@ -263,16 +301,22 @@ public class RequestCatalogueTests(PortalApp app)
         older.Offers("Old Trust", "UDAP Client").ShouldBeTrue();
         older.Offers("Old Trust", "No such profile").ShouldBeFalse();
         older.Offers("Off", "TLS Server").ShouldBeFalse();
-        Offering.From(older).Select(o => (o.Name, string.Join(",", o.TrustDomains)))
-            .ShouldBe([("TLS Server", "Old Trust"), ("UDAP Client", "Old Trust")]);
+        // A request says what it is for by id, so what has none is not on the request page.
+        Offering.From(older).ShouldBeEmpty();
+        older.Profiles[0].Id = CatalogueCa.ServerId;
+        Offering.From(older).ShouldBeEmpty();
+        older.TrustDomains[0].Id = "td_old-trust";
+        var only = Offering.From(older).ShouldHaveSingleItem();
+        (only.Id, only.Name).ShouldBe((CatalogueCa.ServerId, "TLS Server"));
+        only.TrustDomains.Select(t => (t.Id, t.Name)).ShouldBe([("td_old-trust", "Old Trust")]);
 
         // With lists, a pair is offered only where the trust domain names the profile.
         var lists = CatalogueCa.CatalogWithLists;
         lists.Offers(CatalogueCa.TrustDomain, CatalogueCa.UdapClient).ShouldBeTrue();
         lists.Offers(CatalogueCa.Partner, CatalogueCa.UdapClient).ShouldBeFalse();
         lists.ProfilesOfferedIn(lists.TrustDomains[1]).Select(p => p.Name).ShouldBe([CatalogueCa.ReviewedServer, CatalogueCa.Server]);
-        Offering.From(lists).Single(o => o.Name == CatalogueCa.ReviewedServer).TrustDomains
-            .ShouldBe([CatalogueCa.Partner, CatalogueCa.TrustDomain]);
+        Offering.From(lists).Single(o => o.Name == CatalogueCa.ReviewedServer).TrustDomains.Select(t => t.Id)
+            .ShouldBe([CatalogueCa.PartnerId, CatalogueCa.TrustDomainId]);
         // The CA's own answer does not carry the helper that says whether it is empty.
         System.Text.Json.JsonSerializer.Serialize(lists).ShouldNotContain("IsEmpty", Case.Insensitive);
     }

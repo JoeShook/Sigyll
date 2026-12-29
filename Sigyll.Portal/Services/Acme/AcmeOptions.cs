@@ -29,12 +29,14 @@ public class AcmeOptions
     /// Turn off only for tests and development.</summary>
     public bool RequireExternalAccountBinding { get; set; } = true;
 
-    /// <summary>The trust domain ACME certificates are issued under, as named in the CA's catalog.</summary>
-    public string? TrustDomainName { get; set; }
+    /// <summary>The trust domain ACME certificates are issued under, by its id (<c>td_...</c>): the CA's admin app
+    /// shows it on the trust domain's page, with a copy button. The id holds whatever the trust domain is called.</summary>
+    public string? TrustDomainId { get; set; }
 
-    /// <summary>The certificate profile ACME certificates are issued with, as named in the CA's catalog. It must be
-    /// a server profile that allows automatic issuance.</summary>
-    public string? ProfileName { get; set; }
+    /// <summary>The certificate profile ACME certificates are issued with, by its id (<c>prof_...</c>): the copy
+    /// button beside the profile's name in the CA's admin app. It must be a server profile that allows automatic
+    /// issuance.</summary>
+    public string? ProfileId { get; set; }
 
     /// <summary>How long a nonce can be used after it is handed out.</summary>
     public int NonceLifetimeMinutes { get; set; } = 15;

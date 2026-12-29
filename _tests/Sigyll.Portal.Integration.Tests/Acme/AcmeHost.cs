@@ -36,24 +36,45 @@ public sealed class AcmeHost : IAsyncDisposable
     public const string ServerProfile = "TLS Server";
     public const string ClientProfile = "Client";
 
+    public const string TrustDomainId = "td_test-trust";
+    public const string ServerProfileId = "prof_tls-server";
+    public const string ClientProfileId = "prof_client";
+
     private readonly WebApplicationFactory<Program> _factory;
 
-    public AcmeHost(PortalApp app, Action<AcmeOptions>? configure = null)
+    /// <summary>
+    /// The portal, set to issue the server profile in the trust domain. <paramref name="configure"/> changes that;
+    /// <paramref name="settings"/> are configuration entries as a deployment would give them, by their full names.
+    /// </summary>
+    public AcmeHost(PortalApp app, Action<AcmeOptions>? configure = null, params (string Name, string Value)[] settings)
     {
-        _factory = app.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        _factory = app.Factory.WithWebHostBuilder(builder =>
         {
-            services.Configure<AcmeOptions>(options =>
+            foreach (var (name, value) in settings)
+                builder.UseSetting(name, value);
+            builder.ConfigureTestServices(services =>
             {
-                options.Enabled = true;
-                options.TrustDomainName = TrustDomain;
-                options.ProfileName = ServerProfile;
-                configure?.Invoke(options);
+                services.Configure<AcmeOptions>(options =>
+                {
+                    options.Enabled = true;
+                    options.TrustDomainId = TrustDomainId;
+                    options.ProfileId = ServerProfileId;
+                    configure?.Invoke(options);
+                });
+                services.AddHttpClient<CaApiClient>().ConfigurePrimaryHttpMessageHandler(() => Ca);
+                services.AddHttpClient(AcmeHttp01Validator.ClientName).ConfigurePrimaryHttpMessageHandler(() => Web);
             });
-            services.AddHttpClient<CaApiClient>().ConfigurePrimaryHttpMessageHandler(() => Ca);
-            services.AddHttpClient(AcmeHttp01Validator.ClientName).ConfigurePrimaryHttpMessageHandler(() => Web);
-        }));
+        });
         _ = _factory.Server;
     }
+
+    /// <summary>The CA changes its catalog, and the portal reads it again now, not when its copy runs out.</summary>
+    public Task CaChangesAsync(Action<CatalogResponse> change) => WithServicesAsync(services =>
+    {
+        change(Ca.Catalog);
+        services.GetRequiredService<CatalogService>().Invalidate();
+        return Task.FromResult(true);
+    });
 
     public FakeCa Ca { get; } = new();
     public FakeWeb Web { get; } = new();
@@ -113,10 +134,14 @@ public sealed class AcmeHostFixture(PortalApp app) : IAsyncLifetime
 /// <summary>
 /// Stands in for the CA's RA API: a catalog with one trust domain, a server profile that auto-issues and a client
 /// profile that needs RA approval; and issuance from a CSR under a root and an intermediate made for the test run.
-/// Like the CA, it refuses a DNS name that is not among the validated identifiers.
+/// Like the CA, it refuses a DNS name that is not among the validated identifiers. It goes by the ids it is sent: a
+/// request without them, or for a pair its catalog does not offer, is refused, whatever names it carries.
 /// </summary>
 public sealed class FakeCa : HttpMessageHandler
 {
+    /// <summary>What a request is refused with when its ids are missing or are not a pair on offer.</summary>
+    public const string NotOffered = "No such profile in such a trust domain.";
+
     private readonly X509Certificate2 _intermediate;
 
     public FakeCa()
@@ -140,6 +165,17 @@ public sealed class FakeCa : HttpMessageHandler
     /// <summary>Every issuance request received, oldest first.</summary>
     public ConcurrentQueue<IssuanceApiRequest> Requests { get; } = new();
 
+    /// <summary>What the CA offers now. A test may change it, or put another in its place.</summary>
+    public CatalogResponse Catalog { get; set; } = new()
+    {
+        TrustDomains = [new CatalogTrustDomain { Id = AcmeHost.TrustDomainId, Name = AcmeHost.TrustDomain, Enabled = true }],
+        Profiles =
+        [
+            new CatalogProfile { Id = AcmeHost.ServerProfileId, Name = AcmeHost.ServerProfile, CertificateType = "EndEntityServer", AllowAutoIssue = true },
+            new CatalogProfile { Id = AcmeHost.ClientProfileId, Name = AcmeHost.ClientProfile, CertificateType = "EndEntityClient", RequiresRaApproval = true },
+        ],
+    };
+
     /// <summary>When set, issuance is refused with this reason.</summary>
     public string? RefuseWith { get; set; }
 
@@ -148,21 +184,15 @@ public sealed class FakeCa : HttpMessageHandler
         switch (request.RequestUri!.AbsolutePath)
         {
             case "/api/ra/catalog":
-                return Json(HttpStatusCode.OK, new CatalogResponse
-                {
-                    TrustDomains = [new CatalogTrustDomain { Name = AcmeHost.TrustDomain, Enabled = true }],
-                    Profiles =
-                    [
-                        new CatalogProfile { Name = AcmeHost.ServerProfile, CertificateType = "EndEntityServer", AllowAutoIssue = true },
-                        new CatalogProfile { Name = AcmeHost.ClientProfile, CertificateType = "EndEntityClient", RequiresRaApproval = true },
-                    ],
-                });
+                return Json(HttpStatusCode.OK, Catalog);
 
             case "/api/ra/issue":
                 var issue = (await request.Content!.ReadFromJsonAsync<IssuanceApiRequest>(ct))!;
                 Requests.Enqueue(issue);
                 if (RefuseWith is not null)
                     return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure(RefuseWith));
+                if (Catalog.FindById(issue.TrustDomainId, issue.ProfileId) is null)
+                    return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure(NotOffered));
 
                 var dnsNames = issue.RequestedSans.Where(s => s.Type == "Dns").Select(s => s.Value).ToList();
                 if (issue.RaApprovalRef is null && dnsNames.Except(issue.ValidatedIdentifiers).Any())

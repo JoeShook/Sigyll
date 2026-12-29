@@ -13,7 +13,7 @@
 
 <PageTitle>Request a certificate</PageTitle>
 
-@* Two steps at one address: choose a kind of certificate (no ?profile), then the request for it (?profile=name). *@
+@* Two steps at one address: choose a kind of certificate (no ?profile), then the request for it (?profile=the profile's id). *@
 @if (_offerings is null)
 {
     <h1>Request a certificate</h1>
@@ -43,7 +43,7 @@ else if (Chosen is not { } chosen)
     @if (!string.IsNullOrEmpty(Profile))
     {
         <section class="panel panel-attention" data-testid="catalogue-unknown">
-            <p class="panel-empty">This portal does not offer “@Profile”. These are the kinds it does.</p>
+            <p class="panel-empty">This portal does not offer that kind of certificate. These are the kinds it does.</p>
         </section>
     }
 
@@ -95,11 +95,12 @@ else
         <FluentStack Orientation="Orientation.Vertical" VerticalGap="14">
             @if (chosen.TrustDomains.Count == 1)
             {
-                <div><FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body">Trust domain: <strong>@_trustDomain</strong></FluentText></div>
+                <div><FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body">Trust domain: <strong>@chosen.TrustDomains[0].Name</strong></FluentText></div>
             }
             else
             {
-                <FluentSelect TOption="string" TValue="string" Items="@chosen.TrustDomains" @bind-Value="_trustDomain"
+                <FluentSelect TOption="string" TValue="string" Items="@chosen.TrustDomains.Select(t => t.Id!)"
+                              OptionText="@(id => chosen.TrustDomains.First(t => t.Id == id).Name)" @bind-Value="_trustDomain"
                               Label="Trust domain" Style="width: 100%;" />
             }
 
@@ -148,10 +149,12 @@ else
 }
 
 @code {
-    /// <summary>The name of the kind of certificate being asked for; without it the page lists every kind.</summary>
+    /// <summary>The id of the profile being asked for; without it the page lists every kind.</summary>
     [SupplyParameterFromQuery] public string? Profile { get; set; }
 
     private IReadOnlyList<Offering>? _offerings;
+
+    /// <summary>The id of the trust domain asked for.</summary>
     private string? _trustDomain;
     private string _csrPem = "";
     private string _subjectDn = "";
@@ -161,7 +164,8 @@ else
 
     private Offering? Chosen => string.IsNullOrEmpty(Profile)
         ? null
-        : _offerings?.FirstOrDefault(o => string.Equals(o.Name, Profile, StringComparison.OrdinalIgnoreCase));
+        : _offerings?.FirstOrDefault(o => string.Equals(o.Id, Profile, StringComparison.Ordinal))
+            ?? _offerings?.FirstOrDefault(o => o.Profile.FormerIds.Contains(Profile, StringComparer.Ordinal));
 
     /// <summary>The offerings by who the certificate is for; a group nobody is in is left out.</summary>
     private IEnumerable<(string Id, string Title, List<Offering> Items)> Groups => new[]
@@ -175,7 +179,7 @@ else
         && !string.IsNullOrWhiteSpace(_trustDomain)
         && !string.IsNullOrWhiteSpace(_csrPem);
 
-    private static string Address(Offering offering) => $"requests/new?profile={Uri.EscapeDataString(offering.Name)}";
+    private static string Address(Offering offering) => $"requests/new?profile={Uri.EscapeDataString(offering.Id)}";
 
     protected override async Task OnInitializedAsync()
     {
@@ -191,8 +195,8 @@ else
     {
         var offeredIn = Chosen?.TrustDomains ?? [];
         if (offeredIn.Count == 1)
-            _trustDomain = offeredIn[0];
-        else if (_trustDomain is not null && !offeredIn.Contains(_trustDomain))
+            _trustDomain = offeredIn[0].Id;
+        else if (_trustDomain is not null && offeredIn.All(t => t.Id != _trustDomain))
             _trustDomain = null;
     }
 
@@ -228,7 +232,7 @@ else
             }
 
             var request = await Workflow.SubmitAsync(
-                userId, organizationId: null, _trustDomain!, chosen.Name, _subjectDn,
+                userId, organizationId: null, _trustDomain!, chosen.Id, _subjectDn,
                 _sans.Where(s => !string.IsNullOrWhiteSpace(s.Value)).ToList(), _csrPem);
 
             Nav.NavigateTo($"/requests/{request.Id}");
