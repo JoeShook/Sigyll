@@ -204,7 +204,7 @@ The first slice runs in the portal (`Sigyll.Portal/Services/Acme`, off unless `A
   - [ ] **DNSSEC-validated lookups** for CAA + DNS-based DCV — CA/B Forum Ballot SC-085v2, mandatory for publicly-trusted CAs since **March 2026**
 - [ ] **CAA enforcement (RFC 8659 baseline)** at issuance — check `issue`/`issuewild` before signing (applies to *all* issuance, see Phase 9)
 - [ ] **ACME CAA extensions (RFC 8657)** — honor `accounturi` (lock issuance to a named ACME account; maps to EAB-vetted accounts) and `validationmethods` (restrict accepted challenge types). CA/B Forum Ballot SC-098v2 → mandatory for publicly-trusted CAs **March 2027**; Chrome Root Program already requires it for ACME-supporting CAs (**Feb 2026**). *Scope note: Baseline Requirements bind publicly-trusted CAs, not private UDAP trust — implement for UDAP server certs that may need public trust and as an EJBCA differentiator.*
-- [x] CSR-driven issuance applying Sigyll certificate profiles (one profile and trust domain, set in `Acme:ProfileName` / `Acme:TrustDomainName`)
+- [x] CSR-driven issuance applying Sigyll certificate profiles (one profile and trust domain, set by id in `Acme:ProfileId` / `Acme:TrustDomainId`)
 - [ ] Revocation (revokeCert)
 - [x] **External Account Binding (EAB)** (RFC 8555 §7.3.4) — bind ACME accounts to portal-vetted accounts so automated issuance stays scoped to vetted identities
   - [ ] Portal pages for RA staff to create and revoke external account keys (the service exists; there is no UI yet)

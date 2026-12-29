@@ -29,6 +29,7 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
 
     public DbSet<Organization> Organizations => Set<Organization>();
     public DbSet<OrganizationMembership> OrganizationMemberships => Set<OrganizationMembership>();
+    public DbSet<OrganizationTrustDomain> OrganizationTrustDomains => Set<OrganizationTrustDomain>();
     public DbSet<CertificateRequest> CertificateRequests => Set<CertificateRequest>();
     public DbSet<RequestEvent> RequestEvents => Set<RequestEvent>();
     public DbSet<DomainValidationChallenge> DomainValidationChallenges => Set<DomainValidationChallenge>();
@@ -88,10 +89,23 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
             e.HasIndex(m => m.UserId);
         });
 
+        builder.Entity<OrganizationTrustDomain>(e =>
+        {
+            e.HasOne(x => x.Organization)
+                .WithMany(o => o.TrustDomains)
+                .HasForeignKey(x => x.OrganizationId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.OrganizationId, x.TrustDomainId }).IsUnique();
+            e.Property(x => x.TrustDomainId).HasMaxLength(64);
+            e.Property(x => x.TrustDomainName).HasMaxLength(256).IsRequired();
+        });
+
         builder.Entity<CertificateRequest>(e =>
         {
             e.HasIndex(r => r.RequesterId);
             e.HasIndex(r => r.Status);
+            e.Property(r => r.TrustDomainId).HasMaxLength(64);
+            e.Property(r => r.ProfileId).HasMaxLength(64);
         });
 
         builder.Entity<RequestEvent>(e =>
@@ -150,6 +164,8 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
             e.HasIndex(o => new { o.AccountId, o.Status });
             e.Property(o => o.ProfileName).HasMaxLength(256).IsRequired();
             e.Property(o => o.TrustDomainName).HasMaxLength(256).IsRequired();
+            e.Property(o => o.TrustDomainId).HasMaxLength(64);
+            e.Property(o => o.ProfileId).HasMaxLength(64);
             e.Property(o => o.SerialNumber).HasMaxLength(128);
             e.HasOne(o => o.Account).WithMany().HasForeignKey(o => o.AccountId).OnDelete(DeleteBehavior.Cascade);
         });

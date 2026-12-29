@@ -100,7 +100,12 @@ public class AcmeOrder
     /// <summary>The DNS names ordered, lower case, as a JSON array of strings.</summary>
     public string IdentifiersJson { get; set; } = "[]";
 
-    /// <summary>The certificate profile and trust domain the order will be issued under, fixed when it was created.</summary>
+    /// <summary>The trust domain and the certificate profile the order will be issued under, by the ids the CA gives
+    /// them, fixed when it was created. Null only on an order from before ids whose name the CA no longer has.</summary>
+    public string? TrustDomainId { get; set; }
+    public string? ProfileId { get; set; }
+
+    /// <summary>What the two were called when the order was placed. For people to read; nothing is looked up by them.</summary>
     public string ProfileName { get; set; } = string.Empty;
     public string TrustDomainName { get; set; } = string.Empty;
 

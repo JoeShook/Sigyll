@@ -11,17 +11,19 @@
 using Microsoft.EntityFrameworkCore;
 using Sigyll.Contracts;
 using Sigyll.Portal.Data;
+using Sigyll.Portal.Data.Entities;
 
-namespace Sigyll.Portal.Services.ApiAccess;
+namespace Sigyll.Portal.Services;
 
 /// <summary>
-/// Gives the rows written before ids their ids. Grants, certificates and runs used to say which trust domain,
-/// profile and recipe they meant by name; each such row is looked up in the CA's catalog once, by the name it has
-/// (or a name the thing had before), and from then on goes by the id. A row whose name the CA no longer knows
-/// keeps no id: a grant like that gives nothing, and a record like that is history under the name it has.
+/// Gives the rows written before ids their ids. API clients' grants, certificates and runs, people's requests,
+/// ACME orders and organizations' trust domains used to say which trust domain, profile and recipe they meant by
+/// name; each such row is looked up in the CA's catalog once, by the name it has (or a name the thing had before),
+/// and from then on goes by the id. A row whose name the CA no longer knows keeps no id: a grant or an
+/// organization's trust domain like that gives nothing, and a record like that is history under the name it has.
 /// This is the only place that reads those names to find something.
 /// </summary>
-public sealed class ApiReferenceIds(IServiceScopeFactory scopes, ILogger<ApiReferenceIds> logger) : BackgroundService
+public sealed class ReferenceIds(IServiceScopeFactory scopes, ILogger<ReferenceIds> logger) : BackgroundService
 {
     private static readonly TimeSpan RetryEvery = TimeSpan.FromSeconds(30);
 
@@ -41,7 +43,7 @@ public sealed class ApiReferenceIds(IServiceScopeFactory scopes, ILogger<ApiRefe
                 {
                     var (filled, left) = await FillAsync(db, catalog, stoppingToken);
                     logger.LogInformation(
-                        "API references: {Filled} rows now go by the CA's ids; {Left} name something the CA no longer has and keep no id.", filled, left);
+                        "References: {Filled} rows now go by the CA's ids; {Left} name something the CA no longer has and keep no id.", filled, left);
                     return;
                 }
             }
@@ -51,7 +53,7 @@ public sealed class ApiReferenceIds(IServiceScopeFactory scopes, ILogger<ApiRefe
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "API references: could not give older rows their ids yet; trying again.");
+                logger.LogWarning(ex, "References: could not give older rows their ids yet; trying again.");
             }
             await Task.Delay(RetryEvery, stoppingToken).ContinueWith(_ => { }, CancellationToken.None);
         }
@@ -61,7 +63,10 @@ public sealed class ApiReferenceIds(IServiceScopeFactory scopes, ILogger<ApiRefe
         await db.ApiClientGrants.AnyAsync(g => g.TrustDomainId == null || g.ProfileId == null, ct)
         || await db.ApiClientRecipeGrants.AnyAsync(g => g.TrustDomainId == null || g.RecipeId == null, ct)
         || await db.ApiCertificates.AnyAsync(c => c.TrustDomainId == null || c.ProfileId == null, ct)
-        || await db.ApiRecipeRuns.AnyAsync(r => r.TrustDomainId == null || r.RecipeId == null, ct);
+        || await db.ApiRecipeRuns.AnyAsync(r => r.TrustDomainId == null || r.RecipeId == null, ct)
+        || await db.CertificateRequests.AnyAsync(r => r.TrustDomainId == null || r.ProfileId == null, ct)
+        || await db.AcmeOrders.AnyAsync(o => o.TrustDomainId == null || o.ProfileId == null, ct)
+        || await db.OrganizationTrustDomains.AnyAsync(t => t.TrustDomainId == null, ct);
 
     /// <summary>Fills what the catalog can answer. Returns how many rows got an id and how many are left with one missing.</summary>
     public static async Task<(int Filled, int Left)> FillAsync(PortalDbContext db, CatalogResponse catalog, CancellationToken ct = default)
@@ -107,10 +112,43 @@ public sealed class ApiReferenceIds(IServiceScopeFactory scopes, ILogger<ApiRefe
             run.RecipeId ??= Recipe(run.RecipeName);
             Count(before != (run.TrustDomainId, run.RecipeId), run is { TrustDomainId: not null, RecipeId: not null });
         }
+        foreach (var request in await db.CertificateRequests.Where(r => r.TrustDomainId == null || r.ProfileId == null).ToListAsync(ct))
+        {
+            var before = (request.TrustDomainId, request.ProfileId);
+            request.TrustDomainId ??= TrustDomain(request.TrustDomainName);
+            request.ProfileId ??= Profile(request.ProfileName);
+            Count(before != (request.TrustDomainId, request.ProfileId), request is { TrustDomainId: not null, ProfileId: not null });
+        }
+        foreach (var order in await db.AcmeOrders.Where(o => o.TrustDomainId == null || o.ProfileId == null).ToListAsync(ct))
+        {
+            var before = (order.TrustDomainId, order.ProfileId);
+            order.TrustDomainId ??= TrustDomain(order.TrustDomainName);
+            order.ProfileId ??= Profile(order.ProfileName);
+            Count(before != (order.TrustDomainId, order.ProfileId), order is { TrustDomainId: not null, ProfileId: not null });
+        }
+
+        // An organization's old list was typed by hand, so its names are matched whatever their case.
+        string? TrustDomainAnyCase(string name) =>
+            (catalog.TrustDomains.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))
+             ?? catalog.TrustDomains.FirstOrDefault(t => t.FormerNames.Contains(name, StringComparer.OrdinalIgnoreCase)))?.Id;
+        var held = await db.OrganizationTrustDomains.Where(t => t.TrustDomainId == null).ToListAsync(ct);
+        foreach (var one in held)
+        {
+            one.TrustDomainId = TrustDomainAnyCase(one.TrustDomainName);
+            Count(one.TrustDomainId is not null, one.TrustDomainId is not null);
+        }
+        if (held.Count > 0)
+        {
+            // Two names in one organization's list can have meant the same trust domain; it holds it once.
+            var organizationIds = held.Select(t => t.OrganizationId).Distinct().ToList();
+            var all = await db.OrganizationTrustDomains.Where(t => organizationIds.Contains(t.OrganizationId)).ToListAsync(ct);
+            db.OrganizationTrustDomains.RemoveRange(all.Where(t => t.TrustDomainId != null)
+                .GroupBy(t => (t.OrganizationId, t.TrustDomainId)).SelectMany(g => g.OrderBy(x => x.Id).Skip(1)));
+        }
 
         // Two grants of one client can come to mean the same pair (one made under a name the thing had before);
         // the later one says nothing the earlier does not, and the pair is unique by id.
-        var grants = db.ChangeTracker.Entries<Data.Entities.ApiClientGrant>().Select(e => e.Entity).ToList();
+        var grants = db.ChangeTracker.Entries<ApiClientGrant>().Select(e => e.Entity).ToList();
         if (grants.Count > 0)
         {
             var clientIds = grants.Select(g => g.ApiClientId).Distinct().ToList();
@@ -118,7 +156,7 @@ public sealed class ApiReferenceIds(IServiceScopeFactory scopes, ILogger<ApiRefe
             db.ApiClientGrants.RemoveRange(all.Where(g => g.TrustDomainId != null && g.ProfileId != null)
                 .GroupBy(g => (g.ApiClientId, g.TrustDomainId, g.ProfileId)).SelectMany(g => g.OrderBy(x => x.Id).Skip(1)));
         }
-        var recipeGrants = db.ChangeTracker.Entries<Data.Entities.ApiClientRecipeGrant>().Select(e => e.Entity).ToList();
+        var recipeGrants = db.ChangeTracker.Entries<ApiClientRecipeGrant>().Select(e => e.Entity).ToList();
         if (recipeGrants.Count > 0)
         {
             var clientIds = recipeGrants.Select(g => g.ApiClientId).Distinct().ToList();

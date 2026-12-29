@@ -1,0 +1,274 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@page "/ra/organizations"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "RA,PortalAdmin")]
+@using Microsoft.AspNetCore.Authorization
+@using Sigyll.Portal.Data.Entities
+@using Sigyll.Portal.Services
+@inject OrganizationService Service
+@inject CatalogService Catalog
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>Organizations</PageTitle>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: .5rem;">Organizations</FluentText>
+<FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8;">
+    The organizations people request certificates for. Give an organization the trust domains it may request from
+    and put its people in it: on each request that waits for review, the reviewer is then told whether the person
+    asking belongs to an organization that may request from that trust domain. A disabled organization authorizes
+    nobody.
+</FluentText>
+
+@if (_message is not null)
+{
+    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);" data-testid="organization-message">@_message</FluentCard>
+}
+@if (_error is not null)
+{
+    <FluentCard role="alert" Style="margin-bottom: 1rem; border-left: 4px solid var(--error, #c62828);" data-testid="organization-error">@_error</FluentCard>
+}
+
+<FluentCard Style="margin-bottom: 1.25rem;">
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: .5rem;">Add an organization</FluentText>
+    <div style="display: flex; gap: .75rem; flex-wrap: wrap; align-items: end;">
+        <FluentTextInput @bind-Value="_newName" Immediate="true" Label="Name" Id="organization-name" AutoComplete="off"
+                         MaxLength="@OrganizationService.MaxNameLength" Style="min-width: 18rem; flex: 1;" />
+        <FluentButton Id="organization-add" Appearance="ButtonAppearance.Primary" Disabled="@(_busy || string.IsNullOrWhiteSpace(_newName))" OnClick="Create">
+            Add the organization
+        </FluentButton>
+    </div>
+</FluentCard>
+
+@if (_organizations is null)
+{
+    <FluentSpinner />
+}
+else if (_organizations.Count == 0)
+{
+    <section class="panel" data-testid="organizations-none"><p class="panel-empty">There are no organizations yet. Add the first one above.</p></section>
+}
+else
+{
+    @foreach (var listing in _organizations)
+    {
+        var organization = listing.Organization;
+        var toGive = TrustDomainsToGive(organization);
+        <section class="panel app-panel" data-testid="organization-row" aria-label="@organization.Name">
+            <header class="app-head">
+                <div class="app-name">
+                    <h2>@organization.Name</h2>
+                    <span class="state state-@(organization.Enabled ? RequestWording.Good : RequestWording.Quiet)">@(organization.Enabled ? "Enabled" : "Disabled")</span>
+                </div>
+                <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => SetEnabled(organization, !organization.Enabled))">
+                    @(organization.Enabled ? "Disable" : "Enable")
+                </FluentButton>
+            </header>
+
+            <dl class="app-facts">
+                <div>
+                    <dt>Added</dt>
+                    <dd>@organization.CreatedAt.ToString("d MMM yyyy")</dd>
+                </div>
+                <div>
+                    <dt>Exchange purposes</dt>
+                    <dd>
+                        @(organization.ExchangePurposes.Count == 0 ? "None" : string.Join(", ", organization.ExchangePurposes.Select(x => x.Code).Order(StringComparer.Ordinal))).
+                        <a href="ra/exchange-purposes">Change</a>
+                    </dd>
+                </div>
+            </dl>
+
+            <div class="app-grants" data-testid="organization-trust-domains">
+                <h3>May request from</h3>
+                @if (organization.TrustDomains.Count == 0)
+                {
+                    <p class="panel-empty">No trust domain yet. Its people count as not authorized wherever they ask.</p>
+                }
+                else
+                {
+                    <ul class="grant-profiles">
+                        @foreach (var held in organization.TrustDomains.OrderBy(NameOf, StringComparer.OrdinalIgnoreCase))
+                        {
+                            var one = held;
+                            <li data-testid="organization-trust-domain">
+                                <span>
+                                    @NameOf(one)
+                                    @if (Trouble(one) is { } trouble)
+                                    {
+                                        <span class="state state-@RequestWording.Warn" title="@trouble.Detail">@trouble.Label</span>
+                                    }
+                                </span>
+                                <FluentButton Appearance="ButtonAppearance.Subtle" Disabled="@_busy"
+                                              Title="@($"Take {NameOf(one)} from {organization.Name}")"
+                                              OnClick="@(() => Withdraw(organization, one))">Withdraw</FluentButton>
+                            </li>
+                        }
+                    </ul>
+                }
+                @if (_catalog.IsEmpty)
+                {
+                    <p class="panel-empty">The portal could not read what the CA offers, so no trust domain can be added right now.</p>
+                }
+                else if (toGive.Count == 0)
+                {
+                    <p class="panel-empty">@(organization.TrustDomains.Count == 0 ? "The CA offers no trust domains right now." : "It has every trust domain the CA offers.")</p>
+                }
+                else
+                {
+                    <div class="grant-form">
+                        <label>
+                            <span>Trust domain</span>
+                            <select value="@_trustDomain.GetValueOrDefault(organization.Id, "")" data-testid="organization-trust-domain-choice"
+                                    @onchange="@(e => _trustDomain[organization.Id] = e.Value?.ToString() ?? "")">
+                                <option value="">Choose</option>
+                                @foreach (var offered in toGive)
+                                {
+                                    <option value="@offered.Id">@offered.Name</option>
+                                }
+                            </select>
+                        </label>
+                        <FluentButton Appearance="ButtonAppearance.Primary"
+                                      Disabled="@(_busy || string.IsNullOrEmpty(_trustDomain.GetValueOrDefault(organization.Id)))"
+                                      OnClick="@(() => Authorize(organization))">Authorize</FluentButton>
+                    </div>
+                }
+            </div>
+
+            <div class="app-grants" data-testid="organization-members">
+                <h3>People</h3>
+                @if (listing.Members.Count == 0)
+                {
+                    <p class="panel-empty">Nobody yet.</p>
+                }
+                else
+                {
+                    <ul class="grant-profiles">
+                        @foreach (var member in listing.Members)
+                        {
+                            var person = member;
+                            <li data-testid="organization-member">
+                                <span style="word-break: break-all;">@person.Account</span>
+                                <FluentButton Appearance="ButtonAppearance.Subtle" Disabled="@_busy"
+                                              Title="@($"Take {person.Account} out of {organization.Name}")"
+                                              OnClick="@(() => RemoveMember(organization, person))">Remove</FluentButton>
+                            </li>
+                        }
+                    </ul>
+                }
+                <div style="display: flex; gap: .75rem; flex-wrap: wrap; align-items: end;">
+                    @* Value and ValueChanged, not @bind-Value: the first draw can't name a field held in a dictionary. *@
+                    <FluentTextInput Value="@_email.GetValueOrDefault(organization.Id)" ValueChanged="@((string? email) => _email[organization.Id] = email ?? "")"
+                                     Immediate="true" Label="Email address they registered with" AutoComplete="off" Style="min-width: 16rem; flex: 1;" />
+                    <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@(_busy || string.IsNullOrWhiteSpace(_email.GetValueOrDefault(organization.Id)))"
+                                  OnClick="@(() => AddMember(organization))">Add the person</FluentButton>
+                </div>
+            </div>
+        </section>
+    }
+}
+
+@code {
+    private List<OrganizationListing>? _organizations;
+    private Sigyll.Contracts.CatalogResponse _catalog = new();
+    private string? _newName;
+
+    /// <summary>For each organization, the id of the trust domain chosen to give it.</summary>
+    private readonly Dictionary<int, string> _trustDomain = new();
+
+    /// <summary>For each organization, the email address typed to add a person.</summary>
+    private readonly Dictionary<int, string> _email = new();
+    private string? _message;
+    private string? _error;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    private async Task<System.Security.Claims.ClaimsPrincipal> Me() =>
+        (await AuthState.GetAuthenticationStateAsync()).User;
+
+    private async Task Load()
+    {
+        _catalog = await Catalog.GetCatalogAsync();
+        _organizations = await Service.ListAsync(await Me());
+    }
+
+    /// <summary>What the trust domain is called now; the name kept with the row only when the CA no longer has it.</summary>
+    private string NameOf(OrganizationTrustDomain held) => _catalog.AnyTrustDomainById(held.TrustDomainId)?.Name ?? held.TrustDomainName;
+
+    /// <summary>The enabled trust domains the organization does not have yet, by name.</summary>
+    private List<Sigyll.Contracts.CatalogTrustDomain> TrustDomainsToGive(Organization organization) =>
+        [.. _catalog.TrustDomains.Where(t => t.Enabled && t.Id is not null && organization.TrustDomains.All(held => held.TrustDomainId != t.Id))
+            .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)];
+
+    /// <summary>Why a held trust domain authorizes nothing right now, or null. Nothing is said while the catalog cannot be read.</summary>
+    private (string Label, string Detail)? Trouble(OrganizationTrustDomain held)
+    {
+        if (held.TrustDomainId is null)
+            return ("Not matched", "This came from an older list of names, and the CA has no trust domain of this name. It authorizes nothing; withdraw it and give the right trust domain.");
+        if (_catalog.IsEmpty)
+            return null;
+        return _catalog.AnyTrustDomainById(held.TrustDomainId) switch
+        {
+            null => ("Gone from the CA", "The CA no longer has this trust domain."),
+            { Enabled: false } => ("Disabled at the CA", "The trust domain is disabled at the CA, so nothing can be requested from it."),
+            _ => null,
+        };
+    }
+
+    private Task Create() => Do(async me =>
+    {
+        var organization = await Service.CreateAsync(me, _newName);
+        _newName = null;
+        return $"'{organization.Name}' is added. Give it a trust domain and put its people in it.";
+    });
+
+    private Task SetEnabled(Organization organization, bool enabled) => Do(async me =>
+    {
+        await Service.SetEnabledAsync(me, organization.Id, enabled);
+        return $"'{organization.Name}' is {(enabled ? "enabled" : "disabled")}.";
+    });
+
+    private Task Authorize(Organization organization) => Do(async me =>
+    {
+        var held = await Service.AuthorizeTrustDomainAsync(me, organization.Id, _trustDomain.GetValueOrDefault(organization.Id));
+        _trustDomain.Remove(organization.Id);
+        return $"'{organization.Name}' may now request from '{held.TrustDomainName}'.";
+    });
+
+    private Task Withdraw(Organization organization, OrganizationTrustDomain held) => Do(async me =>
+    {
+        await Service.WithdrawTrustDomainAsync(me, organization.Id, held.Id);
+        return $"'{organization.Name}' may no longer request from '{NameOf(held)}'.";
+    });
+
+    private Task AddMember(Organization organization) => Do(async me =>
+    {
+        var member = await Service.AddMemberAsync(me, organization.Id, _email.GetValueOrDefault(organization.Id));
+        _email.Remove(organization.Id);
+        return $"'{member.Account}' is now in '{organization.Name}'.";
+    });
+
+    private Task RemoveMember(Organization organization, OrganizationMember member) => Do(async me =>
+    {
+        await Service.RemoveMemberAsync(me, organization.Id, member.MembershipId);
+        return $"'{member.Account}' is no longer in '{organization.Name}'.";
+    });
+
+    private async Task Do(Func<System.Security.Claims.ClaimsPrincipal, Task<string>> work)
+    {
+        _busy = true;
+        _message = _error = null;
+        try
+        {
+            _message = await work(await Me());
+        }
+        catch (OrganizationException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            await Load();
+            _busy = false;
+        }
+    }
+}

@@ -10,6 +10,7 @@
 @using Sigyll.Portal.Services
 @inject PortalDbContext Db
 @inject RequestWorkflowService Workflow
+@inject CatalogService Catalog
 @inject AuthenticationStateProvider AuthState
 
 <PageTitle>Request @Id</PageTitle>
@@ -29,7 +30,7 @@ else
     <FluentCard Style="max-width: 820px; margin-bottom: 1rem;">
         <FluentStack Orientation="Orientation.Vertical" VerticalGap="6">
             <div><strong>Subject:</strong> @_request.SubjectDn</div>
-            <div><strong>Certificate Profile:</strong> @_request.ProfileName <span style="opacity:.6;">(@_request.TrustDomainName)</span></div>
+            <div><strong>Certificate Profile:</strong> @_catalog.NameOf(_request).Profile <span style="opacity:.6;">(@_catalog.NameOf(_request).TrustDomain)</span></div>
             <div><strong>Policy:</strong> @_request.PolicyDecision — @_request.PolicyReason</div>
             @if (_request.FailureReason is not null)
             {
@@ -103,12 +104,16 @@ else
     private CertificateRequest? _request;
     private bool _busy;
 
+    /// <summary>What the CA offers now: a request shows the names its trust domain and profile have today.</summary>
+    private Sigyll.Contracts.CatalogResponse _catalog = new();
+
     protected override async Task OnInitializedAsync() => await Load();
 
     private async Task Load()
     {
         var state = await AuthState.GetAuthenticationStateAsync();
         var userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
+        _catalog = await Catalog.GetCatalogAsync();
         _request = await Db.CertificateRequests
             .Include(r => r.Challenges)
             .Include(r => r.Events)

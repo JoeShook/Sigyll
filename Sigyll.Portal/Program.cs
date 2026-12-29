@@ -169,10 +169,11 @@ builder.Services.AddSingleton<Sigyll.Portal.Services.CaCall.CaCallSigner>();
 builder.Services.AddScoped<Sigyll.Portal.Services.CaCall.CaCallKeyService>();
 builder.Services.AddScoped<CatalogService>();
 // Rows written before the CA's ids get theirs from the catalog, once, when the portal starts.
-builder.Services.AddHostedService<Sigyll.Portal.Services.ApiAccess.ApiReferenceIds>();
+builder.Services.AddHostedService<Sigyll.Portal.Services.ReferenceIds>();
 builder.Services.AddSingleton<IssuancePolicyService>();
 builder.Services.AddScoped<DomainValidationService>();
 builder.Services.AddScoped<ExchangePurposeService>();
+builder.Services.AddScoped<OrganizationService>();
 builder.Services.AddScoped<RequestWorkflowService>();
 builder.Services.AddScoped<RequesterOverviewService>();
 

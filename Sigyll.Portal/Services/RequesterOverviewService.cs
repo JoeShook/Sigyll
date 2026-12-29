@@ -54,7 +54,7 @@ public sealed record OpenRequest(int Id, string Subject, string ProfileName, Req
 /// What a signed-in person has in the portal: their certificates and the requests still under way. Read-only, and
 /// always for one account.
 /// </summary>
-public class RequesterOverviewService(PortalDbContext db)
+public class RequesterOverviewService(PortalDbContext db, CatalogService catalog)
 {
     private static readonly RequestStatus[] Ended =
     [
@@ -82,12 +82,17 @@ public class RequesterOverviewService(PortalDbContext db)
     }
 
     /// <summary>The requests of <paramref name="userId"/> that are still under way, newest first.</summary>
-    public async Task<IReadOnlyList<OpenRequest>> OpenRequestsAsync(string userId, CancellationToken ct = default) =>
-        await db.CertificateRequests.AsNoTracking()
+    public async Task<IReadOnlyList<OpenRequest>> OpenRequestsAsync(string userId, CancellationToken ct = default)
+    {
+        var rows = await db.CertificateRequests.AsNoTracking()
             .Where(r => r.RequesterId == userId && !Ended.Contains(r.Status))
             .OrderByDescending(r => r.Id)
-            .Select(r => new OpenRequest(r.Id, r.SubjectDn, r.ProfileName, r.Status, r.CreatedAt))
             .ToListAsync(ct);
+
+        // A request still under way is for the profile as it is now, so it shows the name the profile has now.
+        var offered = await catalog.GetCatalogAsync(ct);
+        return [.. rows.Select(r => new OpenRequest(r.Id, r.SubjectDn, offered.NameOf(r).Profile, r.Status, r.CreatedAt))];
+    }
 
     /// <summary>How many requests, anyone's, wait for a reviewer. For staff.</summary>
     public Task<int> WaitingForReviewAsync(CancellationToken ct = default) =>

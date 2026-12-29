@@ -37,17 +37,16 @@ public class RequestWorkflowService(
     public async Task<CertificateRequest> SubmitAsync(
         string requesterId,
         int? organizationId,
-        string trustDomainName,
-        string profileName,
+        string trustDomainId,
+        string profileId,
         string subjectDn,
         List<ApiSanEntry> sans,
         string csrPem,
         CancellationToken ct = default)
     {
         // The request page offers only these pairs; a request for another would wait for a certificate the CA refuses.
-        if (!(await catalog.GetCatalogAsync(ct)).Offers(trustDomainName, profileName))
-            throw new InvalidOperationException(
-                $"'{profileName}' certificates are not offered in trust domain '{trustDomainName}'.");
+        if ((await catalog.GetCatalogAsync(ct)).FindById(trustDomainId, profileId) is not var (trustDomain, profile))
+            throw new InvalidOperationException("That kind of certificate is not offered in that trust domain.");
 
         // A requester in exactly one enabled organization requests for it: the subscriber whose exchange purpose
         // authorizations apply and whose certificates a bulk revocation finds.
@@ -60,8 +59,10 @@ public class RequestWorkflowService(
         {
             RequesterId = requesterId,
             OrganizationId = organizationId,
-            TrustDomainName = trustDomainName,
-            ProfileName = profileName,
+            TrustDomainId = trustDomain.Id,
+            ProfileId = profile.Id,
+            TrustDomainName = trustDomain.Name,
+            ProfileName = profile.Name,
             SubjectDn = subjectDn,
             RequestedSansJson = JsonSerializer.Serialize(sans, Json),
             CsrPem = csrPem,
@@ -70,11 +71,11 @@ public class RequestWorkflowService(
         };
         db.CertificateRequests.Add(request);
         await db.SaveChangesAsync(ct);
-        AddEvent(request, requesterId, "Submitted", $"{profileName} under {trustDomainName}");
+        AddEvent(request, requesterId, "Submitted", $"{profile.Name} under {trustDomain.Name}");
 
         // Classify.
-        var profile = await catalog.FindProfileAsync(profileName, ct);
-        var authorized = await IsRequesterAuthorizedAsync(requesterId, trustDomainName, ct);
+        var authorized = await db.Organizations.Where(o => o.Memberships.Any(m => m.UserId == requesterId))
+            .AnyAuthorizedForAsync(trustDomain.Id!, ct);
         var decision = policy.Evaluate(profile, sans, authorized);
         request.PolicyDecision = decision.Kind;
         request.PolicyReason = decision.Reason;
@@ -207,6 +208,9 @@ public class RequestWorkflowService(
         var apiRequest = new IssuanceApiRequest
         {
             CsrPem = request.CsrPem,
+            // The ids say which; the CA reads the names only for a request from before ids.
+            ProfileId = request.ProfileId,
+            TrustDomainId = request.TrustDomainId,
             ProfileName = request.ProfileName,
             TrustDomainName = request.TrustDomainName,
             RequesterRef = request.RequesterId,
@@ -248,26 +252,6 @@ public class RequestWorkflowService(
 
         request.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
-    }
-
-    private async Task<bool> IsRequesterAuthorizedAsync(string requesterId, string trustDomainName, CancellationToken ct)
-    {
-        var orgIds = await db.OrganizationMemberships
-            .Where(m => m.UserId == requesterId)
-            .Select(m => m.OrganizationId)
-            .ToListAsync(ct);
-        if (orgIds.Count == 0) return false;
-
-        var authorized = await db.Organizations
-            .Where(o => orgIds.Contains(o.Id) && o.Enabled && o.AuthorizedTrustDomains != null)
-            .Select(o => o.AuthorizedTrustDomains!)
-            .ToListAsync(ct);
-
-        // An organization authorized under a name the trust domain had is authorized under the name it has now.
-        var offered = await catalog.GetCatalogAsync(ct);
-        return authorized.Any(list => list
-            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Any(td => offered.SameTrustDomain(td, trustDomainName, StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>The requester's organization when they belong to exactly one enabled organization; otherwise null.</summary>

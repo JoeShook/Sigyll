@@ -23,7 +23,17 @@ public class CertificateRequest
     public string RequesterId { get; set; } = string.Empty;
     public int? OrganizationId { get; set; }
 
+    /// <summary>The trust domain asked for, by the id the CA gives it (<c>td_...</c>). Null only on a request from
+    /// before ids whose trust domain the CA no longer has.</summary>
+    public string? TrustDomainId { get; set; }
+
+    /// <summary>The certificate profile asked for, by the id the CA gives it (<c>prof_...</c>). Null as <see cref="TrustDomainId"/> is.</summary>
+    public string? ProfileId { get; set; }
+
+    /// <summary>What the trust domain was called when the request was sent. For people to read; nothing is looked up by it.</summary>
     public string TrustDomainName { get; set; } = string.Empty;
+
+    /// <summary>What the certificate profile was called when the request was sent. For people to read; nothing is looked up by it.</summary>
     public string ProfileName { get; set; } = string.Empty;
 
     /// <summary>Subject DN parsed from the CSR (for display/audit).</summary>

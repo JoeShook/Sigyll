@@ -54,6 +54,13 @@ public static class PortalAuditActions
     public const string ApiClientRecipeGranted = "api-client.recipe-granted";
     public const string ApiClientRecipeRemoved = "api-client.recipe-removed";
     public const string ApiRecipeRun = "api-client.recipe-run";
+    public const string OrganizationCreated = "organization.created";
+    public const string OrganizationEnabled = "organization.enabled";
+    public const string OrganizationDisabled = "organization.disabled";
+    public const string OrganizationTrustDomainAuthorized = "organization.trust-domain-authorized";
+    public const string OrganizationTrustDomainWithdrawn = "organization.trust-domain-withdrawn";
+    public const string OrganizationMemberAdded = "organization.member-added";
+    public const string OrganizationMemberRemoved = "organization.member-removed";
 }
 
 /// <summary>

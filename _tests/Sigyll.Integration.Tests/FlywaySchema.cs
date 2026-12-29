@@ -15,11 +15,18 @@ namespace Sigyll.Tests;
 /// <summary>Builds a database's schema from its Flyway scripts in dist/AlloyDB, as the AppHost's flyway resources do.</summary>
 public static class FlywaySchema
 {
-    /// <summary>Runs dist/AlloyDB/<paramref name="schema"/>/<paramref name="schema"/>/tables/V*.sql in version order.</summary>
-    public static async Task ApplyAsync(string connectionString, string schema)
+    /// <summary>
+    /// Runs dist/AlloyDB/<paramref name="schema"/>/<paramref name="schema"/>/tables/V*.sql in version order: all of
+    /// them, or those from version <paramref name="from"/> to version <paramref name="to"/>, both included, for a
+    /// test that needs the database as it was before one of them.
+    /// </summary>
+    public static async Task ApplyAsync(string connectionString, string schema, int from = 0, int to = int.MaxValue)
     {
         var scripts = Directory.GetFiles(FindTables(schema), "V*__*.sql")
-            .OrderBy(path => int.Parse(Path.GetFileName(path)[1..Path.GetFileName(path).IndexOf("__", StringComparison.Ordinal)]));
+            .Select(path => (Path: path, Version: int.Parse(Path.GetFileName(path)[1..Path.GetFileName(path).IndexOf("__", StringComparison.Ordinal)])))
+            .Where(script => script.Version >= from && script.Version <= to)
+            .OrderBy(script => script.Version)
+            .Select(script => script.Path);
 
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();

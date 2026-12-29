@@ -236,7 +236,7 @@ public partial class AcmeService(
 
         var (trustDomain, profile) = await ResolveIssuanceAsync(settings, ct);
         var sans = names.Select(n => new ApiSanEntry { Type = "Dns", Value = n }).ToList();
-        var decision = policy.Evaluate(profile, sans, await IsAuthorizedForTrustDomainAsync(account, scope, trustDomain, ct));
+        var decision = policy.Evaluate(profile, sans, await IsAuthorizedForTrustDomainAsync(account, scope, trustDomain.Id!, ct));
         if (decision.Kind != PolicyDecisionKind.AutoIssue || decision.ValidationMethod != Http01)
             throw new AcmeProblemException("rejectedIdentifier",
                 $"These names cannot be issued automatically: {decision.Reason}", StatusCodes.Status403Forbidden);
@@ -261,8 +261,10 @@ public partial class AcmeService(
             AccountId = account.Id,
             Status = AcmeOrderStatus.Pending,
             IdentifiersJson = JsonSerializer.Serialize(names),
+            TrustDomainId = trustDomain.Id,
+            ProfileId = profile.Id,
             ProfileName = profile.Name,
-            TrustDomainName = trustDomain,
+            TrustDomainName = trustDomain.Name,
             CreatedAt = now,
             ExpiresAt = expires,
         };
@@ -339,6 +341,9 @@ public partial class AcmeService(
             result = await ca.IssueAsync(new IssuanceApiRequest
             {
                 CsrPem = csrPem,
+                // The ids say which; the CA reads the names only for an order from before ids.
+                ProfileId = order.ProfileId,
+                TrustDomainId = order.TrustDomainId,
                 ProfileName = order.ProfileName,
                 TrustDomainName = order.TrustDomainName,
                 RequesterRef = account.UserId is null ? $"acme:{account.Id:N}" : $"acme:{account.Id:N};user:{account.UserId}",
@@ -594,33 +599,31 @@ public partial class AcmeService(
         return new AccountScope(organizationId, domains.Count == 0 ? null : domains);
     }
 
-    // Whether the account's organization (or, for a personal credential, any of the person's organizations) lists
+    // Whether the account's organization (or, for a personal credential, any of the person's organizations) holds
     // the trust domain. As in the request wizard, this informs the policy decision; domain validation is the proof.
     private async Task<bool> IsAuthorizedForTrustDomainAsync(
-        AcmeAccount account, AccountScope scope, string trustDomain, CancellationToken ct)
+        AcmeAccount account, AccountScope scope, string trustDomainId, CancellationToken ct)
     {
         if (account.UserId is not { } userId)
             return false;
 
-        var organizations = db.Organizations.AsNoTracking().Where(o => o.Enabled && o.AuthorizedTrustDomains != null);
+        var organizations = db.Organizations.AsNoTracking();
         organizations = scope.OrganizationId is { } organizationId
             ? organizations.Where(o => o.Id == organizationId)
             : organizations.Where(o => o.Memberships.Any(m => m.UserId == userId));
-        var lists = await organizations.Select(o => o.AuthorizedTrustDomains!).ToListAsync(ct);
-        return lists.Any(list => SplitList(list).Any(td => string.Equals(td, trustDomain, StringComparison.OrdinalIgnoreCase)));
+        return await organizations.AnyAuthorizedForAsync(trustDomainId, ct);
     }
 
-    private async Task<(string TrustDomain, CatalogProfile Profile)> ResolveIssuanceAsync(AcmeOptions settings, CancellationToken ct)
+    private async Task<(CatalogTrustDomain TrustDomain, CatalogProfile Profile)> ResolveIssuanceAsync(AcmeOptions settings, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(settings.TrustDomainName) || string.IsNullOrWhiteSpace(settings.ProfileName))
-            throw AcmeProblem.ServerInternal("ACME issuance is not configured (Acme:TrustDomainName, Acme:ProfileName).");
+        if (string.IsNullOrWhiteSpace(settings.TrustDomainId) || string.IsNullOrWhiteSpace(settings.ProfileId))
+            throw AcmeProblem.ServerInternal("ACME issuance is not configured (Acme:TrustDomainId, Acme:ProfileId).");
 
         var available = await catalog.GetCatalogAsync(ct);
-        if (available.Find(settings.TrustDomainName, settings.ProfileName, StringComparison.OrdinalIgnoreCase)
-            is not var (trustDomain, profile))
+        if (available.FindById(settings.TrustDomainId.Trim(), settings.ProfileId.Trim()) is not var (trustDomain, profile))
             throw AcmeProblem.ServerInternal("The CA does not currently offer the certificate profile ACME is configured "
                 + "to issue with in the trust domain it is configured for.");
-        return (trustDomain.Name, profile);
+        return (trustDomain, profile);
     }
 
     // ── Reading requests ─────────────────────────────────────────────────────────

@@ -10,6 +10,7 @@
 @using Sigyll.Portal.Services
 @inject PortalDbContext Db
 @inject RequestWorkflowService Workflow
+@inject CatalogService Catalog
 @inject ExchangePurposeService ExchangePurposes
 @inject AuthenticationStateProvider AuthState
 
@@ -58,11 +59,11 @@ else
                 </div>
                 <div>
                     <dt>Trust domain</dt>
-                    <dd>@request.TrustDomainName</dd>
+                    <dd>@_catalog.NameOf(request).TrustDomain</dd>
                 </div>
                 <div>
                     <dt>Certificate profile</dt>
-                    <dd>@request.ProfileName</dd>
+                    <dd>@_catalog.NameOf(request).Profile</dd>
                 </div>
                 @if (Names(request) is { Count: > 0 } names)
                 {
@@ -101,6 +102,8 @@ else
 
 @code {
     private List<CertificateRequest>? _pending;
+    /// <summary>What the CA offers now: a request shows the names its trust domain and profile have today.</summary>
+    private Sigyll.Contracts.CatalogResponse _catalog = new();
     private readonly Dictionary<int, string> _reasons = new();
     private Dictionary<string, string> _requesters = [];
     private bool _busy;
@@ -110,6 +113,7 @@ else
 
     private async Task Load()
     {
+        _catalog = await Catalog.GetCatalogAsync();
         _pending = await Db.CertificateRequests
             .Where(r => r.Status == RequestStatus.PendingRaApproval)
             .OrderBy(r => r.Id)

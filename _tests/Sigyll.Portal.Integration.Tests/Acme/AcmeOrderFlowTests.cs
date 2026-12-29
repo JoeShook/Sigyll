@@ -12,6 +12,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Sigyll.Portal.Data.Entities;
 using Sigyll.Portal.Services;
@@ -107,6 +108,7 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
         asked.ValidatedIdentifiers.Order().ShouldBe(names.Order());
         asked.RequestedSans.ShouldAllBe(s => s.Type == "Dns");
         asked.RequestedSans.Select(s => s.Value).Order().ShouldBe(names.Order());
+        (asked.TrustDomainId, asked.ProfileId).ShouldBe((AcmeHost.TrustDomainId, AcmeHost.ServerProfileId));
         asked.ProfileName.ShouldBe(AcmeHost.ServerProfile);
         asked.TrustDomainName.ShouldBe(AcmeHost.TrustDomain);
         asked.RaApprovalRef.ShouldBeNull();
@@ -375,13 +377,144 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
     [Fact]
     public async Task AProfileThatNeedsRaApproval_IsNotIssuedThroughAcme()
     {
-        await using var host = new AcmeHost(app, options => options.ProfileName = AcmeHost.ClientProfile);
+        await using var host = new AcmeHost(app, options => options.ProfileId = AcmeHost.ClientProfileId);
         var (client, _) = await BoundClientAsync(host);
         using var __ = client;
 
         var order = await client.NewOrderAsync("client.example.org");
         order.Status.ShouldBe(HttpStatusCode.Forbidden);
         order.Problem.ShouldBe("rejectedIdentifier");
+    }
+
+    /// <summary>The order at <paramref name="location"/>, as it is stored.</summary>
+    private static Task<AcmeOrder> StoredAsync(AcmeHost host, string? location)
+    {
+        var id = Guid.ParseExact(location!.Split('/')[^1], "N");
+        return host.WithDbAsync(db => db.AcmeOrders.AsNoTracking().SingleAsync(o => o.Id == id));
+    }
+
+    [Fact]
+    public async Task ARenameOnTheCa_StopsNeitherAnOpenOrder_NorANewOne()
+    {
+        await using var host = new AcmeHost(app);
+        var (client, _) = await BoundClientAsync(host);
+        using var __ = client;
+
+        var open = await client.NewOrderAsync("before.example.org");
+        open.Status.ShouldBe(HttpStatusCode.Created, open.Body);
+        var before = await StoredAsync(host, open.Location);
+        (before.TrustDomainId, before.ProfileId).ShouldBe((AcmeHost.TrustDomainId, AcmeHost.ServerProfileId));
+        (before.TrustDomainName, before.ProfileName).ShouldBe((AcmeHost.TrustDomain, AcmeHost.ServerProfile));
+
+        // Both get new names, and the CA keeps no memory of the old ones: only the ids still say which they are.
+        await host.CaChangesAsync(catalog =>
+        {
+            catalog.TrustDomains.Single(t => t.Id == AcmeHost.TrustDomainId).Name = "Renamed Trust";
+            catalog.Profiles.Single(p => p.Id == AcmeHost.ServerProfileId).Name = "Renamed Server";
+        });
+
+        await CompleteChallengesAsync(client, open, host);
+        var finalized = await client.FinalizeAsync(open.Text("finalize"), TestAcmeClient.Csr(["before.example.org"]));
+        finalized.Text("status").ShouldBe("valid", finalized.Body);
+        var asked = host.Ca.Requests.ShouldHaveSingleItem();
+        (asked.TrustDomainId, asked.ProfileId).ShouldBe((AcmeHost.TrustDomainId, AcmeHost.ServerProfileId));
+
+        var next = await client.NewOrderAsync("after.example.org");
+        next.Status.ShouldBe(HttpStatusCode.Created, next.Body);
+        var after = await StoredAsync(host, next.Location);
+        (after.TrustDomainId, after.ProfileId).ShouldBe((AcmeHost.TrustDomainId, AcmeHost.ServerProfileId));
+        (after.TrustDomainName, after.ProfileName).ShouldBe(("Renamed Trust", "Renamed Server"));
+        // The first order still says what the two were called when it was placed.
+        (await StoredAsync(host, open.Location)).ProfileName.ShouldBe(AcmeHost.ServerProfile);
+    }
+
+    [Fact]
+    public async Task AProfileMergedIntoAnother_IsOrderedAsTheOneItBecame()
+    {
+        await using var host = new AcmeHost(app, options => options.ProfileId = "prof_merged-away");
+        var (client, _) = await BoundClientAsync(host);
+        using var __ = client;
+        await host.CaChangesAsync(catalog =>
+            catalog.Profiles.Single(p => p.Id == AcmeHost.ServerProfileId).FormerIds.Add("prof_merged-away"));
+
+        var order = await client.NewOrderAsync("merged.example.org");
+
+        order.Status.ShouldBe(HttpStatusCode.Created, order.Body);
+        (await StoredAsync(host, order.Location)).ProfileId.ShouldBe(AcmeHost.ServerProfileId);
+    }
+
+    [Fact]
+    public async Task TheSettingsThatNamedThem_AreNotRead_AndNoOrderIsTaken()
+    {
+        await using var host = new AcmeHost(app, options => (options.TrustDomainId, options.ProfileId) = (null, null),
+            ("Acme:TrustDomainName", AcmeHost.TrustDomain), ("Acme:ProfileName", AcmeHost.ServerProfile));
+        // The portal does have the old settings; it is not that they went missing on the way.
+        (await host.WithServicesAsync(services => Task.FromResult(services.GetRequiredService<IConfiguration>()["Acme:ProfileName"])))
+            .ShouldBe(AcmeHost.ServerProfile);
+        var (client, _) = await BoundClientAsync(host);
+        using var __ = client;
+
+        var refused = await client.NewOrderAsync("unset.example.org");
+
+        refused.Status.ShouldBe(HttpStatusCode.InternalServerError);
+        refused.Problem.ShouldBe("serverInternal");
+        refused.Text("detail")!.ShouldContain("Acme:TrustDomainId");
+        refused.Text("detail")!.ShouldContain("Acme:ProfileId");
+    }
+
+    [Theory]
+    [InlineData(AcmeHost.TrustDomain, AcmeHost.ServerProfileId)]
+    [InlineData(AcmeHost.TrustDomainId, AcmeHost.ServerProfile)]
+    public async Task ANameWhereAnIdBelongs_FindsNothing(string trustDomain, string profile)
+    {
+        await using var host = new AcmeHost(app, options => (options.TrustDomainId, options.ProfileId) = (trustDomain, profile));
+        var (client, _) = await BoundClientAsync(host);
+        using var __ = client;
+
+        var refused = await client.NewOrderAsync("named.example.org");
+
+        refused.Status.ShouldBe(HttpStatusCode.InternalServerError);
+        refused.Problem.ShouldBe("serverInternal");
+    }
+
+    [Fact]
+    public async Task AnOrganizationsTrustDomain_CountsForAcme_ByItsId()
+    {
+        // A profile that is neither issued automatically nor always reviewed: the refusal says whether the account's
+        // organization is authorized for the trust domain.
+        await using var host = new AcmeHost(app, options => options.ProfileId = AcmeHost.ClientProfileId);
+        await host.CaChangesAsync(catalog => catalog.Profiles.Single(p => p.Id == AcmeHost.ClientProfileId).RequiresRaApproval = false);
+        var email = NewEmail();
+        await app.CreateUserAsync(email);
+        var organizationId = await host.CreateOrganizationAsync($"Holder {Guid.NewGuid():N}", email, "holder.example.org");
+        var (client, _) = await BoundClientAsync(host, organizationId: organizationId, email: email);
+        using var __ = client;
+
+        async Task<string> RefusalAsync()
+        {
+            var refused = await client.NewOrderAsync("holder.example.org");
+            refused.Problem.ShouldBe("rejectedIdentifier", refused.Body);
+            return refused.Text("detail")!;
+        }
+
+        // The trust domain's own name, on a row that never got an id.
+        await host.WithDbAsync(db =>
+        {
+            db.OrganizationTrustDomains.Add(new OrganizationTrustDomain { OrganizationId = organizationId, TrustDomainName = AcmeHost.TrustDomain });
+            return db.SaveChangesAsync();
+        });
+        (await RefusalAsync()).ShouldContain("not yet authorized for the trust domain");
+
+        // Its id, under a name it no longer has.
+        await host.WithDbAsync(db =>
+        {
+            db.OrganizationTrustDomains.Add(new OrganizationTrustDomain
+            {
+                OrganizationId = organizationId, TrustDomainId = AcmeHost.TrustDomainId, TrustDomainName = "What it was called",
+            });
+            return db.SaveChangesAsync();
+        });
+        (await RefusalAsync()).ShouldContain("requester is authorized for the trust domain");
     }
 
     [Fact]

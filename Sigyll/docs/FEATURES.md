@@ -237,7 +237,7 @@
 - **Asking for a certificate starts from what is on offer** (`/requests/new`): every Certificate Profile in the CA's
   catalog, grouped by who it is for (a server; a client or an app), each with its description, how long it is valid,
   the names it takes and how it is issued (on domain proof, or after a reviewer approves). Choosing one opens the
-  request for it (`/requests/new?profile=<name>`), which states what was chosen and, when there is only one trust
+  request for it (`/requests/new?profile=<the profile's id>`), which states what was chosen and, when there is only one trust
   domain, states that too instead of asking. `Offering` (Sigyll.Portal/Services) puts a profile into these words.
   A profile is listed only when a trust domain offers it, and the request for it can be made only in the trust
   domains that do; a request for any other pair is not taken
@@ -639,6 +639,24 @@ included. Some can be wrong on purpose, to show software that should refuse them
 - The first PortalAdmin still comes from `Auth:BootstrapAdmin` at first start
 - `StaffService` (Sigyll.Portal/Services/Staff)
 
+## Portal organizations
+- **Organizations** page (`/ra/organizations`, RA and PortalAdmin): lists the organizations people request
+  certificates for. Staff add an organization, enable or disable it, put registered accounts in it by email address
+  and take them out, and give it the trust domains it may request from or withdraw them
+- An organization holds a trust domain by the trust domain's id (table `OrganizationTrustDomains`), so the
+  authorization follows a rename on the CA; the page shows the name the CA has now. Only a trust domain the CA
+  offers and has enabled can be given. A held trust domain the CA has disabled or no longer has is marked
+- What it changes today: on each request that waits for review, the policy reason tells the reviewer whether the
+  requester belongs to an enabled organization that holds the request's trust domain. It decides nothing by itself:
+  a request is not issued or refused because of it, and an ACME order is accepted or not regardless. A disabled
+  organization, and a row carried over from the older list of names that matched no trust domain, authorize nothing
+- An organization's validated domains and exchange purposes are not changed here (exchange purposes have their own
+  page)
+- Audit actions `organization.created`, `organization.enabled`, `organization.disabled`,
+  `organization.trust-domain-authorized`, `organization.trust-domain-withdrawn`, `organization.member-added` and
+  `organization.member-removed`
+- `OrganizationService`, `OrganizationAuthority` (Sigyll.Portal/Services)
+
 ## Portal system status
 - **System Status** page (`/ra/system-status`, PortalAdmin only; RA staff and requesters neither see the menu entry
   nor reach the page)
@@ -717,7 +735,10 @@ key: a finalized order is issued by the CA through the RA API, like a request ma
 ### Orders
 - DNS names only: lower-cased, fully qualified, ASCII (`xn--` for internationalized names). Wildcards, IP addresses
   and `notBefore`/`notAfter` are refused
-- One certificate profile and trust domain for all ACME issuance (`Acme:ProfileName`, `Acme:TrustDomainName`). The
+- One certificate profile and trust domain for all ACME issuance, set by their ids (`Acme:ProfileId` is the
+  `prof_...` value, `Acme:TrustDomainId` the `td_...` value; the CA's admin app shows each with a copy button), so a
+  rename on the CA changes nothing here. The settings were `Acme:ProfileName` and `Acme:TrustDomainName` before
+  1.74.0, and those are no longer read. The
   portal's issuance policy must rate the order as automatic issuance after domain validation, so a profile that needs
   RA approval cannot be issued through ACME
 - What an account may order is read from its portal account on every newOrder and finalize: the credential must not

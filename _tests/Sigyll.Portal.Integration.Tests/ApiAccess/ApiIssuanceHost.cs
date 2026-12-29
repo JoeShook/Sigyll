@@ -158,7 +158,7 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
     /// such rows waits first, so that what fills them is what the test calls.
     /// </summary>
     public Task ReferenceIdsFilledAsync() =>
-        _factory.Services.GetServices<IHostedService>().OfType<ApiReferenceIds>().Single().ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(20));
+        _factory.Services.GetServices<IHostedService>().OfType<ReferenceIds>().Single().ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(20));
 
     public static ClaimsPrincipal Staff { get; } = Principal("staff-id", "ra@example.test", "RA");
     public static ClaimsPrincipal Admin { get; } = Principal("admin-id", "admin@example.test", "PortalAdmin");
