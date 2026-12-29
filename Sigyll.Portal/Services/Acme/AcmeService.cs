@@ -341,11 +341,9 @@ public partial class AcmeService(
             result = await ca.IssueAsync(new IssuanceApiRequest
             {
                 CsrPem = csrPem,
-                // The ids say which; the CA reads the names only for an order from before ids.
+                // An order from before ids whose names the CA no longer has holds no id, and the CA refuses it.
                 ProfileId = order.ProfileId,
                 TrustDomainId = order.TrustDomainId,
-                ProfileName = order.ProfileName,
-                TrustDomainName = order.TrustDomainName,
                 RequesterRef = account.UserId is null ? $"acme:{account.Id:N}" : $"acme:{account.Id:N};user:{account.UserId}",
                 RaApprovalRef = null,
                 ValidatedIdentifiers = [.. names],

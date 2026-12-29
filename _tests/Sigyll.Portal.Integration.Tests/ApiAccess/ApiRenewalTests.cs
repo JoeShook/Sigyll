@@ -250,7 +250,6 @@ public class ApiRenewalTests(PortalApp app)
 
         var asked = host.Ca.Requests.Last();
         (asked.TrustDomainId, asked.ProfileId).ShouldBe((SoftwareId, ClientProfileId));
-        asked.ProfileName.ShouldBe(FakeIssuingCa.ClientProfile);
         asked.KeyAlgorithm.ShouldBe("ECDSA-P256");
         asked.ValidityDays.ShouldBe(10);
         asked.Subject!.CommonName.ShouldBe("On its own");
@@ -310,7 +309,8 @@ public class ApiRenewalTests(PortalApp app)
         ofASet.Status.ShouldBe(HttpStatusCode.Created, ofASet.Body);
         (ofASet.Text("trustDomainId"), ofASet.Text("profileId")).ShouldBe((SoftwareId, ClientProfileId));
         var asked = host.Ca.RecipeRuns.Last();
-        (asked.TrustDomainId, asked.RecipeId, asked.RecipeName).ShouldBe((SoftwareId, TestSetId, "Client test suite"));
+        (asked.TrustDomainId, asked.RecipeId).ShouldBe((SoftwareId, TestSetId));
+        (ofASet.Text("trustDomain"), ofASet.Text("profile")).ShouldBe(("Software (renamed)", FakeIssuingCa.ClientProfile));
 
         // The grant is what allows it: without it, the certificate's own ids give nothing.
         await host.WithAsync<PortalDbContext>(db => db.ApiClientGrants.Where(g => g.ApiClientId == client.Client.Id).ExecuteDeleteAsync());

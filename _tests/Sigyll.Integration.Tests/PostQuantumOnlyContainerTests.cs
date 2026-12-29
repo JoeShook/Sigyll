@@ -51,6 +51,7 @@ public class PostQuantumOnlyContainerTests
 
         // A CA from before the hash was its own, and a preset merged into another.
         const string Gone = "UDAP Client (ML-DSA-87)";
+        string goneId;
         await using (var db = contexts.CreateDbContext())
         {
             using var key = ECDsa.Create(ECCurve.NamedCurves.nistP384);
@@ -65,7 +66,9 @@ public class PostQuantumOnlyContainerTests
                 NotBefore = cert.NotBefore.ToUniversalTime(), NotAfter = cert.NotAfter.ToUniversalTime(),
             });
             await db.SaveChangesAsync();
-            var from = (await db.CertificateProfiles.SingleAsync(p => p.Name == Gone)).Id;
+            var gone = await db.CertificateProfiles.SingleAsync(p => p.Name == Gone);
+            var from = gone.Id;
+            goneId = gone.PublicId;
             var into = (await db.CertificateProfiles.SingleAsync(p => p.Name == "UDAP Client")).Id;
             var admin = new OperatorContext();
             admin.RunAs(OperatorIdentity.System("test", Enum.GetValues<Permission>()));
@@ -82,7 +85,7 @@ public class PostQuantumOnlyContainerTests
             (await db.CaCertificates.SingleAsync()).SignatureHashPending.ShouldBeFalse();
             (await db.AuditEvents.CountAsync(e => e.Action == AuditActions.CaSignatureHashSet)).ShouldBe(1, $"after start {start}");
             (await db.CertificateProfiles.AnyAsync(p => p.Name == Gone)).ShouldBeFalse($"after start {start}");
-            (await CertificateProfileNames.FindAsync(db, Gone)).ShouldNotBeNull().Name.ShouldBe("UDAP Client");
+            (await CertificateProfileNames.FindAsync(db, goneId)).ShouldNotBeNull().Name.ShouldBe("UDAP Client");
         }
     }
 

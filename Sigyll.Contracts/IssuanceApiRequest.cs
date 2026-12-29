@@ -22,23 +22,11 @@ public class IssuanceApiRequest
     /// from this CSR and never sees the requester's private key.</summary>
     public string CsrPem { get; set; } = string.Empty;
 
-    /// <summary>Name of the certificate profile (the "classification") to apply, as published in
-    /// the catalog. The CA resolves this to a <c>CertificateProfile</c>.</summary>
-    public string ProfileName { get; set; } = string.Empty;
-
-    /// <summary>Name of the trust domain the certificate is issued under, as published in the catalog.</summary>
-    public string TrustDomainName { get; set; } = string.Empty;
-
-    /// <summary>
-    /// The trust domain's id from the catalog (<c>td_...</c>). When set it says which trust domain is meant and
-    /// <see cref="TrustDomainName"/> is only what the caller calls it. Null from a caller that predates ids.
-    /// </summary>
+    /// <summary>The id, from the catalog, of the trust domain the certificate is issued under (<c>td_...</c>).</summary>
     public string? TrustDomainId { get; set; }
 
-    /// <summary>
-    /// The profile's id from the catalog (<c>prof_...</c>). When set it says which profile is meant and
-    /// <see cref="ProfileName"/> is only what the caller calls it. Null from a caller that predates ids.
-    /// </summary>
+    /// <summary>The id, from the catalog, of the certificate profile (the "classification") to apply
+    /// (<c>prof_...</c>). The id of a profile that was merged into another means the one that stayed.</summary>
     public string? ProfileId { get; set; }
 
     /// <summary>Opaque portal reference for the requesting user/organization, recorded for audit.</summary>

@@ -76,8 +76,8 @@ public class RaSignedCallPostgresTests(SigyllApp app)
     private static string? AcceptedBy(HttpResponseMessage response) =>
         response.Headers.TryGetValues(RaCallToken.AcceptedByHeader, out var by) ? by.Single() : null;
 
-    private static byte[] IssueBody(string profile = "No such profile") => JsonSerializer.SerializeToUtf8Bytes(
-        new IssuanceApiRequest { CsrPem = "not a csr", ProfileName = profile, TrustDomainName = "No such trust domain", RequesterRef = "test" },
+    private static byte[] IssueBody(string profile = "prof_no-such-profile") => JsonSerializer.SerializeToUtf8Bytes(
+        new IssuanceApiRequest { CsrPem = "not a csr", ProfileId = profile, TrustDomainId = "td_no-such-trust-domain", RequesterRef = "test" },
         JsonSerializerOptions.Web);
 
     [Fact]

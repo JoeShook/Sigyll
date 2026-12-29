@@ -192,8 +192,6 @@ public class ApiRenewalService(
                 {
                     TrustDomainId = old.RecipeRun!.TrustDomainId,
                     RecipeId = old.RecipeRun.RecipeId,
-                    TrustDomainName = trustDomain?.Name ?? old.RecipeRun.TrustDomainName,
-                    RecipeName = recipe.Name,
                     ClientRef = clientRef,
                     RequesterRef = record.Requester,
                     P12Password = renewal.P12Password,
@@ -226,8 +224,6 @@ public class ApiRenewalService(
                 {
                     TrustDomainId = record.TrustDomainId,
                     ProfileId = record.ProfileId,
-                    TrustDomainName = record.TrustDomainName,
-                    ProfileName = record.ProfileName,
                     ClientRef = clientRef,
                     RequesterRef = record.Requester,
                     CsrPem = old.ServerMadeKey ? null : renewal.Csr,

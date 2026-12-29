@@ -357,7 +357,6 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         await using var host = new ApiIssuanceHost(app);
         const string Server = FakeIssuingCa.ServerProfile;
         const string ServerId = FakeIssuingCa.ServerProfileId;
-        await host.CaSendsNoProfileListAsync(FakeIssuingCa.CsrTrustId);
         var client = await host.ClientAsync((SoftwareId, ClientProfileId), (SoftwareId, ServerId), (FakeIssuingCa.CsrTrustId, ClientProfileId));
         static List<(string?, string?)> Pairs(ApiReply reply) => reply.Json.GetProperty("profiles").EnumerateArray()
             .Select(p => (p.GetProperty("trustDomain").GetString(), p.GetProperty("profile").GetString())).ToList();
@@ -367,7 +366,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
 
         await host.CaOffersAsync(SoftwareId, ServerId);
 
-        // Csr Trust comes without a list of its own, as from an older CA, and still offers every profile.
+        // Csr Trust has a list of its own, which still has the client profile.
         Pairs(await client.GetAsync("/api/v1/profiles")).ShouldBe([(FakeIssuingCa.CsrTrust, Client), (Software, Server)]);
 
         // The grant is kept, and an order for it is refused before the CA is asked.
@@ -395,7 +394,6 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     {
         await using var host = new ApiIssuanceHost(app);
         const string ServerId = FakeIssuingCa.ServerProfileId;
-        await host.CaSendsNoProfileListAsync(FakeIssuingCa.CsrTrustId);
         var client = await host.ClientAsync((SoftwareId, ClientProfileId), (SoftwareId, ServerId));
         await host.CaOffersAsync(SoftwareId, ServerId);
 
@@ -407,7 +405,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         await Should.ThrowAsync<ApiClientException>(() =>
             host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.RootTrustId, ServerId)));
         await host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.RootTrustId, ClientProfileId));
-        // A trust domain sent without a list offers every profile.
+        // Another trust domain still offers both.
         await host.WithAsync<ApiClientService>(s => s.GrantAsync(ApiIssuanceHost.Staff, client.Client.Id, FakeIssuingCa.CsrTrustId, ServerId));
 
         var email = $"ra-{Guid.NewGuid():N}@example.test";

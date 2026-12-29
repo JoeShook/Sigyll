@@ -44,6 +44,9 @@ public sealed class RecipeRunService(
     private readonly AuditTrail _audit = audit ?? new AuditTrail(dbFactory, operatorContext);
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
+    /// <summary>What the portal is told when a run does not say which recipe, by id.</summary>
+    public const string NoRecipeId = "A recipe run names its recipe by id (recipeId).";
+
     /// <summary>What an operator or the portal is told when a trust domain does not offer a recipe.</summary>
     public static string NotOffered(string recipeName, string trustDomainName) =>
         $"Recipe '{recipeName}' is not offered in Trust Domain '{trustDomainName}'. Offer it in the trust domain's settings.";
@@ -77,23 +80,23 @@ public sealed class RecipeRunService(
         CertificateRecipe recipe;
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
-            var foundTrustDomain = await TrustDomainNames.FindEnabledAsync(db, request.TrustDomainId, request.TrustDomainName, ct);
+            var foundTrustDomain = await TrustDomainNames.FindEnabledAsync(db, request.TrustDomainId, ct);
             if (foundTrustDomain is null)
-                return RecipeRunApiResult.Failure($"Unknown or disabled trust domain '{request.TrustDomainId ?? request.TrustDomainName}'.");
+                return RecipeRunApiResult.Failure($"Unknown or disabled trust domain '{request.TrustDomainId}'.");
             trustDomain = foundTrustDomain;
 
             var withEntries = db.CertificateRecipes.AsNoTracking()
                 .Include(r => r.Entries.OrderBy(e => e.Position)).ThenInclude(e => e.CertificateProfile);
-            // The recipe's id is the reference when the caller sends one; the name is then only what it calls it.
-            var foundRecipe = !string.IsNullOrWhiteSpace(request.RecipeId)
-                ? await withEntries.FirstOrDefaultAsync(r => r.PublicId == request.RecipeId, ct)
-                : await withEntries.FirstOrDefaultAsync(r => r.Name == request.RecipeName, ct)
-                    // A name it had before it was renamed still leads to it.
-                    ?? await withEntries.FirstOrDefaultAsync(r => r.FormerNames.Any(f => f.Name == request.RecipeName), ct);
-            if (foundRecipe is null
-                || !await db.TrustDomainCertificateRecipes.AnyAsync(
+            var foundRecipe = string.IsNullOrWhiteSpace(request.RecipeId)
+                ? null
+                : await withEntries.FirstOrDefaultAsync(r => r.PublicId == request.RecipeId, ct);
+            if (foundRecipe is null)
+                return RecipeRunApiResult.Failure(string.IsNullOrWhiteSpace(request.RecipeId)
+                    ? NoRecipeId
+                    : NotOffered(request.RecipeId, trustDomain.Name), refused: true);
+            if (!await db.TrustDomainCertificateRecipes.AnyAsync(
                     o => o.TrustDomainId == trustDomain.Id && o.CertificateRecipeId == foundRecipe.Id, ct))
-                return RecipeRunApiResult.Failure(NotOffered(request.RecipeName, request.TrustDomainName), refused: true);
+                return RecipeRunApiResult.Failure(NotOffered(foundRecipe.Name, trustDomain.Name), refused: true);
             recipe = foundRecipe;
 
             if (!trustDomain.ApiSoftwareP12)
@@ -161,6 +164,7 @@ public sealed class RecipeRunService(
             {
                 Label = entry.Label,
                 Description = entry.Description,
+                ProfileId = entry.CertificateProfile.PublicId,
                 ProfileName = entry.CertificateProfile.Name,
                 Fault = entry.Fault,
                 Fingerprint = RecipeFingerprint.Of(entry),
@@ -172,9 +176,7 @@ public sealed class RecipeRunService(
             result.Certificate = await clientIssuance.IssueAsync(new ClientIssuanceApiRequest
             {
                 TrustDomainId = trustDomain.PublicId,
-                TrustDomainName = trustDomain.Name,
                 ProfileId = entry.CertificateProfile.PublicId,
-                ProfileName = entry.CertificateProfile.Name,
                 ClientRef = $"{request.ClientRef}, recipe '{recipe.Name}', '{entry.Label}'",
                 RequesterRef = request.RequesterRef,
                 KeyAlgorithm = entry.KeyAlgorithm,

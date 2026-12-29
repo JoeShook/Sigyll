@@ -272,8 +272,6 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
         // What the CA was asked: the names as sent, the app's own password, who asked.
         var asked = _host.Ca.RecipeRuns.Last();
         (asked.TrustDomainId, asked.RecipeId).ShouldBe((SoftwareId, TestSetId));
-        asked.TrustDomainName.ShouldBe(Software);
-        asked.RecipeName.ShouldBe(TestSet);
         asked.ClientRef.ShouldBe($"{client.Client.ClientId} ('Test app')");
         asked.RequesterRef.ShouldBe("someone@example.test");
         asked.P12Password.ShouldBe(Password);

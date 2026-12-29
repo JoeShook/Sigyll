@@ -321,8 +321,6 @@ public class ApiIssuanceService(
             {
                 TrustDomainId = record.TrustDomainId,
                 ProfileId = record.ProfileId,
-                TrustDomainName = record.TrustDomainName,
-                ProfileName = record.ProfileName,
                 ClientRef = $"{client.ClientId} ('{client.Name}')",
                 RequesterRef = record.Requester,
                 CsrPem = serverMadeKey ? null : order.Csr,

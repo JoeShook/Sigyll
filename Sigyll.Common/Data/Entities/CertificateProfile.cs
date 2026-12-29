@@ -119,7 +119,7 @@ public class CertificateProfile
     public ICollection<IssuedCertificate> IssuedCertificates { get; set; } = new List<IssuedCertificate>();
     public ICollection<SanList> SanLists { get; set; } = new List<SanList>();
 
-    /// <summary>The names of profiles merged into this one; it answers to each of them.</summary>
+    /// <summary>The profiles merged into this one: what refers to one of them by its id is led here.</summary>
     public ICollection<CertificateProfileFormerName> FormerNames { get; set; } = new List<CertificateProfileFormerName>();
 
     /// <summary>The profile's settings as a new object that no database context tracks and no row points at. It keeps the ids, so one saved as a new profile takes a new <see cref="PublicId"/> first.</summary>

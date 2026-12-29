@@ -81,12 +81,6 @@ else
                                 }
                             </span>
                         }
-                        @if (recipe.FormerNames.Count > 0)
-                        {
-                            <div class="recipe-former-names" title="Names this recipe had. A grant or a run that names one of them gets this recipe.">
-                                Also answers to: @string.Join(", ", recipe.FormerNames.Select(f => f.Name).OrderBy(n => n))
-                            </div>
-                        }
                     </div>
                 </div>
                 <div style="display: flex; gap: 0.25rem; flex-shrink: 0;">

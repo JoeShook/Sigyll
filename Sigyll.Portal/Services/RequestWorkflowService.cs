@@ -208,11 +208,9 @@ public class RequestWorkflowService(
         var apiRequest = new IssuanceApiRequest
         {
             CsrPem = request.CsrPem,
-            // The ids say which; the CA reads the names only for a request from before ids.
+            // A request from before ids whose names the CA no longer has holds no id, and the CA refuses it.
             ProfileId = request.ProfileId,
             TrustDomainId = request.TrustDomainId,
-            ProfileName = request.ProfileName,
-            TrustDomainName = request.TrustDomainName,
             RequesterRef = request.RequesterId,
             RaApprovalRef = raApprovalRef,
             ValidatedIdentifiers = validatedIdentifiers,

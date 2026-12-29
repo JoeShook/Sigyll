@@ -313,15 +313,17 @@ those keys. **Delete** on a profile's row (Admin only), then **Move to another p
   that only encrypt. A different validity alone can be accepted with a tick box; the one that stays keeps its own.
 - A tick box, on by default, lets the one that stays also allow the keys the other allowed. Without it, a recipe
   entry that asks for such a key stops the merge, and earlier certificates with such a key show on Profile check.
-- The profile that stays **answers to the other's id and name** from then on (table
-  `CertificateProfileFormerNames`), and to any the other answered to. An API client's grant, order or certificate
-  that holds the merged profile's id goes on working and means the profile that stays. A portal request or an ACME
-  setting, which still go by name, do the same through the name. No profile can be given a name that is listed
-  this way, and a preset that was merged is not made again at start-up.
+- The profile that stays **answers to the other's id** from then on (table `CertificateProfileFormerNames`), and
+  to any the other answered to. A grant, request, order, certificate or ACME setting that holds the merged
+  profile's id goes on working and means the profile that stays. The merged profile's name is kept only as a
+  record: another profile may take it, and a preset that was merged is not made again at start-up.
 - **Ids.** A trust domain, a certificate profile and a recipe each get a public id when they are made (`td_`,
   `prof_`, `rcp_` and 32 hex digits; column `PublicId`). It never changes and is never given to another, and it
-  shows with a copy button where each is edited. The catalogue the portal reads carries the ids, and the portal's
-  API clients, their grants and their certificates refer to all three by id. A name is what people read.
+  shows with a copy button where each is edited. The catalogue the portal reads carries the ids, and everything
+  in the portal (grants, requests, orders, certificates, ACME settings, organizations) refers to all three by id.
+  The CA's API for the portal takes ids only: a call that names a trust domain, profile or recipe without its id
+  is refused. A name is what people read, and a rename changes nothing else; the lists of earlier names that
+  renamed trust domains and recipes used to answer to are gone (`V34__drop_former_names.sql`).
 - All of it happens in one save or not at all, and is in the audit trail (`certificate-profile.merged`) with the
   counts. The merged profile is removed, a preset included. Nothing is merged on upgrade; an Admin decides.
 
@@ -1278,18 +1280,17 @@ configuration; 0 turns one off:
   base URLs and the CA's name exactly as the admin issuance page builds them. A profile that needs a base URL in a
   trust domain that has none is refused, not issued without the address. The same holds for `POST /api/ra/issue`
   and for every certificate of a recipe
-- The catalog (`GET /api/ra/catalog`) lists every end-entity profile and, on each trust domain, the names of the
-  ones it offers (`profileNames`). The portal asks `CatalogResponse.Find` whether a pair is offered, for the request
-  pages, grants, `GET /api/v1/profiles` and ACME alike. A catalog from a CA that sends no `profileNames` is read as
-  every profile in every trust domain. The CA checks again when it issues, so a pair it has stopped offering is
+- The catalog (`GET /api/ra/catalog`) lists every end-entity profile and, on each trust domain, the ids of the
+  ones it offers (`profileIds`). The portal asks `CatalogResponse.FindById` whether a pair is offered, for the
+  request pages, grants, `GET /api/v1/profiles` and ACME alike. The CA checks again when it issues, so a pair it has stopped offering is
   refused even if the portal's copy of the catalog (kept for two minutes) still has it
 - The issuing CA is the trust domain's intermediate CA when it has one that can sign, otherwise its root
 - The RA API revokes any end-entity certificate by serial number, never a CA certificate. That an app revokes only
   its own is checked by the portal, which holds the records
 - The two trust domain settings are in `V17__api_software_p12.sql`. A trust domain export does not carry them
 - The catalog also lists the recipes at least one enabled trust domain offers (`recipes`, each with its
-  certificates) and, on each trust domain, the names of the ones it offers (`recipeNames`); the portal asks
-  `CatalogResponse.FindRecipe`. A run is `POST /api/ra/run-recipe-for-client` (`Sigyll.Contracts/RecipeRunApi.cs`,
+  certificates) and, on each trust domain, the ids of the ones it offers (`recipeIds`); the portal asks
+  `CatalogResponse.FindRecipeById`. A run is `POST /api/ra/run-recipe-for-client` (`Sigyll.Contracts/RecipeRunApi.cs`,
   `RecipeRunService`), which checks the offer again and answers with every certificate, or why one was not made
 
 ### Tests

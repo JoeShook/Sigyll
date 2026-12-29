@@ -45,7 +45,7 @@ public class IssuanceRulesPostgresTests(SigyllApp app)
         var tag = Guid.NewGuid().ToString("N")[..8];
         string trustDomainName = $"Rules {tag}", rootName = $"Rules Root {tag}", clientName = $"Rules Client {tag}";
         int trustDomainId = 0, rootId = 0, clientProfileId = 0;
-        string operatorPem = "";
+        string operatorPem = "", trustDomainPublicId = "", clientProfilePublicId = "";
 
         await WithServicesAsync(async (dbFactory, operatorContext) =>
         {
@@ -59,6 +59,7 @@ public class IssuanceRulesPostgresTests(SigyllApp app)
             db.TrustDomains.Add(trustDomain);
             await db.SaveChangesAsync();
             (trustDomainId, clientProfileId) = (trustDomain.Id, clientProfile.Id);
+            (trustDomainPublicId, clientProfilePublicId) = (trustDomain.PublicId, clientProfile.PublicId);
 
             var root = await issuance.IssueCertificateAsync(new CertificateIssuanceRequest
             {
@@ -75,12 +76,12 @@ public class IssuanceRulesPostgresTests(SigyllApp app)
         List<ApiSanEntry> sans = [new() { Type = "Uri", Value = "https://rules.example.test/fhir" }];
         var reviewed = new IssuanceApiRequest
         {
-            CsrPem = csr, ProfileName = clientName, TrustDomainName = trustDomainName, RequesterRef = "tester",
+            CsrPem = csr, ProfileId = clientProfilePublicId, TrustDomainId = trustDomainPublicId,RequesterRef = "tester",
             RaApprovalRef = "approved in a test", RequestedSans = sans,
         };
         var forClient = new ClientIssuanceApiRequest
         {
-            CsrPem = csr, ProfileName = clientName, TrustDomainName = trustDomainName, ClientRef = "client-1", RequestedSans = sans,
+            CsrPem = csr, ProfileId = clientProfilePublicId, TrustDomainId = trustDomainPublicId,ClientRef = "client-1", RequestedSans = sans,
         };
 
         // No base URL yet, so the CA could be given no address: neither endpoint issues.

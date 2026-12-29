@@ -372,8 +372,6 @@ public class ApiRecipeService(
             {
                 TrustDomainId = run.TrustDomainId,
                 RecipeId = run.RecipeId,
-                TrustDomainName = run.TrustDomainName,
-                RecipeName = run.RecipeName,
                 ClientRef = clientRef,
                 RequesterRef = run.Requester,
                 P12Password = order.P12Password,
@@ -482,7 +480,7 @@ public class ApiRecipeService(
     internal static RecipeCertificateView Described(RecipeRunEntryResult entry, CatalogRecipe recipe, CatalogResponse offered) =>
         View(recipe.Entries.FirstOrDefault(e => e.Label == entry.Label) ?? new CatalogRecipeEntry
         {
-            Label = entry.Label, Description = entry.Description, ProfileName = entry.ProfileName,
+            Label = entry.Label, Description = entry.Description, ProfileId = entry.ProfileId, ProfileName = entry.ProfileName,
             KeyAlgorithm = entry.Certificate.KeyAlgorithm ?? "", Fault = entry.Fault,
         }, offered);
 
@@ -494,7 +492,7 @@ public class ApiRecipeService(
         var made = Made(entry);
         var revoked = made && entry.RevokedAt is not null;
 
-        record.ProfileId = described.ProfileId;
+        record.ProfileId = entry.ProfileId ?? described.ProfileId;
         record.ProfileName = entry.ProfileName;
         record.KeyAlgorithm = issued.KeyAlgorithm ?? described.KeyAlgorithm;
         record.SubjectAltNames = JsonSerializer.Serialize(entry.SubjectAltNames.Select(s => new { type = s.Type, value = s.Value }), Json);
@@ -526,7 +524,7 @@ public class ApiRecipeService(
         {
             Label = entry.Label,
             Description = entry.Description,
-            ProfileId = described.ProfileId,
+            ProfileId = entry.ProfileId ?? described.ProfileId,
             Profile = entry.ProfileName,
             CertificateType = described.CertificateType,
             KeyAlgorithm = issued.KeyAlgorithm ?? described.KeyAlgorithm,
@@ -560,8 +558,8 @@ public class ApiRecipeService(
     /// <summary>The same with the name of its P12, as the list of recipes gives it.</summary>
     private static ApiRecipeCertificate Listed(CatalogRecipeEntry entry, CatalogResponse offered)
     {
-        // By id; by name only for an entry the catalog no longer has, which is made up from the CA's answer and has no id.
-        var profile = offered.ProfileById(entry.ProfileId) ?? offered.Profiles.FirstOrDefault(p => p.Name == entry.ProfileName);
+        // Null for an entry the catalog no longer has: it is made up from the CA's answer, which gives no profile id.
+        var profile = offered.ProfileById(entry.ProfileId);
         return new ApiRecipeCertificate
         {
             FileName = FileName(entry.Label),

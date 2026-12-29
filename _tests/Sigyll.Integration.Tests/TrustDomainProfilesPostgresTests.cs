@@ -28,8 +28,9 @@ namespace Sigyll.Integration.Tests;
 
 /// <summary>
 /// A trust domain's own list of certificate profiles, on PostgreSQL with the schema Flyway builds: the rows a new
-/// trust domain and a new profile get, what the upgrade gives the ones already there, and the RA API, which names
-/// each trust domain's profiles in its catalog and refuses to issue from one a trust domain does not offer.
+/// trust domain and a new profile get, what the upgrade gives the ones already there, and the RA API, which lists
+/// each trust domain's profiles in its catalog, goes by ids and nothing else, and refuses to issue from a profile a
+/// trust domain does not offer.
 /// </summary>
 [Collection(SigyllAppCollection.Name)]
 public class TrustDomainProfilesPostgresTests(SigyllApp app)
@@ -72,16 +73,17 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
     }
 
     [Fact]
-    public async Task AProfileMergedIntoAnother_TakesItsRowsAlong_AndTheCatalogSaysTheNameItHad()
+    public async Task AProfileMergedIntoAnother_TakesItsRowsAlong_AndItsIdLeadsToTheOneThatStayed()
     {
         var lab = await Lab.CreateAsync(app);
         var oldName = $"Old client {lab.Tag}";
+        var oldPublicId = PublicIds.New(PublicIds.Profile);
         int oldId = 0, clientId = 0;
         await lab.WithDbAsync(async db =>
         {
             var client = await db.CertificateProfiles.SingleAsync(p => p.Name == lab.Client);
             var old = client.Copy();
-            (old.Id, old.PublicId, old.Name, old.IsPreset) = (0, PublicIds.New(PublicIds.Profile), oldName, true);
+            (old.Id, old.PublicId, old.Name, old.IsPreset) = (0, oldPublicId, oldName, true);
             old.SanLists.Add(new SanList { Name = $"Names {lab.Tag}", Items = "uri:https://a.example.test" });
             db.CertificateProfiles.Add(old);
 
@@ -122,16 +124,39 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
             (await db.CertificateProfiles.Include(p => p.SanLists).SingleAsync(p => p.Id == clientId)).SanLists.Single().Name.ShouldBe($"Names {lab.Tag}");
             (await db.TrustDomainCertificateProfiles.CountAsync(o => o.CertificateProfileId == clientId && o.TrustDomainId == lab.TrustDomainId)).ShouldBe(1);
             (await db.CertificateProfileFormerNames.SingleAsync(f => f.Name == oldName)).CertificateProfileId.ShouldBe(clientId);
-            (await CertificateProfileNames.FindAsync(db, oldName)).ShouldNotBeNull().Id.ShouldBe(clientId);
+            (await CertificateProfileNames.FindAsync(db, oldPublicId)).ShouldNotBeNull().Id.ShouldBe(clientId);
+            (await CertificateProfileNames.FindAsync(db, oldName)).ShouldBeNull();
         });
 
         using var ra = app.RaClient();
         var catalog = (await ra.GetFromJsonAsync<CatalogResponse>("/api/ra/catalog"))!;
         catalog.Profiles.Select(p => p.Name).ShouldNotContain(oldName);
-        catalog.Profiles.Single(p => p.Name == lab.Client).FormerNames.ShouldBe([oldName]);
-        catalog.Find(lab.TrustDomainName, oldName).ShouldNotBeNull().Profile.Name.ShouldBe(lab.Client);
-        catalog.SameProfile(oldName, lab.Client).ShouldBeTrue();
-        catalog.SameProfile(oldName, lab.Server).ShouldBeFalse();
+        catalog.Profiles.Single(p => p.Name == lab.Client).FormerIds.ShouldBe([oldPublicId]);
+        catalog.FindById(lab.TrustDomainPublicId, oldPublicId).ShouldNotBeNull().Profile.Id.ShouldBe(lab.ClientId);
+        catalog.FindById(lab.TrustDomainPublicId, oldName).ShouldBeNull();
+
+        // The name is free: the database takes a new profile of that name, and lets it be merged away as well.
+        await app.WithServicesAsync(async services =>
+        {
+            var operatorContext = new OperatorContext();
+            operatorContext.RunAs(OperatorIdentity.System("test", Enum.GetValues<Permission>()));
+            var dbFactory = services.GetRequiredService<IDbContextFactory<SigyllDbContext>>();
+            CertificateProfile another;
+            await using (var db = await dbFactory.CreateDbContextAsync())
+                another = (await db.CertificateProfiles.AsNoTracking().SingleAsync(p => p.Id == clientId)).Copy();
+            (another.Id, another.PublicId, another.Name) = (0, PublicIds.New(PublicIds.Profile), oldName);
+            var saved = await new CertificateProfileService(dbFactory, operatorContext, NullLogger<CertificateProfileService>.Instance).SaveAsync(another);
+            await using (var db = await dbFactory.CreateDbContextAsync())
+            {
+                (await CertificateProfileNames.FindAsync(db, saved.PublicId)).ShouldNotBeNull().Id.ShouldBe(saved.Id);
+                (await CertificateProfileNames.FindAsync(db, oldPublicId)).ShouldNotBeNull().Id.ShouldBe(clientId);
+            }
+            var merged = await new CertificateProfileMergeService(dbFactory, operatorContext).MergeAsync(saved.Id, clientId, addKeys: true, acceptValidity: false);
+            merged.Merged.ShouldBeTrue(merged.Error);
+            await using (var db = await dbFactory.CreateDbContextAsync())
+                (await db.CertificateProfileFormerNames.CountAsync(f => f.Name == oldName && f.CertificateProfileId == clientId)).ShouldBe(2);
+            return true;
+        });
     }
 
     [Fact]
@@ -155,28 +180,35 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
     }
 
     [Fact]
-    public async Task TheCatalog_NamesTheEndEntityProfilesEachTrustDomainOffers()
+    public async Task TheCatalog_ListsTheIdsOfTheEndEntityProfilesEachTrustDomainOffers()
     {
         var lab = await Lab.CreateAsync(app, withCa: false);
         var open = await Lab.CreateAsync(app, withCa: false);
         await lab.OfferOnlyAsync(lab.Root, lab.Server);
         using var ra = app.RaClient();
 
-        var catalog = (await ra.GetFromJsonAsync<CatalogResponse>("/api/ra/catalog"))!;
+        var json = await ra.GetStringAsync("/api/ra/catalog");
+        var catalog = System.Text.Json.JsonSerializer.Deserialize<CatalogResponse>(json, System.Text.Json.JsonSerializerOptions.Web)!;
+
+        // What is offered is said by id, and no name a thing had is given.
+        json.ShouldContain("\"profileIds\"");
+        json.ShouldContain("\"recipeIds\"");
+        foreach (var gone in new[] { "formerNames", "profileNames", "recipeNames" })
+            json.ShouldNotContain($"\"{gone}\"", Case.Insensitive);
 
         // The top-level list is every end-entity profile, whatever a trust domain offers.
         catalog.Profiles.Select(p => p.Name).ShouldContain(lab.Client);
         catalog.Profiles.Select(p => p.Name).ShouldNotContain(lab.Root);
-        // CA profiles are not named, offered or not.
-        catalog.TrustDomains.Single(t => t.Name == lab.TrustDomainName).ProfileNames.ShouldBe([lab.Server]);
-        var everything = catalog.TrustDomains.Single(t => t.Name == open.TrustDomainName).ProfileNames!;
-        everything.ShouldContain(lab.Client);
-        everything.ShouldContain(open.Client);
-        everything.Count.ShouldBe(catalog.Profiles.Count);
+        // CA profiles are not listed, offered or not.
+        catalog.TrustDomains.Single(t => t.Name == lab.TrustDomainName).ProfileIds.ShouldBe([lab.ServerId]);
+        var everything = catalog.TrustDomains.Single(t => t.Name == open.TrustDomainName).ProfileIds;
+        everything.ShouldBe(catalog.Profiles.Select(p => p.Id!), ignoreOrder: true);
+        everything.ShouldContain(lab.ClientId);
+        everything.ShouldContain(open.ClientId);
 
-        catalog.Offers(lab.TrustDomainName, lab.Server).ShouldBeTrue();
-        catalog.Offers(lab.TrustDomainName, lab.Client).ShouldBeFalse();
-        catalog.Offers(open.TrustDomainName, lab.Client).ShouldBeTrue();
+        catalog.FindById(lab.TrustDomainPublicId, lab.ServerId).ShouldNotBeNull();
+        catalog.FindById(lab.TrustDomainPublicId, lab.ClientId).ShouldBeNull();
+        catalog.FindById(open.TrustDomainPublicId, lab.ClientId).ShouldNotBeNull();
 
         using var stranger = app.Browser();
         (await stranger.GetAsync("/api/ra/catalog")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
@@ -193,7 +225,7 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
         var client = catalog.Profiles.Single(p => p.Name == lab.Client);
         trustDomain.Id.ShouldNotBeNull().ShouldMatch("^td_[0-9a-f]{32}$");
         client.Id.ShouldNotBeNull().ShouldMatch("^prof_[0-9a-f]{32}$");
-        trustDomain.ProfileIds.ShouldNotBeNull().ShouldContain(client.Id);
+        trustDomain.ProfileIds.ShouldContain(client.Id);
         catalog.Profiles.Select(p => p.Id).Distinct().Count().ShouldBe(catalog.Profiles.Count);
 
         // Both are renamed, and the save carries other ids too: the names change, the ids do not.
@@ -222,36 +254,29 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
         var csr = new CertificateRequest("CN=ids.example.test", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
         List<ApiSanEntry> sans = [new() { Type = "Uri", Value = "https://ids.example.test/fhir" }];
 
-        // By id, under the names the caller still has: issued by both endpoints.
-        var reviewed = await ra.PostAsJsonAsync("/api/ra/issue", new IssuanceApiRequest
+        // Both endpoints read the ids alone. What a caller from before ids sent, a name in a field of its own, is not read.
+        async Task<(HttpStatusCode Status, string? Error)> AskAsync(string endpoint, string? trustDomainId, string? profileId)
         {
-            CsrPem = csr, TrustDomainId = trustDomain.Id, TrustDomainName = lab.TrustDomainName, ProfileId = client.Id,
-            ProfileName = lab.Client, RequesterRef = "tester", RaApprovalRef = "approved in a test", RequestedSans = sans,
-        });
-        reviewed.StatusCode.ShouldBe(HttpStatusCode.OK, await reviewed.Content.ReadAsStringAsync());
-        var forClient = await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
+            var reply = await ra.PostAsJsonAsync(endpoint, new
+            {
+                csrPem = csr, trustDomainId, profileId, trustDomainName = renamedTrustDomain, profileName = renamedClient,
+                requesterRef = "tester", raApprovalRef = "approved in a test", clientRef = "client-1", requestedSans = sans,
+            });
+            using var body = System.Text.Json.JsonDocument.Parse(await reply.Content.ReadAsStringAsync());
+            return (reply.StatusCode, body.RootElement.GetProperty("error").GetString());
+        }
+        foreach (var endpoint in new[] { "/api/ra/issue", "/api/ra/issue-for-client" })
         {
-            CsrPem = csr, TrustDomainId = trustDomain.Id, TrustDomainName = lab.TrustDomainName, ProfileId = client.Id,
-            ProfileName = lab.Client, ClientRef = "client-1", RequestedSans = sans,
-        });
-        forClient.StatusCode.ShouldBe(HttpStatusCode.OK, await forClient.Content.ReadAsStringAsync());
+            var issued = await AskAsync(endpoint, trustDomain.Id, client.Id);
+            issued.Status.ShouldBe(HttpStatusCode.OK, $"{endpoint}: {issued.Error}");
 
-        // By those names alone, nothing answers any more.
-        var byName = await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
-        {
-            CsrPem = csr, TrustDomainName = lab.TrustDomainName, ProfileName = lab.Client, ClientRef = "client-1", RequestedSans = sans,
-        });
-        (await byName.Content.ReadFromJsonAsync<ClientIssuanceApiResult>())!.Error
-            .ShouldBe($"Unknown or disabled trust domain '{lab.TrustDomainName}'.");
-
-        // An id is the reference: one nothing has is not rescued by a name something does have.
-        var wrongId = await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
-        {
-            CsrPem = csr, TrustDomainId = "td_00000000000000000000000000000000", TrustDomainName = renamedTrustDomain,
-            ProfileId = client.Id, ProfileName = renamedClient, ClientRef = "client-1", RequestedSans = sans,
-        });
-        (await wrongId.Content.ReadFromJsonAsync<ClientIssuanceApiResult>())!.Error
-            .ShouldBe("Unknown or disabled trust domain 'td_00000000000000000000000000000000'.");
+            foreach (var notAnId in new[] { null, "", renamedTrustDomain, lab.TrustDomainName, "td_00000000000000000000000000000000" })
+                (await AskAsync(endpoint, notAnId, client.Id)).ShouldBe((HttpStatusCode.BadRequest, $"Unknown or disabled trust domain '{notAnId}'."), endpoint);
+            foreach (var notAnId in new[] { null, "", renamedClient, lab.Client, "prof_00000000000000000000000000000000" })
+                (await AskAsync(endpoint, trustDomain.Id, notAnId)).ShouldBe((HttpStatusCode.BadRequest, $"Unknown profile '{notAnId}'."), endpoint);
+        }
+        await lab.WithDbAsync(async db =>
+            (await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId)).ShouldBe(2));
     }
 
     [Fact]
@@ -265,33 +290,33 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
 
         IssuanceApiRequest Reviewed(string profile) => new()
         {
-            CsrPem = csr, ProfileName = profile, TrustDomainName = lab.TrustDomainName, RequesterRef = "tester",
+            CsrPem = csr, ProfileId = profile, TrustDomainId = lab.TrustDomainPublicId, RequesterRef = "tester",
             RaApprovalRef = "approved in a test", RequestedSans = sans,
         };
         ClientIssuanceApiRequest ForClient(string profile) => new()
         {
-            CsrPem = csr, ProfileName = profile, TrustDomainName = lab.TrustDomainName, ClientRef = "client-1", RequestedSans = sans,
+            CsrPem = csr, ProfileId = profile, TrustDomainId = lab.TrustDomainPublicId, ClientRef = "client-1", RequestedSans = sans,
         };
 
-        var issued = await ra.PostAsJsonAsync("/api/ra/issue", Reviewed(lab.Client));
+        var issued = await ra.PostAsJsonAsync("/api/ra/issue", Reviewed(lab.ClientId));
         issued.StatusCode.ShouldBe(HttpStatusCode.OK, await issued.Content.ReadAsStringAsync());
-        var forClient = await ra.PostAsJsonAsync("/api/ra/issue-for-client", ForClient(lab.Client));
+        var forClient = await ra.PostAsJsonAsync("/api/ra/issue-for-client", ForClient(lab.ClientId));
         forClient.StatusCode.ShouldBe(HttpStatusCode.OK, await forClient.Content.ReadAsStringAsync());
 
         await lab.OfferOnlyAsync(lab.Root, lab.Server);
 
-        var refused = await ra.PostAsJsonAsync("/api/ra/issue", Reviewed(lab.Client));
+        var refused = await ra.PostAsJsonAsync("/api/ra/issue", Reviewed(lab.ClientId));
         refused.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await refused.Content.ReadFromJsonAsync<IssuanceApiResult>())!.Error.ShouldBe(NotOffered(lab.Client, lab.TrustDomainName));
 
-        var refusedForClient = await ra.PostAsJsonAsync("/api/ra/issue-for-client", ForClient(lab.Client));
+        var refusedForClient = await ra.PostAsJsonAsync("/api/ra/issue-for-client", ForClient(lab.ClientId));
         refusedForClient.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         var result = (await refusedForClient.Content.ReadFromJsonAsync<ClientIssuanceApiResult>())!;
         result.Error.ShouldBe(NotOffered(lab.Client, lab.TrustDomainName));
         result.Refused.ShouldBeFalse();
 
         // The profile it still offers is issued as before.
-        var stillOffered = await ra.PostAsJsonAsync("/api/ra/issue", Reviewed(lab.Server));
+        var stillOffered = await ra.PostAsJsonAsync("/api/ra/issue", Reviewed(lab.ServerId));
         stillOffered.StatusCode.ShouldBe(HttpStatusCode.OK, await stillOffered.Content.ReadAsStringAsync());
 
         await lab.WithDbAsync(async db =>
@@ -316,7 +341,7 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
         {
             var reviewed = await ra.PostAsJsonAsync("/api/ra/issue", new IssuanceApiRequest
             {
-                CsrPem = csr, ProfileName = lab.Client, TrustDomainName = lab.TrustDomainName, RequesterRef = "tester",
+                CsrPem = csr, ProfileId = lab.ClientId, TrustDomainId = lab.TrustDomainPublicId, RequesterRef = "tester",
                 RaApprovalRef = "approved in a test", RequestedSans = sans,
             });
             var first = (await reviewed.Content.ReadFromJsonAsync<IssuanceApiResult>())!;
@@ -326,7 +351,7 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
                 var reply = await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
                 {
                     CsrPem = withCsr ? csr : null, KeyAlgorithm = withCsr ? null : "RSA-2048", P12Password = withCsr ? null : Password,
-                    ProfileName = lab.Client, TrustDomainName = lab.TrustDomainName, ClientRef = "client-1", RequestedSans = sans,
+                    ProfileId = lab.ClientId, TrustDomainId = lab.TrustDomainPublicId, ClientRef = "client-1", RequestedSans = sans,
                 });
                 var result = (await reply.Content.ReadFromJsonAsync<ClientIssuanceApiResult>())!;
                 answers.Add((reply.StatusCode, result.Error, result.CertificatePem));
@@ -360,15 +385,15 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
     }
 
     [Fact]
-    public async Task AnOrderUnderTheNameOfAProfileMergedAway_IsIssuedFromTheOneThatStayed_ByBothEndpoints()
+    public async Task AnOrderWithTheIdOfAProfileMergedAway_IsIssuedFromTheOneThatStayed_ByBothEndpoints()
     {
         var lab = await Lab.CreateAsync(app);
-        var oldName = $"Old client {lab.Tag}";
+        var oldId = PublicIds.New(PublicIds.Profile);
         var clientId = 0;
         await lab.WithDbAsync(async db =>
         {
             clientId = (await db.CertificateProfiles.SingleAsync(p => p.Name == lab.Client)).Id;
-            db.CertificateProfileFormerNames.Add(new CertificateProfileFormerName { Name = oldName, CertificateProfileId = clientId });
+            db.CertificateProfileFormerNames.Add(new CertificateProfileFormerName { Name = $"Old client {lab.Tag}", PublicId = oldId, CertificateProfileId = clientId });
             await db.SaveChangesAsync();
         });
         using var ra = app.RaClient();
@@ -378,13 +403,13 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
 
         var reviewed = await ra.PostAsJsonAsync("/api/ra/issue", new IssuanceApiRequest
         {
-            CsrPem = csr, ProfileName = oldName, TrustDomainName = lab.TrustDomainName, RequesterRef = "tester",
+            CsrPem = csr, ProfileId = oldId, TrustDomainId = lab.TrustDomainPublicId, RequesterRef = "tester",
             RaApprovalRef = "approved in a test", RequestedSans = sans,
         });
         reviewed.StatusCode.ShouldBe(HttpStatusCode.OK, await reviewed.Content.ReadAsStringAsync());
         var forClient = await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
         {
-            CsrPem = csr, ProfileName = oldName, TrustDomainName = lab.TrustDomainName, ClientRef = "client-1", RequestedSans = sans,
+            CsrPem = csr, ProfileId = oldId, TrustDomainId = lab.TrustDomainPublicId, ClientRef = "client-1", RequestedSans = sans,
         });
         forClient.StatusCode.ShouldBe(HttpStatusCode.OK, await forClient.Content.ReadAsStringAsync());
 
@@ -392,11 +417,11 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
             (await db.IssuedCertificates.Where(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId).Select(c => c.ProfileId).ToListAsync())
                 .ShouldBe([clientId, clientId]));
 
-        // The old name is held to the same offer as the new one.
+        // The merged one's id is held to the same offer as the id of the one that stayed.
         await lab.OfferOnlyAsync(lab.Root, lab.Server);
         (await ra.PostAsJsonAsync("/api/ra/issue-for-client", new ClientIssuanceApiRequest
         {
-            CsrPem = csr, ProfileName = oldName, TrustDomainName = lab.TrustDomainName, ClientRef = "client-1", RequestedSans = sans,
+            CsrPem = csr, ProfileId = oldId, TrustDomainId = lab.TrustDomainPublicId, ClientRef = "client-1", RequestedSans = sans,
         })).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
     }
 
@@ -411,6 +436,9 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
         public string Client => $"Client {Tag}";
         public string Server => $"Server {Tag}";
         public int TrustDomainId { get; private set; }
+        public string TrustDomainPublicId { get; private set; } = "";
+        public string ClientId { get; private set; } = "";
+        public string ServerId { get; private set; } = "";
 
         public static async Task<Lab> CreateAsync(SigyllApp app, bool withCa = true)
         {
@@ -419,13 +447,14 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
             {
                 await using (var db = await dbFactory.CreateDbContextAsync())
                 {
-                    db.CertificateProfiles.AddRange(
-                        Profile(lab.Root, CertificateType.RootCa), Profile(lab.Client, CertificateType.EndEntityClient),
-                        Profile(lab.Server, CertificateType.EndEntityServer));
+                    var client = Profile(lab.Client, CertificateType.EndEntityClient);
+                    var server = Profile(lab.Server, CertificateType.EndEntityServer);
+                    db.CertificateProfiles.AddRange(Profile(lab.Root, CertificateType.RootCa), client, server);
                     var trustDomain = new TrustDomain { Name = lab.TrustDomainName };
                     db.TrustDomains.Add(trustDomain);
                     await db.SaveChangesAsync();
                     lab.TrustDomainId = trustDomain.Id;
+                    (lab.TrustDomainPublicId, lab.ClientId, lab.ServerId) = (trustDomain.PublicId, client.PublicId, server.PublicId);
                 }
 
                 if (!withCa) return;

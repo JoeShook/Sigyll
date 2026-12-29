@@ -47,8 +47,8 @@
             @if (context.FormerNames.Count > 0)
             {
                 <div class="profile-former-names" style="font-size: 0.75rem; color: var(--colorNeutralForeground3);"
-                     title="Profiles merged into this one. A request that names one of them gets this profile.">
-                    Also answers to: @string.Join(", ", context.FormerNames.Select(f => f.Name).OrderBy(n => n))
+                     title="Profiles merged into this one. A grant or a request made for one of them, by its id, gets this profile.">
+                    Merged into this one: @string.Join(", ", context.FormerNames.Select(f => f.Name).OrderBy(n => n))
                 </div>
             }
         </TemplateColumn>
@@ -366,7 +366,7 @@
                     }
                 </ul>
                 <div>
-                    Move these to another profile that makes the same certificates. That profile answers to the name
+                    Move these to another profile that makes the same certificates. That profile takes the place of
                     '@deleteProfile?.Name' from then on, and '@deleteProfile?.Name' is removed.
                 </div>
             }
@@ -383,7 +383,7 @@
                     </div>
                 }
                 <div style="font-size: 0.85rem; opacity: 0.75;">
-                    A portal API app granted this profile knows it by name. To keep that name working, move it to
+                    A portal API app granted this profile refers to it by its id. To keep that grant working, move it to
                     another profile instead.
                 </div>
             }
@@ -420,8 +420,8 @@
         <div id="profile-merge" style="display: flex; flex-direction: column; gap: 0.75rem; max-width: 100%; min-width: 0;">
             <div style="font-size: 0.85rem; color: var(--colorNeutralForeground3);">
                 For two profiles that make the same certificates and differ only in the key. Everything that uses
-                '@mergeFrom?.Name' moves to the profile you choose, that profile answers to the name
-                '@mergeFrom?.Name' from then on, and '@mergeFrom?.Name' is removed. It can't be undone.
+                '@mergeFrom?.Name' moves to the profile you choose, that profile takes its place from then on, and
+                '@mergeFrom?.Name' is removed. It can't be undone.
             </div>
             @if (MergeChoices.Count == 0)
             {
@@ -462,8 +462,8 @@
                         </ul>
                     </div>
                     <div id="merge-names">
-                        '@preview.Into.Name' will answer to: <strong>@string.Join(", ", preview.FormerNames)</strong>.
-                        The portal, its API clients and their grants that name one of those go on working.
+                        '@preview.Into.Name' will stand in for: <strong>@string.Join(", ", preview.FormerNames)</strong>.
+                        The portal's grants and requests made for one of those, which go by its id, go on working.
                     </div>
                     @if (preview.KeysToAdd.Count > 0)
                     {

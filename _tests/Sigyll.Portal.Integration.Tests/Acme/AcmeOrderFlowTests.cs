@@ -109,8 +109,6 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
         asked.RequestedSans.ShouldAllBe(s => s.Type == "Dns");
         asked.RequestedSans.Select(s => s.Value).Order().ShouldBe(names.Order());
         (asked.TrustDomainId, asked.ProfileId).ShouldBe((AcmeHost.TrustDomainId, AcmeHost.ServerProfileId));
-        asked.ProfileName.ShouldBe(AcmeHost.ServerProfile);
-        asked.TrustDomainName.ShouldBe(AcmeHost.TrustDomain);
         asked.RaApprovalRef.ShouldBeNull();
 
         var download = await client.PostAsync(finalized.Text("certificate"), null);

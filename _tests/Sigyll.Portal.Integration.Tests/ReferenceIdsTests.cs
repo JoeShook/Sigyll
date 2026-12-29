@@ -18,8 +18,8 @@ using Sigyll.Portal.Services;
 namespace Sigyll.Portal.Integration.Tests;
 
 /// <summary>
-/// Rows from before the CA's ids get them from the names they have, once: which name finds which id, what is left
-/// without one and gives nothing, and grants or an organization's trust domains that turn out to be the same one.
+/// Rows from before the CA's ids get them from the names they have, once: only a name something has now finds an id,
+/// what is left without one gives nothing, and grants or an organization's trust domains that turn out to be the same one.
 /// </summary>
 [Collection(PortalAppCollection.Name)]
 public class ReferenceIdsTests(PortalApp app)
@@ -104,7 +104,7 @@ public class ReferenceIdsTests(PortalApp app)
             db.ApiClientRecipeGrants.AsNoTracking().Where(g => g.ApiClientId == client.Client.Id).OrderBy(g => g.Id).ToListAsync());
 
     [Fact]
-    public async Task ARow_GetsTheIdsOfWhatItsNamesMean_NowOrBefore_AndKeepsNoIdForANameTheCaDoesNotHave()
+    public async Task ARow_GetsTheIdsOfWhatHasItsNamesNow_AndNoneForANameNothingHasAnyMore()
     {
         await using var host = await HostAsync();
         var client = await host.ClientAsync();
@@ -117,43 +117,46 @@ public class ReferenceIdsTests(PortalApp app)
             Grant(client, FakeIssuingCa.RootTrust, MergedProfile),
             Grant(client, "Gone Trust", Client),
             Grant(client, FakeIssuingCa.CsrTrust, "Gone profile"),
+            RecipeGrant(client, SoftwareNow, RecipeNow),
             RecipeGrant(client, SoftwareThen, RecipeThen),
             RecipeGrant(client, SoftwareNow, "Gone recipe"),
             Certificate(client, SoftwareThen, MergedProfile),
             Certificate(client, Retired, FakeIssuingCa.ServerProfile),
             Certificate(client, "Gone Trust", "Gone profile"),
+            Run(client, SoftwareNow, RecipeNow),
             Run(client, SoftwareNow, RecipeThen),
             Run(client, "Gone Trust", "Gone recipe"));
 
-        // Ten rows had at least one name the CA knows; five are left with an id missing.
-        (await FillAsync(host)).ShouldBe((10, leftBefore + 5));
+        // Ten rows had at least one name the CA has now; ten are left with an id missing. The CA does not say what
+        // a thing was called before, so a renamed trust domain or recipe and a merged profile are not found.
+        (await FillAsync(host)).ShouldBe((10, leftBefore + 10));
 
         var grants = await GrantsAsync(host, client);
         grants.Select(g => (g.TrustDomainId, g.ProfileId)).ShouldBe(
         [
-            (SoftwareId, ServerProfileId), (SoftwareId, ClientProfileId), (FakeIssuingCa.RootTrustId, ClientProfileId),
+            (SoftwareId, ServerProfileId), (null, ClientProfileId), (FakeIssuingCa.RootTrustId, null),
             (null, ClientProfileId), (FakeIssuingCa.CsrTrustId, null),
         ]);
         // The names are history: they stay what they were.
         grants.Select(g => g.TrustDomainName).ShouldBe([SoftwareNow, SoftwareThen, FakeIssuingCa.RootTrust, "Gone Trust", FakeIssuingCa.CsrTrust]);
         grants.Select(g => g.ProfileName).ShouldBe([FakeIssuingCa.ServerProfile, Client, MergedProfile, Client, "Gone profile"]);
-        (await RecipeGrantsAsync(host, client)).Select(g => (g.TrustDomainId, g.RecipeId)).ShouldBe([(SoftwareId, TestSetId), (SoftwareId, null)]);
+        (await RecipeGrantsAsync(host, client)).Select(g => (g.TrustDomainId, g.RecipeId)).ShouldBe([(SoftwareId, TestSetId), (null, null), (SoftwareId, null)]);
 
         var certificates = await host.WithAsync<PortalDbContext, List<ApiCertificate>>(db =>
             db.ApiCertificates.AsNoTracking().Where(c => c.ApiClientId == client.Client.Id).OrderBy(c => c.Id).ToListAsync());
         // A trust domain that is switched off is still the one a record means.
-        certificates.Select(c => (c.TrustDomainId, c.ProfileId)).ShouldBe([(SoftwareId, ClientProfileId), (RetiredId, ServerProfileId), (null, null)]);
+        certificates.Select(c => (c.TrustDomainId, c.ProfileId)).ShouldBe([(null, null), (RetiredId, ServerProfileId), (null, null)]);
         var runs = await host.WithAsync<PortalDbContext, List<ApiRecipeRun>>(db =>
             db.ApiRecipeRuns.AsNoTracking().Where(r => r.ApiClientId == client.Client.Id).OrderBy(r => r.Id).ToListAsync());
-        runs.Select(r => (r.TrustDomainId, r.RecipeId)).ShouldBe([(SoftwareId, TestSetId), (null, null)]);
+        runs.Select(r => (r.TrustDomainId, r.RecipeId)).ShouldBe([(SoftwareId, TestSetId), (SoftwareId, null), (null, null)]);
 
         // Doing it again finds nothing more to do.
-        (await FillAsync(host)).ShouldBe((0, leftBefore + 5));
+        (await FillAsync(host)).ShouldBe((0, leftBefore + 10));
 
-        // The app has the grants whose names meant something, and no more.
+        // The app has the grants whose names both mean something, and no more.
         var listed = (await client.GetAsync("/api/v1/profiles")).Json.GetProperty("profiles").EnumerateArray()
             .Select(p => (p.GetProperty("trustDomainId").GetString(), p.GetProperty("profileId").GetString())).ToList();
-        listed.ShouldBe([(SoftwareId, ServerProfileId), (SoftwareId, ClientProfileId), (FakeIssuingCa.RootTrustId, ClientProfileId)], ignoreOrder: true);
+        listed.ShouldBe([(SoftwareId, ServerProfileId)]);
         (await client.GetAsync("/api/v1/recipes")).Json.GetProperty("recipes").EnumerateArray()
             .ShouldHaveSingleItem().GetProperty("recipeId").GetString().ShouldBe(TestSetId);
     }
@@ -192,18 +195,17 @@ public class ReferenceIdsTests(PortalApp app)
         var both = await host.ClientAsync();
         var since = await host.ClientAsync();
         await SaveAsync(host,
-            // Under the name of then and of now, and under a profile since merged: one pair, three times.
-            Grant(both, SoftwareThen, Client),
+            // The same pair twice, neither with its ids yet.
             Grant(both, SoftwareNow, Client),
-            Grant(both, SoftwareNow, MergedProfile),
+            Grant(both, SoftwareNow, Client),
             Grant(both, SoftwareNow, FakeIssuingCa.ServerProfile),
-            RecipeGrant(both, SoftwareThen, RecipeThen),
             RecipeGrant(both, SoftwareNow, RecipeNow),
-            // An older grant, and the same given again by id before the older one got its ids.
-            Grant(since, SoftwareThen, Client),
-            Grant(since, SoftwareNow, Client, SoftwareId, ClientProfileId),
-            RecipeGrant(since, SoftwareThen, RecipeThen),
-            RecipeGrant(since, SoftwareNow, RecipeNow, SoftwareId, TestSetId));
+            RecipeGrant(both, SoftwareNow, RecipeNow),
+            // An older grant, and the same given by id, when the things were called something else, before the older one got its ids.
+            Grant(since, SoftwareNow, Client),
+            Grant(since, SoftwareThen, Client, SoftwareId, ClientProfileId),
+            RecipeGrant(since, SoftwareNow, RecipeNow),
+            RecipeGrant(since, SoftwareThen, RecipeThen, SoftwareId, TestSetId));
         var firsts = new[] { (await GrantsAsync(host, both))[0].Id, (await GrantsAsync(host, since))[0].Id };
         var firstRecipes = new[] { (await RecipeGrantsAsync(host, both))[0].Id, (await RecipeGrantsAsync(host, since))[0].Id };
 
@@ -220,7 +222,7 @@ public class ReferenceIdsTests(PortalApp app)
     }
 
     [Fact]
-    public async Task ARequestAndAnAcmeOrder_GetTheIdsOfWhatTheirNamesMean_NowOrBefore()
+    public async Task ARequestAndAnAcmeOrder_GetTheIdsOfWhatHasTheirNamesNow()
     {
         await using var host = await HostAsync();
         var (_, leftBefore) = await FillAsync(host);
@@ -250,13 +252,13 @@ public class ReferenceIdsTests(PortalApp app)
                 });
         }
 
-        // Of each kind, four have a name the CA knows and two are left with an id missing.
-        (await FillAsync(host)).ShouldBe((8, leftBefore + 4));
+        // Of each kind, three have a name the CA has now and three are left with an id missing.
+        (await FillAsync(host)).ShouldBe((6, leftBefore + 6));
 
         (string?, string?, string, string)[] expected =
         [
             (SoftwareId, ServerProfileId, SoftwareNow, FakeIssuingCa.ServerProfile),
-            (SoftwareId, ClientProfileId, SoftwareThen, MergedProfile),
+            (null, null, SoftwareThen, MergedProfile),
             (RetiredId, ClientProfileId, Retired, Client),
             (null, ClientProfileId, "Gone Trust", Client),
             (null, null, "Gone Trust", "Gone profile"),
@@ -272,7 +274,7 @@ public class ReferenceIdsTests(PortalApp app)
         }
         await ShouldBeAsExpectedAsync();
 
-        (await FillAsync(host)).ShouldBe((0, leftBefore + 4));
+        (await FillAsync(host)).ShouldBe((0, leftBefore + 6));
         await ShouldBeAsExpectedAsync();
     }
 
@@ -287,30 +289,32 @@ public class ReferenceIdsTests(PortalApp app)
         static OrganizationTrustDomain Held(Organization organization, string name, string? id = null) =>
             new() { OrganizationId = organization.Id, TrustDomainName = name, TrustDomainId = id };
         await SaveAsync(host,
-            // The name of then and of now, typed as people type: one trust domain.
-            Held(listed, SoftwareThen.ToLowerInvariant()),
+            // One name, typed twice as people type: one trust domain.
+            Held(listed, SoftwareNow.ToLowerInvariant()),
             Held(listed, SoftwareNow.ToUpperInvariant()),
             Held(listed, FakeIssuingCa.CsrTrust),
             Held(listed, "Gone Trust"),
-            // An older row, and the same trust domain given again by id before the older one got its id.
-            Held(since, SoftwareThen),
-            Held(since, SoftwareNow, SoftwareId));
+            // The name the trust domain had finds nothing.
+            Held(listed, SoftwareThen),
+            // An older row, and the same trust domain given again by id, when it was called something else, before the older one got its id.
+            Held(since, SoftwareNow),
+            Held(since, SoftwareThen, SoftwareId));
         async Task<List<(int Id, string? TrustDomainId, string Name)>> OfAsync(Organization organization) =>
             [.. (await host.WithAsync<PortalDbContext, List<OrganizationTrustDomain>>(db =>
                 db.OrganizationTrustDomains.AsNoTracking().Where(t => t.OrganizationId == organization.Id).OrderBy(t => t.Id).ToListAsync()))
                 .Select(t => (t.Id, t.TrustDomainId, t.TrustDomainName))];
         var (firstListed, firstSince) = ((await OfAsync(listed))[0].Id, (await OfAsync(since))[0].Id);
 
-        (await FillAsync(host)).ShouldBe((4, leftBefore + 1));
+        (await FillAsync(host)).ShouldBe((4, leftBefore + 2));
 
         var kept = await OfAsync(listed);
         kept.Select(t => (t.TrustDomainId, t.Name)).ShouldBe(
-            [(SoftwareId, SoftwareThen.ToLowerInvariant()), (FakeIssuingCa.CsrTrustId, FakeIssuingCa.CsrTrust), (null, "Gone Trust")]);
+            [(SoftwareId, SoftwareNow.ToLowerInvariant()), (FakeIssuingCa.CsrTrustId, FakeIssuingCa.CsrTrust), (null, "Gone Trust"), (null, SoftwareThen)]);
         kept[0].Id.ShouldBe(firstListed);
         // Each organization holds its own: what one has twice takes nothing from another.
-        (await OfAsync(since)).ShouldBe([(firstSince, SoftwareId, SoftwareThen)]);
+        (await OfAsync(since)).ShouldBe([(firstSince, SoftwareId, SoftwareNow)]);
 
-        (await FillAsync(host)).ShouldBe((0, leftBefore + 1));
+        (await FillAsync(host)).ShouldBe((0, leftBefore + 2));
         (await OfAsync(listed)).ShouldBe(kept);
     }
 

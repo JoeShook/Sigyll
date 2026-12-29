@@ -83,7 +83,7 @@ public partial class CertificateProfiles
 
             mergeDialogHidden = true;
             ToastService.ShowCopyableSuccess(
-                $"'{mergePreview.From.Name}' was merged into '{mergePreview.Into.Name}', which now answers to that name too.");
+                $"'{mergePreview.From.Name}' was merged into '{mergePreview.Into.Name}', which now stands in for it.");
             await LoadProfilesAsync();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

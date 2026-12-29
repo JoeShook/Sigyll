@@ -37,6 +37,8 @@ public class IssuanceRulesTests
 {
     private const string Password = "rules-test-pw";
     private const string TrustDomainName = "Rules TD";
+    private const string TrustDomainPublicId = "td_rules";
+    private const string ProfilePublicId = "prof_client";
     private const string SanUri = "https://fhir.example.test/client/1";
     private const string CrlAddress = "http://pki.example.test/crls/Rules%20Intermediate%20CA.crl";
     private const string IssuerAddress = "http://pki.example.test/certs/Rules%20Intermediate%20CA.cer";
@@ -573,7 +575,7 @@ public class IssuanceRulesTests
                 new CrlGenerationService(_dbFactory, ra, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider())));
         var result = await runner.RunAsync(new RecipeRunApiRequest
         {
-            TrustDomainName = TrustDomainName, RecipeName = "Two clients", ClientRef = "client-1", P12Password = Password,
+            TrustDomainId = TrustDomainPublicId, RecipeId = recipe.PublicId,ClientRef = "client-1", P12Password = Password,
             RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
         });
 
@@ -817,7 +819,7 @@ public class IssuanceRulesTests
 
     private static ClientIssuanceApiRequest Order() => new()
     {
-        TrustDomainName = TrustDomainName, ProfileName = "Client", ClientRef = "client-1",
+        TrustDomainId = TrustDomainPublicId, ProfileId = ProfilePublicId,ClientRef = "client-1",
         RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
     };
 
@@ -844,9 +846,9 @@ public class IssuanceRulesTests
             (recipeRowId, recipeId) = (recipe.Id, recipe.PublicId);
             trustDomainId = (await db.TrustDomains.SingleAsync()).PublicId;
         }
-        profileId.ShouldMatch("^prof_[0-9a-f]{32}$");
+        new CertificateProfile().PublicId.ShouldMatch("^prof_[0-9a-f]{32}$");
         recipeId.ShouldMatch("^rcp_[0-9a-f]{32}$");
-        trustDomainId.ShouldMatch("^td_[0-9a-f]{32}$");
+        new TrustDomain().PublicId.ShouldMatch("^td_[0-9a-f]{32}$");
 
         // The profile form builds a new object for a save; whatever id that carries, the profile keeps its own.
         asTheFormSendsIt.Name = "Client renamed";
@@ -868,17 +870,24 @@ public class IssuanceRulesTests
             (await db.CertificateRecipes.SingleAsync()).PublicId.ShouldBe(recipeId);
         }
 
-        // By id the recipe is found under whatever name the caller still has for it; an id nothing has finds nothing.
+        // The ids find the trust domain, the profile and the recipe, all renamed by now; an id nothing has finds nothing.
+        await new TrustDomainService(_dbFactory, TestOperators.Full, NullLogger<TrustDomainService>.Instance)
+            .UpdateAsync(_trustDomainId, "Rules TD, renamed", null, [("http://pki.example.test/", null)]);
+        var order = Order();
+        order.CsrPem = NewCsr();
+        var ordered = await Orders().IssueAsync(order);
+        ordered.Success.ShouldBeTrue(ordered.Error);
         var byId = await RecipeRunner().RunAsync(new RecipeRunApiRequest
         {
-            TrustDomainId = trustDomainId, TrustDomainName = "what the caller calls it", RecipeId = recipeId, RecipeName = "an old name",
+            TrustDomainId = trustDomainId, RecipeId = recipeId,
             ClientRef = "client-1", P12Password = Password, RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
         });
         byId.Success.ShouldBeTrue(byId.Error);
+        byId.Entries.ShouldHaveSingleItem().ProfileName.ShouldBe("Client renamed");
 
         var unknown = await RecipeRunner().RunAsync(new RecipeRunApiRequest
         {
-            TrustDomainId = trustDomainId, RecipeId = "rcp_00000000000000000000000000000000", RecipeName = "One client, renamed",
+            TrustDomainId = trustDomainId, RecipeId = "rcp_00000000000000000000000000000000",
             ClientRef = "client-1", P12Password = Password, RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
         });
         unknown.Success.ShouldBeFalse();
@@ -917,7 +926,7 @@ public class IssuanceRulesTests
                 new CrlGenerationService(_dbFactory, ra, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider())));
         return await runner.RunAsync(new RecipeRunApiRequest
         {
-            TrustDomainName = TrustDomainName, RecipeName = "One client", ClientRef = "client-1", P12Password = Password,
+            TrustDomainId = TrustDomainPublicId, RecipeId = recipe.PublicId,ClientRef = "client-1", P12Password = Password,
             RequestedSans = [new ApiSanEntry { Type = "uri", Value = SanUri }],
         });
     }
@@ -964,10 +973,11 @@ public class IssuanceRulesTests
     {
         await using var db = _dbFactory.CreateDbContext();
 
-        var trustDomain = new TrustDomain { Name = TrustDomainName, Enabled = true, ApiSoftwareP12 = true };
+        var trustDomain = new TrustDomain { PublicId = TrustDomainPublicId, Name = TrustDomainName, Enabled = true, ApiSoftwareP12 = true };
         db.TrustDomains.Add(trustDomain);
         var profile = new CertificateProfile
         {
+            PublicId = ProfilePublicId,
             Name = "Client",
             CertificateType = CertificateType.EndEntityClient,
             KeyAlgorithm = "RSA",

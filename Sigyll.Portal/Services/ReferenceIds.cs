@@ -18,8 +18,8 @@ namespace Sigyll.Portal.Services;
 /// <summary>
 /// Gives the rows written before ids their ids. API clients' grants, certificates and runs, people's requests,
 /// ACME orders and organizations' trust domains used to say which trust domain, profile and recipe they meant by
-/// name; each such row is looked up in the CA's catalog once, by the name it has (or a name the thing had before),
-/// and from then on goes by the id. A row whose name the CA no longer knows keeps no id: a grant or an
+/// name; each such row is looked up in the CA's catalog once, by the name it has, and from then on goes by the
+/// id. A row whose name the CA no longer knows keeps no id: a grant or an
 /// organization's trust domain like that gives nothing, and a record like that is history under the name it has.
 /// This is the only place that reads those names to find something.
 /// </summary>
@@ -71,11 +71,11 @@ public sealed class ReferenceIds(IServiceScopeFactory scopes, ILogger<ReferenceI
     /// <summary>Fills what the catalog can answer. Returns how many rows got an id and how many are left with one missing.</summary>
     public static async Task<(int Filled, int Left)> FillAsync(PortalDbContext db, CatalogResponse catalog, CancellationToken ct = default)
     {
-        // By the name it has now, else by a name it had. A disabled trust domain counts: the row still means it.
-        string? TrustDomain(string name) =>
-            (catalog.TrustDomains.FirstOrDefault(t => t.Name == name) ?? catalog.TrustDomains.FirstOrDefault(t => t.FormerNames.Contains(name)))?.Id;
-        string? Profile(string name) => catalog.Profile(name)?.Id;
-        string? Recipe(string name) => catalog.Recipe(name)?.Id;
+        // By the name each has now: the CA keeps no list of the names a thing had. A row written under a name
+        // its trust domain, profile or recipe has since lost is left without an id.
+        string? TrustDomain(string name) => catalog.TrustDomains.FirstOrDefault(t => t.Name == name)?.Id;
+        string? Profile(string name) => catalog.Profiles.FirstOrDefault(p => p.Name == name)?.Id;
+        string? Recipe(string name) => catalog.Recipes.FirstOrDefault(r => r.Name == name)?.Id;
 
         var (filled, left) = (0, 0);
         void Count(bool changed, bool complete)
@@ -129,8 +129,7 @@ public sealed class ReferenceIds(IServiceScopeFactory scopes, ILogger<ReferenceI
 
         // An organization's old list was typed by hand, so its names are matched whatever their case.
         string? TrustDomainAnyCase(string name) =>
-            (catalog.TrustDomains.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))
-             ?? catalog.TrustDomains.FirstOrDefault(t => t.FormerNames.Contains(name, StringComparer.OrdinalIgnoreCase)))?.Id;
+            catalog.TrustDomains.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))?.Id;
         var held = await db.OrganizationTrustDomains.Where(t => t.TrustDomainId == null).ToListAsync(ct);
         foreach (var one in held)
         {
@@ -146,7 +145,7 @@ public sealed class ReferenceIds(IServiceScopeFactory scopes, ILogger<ReferenceI
                 .GroupBy(t => (t.OrganizationId, t.TrustDomainId)).SelectMany(g => g.OrderBy(x => x.Id).Skip(1)));
         }
 
-        // Two grants of one client can come to mean the same pair (one made under a name the thing had before);
+        // Two grants of one client can come to mean the same pair (an older one, and the same given again by id);
         // the later one says nothing the earlier does not, and the pair is unique by id.
         var grants = db.ChangeTracker.Entries<ApiClientGrant>().Select(e => e.Entity).ToList();
         if (grants.Count > 0)

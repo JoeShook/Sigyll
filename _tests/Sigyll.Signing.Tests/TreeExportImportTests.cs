@@ -475,10 +475,11 @@ public class TreeExportImportTests
     }
 
     [Fact]
-    public async Task A_profile_merged_here_since_takes_the_files_certificates_of_its_old_name()
+    public async Task A_profile_merged_here_since_leads_the_files_certificates_to_the_one_that_stayed()
     {
         var seeded = await SeedAsync();
-        var survivorId = await MergedHereAsync("Lab client", "Client");
+        // Called something else here before it was merged: the id is what says it is the same one.
+        var survivorId = await MergedHereAsync("Lab client, as it was called here", "Client");
 
         var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
         var result = await Importer().ImportAsync(file.Bytes, null, null);
@@ -488,6 +489,22 @@ public class TreeExportImportTests
         (await after.CertificateProfiles.SingleAsync()).Id.ShouldBe(survivorId);
         (await after.IssuedCertificates.Select(c => c.ProfileId).Distinct().ToListAsync()).ShouldBe([survivorId]);
         (await OfferedNamesAsync(after, result.TrustDomainId)).ShouldBe(["Client"]);
+    }
+
+    [Fact]
+    public async Task A_profile_that_only_shares_its_name_with_one_merged_here_arrives_as_a_new_one()
+    {
+        var seeded = await SeedAsync();
+        var survivorId = await MergedHereAsync("Lab client", "Client", withTheFilesId: false);
+
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        var result = await Importer().ImportAsync(file.Bytes, null, null);
+
+        result.ProfilesCreated.ShouldBe(1);
+        await using var after = _destination.CreateDbContext();
+        var arrived = await after.CertificateProfiles.SingleAsync(p => p.Name == "Lab client");
+        arrived.Id.ShouldNotBe(survivorId);
+        (await after.IssuedCertificates.Select(c => c.ProfileId).Distinct().ToListAsync()).ShouldBe([arrived.Id]);
     }
 
     /// <summary>The file's trust domain offered both profiles; here they are one by now.</summary>
@@ -511,11 +528,19 @@ public class TreeExportImportTests
         (await OfferedNamesAsync(after, result.TrustDomainId)).ShouldBe(["Client"]);
     }
 
-    /// <summary>The destination has a profile <paramref name="into"/> that <paramref name="from"/> was merged into; its id.</summary>
-    private async Task<int> MergedHereAsync(string from, string into)
+    /// <summary>
+    /// The destination has a profile <paramref name="into"/> that <paramref name="from"/> was merged into; its row id.
+    /// The merged one is the profile the file brings, by its public id, unless <paramref name="withTheFilesId"/> is false.
+    /// </summary>
+    private async Task<int> MergedHereAsync(string from, string into, bool withTheFilesId = true)
     {
         await using var db = _destination.CreateDbContext();
         var gone = new CertificateProfile { Name = from, CertificateType = CertificateType.EndEntityClient };
+        if (withTheFilesId)
+        {
+            await using var source = _source.CreateDbContext();
+            gone.PublicId = (await source.CertificateProfiles.SingleAsync(p => p.Name == "Lab client")).PublicId;
+        }
         var stays = new CertificateProfile { Name = into, CertificateType = CertificateType.EndEntityClient };
         db.AddRange(gone, stays);
         await db.SaveChangesAsync();

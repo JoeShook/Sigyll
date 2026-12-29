@@ -76,13 +76,13 @@ public sealed class ClientIssuanceService(
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var trustDomain = await TrustDomainNames.FindEnabledAsync(db, request.TrustDomainId, request.TrustDomainName, ct);
+        var trustDomain = await TrustDomainNames.FindEnabledAsync(db, request.TrustDomainId, ct);
         if (trustDomain == null)
-            return ClientIssuanceApiResult.Failure($"Unknown or disabled trust domain '{request.TrustDomainId ?? request.TrustDomainName}'.");
+            return ClientIssuanceApiResult.Failure($"Unknown or disabled trust domain '{request.TrustDomainId}'.");
 
-        var profile = await CertificateProfileNames.FindAsync(db, request.ProfileId, request.ProfileName, ct);
+        var profile = await CertificateProfileNames.FindAsync(db, request.ProfileId, ct);
         if (profile == null || profile.CertificateType is CertificateType.RootCa or CertificateType.IntermediateCa)
-            return ClientIssuanceApiResult.Failure($"Unknown profile '{request.ProfileId ?? request.ProfileName}'.");
+            return ClientIssuanceApiResult.Failure($"Unknown profile '{request.ProfileId}'.");
 
         if (wantsKey && !trustDomain.ApiSoftwareP12)
             return ClientIssuanceApiResult.Failure(

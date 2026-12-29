@@ -62,87 +62,10 @@ public class CatalogResponse
             ? (trustDomain, recipe)
             : null;
 
-    /// <summary>
-    /// The enabled trust domain and the profile of those names, when the trust domain offers the profile; null
-    /// when either is not in the catalog or the trust domain does not offer the profile. Everything that asks
-    /// "may this profile be requested in this trust domain" asks here.
-    /// </summary>
-    public (CatalogTrustDomain TrustDomain, CatalogProfile Profile)? Find(
-        string? trustDomainName, string? profileName, StringComparison comparison = StringComparison.Ordinal)
-    {
-        var trustDomain = TrustDomain(trustDomainName, comparison);
-        var profile = Profile(profileName, comparison);
-        return trustDomain is not null && profile is not null && trustDomain.Offers(profile) ? (trustDomain, profile) : null;
-    }
-
-    /// <summary>
-    /// The profile of this name: the one called that, or else the one a profile called that was merged into
-    /// (<see cref="CatalogProfile.FormerNames"/>). Null when there is neither.
-    /// </summary>
-    public CatalogProfile? Profile(string? profileName, StringComparison comparison = StringComparison.Ordinal) =>
-        Profiles.FirstOrDefault(p => string.Equals(p.Name, profileName, comparison))
-        ?? Profiles.FirstOrDefault(p => p.FormerNames.Any(former => string.Equals(former, profileName, comparison)));
-
-    /// <summary>
-    /// Whether two profile names mean the same profile: the same name, or one is the name of a profile that was
-    /// merged into the other. A grant made under a profile's old name covers an order under its new one.
-    /// </summary>
-    public bool SameProfile(string? one, string? other) =>
-        string.Equals(one, other, StringComparison.Ordinal)
-        || (Profile(one) is { } profile && ReferenceEquals(profile, Profile(other)));
-
-    /// <summary>
-    /// The enabled trust domain and the recipe of those names, when the trust domain offers the recipe; null
-    /// otherwise. Everything that asks "may this recipe be run in this trust domain" asks here.
-    /// </summary>
-    public (CatalogTrustDomain TrustDomain, CatalogRecipe Recipe)? FindRecipe(string? trustDomainName, string? recipeName)
-    {
-        var trustDomain = TrustDomain(trustDomainName);
-        var recipe = Recipe(recipeName);
-        return trustDomain is not null && recipe is not null && trustDomain.Offers(recipe)
-            ? (trustDomain, recipe)
-            : null;
-    }
-
-    /// <summary>
-    /// The enabled trust domain of that name, or the enabled one that had that name before it was renamed
-    /// (<see cref="CatalogTrustDomain.FormerNames"/>). Null when there is neither.
-    /// </summary>
-    public CatalogTrustDomain? TrustDomain(string? trustDomainName, StringComparison comparison = StringComparison.Ordinal) =>
-        TrustDomains.FirstOrDefault(t => t.Enabled && string.Equals(t.Name, trustDomainName, comparison))
-        ?? TrustDomains.FirstOrDefault(t => t.Enabled && t.FormerNames.Any(former => string.Equals(former, trustDomainName, comparison)));
-
-    /// <summary>
-    /// Whether two trust domain names mean the same trust domain: the same name, or one is a name the other had.
-    /// A grant made under a trust domain's old name covers an order under its new one.
-    /// </summary>
-    public bool SameTrustDomain(string? one, string? other, StringComparison comparison = StringComparison.Ordinal) =>
-        string.Equals(one, other, comparison)
-        || (TrustDomain(one, comparison) is { } trustDomain && ReferenceEquals(trustDomain, TrustDomain(other, comparison)));
-
-    /// <summary>
-    /// The recipe of that name, or the recipe that had that name before it was renamed
-    /// (<see cref="CatalogRecipe.FormerNames"/>). Null when there is neither.
-    /// </summary>
-    public CatalogRecipe? Recipe(string? recipeName) =>
-        Recipes.FirstOrDefault(r => string.Equals(r.Name, recipeName, StringComparison.Ordinal))
-        ?? Recipes.FirstOrDefault(r => r.FormerNames.Contains(recipeName ?? string.Empty, StringComparer.Ordinal));
-
-    /// <summary>
-    /// Whether two recipe names mean the same recipe: the same name, or one is a name the other had. A grant made
-    /// under a recipe's old name covers a run asked for under its new one.
-    /// </summary>
-    public bool SameRecipe(string? one, string? other) =>
-        string.Equals(one, other, StringComparison.Ordinal)
-        || (Recipe(one) is { } recipe && ReferenceEquals(recipe, Recipe(other)));
-
     /// <summary>The recipes <paramref name="trustDomain"/> offers, by name.</summary>
     public List<CatalogRecipe> RecipesOfferedIn(CatalogTrustDomain trustDomain) =>
         Recipes.Where(trustDomain.Offers)
             .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
-
-    /// <summary>Whether <see cref="Find"/> finds the pair.</summary>
-    public bool Offers(string? trustDomainName, string? profileName) => Find(trustDomainName, profileName) is not null;
 
     /// <summary>The enabled trust domains that offer <paramref name="profile"/>, by name.</summary>
     public List<CatalogTrustDomain> TrustDomainsOffering(CatalogProfile profile) =>
@@ -162,12 +85,10 @@ public class CatalogTrustDomain
     /// </summary>
     public string? Id { get; set; }
 
+    /// <summary>What the trust domain is called now. For people to read; it can change, so nothing refers to a trust domain by it.</summary>
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public bool Enabled { get; set; }
-
-    /// <summary>Names the trust domain had before it was renamed. A grant, a request or an order that names one of them means this trust domain.</summary>
-    public List<string> FormerNames { get; set; } = [];
 
     /// <summary>Whether the CA will make a key and return a P12 for an API client's request in this trust domain.</summary>
     public bool ApiSoftwareP12 { get; set; }
@@ -175,24 +96,14 @@ public class CatalogTrustDomain
     /// <summary>Whether such a P12 holds the root certificate as well as the issuing CAs.</summary>
     public bool ApiP12IncludesRoot { get; set; }
 
-    /// <summary>
-    /// The names of the end-entity profiles this trust domain offers, each one also in
-    /// <see cref="CatalogResponse.Profiles"/>. Null from a CA that predates per-trust-domain lists: the trust
-    /// domain then offers every profile in the catalog.
-    /// </summary>
-    public List<string>? ProfileNames { get; set; }
+    /// <summary>The ids of the end-entity profiles this trust domain offers, each one also in <see cref="CatalogResponse.Profiles"/>.</summary>
+    public List<string> ProfileIds { get; set; } = [];
 
     /// <summary>
-    /// The names of the recipes this trust domain offers, each one also in <see cref="CatalogResponse.Recipes"/>.
-    /// None unless an Admin of the CA offered one; none from a CA that predates recipes.
+    /// The ids of the recipes this trust domain offers, each one also in <see cref="CatalogResponse.Recipes"/>.
+    /// None unless an Admin of the CA offered one.
     /// </summary>
-    public List<string> RecipeNames { get; set; } = [];
-
-    /// <summary>The ids of the profiles in <see cref="ProfileNames"/>. Null from a CA that predates ids.</summary>
-    public List<string>? ProfileIds { get; set; }
-
-    /// <summary>The ids of the recipes in <see cref="RecipeNames"/>. Null from a CA that predates ids.</summary>
-    public List<string>? RecipeIds { get; set; }
+    public List<string> RecipeIds { get; set; } = [];
 
     /// <summary>
     /// The SHA-1 thumbprint of the CA that signs what is ordered here, or null when there is none to say. It
@@ -201,14 +112,12 @@ public class CatalogTrustDomain
     public string? IssuerThumbprint { get; set; }
 
     /// <summary>Whether a certificate from <paramref name="profile"/> can be requested in this trust domain.</summary>
-    public bool Offers(CatalogProfile profile) => ProfileIds is not null && profile.Id is not null
-        ? ProfileIds.Contains(profile.Id, StringComparer.Ordinal)
-        : ProfileNames is null || ProfileNames.Contains(profile.Name, StringComparer.Ordinal);
+    public bool Offers(CatalogProfile profile) =>
+        profile.Id is not null && ProfileIds.Contains(profile.Id, StringComparer.Ordinal);
 
     /// <summary>Whether <paramref name="recipe"/> can be run in this trust domain.</summary>
-    public bool Offers(CatalogRecipe recipe) => RecipeIds is not null && recipe.Id is not null
-        ? RecipeIds.Contains(recipe.Id, StringComparer.Ordinal)
-        : RecipeNames.Contains(recipe.Name, StringComparer.Ordinal);
+    public bool Offers(CatalogRecipe recipe) =>
+        recipe.Id is not null && RecipeIds.Contains(recipe.Id, StringComparer.Ordinal);
 }
 
 /// <summary>
@@ -253,12 +162,6 @@ public class CatalogProfile
     public string? DefaultKey { get; set; }
 
     /// <summary>
-    /// The names of profiles that were merged into this one. A request, grant or setting that names one of them
-    /// means this profile. Empty from a CA that predates merging.
-    /// </summary>
-    public List<string> FormerNames { get; set; } = [];
-
-    /// <summary>
     /// The ids of profiles that were merged into this one. What refers to one of them means this profile. Empty
     /// from a CA that predates ids.
     /// </summary>
@@ -286,9 +189,6 @@ public class CatalogRecipe
 
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
-
-    /// <summary>Names the recipe had before it was renamed. A grant or a run that names one of them means this recipe.</summary>
-    public List<string> FormerNames { get; set; } = [];
 
     /// <summary>Goes up by one each time the recipe is changed, from 1. 0 from a CA too old to say.</summary>
     public int Version { get; set; }
