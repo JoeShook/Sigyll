@@ -59,6 +59,9 @@ public class CertificateProfileService
                 nameof(entity));
         entity.CertificatePolicyOids = CertificatePolicyExtension.Normalize(entity.CertificatePolicyOids);
 
+        if (ProfileAuthority.Problem(entity) is { } signsOthers)
+            throw new ArgumentException(signsOthers, nameof(entity));
+
         // Written one way, and without the default: the default is always allowed.
         var defaultKey = ProfileKeys.DefaultOf(entity);
         var listed = (entity.AllowedKeys ?? string.Empty)

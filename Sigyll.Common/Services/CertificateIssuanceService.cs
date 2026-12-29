@@ -180,6 +180,9 @@ public class CertificateIssuanceService
         if (badPolicyError != null)
             return CertificateIssuanceResult.Failure(badPolicyError);
 
+        if (ProfileAuthority.Problem(profile) is { } signsOthers)
+            return CertificateIssuanceResult.Failure(signsOthers);
+
         // Renewal lineage: the predecessor determines the new certificate's version
         var (renewalVersion, renewalOfId, lineageError) = await ResolveRenewalLineageAsync(
             db, request.RenewalOfCertificateId,
@@ -802,6 +805,9 @@ public class CertificateIssuanceService
         var badPolicyError = InvalidPolicyError(profile);
         if (badPolicyError != null)
             return CsrIssuanceResult.Failure(badPolicyError);
+
+        if (ProfileAuthority.Problem(profile) is { } signsOthers)
+            return CsrIssuanceResult.Failure(signsOthers);
 
         // Renewal lineage: the predecessor determines the new certificate's version
         var (renewalVersion, renewalOfId, lineageError) = await ResolveRenewalLineageAsync(
