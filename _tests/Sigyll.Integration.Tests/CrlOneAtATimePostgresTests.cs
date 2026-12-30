@@ -77,6 +77,75 @@ public class CrlOneAtATimePostgresTests(SigyllApp app)
         });
     }
 
+    [Fact]
+    public async Task ACrlAnotherInstanceNeverFinishes_IsGivenUp_AndTheJobGoesOn()
+    {
+        await app.WithServicesAsync(async services =>
+        {
+            var dbFactory = services.GetRequiredService<IDbContextFactory<SigyllDbContext>>();
+            var (caId, issued) = await SeedAsync(dbFactory, certificates: 1);
+            (await Crls(dbFactory).GenerateCrlAsync(caId)).CrlNumber.ShouldBe(1);
+            var (laterCaId, _) = await SeedAsync(dbFactory, certificates: 0);
+            var wait = CrlTurn.OtherInstance;
+            CrlTurn.OtherInstance = TimeSpan.FromSeconds(1);
+            try
+            {
+                await using (var other = await dbFactory.CreateDbContextAsync())
+                {
+                    await other.Database.OpenConnectionAsync();
+                    await other.Database.ExecuteSqlAsync($"SELECT pg_advisory_lock(4411980, {caId})");
+
+                    // The revocation stands, and whoever asked for it is told that its CRL does not.
+                    var revoked = await Management(services, dbFactory).RevokeAsync(issued[0], "IssuedCertificate", 1);
+                    revoked.Success.ShouldBeTrue();
+                    revoked.Error.ShouldNotBeNull().ShouldContain("Another Sigyll instance");
+
+                    await new CrlAutoRenewalJob(dbFactory, Operator(), Crls(dbFactory), NullLogger<CrlAutoRenewalJob>.Instance)
+                        .ExecuteAsync(CancellationToken.None);
+                    (await other.Crls.CountAsync(c => c.CaCertificateId == laterCaId)).ShouldBe(1);
+                    await other.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock(4411980, {caId})");
+                }
+
+                var made = await Crls(dbFactory).GenerateCrlAsync(caId);
+                (made.CrlNumber, made.RevokedCount).ShouldBe((2, 1));
+            }
+            finally
+            {
+                CrlTurn.OtherInstance = wait;
+            }
+            return true;
+        });
+    }
+
+    [Fact]
+    public async Task ARevocationIsSeenThrough_WhenWhoeverAskedForItStopsWaiting()
+    {
+        await app.WithServicesAsync(async services =>
+        {
+            var dbFactory = services.GetRequiredService<IDbContextFactory<SigyllDbContext>>();
+            var (caId, issued) = await SeedAsync(dbFactory, certificates: 1);
+            await using var other = await dbFactory.CreateDbContextAsync();
+            var certificate = await other.IssuedCertificates.SingleAsync(c => c.Id == issued[0]);
+            (certificate.IssuedThroughRa, certificate.ApiClientId) = (true, "api-client");
+            await other.SaveChangesAsync();
+            await other.Database.OpenConnectionAsync();
+            await other.Database.ExecuteSqlAsync($"SELECT pg_advisory_lock(4411980, {caId})");
+
+            using var asking = new CancellationTokenSource();
+            var revoking = Management(services, dbFactory).RevokeForClientAsync(
+                certificate.SerialNumber, 1, "api-client", "api-client", "api-client", asking.Token);
+            for (var i = 0; i < 100 && !await other.IssuedCertificates.AnyAsync(c => c.Id == issued[0] && c.IsRevoked); i++)
+                await Task.Delay(50);
+            await asking.CancelAsync();
+            await other.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock(4411980, {caId})");
+
+            var revoked = await revoking;
+            (revoked.Success, revoked.CrlError).ShouldBe((true, null));
+            (await other.CertificateRevocations.CountAsync(r => r.Crl.CaCertificateId == caId)).ShouldBe(1);
+            return true;
+        });
+    }
+
     private static OperatorContext Operator()
     {
         var context = new OperatorContext();

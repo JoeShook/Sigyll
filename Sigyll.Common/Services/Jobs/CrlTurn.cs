@@ -23,15 +23,16 @@ internal sealed class CrlTurn : IAsyncDisposable
     /// <summary>First half of the lock's two-part key ("CRL" in ASCII); the CA's id is the second.</summary>
     private const int LockClass = 0x43524C;
 
-    /// <summary>How long to wait for another instance: signing remotely and publishing may take a while.</summary>
-    private static readonly TimeSpan OtherInstance = TimeSpan.FromMinutes(2);
+    /// <summary>How long to wait for another instance: signing remotely and publishing may take a while. Less than the
+    /// portal waits for an answer (100 seconds), so that it is told the revocation stands and the CRL does not.</summary>
+    internal static TimeSpan OtherInstance { get; set; } = TimeSpan.FromSeconds(60);
 
     private static readonly ConcurrentDictionary<int, SemaphoreSlim> InProcess = new();
 
     private readonly SigyllDbContext _db;
     private readonly int _caId;
     private readonly SemaphoreSlim _semaphore;
-    private bool _locked;
+    private bool _asked;
 
     private CrlTurn(SigyllDbContext db, int caId, SemaphoreSlim semaphore)
     {
@@ -41,6 +42,7 @@ internal sealed class CrlTurn : IAsyncDisposable
     }
 
     /// <summary>Waits for the turn. Dispose it before <paramref name="db"/>.</summary>
+    /// <exception cref="TimeoutException">Another Sigyll instance kept the turn too long.</exception>
     public static async Task<CrlTurn> TakeAsync(SigyllDbContext db, int caId, CancellationToken ct)
     {
         var semaphore = InProcess.GetOrAdd(caId, _ => new SemaphoreSlim(1, 1));
@@ -53,15 +55,26 @@ internal sealed class CrlTurn : IAsyncDisposable
                 await db.Database.OpenConnectionAsync(ct);
                 var timeout = db.Database.GetCommandTimeout();
                 db.Database.SetCommandTimeout(OtherInstance);
-                await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_lock({LockClass}, {caId})", ct);
-                db.Database.SetCommandTimeout(timeout);
-                turn._locked = true;
+                // Before the answer: a wait that is cancelled as the lock is given would leave it on the pooled connection.
+                turn._asked = true;
+                try
+                {
+                    await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_lock({LockClass}, {caId})", ct);
+                }
+                finally
+                {
+                    db.Database.SetCommandTimeout(timeout);
+                }
             }
             return turn;
         }
-        catch
+        catch (Exception ex)
         {
             await turn.DisposeAsync();
+            // The provider gives a command that took too long as a TimeoutException inside its own, and EF may wrap that.
+            for (var inner = ex.InnerException; inner != null; inner = inner.InnerException)
+                if (inner is TimeoutException)
+                    throw new TimeoutException("Another Sigyll instance is still making a CRL for this CA. Try again shortly.", ex);
             throw;
         }
     }
@@ -70,8 +83,8 @@ internal sealed class CrlTurn : IAsyncDisposable
     {
         try
         {
-            // A broken connection has released the lock already.
-            if (_locked && _db.Database.GetDbConnection().State == System.Data.ConnectionState.Open)
+            // A broken connection has released the lock already; giving up one that was never given does nothing.
+            if (_asked && _db.Database.GetDbConnection().State == System.Data.ConnectionState.Open)
                 await _db.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({LockClass}, {_caId})", CancellationToken.None);
         }
         finally

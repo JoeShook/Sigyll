@@ -90,7 +90,16 @@ public class CrlGenerationService
 
         // One CRL of a CA at a time, from reading what is revoked to publishing: two at once would take the same
         // number, and the one read first could replace the one that lists more.
-        await using var turn = await CrlTurn.TakeAsync(db, caCertificateId, ct);
+        CrlTurn taken;
+        try
+        {
+            taken = await CrlTurn.TakeAsync(db, caCertificateId, ct);
+        }
+        catch (TimeoutException ex)
+        {
+            return CrlGenerationResult.Failed(ex.Message);
+        }
+        await using var turn = taken;
 
         var ca = await db.CaCertificates.FirstOrDefaultAsync(c => c.Id == caCertificateId, ct);
 
@@ -220,7 +229,7 @@ public class CrlGenerationService
             latestCrl.ArchivedAt = now;
         }
 
-        // Store new CRL
+        // Store the new CRL together with what it lists: the next one carries that on.
         var crlEntity = new Crl
         {
             CaCertificateId = caCertificateId,
@@ -231,26 +240,17 @@ public class CrlGenerationService
             RawBytes = crlBytes,
             FileName = $"{ca.Name}-crl-{nextCrlNumber}.crl",
             SignatureValid = true,
-            ImportedAt = now
+            ImportedAt = now,
+            Revocations = revocationEntries.Select(entry => new CertificateRevocation
+            {
+                RevokedCertSerialNumber = entry.Key,
+                RevocationDate = entry.Value.RevokedAt,
+                RevocationReason = entry.Value.Reason
+            }).ToList()
         };
 
         db.Crls.Add(crlEntity);
         await db.SaveChangesAsync(ct);
-
-        // Add revocation entries to the new CRL
-        foreach (var (serial, (revokedAt, reason)) in revocationEntries)
-        {
-            db.CertificateRevocations.Add(new CertificateRevocation
-            {
-                CrlId = crlEntity.Id,
-                RevokedCertSerialNumber = serial,
-                RevocationDate = revokedAt,
-                RevocationReason = reason
-            });
-        }
-
-        if (revocationEntries.Count > 0)
-            await db.SaveChangesAsync(ct);
 
         _logger.LogInformation(
             "Generated CRL #{CrlNumber} for CA '{CaName}' with {RevokedCount} revocations, next update {NextUpdate}",
@@ -269,6 +269,7 @@ public class CrlGenerationService
     /// Publishes the latest CRL for the specified CA to every publishing location of its trust domain.
     /// Safe to call even if the CRL was not just regenerated — ensures what is published stays in sync with the DB.
     /// </summary>
+    /// <exception cref="TimeoutException">Another Sigyll instance is making a CRL for the CA, and publishes that one.</exception>
     public async Task PublishCrlAsync(int caCertificateId, CancellationToken ct = default)
     {
         await _operator.DemandAsync(Permission.Operate);

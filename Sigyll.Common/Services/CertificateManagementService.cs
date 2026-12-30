@@ -552,6 +552,8 @@ public class CertificateManagementService
         }
 
         await db.SaveChangesAsync(ct);
+        // They are revoked: the record of it and the CRLs are made also when whoever asked has stopped waiting.
+        ct = CancellationToken.None;
 
         var detail = $"Exchange purpose {code} withdrawn for {subscriberRef}; ordered by {requestedBy}.";
         foreach (var issued in revoked)
@@ -624,6 +626,8 @@ public class CertificateManagementService
         issued.RevokedAt = DateTime.UtcNow;
         issued.RevocationReason = reason;
         await db.SaveChangesAsync(ct);
+        // It is revoked: the record of it and the CRL are made also when whoever asked has stopped waiting.
+        ct = CancellationToken.None;
 
         await _audit.RecordAsync(identity, AuditActions.CertificateRevoked,
             AuditTarget.Of(issued, await db.CaCertificates
@@ -641,7 +645,7 @@ public class CertificateManagementService
     private static async Task<bool> IsOnCurrentCrlAsync(SigyllDbContext db, IssuedCertificate issued, CancellationToken ct)
     {
         var currentCrlId = await db.Crls
-            .Where(c => c.CaCertificateId == issued.IssuingCaCertificateId && !c.IsArchived)
+            .Where(c => c.CaCertificateId == issued.IssuingCaCertificateId && !c.IsArchived && c.SignatureValid)
             .OrderByDescending(c => c.CrlNumber).Select(c => (int?)c.Id).FirstOrDefaultAsync(ct);
         return currentCrlId != null && await db.CertificateRevocations
             .AnyAsync(r => r.CrlId == currentCrlId && r.RevokedCertSerialNumber.ToUpper() == issued.SerialNumber.ToUpper(), ct);
