@@ -333,10 +333,15 @@ public class IssuanceGateTests
         { "a part fewer than approved", Name([Cn("app")]), "CN=app, O=Clinic", false },
         { "a part more than approved", Name([O("Some Bank")], [Cn("app")]), "CN=app", false },
         { "a value that reads like two parts", Name([Cn("app, O=Clinic")]), "CN=app, O=Clinic", false },
-        { "two attributes in one part", Name([Cn("app"), O("Clinic")]), "CN=app + O=Clinic", true },
+        // Read back as one part only where the platform reads "+" in a written name that way (Windows does, Linux does
+        // not); elsewhere such a subject is refused, which errs on the side of not issuing.
+        { "two attributes in one part", Name([Cn("app"), O("Clinic")]), "CN=app + O=Clinic", ReadsPlusAsOnePart },
         { "two attributes in one part, approved as two", Name([Cn("app"), O("Clinic")]), "CN=app, O=Clinic", false },
         { "two attributes in one part, one of them another", Name([Cn("app"), O("Some Bank")]), "CN=app + O=Clinic", false },
     };
+
+    private static bool ReadsPlusAsOnePart =>
+        new X500DistinguishedName("CN=app + O=Clinic").EnumerateRelativeDistinguishedNames().First().HasMultipleElements;
 
     [Theory]
     [MemberData(nameof(SubjectsStaffApproved))]

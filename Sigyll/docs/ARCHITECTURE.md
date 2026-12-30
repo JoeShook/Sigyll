@@ -129,7 +129,7 @@ inside the core by both of its issuing methods before anything is signed.
   | `validity-within-profile` | The certificate is valid for no longer than the profile's days |
   | `review-honoured` | A certificate is issued on domain validation alone only from a profile that allows it: one flagged to allow issuing without review, and not flagged as needing Registration Authority approval |
   | `names-validated` | Where names stand on domain validation, every name is a DNS name and was validated |
-  | `subject-vouched-for` | The subject is the one staff were shown and approved or, on domain validation, empty or one common name that is a validated DNS name. Two subjects are compared part by part, not as text |
+  | `subject-vouched-for` | The subject is the one staff were shown and approved or, on domain validation, empty or one common name that is a validated DNS name. Two subjects are compared part by part, not as text. A subject with two attributes in one part (`CN=a + O=b`) is approved as text and may not read back the same on every platform; it is then refused |
   | `exchange-purposes` | A name carries an exchange purpose only in a trust domain that uses them, never two that conflict, and, where a subscriber is behind the order, only a code that subscriber is authorized for |
 
 - **The trust domain says whether exchange purposes are used.** `TrustDomains.UsesExchangePurposes`
