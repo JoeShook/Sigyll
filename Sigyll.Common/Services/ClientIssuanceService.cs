@@ -311,6 +311,7 @@ public sealed class ClientIssuanceService(
         "RSA-4096" => ("RSA", 4096),
         "ECDSA-P256" => ("ECDSA", 256),
         "ECDSA-P384" => ("ECDSA", 384),
+        "ECDSA-P521" => ("ECDSA", 521),
         "ML-DSA-44" => ("ML-DSA-44", 0),
         "ML-DSA-65" => ("ML-DSA-65", 0),
         "ML-DSA-87" => ("ML-DSA-87", 0),

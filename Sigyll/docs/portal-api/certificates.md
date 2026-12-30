@@ -117,7 +117,7 @@ One certificate per call.
 
 **Send exactly one of** `csr`, or `keyAlgorithm` with `p12Password`.
 
-Key algorithms the CA can make: `RSA-2048`, `RSA-3072`, `RSA-4096`, `ECDSA-P256`, `ECDSA-P384`, `ML-DSA-44`,
+Key algorithms the CA can make: `RSA-2048`, `RSA-3072`, `RSA-4096`, `ECDSA-P256`, `ECDSA-P384`, `ECDSA-P521`, `ML-DSA-44`,
 `ML-DSA-65`, `ML-DSA-87`, less what the profile does not allow.
 
 **The subject.** With `subject`, those fields are used; `commonName` defaults to the first name in

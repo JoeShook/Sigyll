@@ -59,6 +59,7 @@ public class ClientIssuanceServiceTests
     [InlineData("RSA-2048")]
     [InlineData("ECDSA-P256")]
     [InlineData("ECDSA-P384")]
+    [InlineData("ECDSA-P521")]
     public async Task AKeyMadeByTheCa_ComesBackOnceAsAP12ThatLoads(string algorithm)
     {
         await SeedAsync(softwareP12: true);
@@ -68,6 +69,57 @@ public class ClientIssuanceServiceTests
         result.Success.ShouldBeTrue(result.Error);
         result.KeyAlgorithm.ShouldBe(algorithm);
         await ShouldBeAUsableP12Async(result, expectRoot: false);
+    }
+
+    /// <summary>The curve in the certificate and in the P12 is the one asked for, and the two halves belong together.</summary>
+    [Theory]
+    [InlineData("ECDSA-P256", 256)]
+    [InlineData("ECDSA-P384", 384)]
+    [InlineData("ECDSA-P521", 521)]
+    public async Task AnEcKeyMadeByTheCa_IsOnTheCurveAskedFor_InTheCertificateAndInTheP12(string algorithm, int bits)
+    {
+        await SeedAsync(softwareP12: true);
+        await AllowKeysAsync(algorithm);
+
+        var result = await Service().IssueAsync(P12Request(algorithm));
+
+        result.Success.ShouldBeTrue(result.Error);
+        result.KeyAlgorithm.ShouldBe(algorithm);
+        using var certificate = X509Certificate2.CreateFromPem(result.CertificatePem!);
+        using var publicKey = certificate.GetECDsaPublicKey();
+        publicKey.ShouldNotBeNull().KeySize.ShouldBe(bits);
+
+        using var loaded = X509CertificateLoader.LoadPkcs12(Convert.FromBase64String(result.Pkcs12Base64!), Password);
+        using var privateKey = loaded.GetECDsaPrivateKey();
+        privateKey.ShouldNotBeNull().KeySize.ShouldBe(bits);
+        var data = "signed with the key in the P12"u8.ToArray();
+        publicKey.VerifyData(data, privateKey.SignData(data, HashAlgorithmName.SHA512), HashAlgorithmName.SHA512).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task AP521Key_IsRefused_WhenTheProfileDoesNotAllowIt()
+    {
+        await SeedAsync(softwareP12: true);
+        await AllowKeysAsync("ECDSA-P256;ECDSA-P384");
+
+        var refused = await Service().IssueAsync(P12Request("ECDSA-P521"));
+
+        refused.Success.ShouldBeFalse();
+        refused.Error.ShouldBe("Certificate Profile 'Client' does not allow a ECDSA-P521 key. It allows: RSA-2048, ECDSA-P256, ECDSA-P384.");
+        refused.Pkcs12Base64.ShouldBeNull();
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.IssuedCertificates.CountAsync()).ShouldBe(0);
+    }
+
+    /// <summary>Every key an app is told the CA can make has to be one the CA knows how to make.</summary>
+    [Fact]
+    public void EveryKeyOfferedToApiClients_IsOneTheCaCanMake_AndOneAProfileCanAllow()
+    {
+        foreach (var name in ClientKeyAlgorithms.All)
+        {
+            ClientIssuanceService.ParseKeyAlgorithm(name).ShouldNotBeNull(name);
+            ProfileKeys.Normalize(name).ShouldBe(name);
+        }
     }
 
     [Fact]
@@ -496,6 +548,14 @@ public class ClientIssuanceServiceTests
 
         static string AddressIn(X509Certificate2 certificate, string oid) =>
             System.Text.Encoding.ASCII.GetString(certificate.Extensions[oid].ShouldNotBeNull().RawData);
+    }
+
+    /// <summary>The keys profile "Client" allows besides its default, RSA-2048.</summary>
+    private async Task AllowKeysAsync(string allowedKeys)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.CertificateProfiles.SingleAsync(p => p.PublicId == ClientProfileId)).AllowedKeys = allowedKeys;
+        await db.SaveChangesAsync();
     }
 
     private async Task SeedAsync(bool softwareP12, bool includesRoot = false)

@@ -1067,7 +1067,7 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
 | `trustDomainId`, `profileId` | required; the ids of a pair the app is granted |
 | `subjectAltNames` | required, 1 to 50 of `{"type","value"}`; `type` is `uri`, `dns`, `email`, `ip` or `npi`. Written to the certificate as sent and in the order sent |
 | `csr` | a PKCS #10 request in PEM. The app keeps its private key |
-| `keyAlgorithm`, `p12Password` | in place of `csr`: the CA makes the key and returns it once as a P12 under the app's password. One of the profile's `keyAlgorithms`: `RSA-2048`, `RSA-3072`, `RSA-4096`, `ECDSA-P256`, `ECDSA-P384`, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, less what the profile does not allow |
+| `keyAlgorithm`, `p12Password` | in place of `csr`: the CA makes the key and returns it once as a P12 under the app's password. One of the profile's `keyAlgorithms`: `RSA-2048`, `RSA-3072`, `RSA-4096`, `ECDSA-P256`, `ECDSA-P384`, `ECDSA-P521`, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, less what the profile does not allow |
 | `subject` | optional `{"commonName","organization","organizationalUnit","locality","stateOrProvince","country"}` |
 | `validityDays` | optional, 1 up to the profile's validity (`maxValidityDays`); the profile's validity when left out |
 | `requester` | optional, up to 256 characters: who the app is asking for. Recorded and shown to staff, not checked |

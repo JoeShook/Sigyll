@@ -593,7 +593,13 @@ public sealed class FakeIssuingCa : HttpMessageHandler
             }
             else if (keyAlgorithm.StartsWith("ECDSA-"))
             {
-                var ec = ECDsa.Create(keyAlgorithm == "ECDSA-P384" ? ECCurve.NamedCurves.nistP384 : ECCurve.NamedCurves.nistP256);
+                var ec = ECDsa.Create(keyAlgorithm switch
+                {
+                    "ECDSA-P256" => ECCurve.NamedCurves.nistP256,
+                    "ECDSA-P384" => ECCurve.NamedCurves.nistP384,
+                    "ECDSA-P521" => ECCurve.NamedCurves.nistP521,
+                    _ => throw new ArgumentException($"Unknown key '{keyAlgorithm}'."),
+                });
                 publicKey = PublicKey.CreateFromSubjectPublicKeyInfo(ec.ExportSubjectPublicKeyInfo(), out _);
                 attachKey = c => c.CopyWithPrivateKey(ec);
             }

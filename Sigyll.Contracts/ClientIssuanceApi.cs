@@ -85,7 +85,7 @@ public class ClientSubject
 public static class ClientKeyAlgorithms
 {
     public static readonly IReadOnlyList<string> All =
-        ["RSA-2048", "RSA-3072", "RSA-4096", "ECDSA-P256", "ECDSA-P384", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"];
+        ["RSA-2048", "RSA-3072", "RSA-4096", "ECDSA-P256", "ECDSA-P384", "ECDSA-P521", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"];
 }
 
 /// <summary>Result of <see cref="ClientIssuanceApiRequest"/>.</summary>
