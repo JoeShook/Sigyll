@@ -379,19 +379,11 @@ public class CertificateManagementService
                     .FirstOrDefaultAsync(i => i.Id == id, ct);
                 if (issued == null) return new MoveResult(false, "Certificate not found.");
 
-                var newIssuingCaId = await FindMatchingCaInTrustDomainAsync(db, issued.X509CertificatePem, targetTrustDomainId, ct);
+                var newIssuingCaId = await FindIssuerInTrustDomainAsync(db, issued.X509CertificatePem, targetTrustDomainId, ct);
 
+                // Under a CA that did not issue it, its revocation would go on that CA's CRL, where nobody looks for it.
                 if (newIssuingCaId == null)
-                {
-                    var fallbackCa = await db.CaCertificates
-                        .Where(c => c.TrustDomainId == targetTrustDomainId)
-                        .OrderByDescending(c => c.ParentId)
-                        .FirstOrDefaultAsync(ct);
-                    newIssuingCaId = fallbackCa?.Id;
-                }
-
-                if (newIssuingCaId == null)
-                    return new MoveResult(false, "Target trust domain has no CA certificates.");
+                    return new MoveResult(false, "The target trust domain has no CA that issued this certificate. Move its issuing CA instead.");
 
                 target = AuditTarget.Of(issued, targetTrustDomainId);
                 fromTrustDomainId = issued.IssuingCaCertificate.TrustDomainId;
@@ -715,35 +707,23 @@ public class CertificateManagementService
         return null;
     }
 
-    private static async Task<int?> FindMatchingCaInTrustDomainAsync(
-        SigyllDbContext db, string? certPem, int targetTrustDomainId, CancellationToken ct)
+    /// <summary>The CA in a trust domain whose name and key issued the certificate, the newest if there are several.</summary>
+    private static async Task<int?> FindIssuerInTrustDomainAsync(
+        SigyllDbContext db, string certPem, int targetTrustDomainId, CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(certPem)) return null;
-
-        try
+        using var cert = X509Certificate2.CreateFromPem(certPem);
+        var cas = await db.CaCertificates.AsNoTracking()
+            .Where(ca => ca.TrustDomainId == targetTrustDomainId)
+            .OrderBy(ca => ca.IsArchived).ThenByDescending(ca => ca.Id)
+            .Select(ca => new { ca.Id, ca.X509CertificatePem })
+            .ToListAsync(ct);
+        foreach (var ca in cas)
         {
-            using var cert = X509Certificate2.CreateFromPem(certPem);
-            var akiExt = cert.Extensions["2.5.29.35"];
-            if (akiExt?.RawData != null && akiExt.RawData.Length >= 6)
-            {
-                var data = akiExt.RawData;
-                if (data[2] == 0x80)
-                {
-                    var len = data[3];
-                    var keyId = new byte[len];
-                    Array.Copy(data, 4, keyId, 0, len);
-                    var aki = Convert.ToHexString(keyId);
-
-                    return await FindCaBySkiInternalAsync(db, targetTrustDomainId, aki, ct);
-                }
-            }
-
-            return await FindCaByDnAndSignatureInternalAsync(db, targetTrustDomainId, cert, ct);
+            using var caCert = X509Certificate2.CreateFromPem(ca.X509CertificatePem);
+            if (CertificateIssuanceService.VerifyIssuedBy(cert, caCert) == null)
+                return ca.Id;
         }
-        catch
-        {
-            return null;
-        }
+        return null;
     }
 
     private static CertificateChainNodeViewModel BuildTreeNode(

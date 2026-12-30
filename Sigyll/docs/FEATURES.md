@@ -208,7 +208,7 @@
 - **Archive** (soft-delete): Hides certificate/CRL from tree, preserves in database with `IsArchived` + `ArchivedAt` timestamp. A revoked certificate stays on its CA's CRL when it is archived
 - **Permanent delete**: Full removal from database with cascade cleanup (CRLs, revocations)
   - Safety check: CAs with children or issued certs cannot be deleted until dependents are removed/moved
-- **Move**: Relocate certificates between communities with AKI/SKI chain re-linking
+- **Move**: Relocate certificates between trust domains. A CA takes what it issued along; an end-entity certificate moves only to a trust domain that has a CA whose name and key issued it
 
 ### Pre-issuance Validation
 - **CDP/AIA URL validation**: HEAD requests to verify endpoints are reachable (5s timeout)

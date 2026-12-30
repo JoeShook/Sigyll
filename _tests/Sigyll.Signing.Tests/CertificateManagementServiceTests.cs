@@ -227,7 +227,7 @@ public class CertificateManagementServiceTests
     }
 
     [Fact]
-    public async Task MoveAsync_IssuedCertificate_TakesItsFulfilledRequestAlong()
+    public async Task MoveAsync_IssuedCertificate_GoesOnlyToItsIssuer_AndTakesItsFulfilledRequestAlong()
     {
         var (caId, issuedId) = await SeedCaAndIssuedAsync();
         int targetTrustDomainId, sourceTrustDomainId;
@@ -243,10 +243,47 @@ public class CertificateManagementServiceTests
         await SeedCaCertificateInAsync("Target CA", targetTrustDomainId);
         var requestId = await SeedRequestAsync(sourceTrustDomainId, ExternalRequestStatus.Fulfilled, "IssuedCertificate", issuedId);
 
+        // The only CA there did not issue it: another name and another key.
+        var refused = await CreateService().MoveAsync(issuedId, "IssuedCertificate", targetTrustDomainId);
+        refused.Success.ShouldBeFalse();
+        refused.Error.ShouldBe("The target trust domain has no CA that issued this certificate. Move its issuing CA instead.");
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.IssuedCertificates.FindAsync(issuedId))!.IssuingCaCertificateId.ShouldBe(caId);
+            (await db.ExternalCertificateRequests.FindAsync(requestId))!.TrustDomainId.ShouldBe(sourceTrustDomainId);
+        }
+
+        // Its issuer, as another CA certificate with the same name and key, is.
+        int issuerThereId;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            using var issuerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var here = SelfSignedCa("CN=Issuer", issuerKey);
+            using var there = SelfSignedCa("CN=Issuer", issuerKey);
+            using var leaf = new CertificateRequest("CN=Leaf", issuerKey, HashAlgorithmName.SHA256)
+                .Create(here, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddDays(1), [1, 2, 3]);
+            (await db.IssuedCertificates.FindAsync(issuedId))!.X509CertificatePem = leaf.ExportCertificatePem();
+            var issuerThere = new CaCertificate
+            {
+                TrustDomainId = targetTrustDomainId, Name = "Issuer", Subject = there.Subject, Thumbprint = there.Thumbprint, SerialNumber = there.SerialNumber,
+                X509CertificatePem = there.ExportCertificatePem(), KeyAlgorithm = "ECDSA", KeySize = 256, NotBefore = there.NotBefore, NotAfter = there.NotAfter,
+            };
+            db.CaCertificates.Add(issuerThere);
+            await db.SaveChangesAsync();
+            issuerThereId = issuerThere.Id;
+        }
         (await CreateService().MoveAsync(issuedId, "IssuedCertificate", targetTrustDomainId)).Success.ShouldBeTrue();
 
         await using var db2 = _dbFactory.CreateDbContext();
+        (await db2.IssuedCertificates.FindAsync(issuedId))!.IssuingCaCertificateId.ShouldBe(issuerThereId);
         (await db2.ExternalCertificateRequests.FindAsync(requestId))!.TrustDomainId.ShouldBe(targetTrustDomainId);
+    }
+
+    private static X509Certificate2 SelfSignedCa(string subject, ECDsa key)
+    {
+        var request = new CertificateRequest(subject, key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
     }
 
     private async Task<int> SeedRequestAsync(int trustDomainId, ExternalRequestStatus status, string? entityType, int? certificateId)
