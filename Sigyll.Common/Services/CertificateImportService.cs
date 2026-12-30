@@ -565,7 +565,8 @@ public class CertificateImportService
     public async Task<List<ImportPreviewViewModel>> ScanCertStoreAsync(
         string certstoresPath, string pfxPassword, IReadOnlyDictionary<string, string>? passwords = null)
     {
-        await _operator.DemandAsync(Permission.Operate);
+        // What it finds can only be imported by an Admin, and it reads folders of the server.
+        await _operator.DemandAsync(Permission.Administer);
 
         var results = new List<ImportPreviewViewModel>();
 
@@ -616,7 +617,8 @@ public class CertificateImportService
     }
 
     /// <summary>
-    /// Imports all certificates from a trustDomain directory into the database.
+    /// Imports all certificates from a trustDomain directory into the database, as a new trust domain. Like adding
+    /// one, that is for an Admin.
     /// </summary>
     /// <param name="passwords">Passwords for single files, by full path; any other file is opened with
     /// <paramref name="pfxPassword"/>.</param>
@@ -626,7 +628,7 @@ public class CertificateImportService
         IReadOnlyDictionary<string, string>? passwords = null,
         CancellationToken ct = default)
     {
-        await _operator.DemandAsync(Permission.Operate);
+        var identity = await _operator.DemandAsync(Permission.Administer);
 
         var trustDomainName = Path.GetFileName(trustDomainDir);
         var errors = new List<string>();
@@ -797,6 +799,12 @@ public class CertificateImportService
             }
         }
 
+        var caCount = await db.CaCertificates.CountAsync(c => c.TrustDomainId == trustDomain.Id, ct);
+        var issuedCount = await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificate.TrustDomainId == trustDomain.Id, ct);
+        var crlCount = await db.Crls.CountAsync(c => c.CaCertificate.TrustDomainId == trustDomain.Id, ct);
+        await _audit.RecordAsync(identity, AuditActions.TreeImported, AuditTarget.Of(trustDomain),
+            $"Created from the folder {trustDomainDir}: {caCount} CAs and {issuedCount} certificates with their private keys, {crlCount} CRLs." +
+            (errors.Count > 0 ? $" {errors.Count} file(s) could not be imported." : ""), ct: ct);
         return (imported, errors);
     }
 
