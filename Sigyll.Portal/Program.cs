@@ -108,16 +108,24 @@ builder.Services.AddIdentityCore<PortalUser>(options =>
 builder.Services.AddScoped<PortalAuditTrail>();
 builder.Services.AddScoped<Sigyll.Portal.Services.Staff.StaffService>();
 builder.Services.AddScoped<Sigyll.Portal.Services.Status.PortalStatusService>();
+// How long anyone stays signed in: Auth:Session. After the identity cookies, whose events it adds to.
+builder.Services.AddPortalSession(builder.Configuration);
 // A role given or taken away, and a changed password, end the account's open sessions within a minute, not half an hour.
-builder.Services.Configure<Microsoft.AspNetCore.Identity.SecurityStampValidatorOptions>(o =>
+builder.Services.AddOptions<SecurityStampValidatorOptions>().Configure<IOptions<PortalSessionOptions>>((o, session) =>
 {
-    o.ValidationInterval = TimeSpan.FromMinutes(1);
-    // The check rebuilds the session from the account; what the sign-in provider said about this session is kept.
+    o.ValidationInterval = session.Value.AccountCheckInterval;
+    // The check rebuilds the session from the account; what belongs to this session and not to the account is kept:
+    // when it began, how it was signed in, and what the sign-in provider said about it.
     o.OnRefreshingPrincipal = refresh =>
     {
         if (refresh.NewPrincipal?.Identity is ClaimsIdentity renewed && refresh.CurrentPrincipal is { } current)
         {
-            foreach (var type in new[] { ProviderSignIn.SessionClaim, ProviderSignIn.SecondFactorClaim })
+            foreach (var type in new[]
+                     {
+                         ProviderSignIn.SessionClaim, ProviderSignIn.SecondFactorClaim,
+                         PortalSession.StartClaimType, PortalSession.IdClaimType,
+                         ClaimTypes.AuthenticationMethod, "amr",
+                     })
             {
                 if (current.FindFirst(type) is { } kept && !renewed.HasClaim(c => c.Type == type))
                     renewed.AddClaim(new Claim(kept.Type, kept.Value));
@@ -296,6 +304,8 @@ app.UseSecurityHeaders(() => signInProvider.Value.FormTargets);
 // An app's key-bound access token comes as "Authorization: DPoP <token>".
 app.UseApiAccessDpop();
 app.UseAuthentication();
+// A session that just ended for a limit is told so, before anything leads on to the sign-in provider.
+app.UsePortalSession();
 // With a sign-in provider set up, the portal's own sign-in is closed.
 app.UseProviderOnlySignIn();
 // RA staff without a second factor can only set one up.
@@ -315,6 +325,7 @@ app.MapRazorComponents<App>()
 
 // Add additional endpoints required by the Identity /Account Razor components.
 app.MapAdditionalIdentityEndpoints();
+app.MapPortalSession();
 
 // ACME clients authenticate with their account key (a signed request), never with a portal session.
 app.MapAcmeServer();

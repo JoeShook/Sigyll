@@ -1,0 +1,39 @@
+@page "/Account/SessionExpired"
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+
+@using Microsoft.Extensions.Options
+
+@inject IOptions<PortalSessionOptions> Session
+
+<PageTitle>Signed out</PageTitle>
+
+<h1>You were signed out</h1>
+<p role="status" data-testid="session-ended">
+    @switch (Reason)
+    {
+        case "idle":
+            <text>There was no activity for @PortalSession.Words(Session.Value.IdleTimeout), so the portal ended your session.</text>
+            break;
+        case "limit":
+            <text>You signed in @PortalSession.Words(Session.Value.MaxSessionLength) ago, which is as long as a session lasts, however active you are.</text>
+            break;
+        default:
+            <text>Your session has ended. A session ends after @PortalSession.Words(Session.Value.IdleTimeout) without activity, @PortalSession.Words(Session.Value.MaxSessionLength) after signing in, and when your account's roles or password change.</text>
+            break;
+    }
+</p>
+<p>Anything you had typed and not sent was not kept.</p>
+@* The login page leads on to the sign-in provider when there is one, so the browser follows this link itself. *@
+<p><a class="btn btn-primary" href="@SignIn" data-enhance-nav="false" data-testid="session-sign-in">Sign in again</a></p>
+
+@code {
+    [SupplyParameterFromQuery]
+    private string? Reason { get; set; }
+
+    [SupplyParameterFromQuery]
+    private string? ReturnUrl { get; set; }
+
+    private string SignIn => PortalSession.LocalReturnUrl(ReturnUrl) is { } back
+        ? $"Account/Login?ReturnUrl={Uri.EscapeDataString(back)}"
+        : "Account/Login";
+}

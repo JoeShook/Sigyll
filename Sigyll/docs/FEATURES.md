@@ -924,12 +924,48 @@ to `on` keeps them, for a run that proves them. The lock after wrong passwords i
 - Sign-ins through the provider go to the audit trail (`user.signed-in`, `user.sign-in-failed`, `user.locked-out`)
   with the issuer
 
+- A session that ended for a limit (below) is over in the portal only: the provider's own session is the provider's.
+  While it lasts, signing in again there may ask for nothing. `MaxAgeSeconds` makes the provider ask again when its
+  sign-in is older than that
+
 ### Not yet
 - `prompt=login` before a security change; the settings above cover `max_age` on every sign-in only
 - DPoP toward the provider
 
 Tests: `_tests/Sigyll.Portal.Integration.Tests/SignIn`, against a stand-in provider (`FakeProvider`) that is set up
 with settings alone.
+
+## Portal Session Limits
+
+Everyone who signs in to the portal, whichever way, is signed out after 30 minutes without activity, and 8 hours
+after signing in however active (`Sigyll.Portal/Components/Account/PortalSession.cs`). The CA's operators have the
+same limits. Apps using the API and ACME clients have no session and are not affected.
+
+- **Activity** is opening a page or using one: a click, a key, a movement of the pointer. Activity in one window
+  counts for the person's other windows. A page left open on its own does not count
+- An open page makes no requests of its own, so its script tells the portal while the person is active
+  (`/Account/KeepAlive`) and leaves the page when they are not. The portal holds an open page to the limits without
+  the script too: within a minute the page is sent away, and nothing clicked on it after that is carried out
+- A changed role or password, or a removed account, also ends an open page within about a minute
+- **The page that says so** (`/Account/SessionExpired`) tells the person which limit it was and offers to sign in
+  again, back to the page they were on. It does not go on to a sign-in provider by itself
+- Each session that ends for a limit is in the audit trail as `user.session-ended`, with who and why. A browser that
+  never comes back leaves nothing to record: its session is over all the same
+- Nothing is remembered between browser sessions, so the login page has no "Remember me"
+- A session from before these limits does not say when it began and is over at the next request
+
+### Settings (`Auth:Session`)
+| Setting | |
+|---|---|
+| `IdleTimeout` | `00:30:00` unless set: signed out after this long without activity |
+| `MaxSessionLength` | `08:00:00` unless set: signed out this long after signing in |
+| `AccountCheckInterval` | `00:01:00` unless set: how often a session is checked against its account. At most half of `IdleTimeout` |
+
+Write times as `hh:mm:ss`: a bare number is read as days. The portal does not start with limits that make no sense.
+
+Tests: `SignIn/SessionLimitTests.cs` in `_tests/Sigyll.Portal.Integration.Tests`, on a clock the tests move.
+`SignIn/SessionInABrowserTests.cs` checks the page's script in a real browser; it runs with the pictures
+(`SIGYLL_LOOK_SHOTS`).
 
 ## API Access for Apps
 

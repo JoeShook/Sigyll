@@ -21,6 +21,8 @@ public static class PortalAuditActions
     public const string SignInFailed = "user.sign-in-failed";
     public const string LockedOut = "user.locked-out";
     public const string SignedOut = "user.signed-out";
+    /// <summary>A session that ended without the person signing out: idle, or at its time limit.</summary>
+    public const string SessionEnded = "user.session-ended";
     public const string SecurityChanged = "user.security-changed";
     public const string ExchangePurposeAuthorized = "organization.exchange-purpose-authorized";
     public const string ExchangePurposeWithdrawn = "organization.exchange-purpose-withdrawn";
