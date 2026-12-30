@@ -495,6 +495,55 @@ public class CaAddressesTests
     }
 
     [Fact]
+    public async Task RevokingACaThatWasSignedAgain_RevokesTheCertificateItHadBefore()
+    {
+        await SeedAsync();
+        string first;
+        await using (var db = _dbFactory.CreateDbContext())
+            first = (await db.CaCertificates.SingleAsync(c => c.Id == _intermediateId)).SerialNumber;
+        var signAgain = new CertificateResignRequest
+        {
+            ExistingCertificateId = _intermediateId, EntityType = "CaCertificate", PfxPassword = StoredPassword,
+        };
+        var second = await Core().ResignCertificateAsync(signAgain);
+        second.Success.ShouldBeTrue(second.Error);
+        var third = await Core().ResignCertificateAsync(signAgain);
+        third.Success.ShouldBeTrue(third.Error);
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            // One that has expired is not worth a line on the CRL.
+            (await db.SupersededCaCertificates.SingleAsync(s => s.SerialNumber == second.SerialNumber)).NotAfter = DateTime.UtcNow.AddDays(-1);
+            (await db.CaCertificates.SingleAsync(c => c.Id == _intermediateId)).IsRevoked = true;
+            await db.SaveChangesAsync();
+        }
+
+        var crl = await new CrlGenerationService(_dbFactory, TestOperators.Full, NullLogger<CrlGenerationService>.Instance,
+            new LocalSigningProvider()).GenerateCrlAsync(_rootId);
+
+        crl.IsSuccess.ShouldBeTrue(crl.Error);
+        await using (var db = _dbFactory.CreateDbContext())
+            (await db.CertificateRevocations.Where(r => r.Crl.CaCertificateId == _rootId).Select(r => r.RevokedCertSerialNumber).ToListAsync())
+                .ShouldBe([first, third.SerialNumber!], ignoreOrder: true);
+        (await Core().ResignCertificateAsync(signAgain)).Error.ShouldBe("CA 'Intermediate' is revoked and cannot be signed again.");
+    }
+
+    [Fact]
+    public async Task ACaIsNotSignedAgain_ByAParentThatMayNotIssue()
+    {
+        await SeedAsync();
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.CaCertificates.SingleAsync(c => c.Id == _rootId)).IsRevoked = true;
+            await db.SaveChangesAsync();
+        }
+
+        (await Core().ResignCertificateAsync(new CertificateResignRequest
+        {
+            ExistingCertificateId = _intermediateId, EntityType = "CaCertificate", PfxPassword = StoredPassword,
+        })).Error.ShouldBe("Issuing CA 'Root' is revoked and cannot issue.");
+    }
+
+    [Fact]
     public async Task ReSigningWithIssuerAddresses_IsRefused_WhereThereIsNothingToChangeOrNoKeyToSignWith()
     {
         await SeedAsync();

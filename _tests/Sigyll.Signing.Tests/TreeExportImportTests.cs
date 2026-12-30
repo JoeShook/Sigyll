@@ -25,6 +25,7 @@ using Sigyll.Common.Services.Jobs;
 using Sigyll.Common.Services.Publishing;
 using Sigyll.Common.Services.Signing;
 using Sigyll.Common.Services.Transfer;
+using Sigyll.Common.ViewModels;
 
 namespace Sigyll.Signing.Tests;
 
@@ -435,6 +436,34 @@ public class TreeExportImportTests
         var intermediate = await after.CaCertificates.SingleAsync(c => c.ParentId == root.Id);
         intermediate.EncryptedPfxBytes.ShouldNotBeNull();
         (await after.IssuedCertificates.CountAsync(c => c.IssuingCaCertificateId == intermediate.Id)).ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task The_certificates_a_ca_had_before_it_was_signed_again_arrive_with_it()
+    {
+        var seeded = await SeedAsync();
+        var signedAgain = await new CertificateIssuanceService(_source, TestOperators.Full, NullLogger<CertificateIssuanceService>.Instance)
+            .ResignCertificateAsync(new CertificateResignRequest
+            {
+                ExistingCertificateId = seeded.IntermediateId, EntityType = "CaCertificate", PfxPassword = StoredPassword,
+            });
+        signedAgain.Success.ShouldBeTrue(signedAgain.Error);
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+
+        await Importer().ImportAsync(file.Bytes, null, null);
+
+        await using var source = _source.CreateDbContext();
+        await using var after = _destination.CreateDbContext();
+        var arrived = await after.SupersededCaCertificates.Include(s => s.CaCertificate).SingleAsync();
+        arrived.SerialNumber.ShouldBe((await source.SupersededCaCertificates.SingleAsync()).SerialNumber);
+        arrived.CaCertificate.SerialNumber.ShouldBe(signedAgain.SerialNumber);
+
+        // One that is another CA's stops the import: revoking this CA would revoke it.
+        var (manifest, files) = TreeArchive.Read(file.Bytes);
+        manifest.Cas.Single(c => c.Name == "Root").SupersededCertificates = [arrived.X509CertificatePem];
+        manifest.TrustDomain.Name = "Another";
+        (await Importer().InspectAsync(TreeArchive.Write(manifest, files.Where(f => f.Key != TreeArchive.ManifestName)), null))
+            .Problems.ShouldContain("An earlier certificate of CA 'Root' in the file is not that CA's.");
     }
 
     [Fact]

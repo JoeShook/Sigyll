@@ -45,6 +45,7 @@ public class SigyllDbContext : DbContext
     public DbSet<VaultExportSettings> VaultExportSettings => Set<VaultExportSettings>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
     public DbSet<RaCallerKey> RaCallerKeys => Set<RaCallerKey>();
+    public DbSet<SupersededCaCertificate> SupersededCaCertificates => Set<SupersededCaCertificate>();
     public DbSet<CaPublishedAddress> CaPublishedAddresses => Set<CaPublishedAddress>();
     public DbSet<SafeDownloadUrl> SafeDownloadUrls => Set<SafeDownloadUrl>();
 
@@ -278,6 +279,22 @@ public class SigyllDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.RenewalOfId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // SupersededCaCertificate: the certificates a CA had before it was signed again
+        modelBuilder.Entity<SupersededCaCertificate>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.SerialNumber).HasMaxLength(100).IsRequired();
+            entity.Property(e => e.Thumbprint).HasMaxLength(64).IsRequired();
+            entity.Property(e => e.X509CertificatePem).IsRequired();
+            // Also keeps two re-signs at once from both replacing the same certificate, which would lose one of the new ones.
+            entity.HasIndex(e => new { e.CaCertificateId, e.Thumbprint }).IsUnique();
+
+            entity.HasOne(e => e.CaCertificate)
+                .WithMany(c => c.SupersededCertificates)
+                .HasForeignKey(e => e.CaCertificateId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         // CaPublishedAddress: where a CA's CRL and certificate are published, and which of those its certificates name

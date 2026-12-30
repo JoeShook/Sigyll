@@ -283,6 +283,12 @@ public sealed class ManifestCa
     public List<ManifestCaAddress>? PublishedAddresses { get; set; }
 
     /// <summary>
+    /// The certificates (PEM) the CA had before it was signed again with the same key, which are revoked along with
+    /// it. Null in an export made before they were kept.
+    /// </summary>
+    public List<string>? SupersededCertificates { get; set; }
+
+    /// <summary>
     /// The hash the CA signs with (SHA256, SHA384, SHA512). Null for a post-quantum CA, and in an export made
     /// before the hash belonged to the CA: the CA then gets the hash its certificate profiles used where it lands.
     /// </summary>

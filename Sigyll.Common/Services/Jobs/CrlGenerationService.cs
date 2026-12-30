@@ -127,6 +127,13 @@ public class CrlGenerationService
             })
             .ToListAsync(ct);
 
+        // A revoked CA that was signed again has earlier certificates for the same key, valid until they expire.
+        var today = DateTime.UtcNow;
+        var supersededChildCas = await db.SupersededCaCertificates
+            .Where(s => s.CaCertificate.ParentId == caCertificateId && s.CaCertificate.IsRevoked && s.NotAfter > today)
+            .Select(s => new { s.SerialNumber, s.CaCertificate.RevokedAt, s.CaCertificate.RevocationReason })
+            .ToListAsync(ct);
+
         // Carry forward revocations from the latest existing CRL (for certs revoked via CRL import). Archived ones
         // count, since relying parties may have them; one this CA did not sign says nothing about it.
         var latestCrl = await db.Crls
@@ -164,7 +171,7 @@ public class CrlGenerationService
             revocationEntries[cert.SerialNumber] = (cert.RevokedAt ?? now, cert.RevocationReason);
         }
 
-        foreach (var childCa in revokedChildCas)
+        foreach (var childCa in revokedChildCas.Concat(supersededChildCas))
         {
             revocationEntries[childCa.SerialNumber] = (childCa.RevokedAt ?? now, childCa.RevocationReason);
         }

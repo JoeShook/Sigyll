@@ -263,6 +263,19 @@ public class TreeImportService
             row.SignatureHash = CaSignatureHash.Normalize(entry.SignatureHash);
             row.SignatureHashPending = row.SignatureHash == null && CaSignatureHash.Applies(row.KeyAlgorithm);
 
+            foreach (var earlier in check.Superseded.GetValueOrDefault(entry.Thumbprint) ?? [])
+            {
+                row.SupersededCertificates.Add(new SupersededCaCertificate
+                {
+                    SerialNumber = earlier.SerialNumber,
+                    Thumbprint = earlier.Thumbprint,
+                    X509CertificatePem = earlier.Pem,
+                    NotBefore = earlier.NotBefore,
+                    NotAfter = earlier.NotAfter,
+                    SupersededAt = DateTime.UtcNow,
+                });
+            }
+
             // An issuer that came without its key is not published from here, so its addresses are left to be set.
             if (entry.PublishedAddresses != null && !entry.IssuerOnly)
             {
@@ -385,7 +398,8 @@ public class TreeImportService
         Dictionary<string, CertificateProfile> ExistingProfiles,
         Dictionary<string, ParsedCertificate> Certificates,
         IReadOnlyList<(TrustFramework Framework, string Settings)> Frameworks,
-        Dictionary<string, RemoteKey> RemoteKeys);
+        Dictionary<string, RemoteKey> RemoteKeys,
+        Dictionary<string, List<ParsedCertificate>> Superseded);
 
     /// <summary>A certificate's key in the key store this Sigyll signs with.</summary>
     private sealed record RemoteKey(string Hint, CertSecurityLevel Level);
@@ -576,6 +590,32 @@ public class TreeImportService
                 problems.Add($"The key file for '{entryName}' is missing from the zip.");
         }
 
+        // The certificates a CA had before it was signed again: the same subject and key as the one it has.
+        var superseded = new Dictionary<string, List<ParsedCertificate>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var ca in manifest.Cas.Where(c => c.SupersededCertificates is { Count: > 0 } && certificates.ContainsKey(c.Thumbprint)))
+        {
+            using var current = X509Certificate2.CreateFromPem(certificates[ca.Thumbprint].Pem);
+            var earlier = new List<ParsedCertificate>();
+            try
+            {
+                foreach (var pem in ca.SupersededCertificates!)
+                {
+                    using var parsed = X509Certificate2.CreateFromPem(pem);
+                    if (!parsed.SubjectName.RawData.AsSpan().SequenceEqual(current.SubjectName.RawData)
+                        || !parsed.PublicKey.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(current.PublicKey.ExportSubjectPublicKeyInfo()))
+                        problems.Add($"An earlier certificate of CA '{ca.Name}' in the file is not that CA's.");
+                    else if (earlier.All(e => e.Thumbprint != parsed.Thumbprint))
+                        earlier.Add(new ParsedCertificate(pem, parsed.Thumbprint, parsed.SerialNumber,
+                            parsed.NotBefore.ToUniversalTime(), parsed.NotAfter.ToUniversalTime()));
+                }
+            }
+            catch (CryptographicException)
+            {
+                problems.Add($"An earlier certificate of CA '{ca.Name}' in the file can't be read.");
+            }
+            superseded[ca.Thumbprint] = earlier;
+        }
+
         var caThumbprints = manifest.Cas.Select(c => c.Thumbprint).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var ca in manifest.Cas)
         {
@@ -694,7 +734,7 @@ public class TreeImportService
             KeysLeftOut = leftOut,
             NeedsAdministratorBecause = needsAdministrator,
         };
-        return new CheckResult(preview, target, existingIssuers, existingProfiles, certificates, frameworks, remoteKeys);
+        return new CheckResult(preview, target, existingIssuers, existingProfiles, certificates, frameworks, remoteKeys, superseded);
     }
 
     private static bool HasParentCycle(List<ManifestCa> cas)

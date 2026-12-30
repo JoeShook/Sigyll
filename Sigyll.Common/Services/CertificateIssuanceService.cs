@@ -1118,7 +1118,7 @@ public class CertificateIssuanceService
     /// <summary>
     /// Re-signs an existing certificate with the same key pair but new serial and validity.
     /// The SKI remains the same so downstream certificate chains continue to validate.
-    /// Creates a new certificate entity; the old one is preserved.
+    /// The CA's row takes the new certificate; the old one is kept as a <see cref="SupersededCaCertificate"/>.
     /// </summary>
     public async Task<CertificateIssuanceResult> ResignCertificateAsync(CertificateResignRequest request)
     {
@@ -1147,6 +1147,9 @@ public class CertificateIssuanceService
         var caEntity = await db.CaCertificates.FindAsync(request.ExistingCertificateId);
         if (caEntity == null)
             return CertificateIssuanceResult.Failure("Certificate not found.");
+
+        if (caEntity.IsRevoked)
+            return CertificateIssuanceResult.Failure($"CA '{caEntity.Name}' is revoked and cannot be signed again.");
 
         if (caEntity.EncryptedPfxBytes == null || string.IsNullOrEmpty(caEntity.PfxPassword))
             return CertificateIssuanceResult.Failure("Certificate does not have a private key.");
@@ -1203,6 +1206,12 @@ public class CertificateIssuanceService
             {
                 existingCert.Dispose();
                 return CertificateIssuanceResult.Failure("Parent CA does not have a private key.");
+            }
+
+            if (IssuingCaRefusal(parentEntity) is { } cannotIssue)
+            {
+                existingCert.Dispose();
+                return CertificateIssuanceResult.Failure(cannotIssue);
             }
 
             hashAlg = CaSignatureHash.Of(parentEntity);
@@ -1348,6 +1357,17 @@ public class CertificateIssuanceService
                 // (issued certs, CRLs, sub-CAs) remain attached to this CA.
                 _logger.LogInformation("Re-sign: updating CA entity Id={Id} in-place (EntityState={State})",
                     caEntity.Id, db.Entry(caEntity).State);
+
+                db.SupersededCaCertificates.Add(new SupersededCaCertificate
+                {
+                    CaCertificateId = caEntity.Id,
+                    SerialNumber = caEntity.SerialNumber,
+                    Thumbprint = caEntity.Thumbprint,
+                    X509CertificatePem = caEntity.X509CertificatePem,
+                    NotBefore = caEntity.NotBefore,
+                    NotAfter = caEntity.NotAfter,
+                    SupersededAt = DateTime.UtcNow,
+                });
 
                 caEntity.X509CertificatePem = pem;
                 caEntity.EncryptedPfxBytes = pfxBytes;

@@ -100,6 +100,16 @@ public class TreeExportImportPostgresTests(SigyllApp app)
                     RevokedAt = DateTime.UtcNow.AddHours(-2),
                     RevocationReason = 4
                 });
+                db.SupersededCaCertificates.Add(new SupersededCaCertificate
+                {
+                    CaCertificate = root,
+                    SerialNumber = root.SerialNumber,
+                    Thumbprint = root.Thumbprint,
+                    X509CertificatePem = root.X509CertificatePem,
+                    NotBefore = root.NotBefore,
+                    NotAfter = root.NotAfter,
+                    SupersededAt = DateTime.UtcNow
+                });
                 db.Crls.Add(new Crl
                 {
                     CaCertificate = root,
@@ -146,6 +156,9 @@ public class TreeExportImportPostgresTests(SigyllApp app)
                 (root.SignatureHash, root.SignatureHashPending).ShouldBe(("SHA384", false), "the hash a CA signs with travels with it");
                 using (var opened = X509CertificateLoader.LoadPkcs12(root.EncryptedPfxBytes!, StoredPassword, Pkcs12KeyStorage.InMemory))
                     opened.HasPrivateKey.ShouldBeTrue();
+
+                (await db.SupersededCaCertificates.SingleAsync(s => s.CaCertificateId == root.Id)).SerialNumber
+                    .ShouldBe(root.SerialNumber, "what a CA had before it was signed again travels with it");
 
                 var leaf = await db.IssuedCertificates.Include(c => c.Profile).SingleAsync(c => c.IssuingCaCertificateId == root.Id);
                 leaf.IsRevoked.ShouldBeTrue();

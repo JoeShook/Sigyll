@@ -514,6 +514,9 @@ included. Some can be wrong on purpose, to show software that should refuse them
 - Copies all extensions from original cert (preserves SKI, AKI, BasicConstraints, etc.)
 - Signs with parent CA (or self-signs for roots)
 - New serial number + new validity period
+- The certificate it replaces keeps working until it expires, so it is kept (`SupersededCaCertificates`): revoking the
+  CA puts the serial numbers of its unexpired earlier certificates on the issuer's CRL too, and an export takes them along
+- Refused for a revoked CA, and when the parent CA is revoked, archived, disabled or expired
 - Downstream certs continue to validate (AKI→SKI match unchanged)
 - Validity clamped to parent CA's NotAfter
 
