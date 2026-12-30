@@ -59,7 +59,7 @@ public static class IssuerPublishing
 
             read = true;
             return current = await db.Crls
-                .Where(c => c.CaCertificateId == ca.Id && !c.IsArchived)
+                .Where(c => c.CaCertificateId == ca.Id && !c.IsArchived && c.SignatureValid)
                 .OrderByDescending(c => c.CrlNumber)
                 .Select(c => c.RawBytes)
                 .FirstOrDefaultAsync(ct);

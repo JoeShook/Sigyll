@@ -20,7 +20,9 @@ using Sigyll.Common.Security;
 using Sigyll.Common.Services;
 using Sigyll.Common.Services.Audit;
 using Sigyll.Common.Services.Frameworks;
+using Sigyll.Common.Services.Jobs;
 using Sigyll.Common.Services.Publishing;
+using Sigyll.Common.Services.Signing;
 using Sigyll.Common.Services.Transfer;
 
 namespace Sigyll.Signing.Tests;
@@ -90,10 +92,29 @@ public class TreeExportImportTests
         crl.CrlNumber.ShouldBe(41);
         crl.RawBytes.ShouldBe(new byte[] { 1, 2, 3 });
         crl.Revocations.Single().RevokedCertSerialNumber.ShouldBe(seeded.RevokedSerial);
+        // The file calls it valid; those bytes are no CRL its CA signed, so none will continue from it.
+        crl.SignatureValid.ShouldBeFalse();
 
         (await db.AuditEvents.SingleAsync(e => e.Action == AuditActions.TreeImported)).Detail!.ShouldContain("4 private keys");
         await using var sourceDb = _source.CreateDbContext();
         (await sourceDb.AuditEvents.Where(e => e.Action == AuditActions.KeyExported).CountAsync()).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task A_crl_its_ca_signed_is_continued_from_where_it_arrives()
+    {
+        var seeded = await SeedAsync();
+        static CrlGenerationService Crls(TestDbContextFactory db) =>
+            new(db, TestOperators.Full, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider());
+        (await Crls(_source).GenerateCrlAsync(seeded.IntermediateId)).CrlNumber.ShouldBe(42);
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: true, ExportPassword);
+
+        await Importer().ImportAsync(file.Bytes, ExportPassword, null);
+
+        await using var db = _destination.CreateDbContext();
+        var crl = await db.Crls.SingleAsync();
+        (crl.CrlNumber, crl.SignatureValid).ShouldBe((42, true));
+        (await Crls(_destination).GenerateCrlAsync(crl.CaCertificateId)).CrlNumber.ShouldBe(43);
     }
 
     [Theory]

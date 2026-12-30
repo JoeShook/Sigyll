@@ -92,9 +92,7 @@ public class CrlGenerationService
         // number, and the one read first could replace the one that lists more.
         await using var turn = await CrlTurn.TakeAsync(db, caCertificateId, ct);
 
-        var ca = await db.CaCertificates
-            .Include(c => c.Crls.Where(crl => !crl.IsArchived))
-            .FirstOrDefaultAsync(c => c.Id == caCertificateId, ct);
+        var ca = await db.CaCertificates.FirstOrDefaultAsync(c => c.Id == caCertificateId, ct);
 
         if (ca == null)
             return CrlGenerationResult.Failed($"CA certificate with ID {caCertificateId} not found.");
@@ -129,10 +127,12 @@ public class CrlGenerationService
             })
             .ToListAsync(ct);
 
-        // Carry forward revocations from the latest existing CRL (for certs revoked via CRL import)
-        var latestCrl = ca.Crls
+        // Carry forward revocations from the latest existing CRL (for certs revoked via CRL import). Archived ones
+        // count, since relying parties may have them; one this CA did not sign says nothing about it.
+        var latestCrl = await db.Crls
+            .Where(c => c.CaCertificateId == caCertificateId && c.SignatureValid)
             .OrderByDescending(c => c.CrlNumber)
-            .FirstOrDefault();
+            .FirstOrDefaultAsync(ct);
 
         var carryForwardRevocations = new List<CertificateRevocation>();
         if (latestCrl != null)
@@ -148,9 +148,9 @@ public class CrlGenerationService
         var published = await LatestPublishedCrlAsync(db, ca, ct);
         var storedNumber = latestCrl?.CrlNumber ?? 0L;
         var continuesFromPublished = published != null && published.Number > storedNumber;
-        if (continuesFromPublished && published!.Number == long.MaxValue)
+        if (Math.Max(storedNumber, published?.Number ?? 0L) == long.MaxValue)
             return CrlGenerationResult.Failed(
-                $"The CRL published for '{ca.Name}' has a CRL number too large for Sigyll to continue from.");
+                $"The CRL {(continuesFromPublished ? "published" : "stored")} for '{ca.Name}' has a CRL number too large for Sigyll to continue from.");
         long nextCrlNumber = Math.Max(storedNumber, published?.Number ?? 0L) + 1;
 
         var now = DateTime.UtcNow;
@@ -207,7 +207,7 @@ public class CrlGenerationService
         }
 
         // Archive previous active CRL
-        if (latestCrl != null)
+        if (latestCrl is { IsArchived: false })
         {
             latestCrl.IsArchived = true;
             latestCrl.ArchivedAt = now;
@@ -270,7 +270,7 @@ public class CrlGenerationService
         await using var turn = await CrlTurn.TakeAsync(db, caCertificateId, ct);
 
         var ca = await db.CaCertificates
-            .Include(c => c.Crls.Where(crl => !crl.IsArchived))
+            .Include(c => c.Crls.Where(crl => !crl.IsArchived && crl.SignatureValid))
             .FirstOrDefaultAsync(c => c.Id == caCertificateId, ct);
 
         if (ca == null) return;
@@ -356,9 +356,7 @@ public class CrlGenerationService
             try
             {
                 var crl = new X509CrlParser().ReadCrl(bytes);
-                var caCert = new X509CertificateParser().ReadCertificate(
-                    System.Text.Encoding.UTF8.GetBytes(ca.X509CertificatePem));
-                crl.Verify(caCert.GetPublicKey());
+                if (!CrlSignature.IsBy(ca.X509CertificatePem, crl)) return null;
 
                 var number = NumberOf(crl);
                 if (number == null) return null;

@@ -87,7 +87,7 @@
 - Duplicate detection and merge (public-only → PFX upgrade)
 
 ### CRL Handling
-- CRL import with signature validation against issuing CA
+- CRL import, only for the CA whose key signed the CRL: that CA's next CRL continues from its number and keeps its revocations. A CRL that merely names the CA is refused
 - CRL number tracking and next update dates
 - A new CRL is numbered after the highest one already out: before signing, Sigyll reads the CRL at each place the
   CA publishes. When that CRL is signed by the same CA and is ahead of the stored one (a CA brought in from another
@@ -205,7 +205,7 @@
 
 ### Certificate Management
 - **Rename**: Inline rename of certificate display name (pencil icon, Enter to save, Escape to cancel)
-- **Archive** (soft-delete): Hides certificate/CRL from tree, preserves in database with `IsArchived` + `ArchivedAt` timestamp
+- **Archive** (soft-delete): Hides certificate/CRL from tree, preserves in database with `IsArchived` + `ArchivedAt` timestamp. A revoked certificate stays on its CA's CRL when it is archived
 - **Permanent delete**: Full removal from database with cascade cleanup (CRLs, revocations)
   - Safety check: CAs with children or issued certs cannot be deleted until dependents are removed/moved
 - **Move**: Relocate certificates between communities with AKI/SKI chain re-linking

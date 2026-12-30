@@ -663,7 +663,7 @@ public class ChainValidationService
 
         // Try stored CRLs first
         var storedCrls = trustDomainCrls
-            .Where(c => c.CaCertificateId == issuerCa.Value.entity.Id)
+            .Where(c => c.CaCertificateId == issuerCa.Value.entity.Id && c.SignatureValid)
             .OrderByDescending(c => c.CrlNumber)
             .ToList();
 

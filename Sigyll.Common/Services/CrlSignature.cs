@@ -7,11 +7,13 @@
 // */
 #endregion
 
-using System.Text;
+using System.Security.Cryptography.X509Certificates;
 using Org.BouncyCastle.Asn1;
 using Org.BouncyCastle.Asn1.X509;
 using Org.BouncyCastle.X509;
 using Org.BouncyCastle.X509.Extension;
+using Sigyll.Common.Services.Pqc;
+using X509Extensions = Org.BouncyCastle.Asn1.X509.X509Extensions;
 
 namespace Sigyll.Common.Services;
 
@@ -23,7 +25,11 @@ internal static class CrlSignature
     {
         try
         {
-            crl.Verify(new X509CertificateParser().ReadCertificate(Encoding.UTF8.GetBytes(caPem)).GetPublicKey());
+            // A post-quantum key is checked by .NET, as for certificates; null means the key is not one.
+            using var ca = X509Certificate2.CreateFromPem(caPem);
+            if (PqcCertificateVerifier.TryVerify(crl.GetEncoded(), ca.RawData) is { } verified)
+                return verified;
+            crl.Verify(new X509CertificateParser().ReadCertificate(ca.RawData).GetPublicKey());
             return true;
         }
         catch (Exception)

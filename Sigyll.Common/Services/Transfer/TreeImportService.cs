@@ -321,6 +321,7 @@ public class TreeImportService
 
         foreach (var entry in manifest.Crls)
         {
+            var crlBytes = files[TreeArchive.CrlPath(entry.CaThumbprint, entry.CrlNumber)];
             db.Crls.Add(new Crl
             {
                 CaCertificate = cas[entry.CaThumbprint],
@@ -328,9 +329,10 @@ public class TreeImportService
                 ThisUpdate = Utc(entry.ThisUpdate),
                 NextUpdate = Utc(entry.NextUpdate),
                 SignatureAlgorithm = entry.SignatureAlgorithm,
-                RawBytes = files[TreeArchive.CrlPath(entry.CaThumbprint, entry.CrlNumber)],
+                RawBytes = crlBytes,
                 FileName = entry.FileName,
-                SignatureValid = entry.SignatureValid,
+                // Checked here, not taken from the file: the CA's next CRL continues from one it signed.
+                SignatureValid = CrlSignature.IsBy(cas[entry.CaThumbprint].X509CertificatePem, crlBytes, entry.CrlNumber),
                 ImportedAt = Utc(entry.ImportedAt),
                 Revocations = entry.Revocations.Select(r => new CertificateRevocation
                 {

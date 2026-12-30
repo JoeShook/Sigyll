@@ -885,17 +885,11 @@ public class CertificateImportService
 
         // Find the issuing CA by matching the CRL issuer to a CA subject
         var issuerDn = crl.IssuerDN.ToString();
-        CaCertificate? issuingCa = null;
+        var named = rootCas.Values.Concat(intermediates.Values).Where(ca => DnMatch(ca.Subject, issuerDn)).ToList();
+        var issuingCa = named.Find(ca => CrlSignature.IsBy(ca.X509CertificatePem, crl));
 
-        foreach (var ca in rootCas.Values.Concat(intermediates.Values))
-        {
-            // Compare normalized DN
-            if (DnMatch(ca.Subject, issuerDn))
-            {
-                issuingCa = ca;
-                break;
-            }
-        }
+        if (issuingCa == null && named.Count > 0)
+            throw new InvalidOperationException($"No CA named {issuerDn} here signed it.");
 
         if (issuingCa == null)
         {
@@ -904,27 +898,8 @@ public class CertificateImportService
             return 0;
         }
 
-        // Extract CRL number
-        long crlNumber = 0;
-        var crlNumExt = crl.GetExtensionValue(
-            Org.BouncyCastle.Asn1.X509.X509Extensions.CrlNumber);
-        if (crlNumExt != null)
-        {
-            var asn1Num = X509ExtensionUtilities.FromExtensionValue(crlNumExt);
-            crlNumber = DerInteger.GetInstance(asn1Num).LongValueExact;
-        }
-
-        // Validate CRL signature
-        bool signatureValid = false;
-        try
-        {
-            var bcCertParser = new X509CertificateParser();
-            var bcCaCert = bcCertParser.ReadCertificate(
-                System.Text.Encoding.UTF8.GetBytes(issuingCa.X509CertificatePem));
-            crl.Verify(bcCaCert.GetPublicKey());
-            signatureValid = true;
-        }
-        catch { }
+        var crlNumber = CrlSignature.NumberOf(crl)
+            ?? throw new InvalidOperationException("Its CRL number is too large for Sigyll to continue from.");
 
         // Create CRL entity
         var crlEntity = new Crl
@@ -936,7 +911,7 @@ public class CertificateImportService
             SignatureAlgorithm = crl.SigAlgName,
             RawBytes = crlBytes,
             FileName = Path.GetFileName(crlFile),
-            SignatureValid = signatureValid
+            SignatureValid = true
         };
 
         db.Crls.Add(crlEntity);
@@ -964,8 +939,8 @@ public class CertificateImportService
             await db.SaveChangesAsync(ct);
         }
 
-        _logger.LogInformation("Imported CRL #{CrlNumber} from {File}: {Count} revocations, signature {Valid}",
-            crlNumber, Path.GetFileName(crlFile), imported, signatureValid ? "valid" : "INVALID");
+        _logger.LogInformation("Imported CRL #{CrlNumber} from {File}: {Count} revocations",
+            crlNumber, Path.GetFileName(crlFile), imported);
 
         return imported + 1; // +1 for the CRL entity itself
     }

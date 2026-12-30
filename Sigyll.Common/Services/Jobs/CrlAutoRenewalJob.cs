@@ -59,7 +59,7 @@ public class CrlAutoRenewalJob : IRecurringJobDefinition
 
         var cas = await db.CaCertificates
             .Where(ca => !ca.IsArchived)
-            .Include(ca => ca.Crls.Where(c => !c.IsArchived))
+            .Include(ca => ca.Crls.Where(c => !c.IsArchived && c.SignatureValid))
             .ToListAsync(ct);
 
         foreach (var ca in cas)
