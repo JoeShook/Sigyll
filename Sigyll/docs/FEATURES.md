@@ -1412,7 +1412,9 @@ configuration; 0 turns one off:
   client it is for (`ApiClientId`, from the order's `clientId`). `revoke-for-client` names the client and is refused
   for a certificate that is not that client's, and `revoke-by-exchange-purpose` skips one the portal did not ask for;
   an operator can revoke either. `V39__issued_through_portal.sql` marks the certificates issued before from the audit
-  trail. **Upgrade the portal first, or both together**: the CA refuses the orders of a portal that sends no `clientId`
+  trail, and a certificate an older CA issues while the upgrade takes over is marked the same way when the portal asks
+  to revoke it. **Upgrade the portal first**: an older CA takes what the new portal sends, but the new CA refuses the
+  orders, renewals, recipe runs and revocations for API clients of a portal that sends no `clientId`
 - The catalog now also carries each trust domain's two API settings and each profile's
   validity
 - An order names a trust domain and a profile, not a CA, so `OrderIssuer` picks the CA an operator would have picked

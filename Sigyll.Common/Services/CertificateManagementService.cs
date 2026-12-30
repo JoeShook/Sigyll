@@ -10,6 +10,7 @@
 
 using System.Linq.Expressions;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Sigyll.Contracts;
@@ -54,7 +55,7 @@ public class TrustDomainTreeData
     public Dictionary<string, ChainValidationResult> Validations { get; set; } = new();
 }
 
-public class CertificateManagementService
+public partial class CertificateManagementService
 {
     private readonly IDbContextFactory<SigyllDbContext> _dbFactory;
     private readonly IOperatorContext _operator;
@@ -502,6 +503,8 @@ public class CertificateManagementService
             .Where(c => wanted.Contains(c.SerialNumber.ToUpper()))
             .ToListAsync(ct);
 
+        await MarkPortalIssuedAsync(db, candidates, ct);
+
         // Each certificate is read by the TEFCA settings of its own trust domain.
         var frameworksOf = new Dictionary<int, AdoptedFrameworks>();
         foreach (var trustDomainId in candidates.Select(c => c.IssuingCaCertificate.TrustDomainId).Distinct())
@@ -607,6 +610,7 @@ public class CertificateManagementService
                 : "More than one certificate has this serial number.");
 
         var issued = matches[0];
+        await MarkPortalIssuedAsync(db, matches, ct);
         if (!string.Equals(issued.ApiClientId, clientId.Trim(), StringComparison.Ordinal))
             return ClientRevocationApiResult.Failure("The certificate with this serial number was not issued to this API client.");
         if (issued.IsRevoked)
@@ -640,6 +644,35 @@ public class CertificateManagementService
             result.CrlError = $"CRL for CA {issued.IssuingCaCertificateId} failed: {crl.Error}";
         return result;
     }
+
+    /// <summary>
+    /// Marks those among the certificates that the portal asked for and that do not say so, from the audit trail, as
+    /// V39__issued_through_portal.sql did for the ones issued before it ran. A Sigyll from before the marks can still
+    /// issue after that: while an upgrade takes over from it, or when an upgrade is taken back for a while.
+    /// </summary>
+    private static async Task MarkPortalIssuedAsync(
+        SigyllDbContext db, IEnumerable<IssuedCertificate> certificates, CancellationToken ct)
+    {
+        var unmarked = certificates.Where(c => !c.IssuedThroughRa).ToDictionary(c => c.Id);
+        if (unmarked.Count == 0) return;
+
+        var ids = unmarked.Keys.Select(id => (int?)id).ToList();
+        var asked = await db.AuditEvents.AsNoTracking()
+            .Where(e => e.EntityType == "IssuedCertificate" && ids.Contains(e.EntityId)
+                && e.Action == AuditActions.CertificateIssued && e.Succeeded && e.ActorIsSystem && e.Actor == "ra-client")
+            .Select(e => new { e.EntityId, e.Thumbprint, e.Detail })
+            .ToListAsync(ct);
+        foreach (var order in asked)
+        {
+            var certificate = unmarked[order.EntityId!.Value];
+            if (certificate.Thumbprint != order.Thumbprint) continue;
+            certificate.IssuedThroughRa = true;
+            certificate.ApiClientId = ApiClientInAudit().Match(order.Detail ?? "") is { Success: true } client ? client.Groups[1].Value : null;
+        }
+    }
+
+    [GeneratedRegex(@"\AIssued from a CSR by CA #[0-9]+ for API client ([^ ,]{1,64})")]
+    private static partial Regex ApiClientInAudit();
 
     /// <summary>Whether the latest CRL of the certificate's issuing CA lists it.</summary>
     private static async Task<bool> IsOnCurrentCrlAsync(SigyllDbContext db, IssuedCertificate issued, CancellationToken ct)

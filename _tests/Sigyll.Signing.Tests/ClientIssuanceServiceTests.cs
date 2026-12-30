@@ -396,6 +396,55 @@ public class ClientIssuanceServiceTests
         db.CaCertificates.ShouldAllBe(c => !c.IsRevoked);
     }
 
+    [Fact]
+    public async Task ACertificateAnOlderSigyllIssuedForAClient_IsKnownFromTheAuditTrail()
+    {
+        await SeedAsync(softwareP12: true);
+        var portal = TestOperators.As(OperatorIdentity.System("ra-client", Permission.IssueFromRa, Permission.RevokeFromRa));
+        var order = P12Request("ECDSA-P256");
+        order.ClientId = "api-Ab_1-c";
+        order.ClientRef = "api-Ab_1-c ('Records, for API client api-Zz')";
+        var issued = await Service(portal).IssueAsync(order);
+        issued.Success.ShouldBeTrue(issued.Error);
+        // An operator's certificate has no such record, whatever it is called.
+        var operators = await Service(TestOperators.Full).IssueAsync(order);
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            // As a Sigyll that does not know the two columns leaves them.
+            foreach (var row in db.IssuedCertificates) (row.IssuedThroughRa, row.ApiClientId) = (false, null);
+            await db.SaveChangesAsync();
+        }
+
+        (await Management(portal).RevokeForClientAsync(issued.SerialNumber!, 1, "api-Zz", "x", "x")).Success.ShouldBeFalse();
+        (await Management(portal).RevokeForClientAsync(operators.SerialNumber!, 1, "api-Ab_1-c", "x", "x")).Success.ShouldBeFalse();
+        var revoked = await Management(portal).RevokeForClientAsync(issued.SerialNumber!, 1, "api-Ab_1-c", "x", "x");
+
+        revoked.Success.ShouldBeTrue(revoked.Error);
+        await using var after = _dbFactory.CreateDbContext();
+        var held = after.IssuedCertificates.Single(c => c.SerialNumber == issued.SerialNumber);
+        (held.IsRevoked, held.IssuedThroughRa, held.ApiClientId).ShouldBe((true, true, "api-Ab_1-c"));
+        after.IssuedCertificates.Single(c => c.SerialNumber == operators.SerialNumber).IsRevoked.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ACrlTheCaDidNotSign_DoesNotCountAsListingARevokedCertificate()
+    {
+        await SeedAsync(softwareP12: true);
+        var issued = await Service().IssueAsync(P12Request("ECDSA-P256"));
+        var management = Management(TestOperators.With(Permission.RevokeFromRa));
+        (await management.RevokeForClientAsync(issued.SerialNumber!, 1, "client-1", "client-1", "client-1")).Success.ShouldBeTrue();
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.Crls.Single().SignatureValid = false;
+            await db.SaveChangesAsync();
+        }
+
+        (await management.RevokeForClientAsync(issued.SerialNumber!, 1, "client-1", "client-1", "client-1")).AlreadyRevoked.ShouldBeTrue();
+
+        await using var after = _dbFactory.CreateDbContext();
+        after.Crls.Count(c => c.SignatureValid).ShouldBe(1);
+    }
+
     private CertificateManagementService Management(IOperatorContext operatorContext)
     {
         var httpFactory = new NoHttpClientFactory();
