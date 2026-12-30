@@ -403,7 +403,11 @@ included. Some can be wrong on purpose, to show software that should refuse them
   audited (`trust-domain.framework-adopted`, `trust-domain.framework-settings-changed`,
   `trust-domain.framework-dropped`). The first framework is **TEFCA** (id `tefca`): where it is adopted, a URI
   name that carries an exchange purpose code is checked (never two that conflict; a subscriber only the codes its
-  organization is authorized for). Where it is not, such a name is issued as written and nothing reads the code.
+  organization is authorized for). Since 1.83.0 two more rules hold there on every route, an operator's own order
+  included: a code in a name must be on TEFCA's list (rule `exchange-purpose-listed`), and a client certificate
+  must carry an exchange purpose in at least one URI name (rule `exchange-purpose-required`); a server
+  certificate needs none. A recipe's wrong-on-purpose certificate keeps the purpose of the name sent, so it is
+  held to the same rules. Where TEFCA is not adopted, such a name is issued as written and nothing reads the code.
   A certificate issued in a trust domain that follows TEFCA is also checked against the TEFCA certificate rules
   straight after issuance and the result is reported (never enforced), whatever its profile is called; until
   1.82.1 that check went by a profile name containing "TEFCA".

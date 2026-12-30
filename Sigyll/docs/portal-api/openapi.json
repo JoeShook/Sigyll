@@ -1981,7 +1981,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null when the certificate carries the names as they were sent."
+            "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null when the certificate carries the names as they were sent. In a URI, `{name}` is the path: a query, a fragment, or a last path segment that is an exchange purpose code stays after the label."
           },
           "fingerprint": {
             "type": [
@@ -2712,7 +2712,7 @@
                   "additionalProperties": {
                     "type": "string"
                   },
-                  "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null when the certificate carries the names as they were sent."
+                  "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null when the certificate carries the names as they were sent. In a URI, `{name}` is the path: a query, a fragment, or a last path segment that is an exchange purpose code stays after the label."
                 },
                 "fingerprint": {
                   "type": [
@@ -2922,7 +2922,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null when the certificate carries the names as they were sent."
+            "description": "How the certificate's names are made from those sent, by type, where `{name}` is a name sent. Null when the certificate carries the names as they were sent. In a URI, `{name}` is the path: a query, a fragment, or a last path segment that is an exchange purpose code stays after the label."
           },
           "fingerprint": {
             "type": [

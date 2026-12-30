@@ -169,9 +169,10 @@ public sealed class RecipeRunService(
                         $"{string.Join(", ", (missing.Count > 0 ? missing : wanted).Select(IssuanceValidator.SanTypeDisplayName))} " +
                         $"for '{entry.Label}' (profile '{profile.Name}').");
 
-                // Asked of the names as the client sent them. A faulted entry's own name has its label added, which
-                // hides the exchange purpose, so asked entry by entry the faulted ones would be made and the rest not.
-                if (await ClientIssuanceService.NamesRefusalAsync(db, trustDomain, own, request.AuthorizedExchangePurposes, ct) is { } namesRefused)
+                // Asked of the names as the client sent them, before anything is made, so a run is refused whole
+                // and not after some of its certificates exist. A faulted entry's own name keeps the purpose
+                // (RecipeEntryNames), and the gate asks the same of it again.
+                if (await ClientIssuanceService.NamesRefusalAsync(db, trustDomain, own, request.AuthorizedExchangePurposes, profile.CertificateType, ct) is { } namesRefused)
                 {
                     await _audit.RecordAsync(identity, AuditActions.RecipeRun,
                         CertificateRecipeService.Target(recipe) with { TrustDomainId = trustDomain.Id },

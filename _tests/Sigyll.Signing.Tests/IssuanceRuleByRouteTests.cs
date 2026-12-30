@@ -47,7 +47,9 @@ public partial class IssuanceRoutesTests
     [MemberData(nameof(EveryRuleOnEveryRoute))]
     public async Task EveryRule_HoldsOnEveryRoute(string ruleId, IssuanceRoute route)
     {
-        await SeedAsync(tefca: true);
+        // A server's profile, so a name with no exchange purpose issues; the case for exchange-purpose-required
+        // makes it a client's.
+        await SeedAsync(tefca: true, server: true);
         // The same route issues when nothing is broken, so what refuses below is what the case breaks.
         (await AskAsync(route, NameFor(route))).ShouldBe(new Outcome(true, false, null));
         await using (var db = _dbFactory.CreateDbContext())
@@ -137,6 +139,24 @@ public partial class IssuanceRoutesTests
                     return await AskAsync(route, NameFor(route));
                 });
 
+            case TefcaFramework.ExchangePurposeListedRule when route == IssuanceRoute.Acme:
+                return new("Only a DNS name can be domain-validated", () => AskCoreAsync(TestEvidence.Acme([UnlistedName]), UnlistedName))
+                {
+                    NotApplicable = "A purpose sits in a URI name, and an ACME order has none: names-validated refuses a URI first.",
+                };
+
+            case TefcaFramework.ExchangePurposeListedRule:
+                // Authorized or not, and an operator too: the code is not one TEFCA lists.
+                return new("Not a TEFCA exchange purpose: T-NOTONE.", () => AskAsync(route, UnlistedName, "T-NOTONE"));
+
+            case TefcaFramework.ExchangePurposeRequiredRule:
+                // Every route, an ACME order with its DNS names too: a client certificate here carries a purpose.
+                return new("A client certificate in a trust domain that follows TEFCA carries an exchange purpose, and none of its URI names does.", async () =>
+                {
+                    await ChangeProfileAsync(p => p.CertificateType = CertificateType.EndEntityClient);
+                    return await AskAsync(route, NameFor(route), "T-TRTMNT");
+                });
+
             case TefcaFramework.ExchangePurposesRule when route == IssuanceRoute.Acme:
                 return new("Only a DNS name can be domain-validated", () => AskCoreAsync(TestEvidence.Acme([PurposeName]), PurposeName))
                 {
@@ -155,6 +175,8 @@ public partial class IssuanceRoutesTests
                     $"Say here how an order by the {route} route breaks this rule, or why the rule does not apply to it.");
         }
     }
+
+    private const string UnlistedName = "https://fhir.example.test/r4/T-NOTONE";
 
     private static PurposeAuthority PurposesOf(IssuanceRoute route) => TestEvidence.For(route).Purposes;
 

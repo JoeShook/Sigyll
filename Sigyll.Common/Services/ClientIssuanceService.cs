@@ -37,13 +37,14 @@ public sealed class ClientIssuanceService(
     public const int MaxSans = 50;
 
     /// <summary>
-    /// Why a client authorized for these exchange purposes may not have the names in this trust domain, or null:
-    /// what the issuance gate will say of them, asked before anything is made. Issues nothing.
+    /// Why a client authorized for these exchange purposes may not have the names in this trust domain on a
+    /// certificate of this type, or null: what the issuance gate will say of them, asked before anything is made.
+    /// Issues nothing.
     /// </summary>
     internal static Task<string?> NamesRefusalAsync(SigyllDbContext db, TrustDomain trustDomain, IEnumerable<SanEntry> names,
-        IReadOnlyCollection<string> authorizedExchangePurposes, CancellationToken ct = default) =>
+        IReadOnlyCollection<string> authorizedExchangePurposes, CertificateType type, CancellationToken ct = default) =>
         CertificateIssuanceService.ExchangePurposeRefusalAsync(
-            db, trustDomain, names, new PurposeAuthority.Subscriber(authorizedExchangePurposes), ct);
+            db, trustDomain, names, new PurposeAuthority.Subscriber(authorizedExchangePurposes), type, ct);
 
     public Task<ClientIssuanceApiResult> IssueAsync(ClientIssuanceApiRequest request, CancellationToken ct = default) =>
         IssueAsync(request, window: null, untrustedIssuer: false, recipeId: null, ct);
