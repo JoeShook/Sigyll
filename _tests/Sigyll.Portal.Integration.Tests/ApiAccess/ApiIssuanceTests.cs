@@ -116,22 +116,30 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         before[1].GetProperty("allowedKeys").ValueKind.ShouldBe(JsonValueKind.Null);
         before[1].GetProperty("defaultKey").ValueKind.ShouldBe(JsonValueKind.Null);
 
-        // ECDSA-P521 is a key a CSR may carry; the CA does not make one for an API client.
-        await host.CaAllowsKeysAsync("ECDSA-P384", "RSA-2048", "ECDSA-P521", "ML-DSA-65");
+        // SLH-DSA is a key a CSR may carry; the CA does not make one for an API client.
+        await host.CaAllowsKeysAsync("ECDSA-P384", "RSA-2048", "ECDSA-P521", "ML-DSA-65", "SLH-DSA-SHA2-128s");
         var listed = await ListedAsync();
         listed[0].GetProperty("trustDomain").GetString().ShouldBe(FakeIssuingCa.CsrTrust);
         Strings(listed[0], "keyAlgorithms").ShouldBeEmpty();
-        Strings(listed[0], "allowedKeys").ShouldBe(["ECDSA-P384", "RSA-2048", "ECDSA-P521", "ML-DSA-65"]);
-        Strings(listed[1], "keyAlgorithms").ShouldBe(["RSA-2048", "ECDSA-P384", "ML-DSA-65"]);
-        Strings(listed[1], "allowedKeys").ShouldBe(["ECDSA-P384", "RSA-2048", "ECDSA-P521", "ML-DSA-65"]);
+        Strings(listed[0], "allowedKeys").ShouldBe(["ECDSA-P384", "RSA-2048", "ECDSA-P521", "ML-DSA-65", "SLH-DSA-SHA2-128s"]);
+        Strings(listed[1], "keyAlgorithms").ShouldBe(["RSA-2048", "ECDSA-P384", "ECDSA-P521", "ML-DSA-65"]);
+        Strings(listed[1], "allowedKeys").ShouldBe(["ECDSA-P384", "RSA-2048", "ECDSA-P521", "ML-DSA-65", "SLH-DSA-SHA2-128s"]);
         listed[1].GetProperty("defaultKey").GetString().ShouldBe("ECDSA-P384");
 
         var issuedBefore = host.Ca.Requests.Count;
         var refused = (await client.OrderAsync(KeyOrder("ECDSA-P256"))).ShouldBeProblem(HttpStatusCode.BadRequest, "key-not-allowed");
-        refused.Text("detail")!.ShouldStartWith($"Profile '{Client}' allows: ECDSA-P384, RSA-2048, ECDSA-P521, ML-DSA-65.");
+        refused.Text("detail")!.ShouldStartWith($"Profile '{Client}' allows: ECDSA-P384, RSA-2048, ECDSA-P521, ML-DSA-65, SLH-DSA-SHA2-128s.");
         host.Ca.Requests.Count.ShouldBe(issuedBefore);
 
         (await client.OrderAsync(KeyOrder("ecdsa-p384"))).Status.ShouldBe(HttpStatusCode.Created);
+        (await client.OrderAsync(KeyOrder("ECDSA-P521"))).Status.ShouldBe(HttpStatusCode.Created);
+
+        // A profile that does not allow P-521 does not list it, and an order for it never reaches the CA.
+        await host.CaAllowsKeysAsync("ECDSA-P384");
+        Strings((await ListedAsync())[1], "keyAlgorithms").ShouldBe(["ECDSA-P384"]);
+        issuedBefore = host.Ca.Requests.Count;
+        (await client.OrderAsync(KeyOrder("ECDSA-P521"))).ShouldBeProblem(HttpStatusCode.BadRequest, "key-not-allowed");
+        host.Ca.Requests.Count.ShouldBe(issuedBefore);
     }
 
     [Fact]
@@ -578,6 +586,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     [InlineData("RSA-2048", false)]
     [InlineData("ECDSA-P256", false)]
     [InlineData("ECDSA-P384", true)]
+    [InlineData("ECDSA-P521", false)]
     [InlineData("ML-DSA-87", false)]
     public async Task AKeyMadeByTheCa_ComesBackOnceAsAP12ThatLoads(string algorithm, bool withRoot)
     {
@@ -598,7 +607,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         loaded.HasPrivateKey.ShouldBeTrue();
         loaded.SerialNumber.ShouldBe(reply.Text("serialNumber"));
         if (algorithm.StartsWith("RSA")) loaded.GetRSAPrivateKey()!.KeySize.ShouldBe(2048);
-        else if (algorithm.StartsWith("ECDSA")) loaded.GetECDsaPrivateKey()!.KeySize.ShouldBe(algorithm == "ECDSA-P384" ? 384 : 256);
+        else if (algorithm.StartsWith("ECDSA")) loaded.GetECDsaPrivateKey()!.KeySize.ShouldBe(int.Parse(algorithm["ECDSA-P".Length..]));
         else loaded.GetMLDsaPrivateKey()!.Algorithm.ShouldBe(MLDsaAlgorithm.MLDsa87);
         var all = X509CertificateLoader.LoadPkcs12Collection(p12, Password);
         all.Count.ShouldBe(withRoot ? 3 : 2);

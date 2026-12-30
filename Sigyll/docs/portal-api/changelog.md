@@ -4,6 +4,12 @@ Changes to the API that an app can see, newest first. The number is the portal's
 page. Within `/api/v1` changes are additive, with the one exception marked **Breaking** below: see
 [Versioning](README.md#versioning).
 
+## 1.79.0
+
+- **Added:** `ECDSA-P521` is a key the CA can make. A profile that allows it lists it in `keyAlgorithms`, and an
+  [order](certificates.md#ask-for-a-certificate) may send it as `keyAlgorithm`. Before this version a P-521 key
+  could only come in a CSR.
+
 ## 1.78.0
 
 - **Added:** `policyOids` on each entry of [`GET /api/v1/profiles`](certificates.md#what-the-app-may-ask-for):

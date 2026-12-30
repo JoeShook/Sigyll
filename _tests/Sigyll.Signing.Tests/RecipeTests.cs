@@ -93,6 +93,46 @@ public class RecipeTests
         run.Detail.ShouldContain("Made 2 of 2: rsa, ec.");
     }
 
+    /// <summary>An entry with a P-521 key is made like any other, and so is one signed by a CA made just for it.</summary>
+    [Fact]
+    public async Task ARecipe_MakesP521Keys_FromTheTrustDomainsCaAndFromAThrowawayOne()
+    {
+        await SeedAsync(softwareP12: true);
+        var recipe = await SaveAsync(Entry("good", "ecdsa-p521"), Entry("untrusted", "ECDSA-P521", fault: "untrusted"));
+        await OfferAsync(recipe);
+
+        var result = await Runner().RunAsync(Run());
+
+        result.Success.ShouldBeTrue(result.Error);
+        result.Entries.Select(e => e.Label).ShouldBe(["good", "untrusted"]);
+        foreach (var entry in result.Entries)
+        {
+            entry.Certificate.Success.ShouldBeTrue(entry.Certificate.Error);
+            entry.Certificate.KeyAlgorithm.ShouldBe("ECDSA-P521");
+            using var loaded = X509CertificateLoader.LoadPkcs12(Convert.FromBase64String(entry.Certificate.Pkcs12Base64!), Password);
+            using var key = loaded.GetECDsaPrivateKey();
+            key.ShouldNotBeNull().KeySize.ShouldBe(521);
+        }
+
+        // Saved under the key's own name, whatever case it was given in.
+        await using var db = _dbFactory.CreateDbContext();
+        db.CertificateRecipes.SelectMany(r => r.Entries).Select(e => e.KeyAlgorithm).ToList().ShouldBe(["ECDSA-P521", "ECDSA-P521"]);
+    }
+
+    [Fact]
+    public async Task ARecipe_CannotAskForAP521Key_ItsProfileDoesNotAllow()
+    {
+        await SeedAsync(softwareP12: true);
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.CertificateProfiles.Single(p => p.Id == _clientProfileId).AllowedKeys = "ECDSA-P384";
+            await db.SaveChangesAsync();
+        }
+
+        (await Should.ThrowAsync<RecipeException>(() => SaveAsync(Entry("ec", "ECDSA-P521")))).Message.ShouldBe(
+            "'ec' can't have a ECDSA-P521 key. Certificate Profile 'Client' does not allow a ECDSA-P521 key. It allows: RSA-2048, ECDSA-P384.");
+    }
+
     [Fact]
     public async Task AnExpiredEntry_IsExpired_ARevokedOneIsOnTheCrl_AndAWrongNameIsNotTheNameAskedFor()
     {
