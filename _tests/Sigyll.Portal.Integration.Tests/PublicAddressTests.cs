@@ -89,6 +89,15 @@ public class PublicAddressTests(PortalApp app)
         PublicAddress.Issuer(Settings("https://portal.example.org", "")).ShouldBe(new Uri("https://portal.example.org/"));
     }
 
+    [Fact]
+    public void TheTokenAddressShownToApps_IsWhereTheIssuerIs()
+    {
+        var both = Settings("https://portal.example.org", "https://tokens.example.org");
+        new PublicAddress(both, null!).TokenEndpoint.ShouldBe("https://tokens.example.org/connect/token");
+        new PublicAddress(both, null!).Page("Account/ConfirmEmail").ShouldBe("https://portal.example.org/Account/ConfirmEmail");
+        new PublicAddress(Settings("https://portal.example.org", null), null!).TokenEndpoint.ShouldBe("https://portal.example.org/connect/token");
+    }
+
     private static IConfiguration Settings(string? address, string? issuer) => new ConfigurationBuilder()
         .AddInMemoryCollection(new Dictionary<string, string?> { [PublicAddress.Setting] = address, [PublicAddress.IssuerSetting] = issuer })
         .Build();

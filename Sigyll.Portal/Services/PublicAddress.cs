@@ -54,6 +54,10 @@ public sealed class PublicAddress(IConfiguration configuration, NavigationManage
     public string Page(string path) =>
         (Configured(configuration) is { } address ? new Uri(address, path) : navigation.ToAbsoluteUri(path)).AbsoluteUri;
 
+    /// <summary>The full address an app calls for a token. It is where the issuer is, as discovery and a DPoP proof have it.</summary>
+    public string TokenEndpoint =>
+        (Issuer(configuration) is { } address ? new Uri(address, ApiAccess.ApiAccess.TokenPath) : navigation.ToAbsoluteUri(ApiAccess.ApiAccess.TokenPath)).AbsoluteUri;
+
     private static Uri? Read(IConfiguration configuration, string setting) =>
         configuration[setting] is { Length: > 0 } value ? new Uri(value.TrimEnd('/') + "/") : null;
 }
