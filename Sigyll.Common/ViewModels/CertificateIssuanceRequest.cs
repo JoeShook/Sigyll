@@ -184,9 +184,8 @@ public class CertificateIssuanceResult
     public string? SerialNumber { get; set; }
 
     /// <summary>
-    /// The TEFCA conformance check of an end-entity certificate issued from a TEFCA profile (see
-    /// <see cref="Services.Tefca.TefcaConformanceService.IsTefcaProfile"/>); null for other issuances. Failures
-    /// are reported, not enforced: the certificate is issued either way.
+    /// The TEFCA conformance check of an end-entity certificate issued in a trust domain that follows TEFCA; null
+    /// for other issuances. Failures are reported, not enforced: the certificate is issued either way.
     /// </summary>
     public IReadOnlyList<Services.Tefca.ConformanceCheckResult>? ConformanceResults { get; set; }
 

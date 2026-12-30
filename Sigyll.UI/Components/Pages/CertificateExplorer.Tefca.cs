@@ -50,7 +50,7 @@ public partial class CertificateExplorer
         }
     }
 
-    /// <summary>After issuance from a TEFCA profile: a toast summarizing the automatic check.</summary>
+    /// <summary>After issuance in a trust domain that follows TEFCA: a toast summarizing the automatic check.</summary>
     private void ReportTefcaConformance(IReadOnlyList<ConformanceCheckResult>? results)
     {
         if (results == null) return;

@@ -404,6 +404,9 @@ included. Some can be wrong on purpose, to show software that should refuse them
   `trust-domain.framework-dropped`). The first framework is **TEFCA** (id `tefca`): where it is adopted, a URI
   name that carries an exchange purpose code is checked (never two that conflict; a subscriber only the codes its
   organization is authorized for). Where it is not, such a name is issued as written and nothing reads the code.
+  A certificate issued in a trust domain that follows TEFCA is also checked against the TEFCA certificate rules
+  straight after issuance and the result is reported (never enforced), whatever its profile is called; until
+  1.82.1 that check went by a profile name containing "TEFCA".
   Its one setting is the query parameter that can also carry a purpose, kept per trust domain; the configuration
   sections `ExchangePurposeSan` and `TefcaConformance` are gone and are ignored if still present. A trust domain
   that had "Names may carry an exchange purpose" on adopted TEFCA on upgrade, with no query parameter: set it

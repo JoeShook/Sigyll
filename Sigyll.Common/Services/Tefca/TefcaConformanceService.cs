@@ -44,13 +44,6 @@ public class TefcaConformanceService
     public bool CanProbeReachability => _probe != null;
 
     /// <summary>
-    /// Whether <paramref name="profile"/> issues TEFCA certificates, so its certificates are checked after
-    /// issuance. A profile is TEFCA when its name contains "TEFCA" (any case).
-    /// </summary>
-    public static bool IsTefcaProfile(CertificateProfile? profile) =>
-        profile?.Name?.Contains("TEFCA", StringComparison.OrdinalIgnoreCase) == true;
-
-    /// <summary>
     /// Checks the stored end-entity certificate <paramref name="issuedCertificateId"/>. With
     /// <paramref name="probeReachability"/> and a configured probe, every CDP and AIA URL is fetched.
     /// Returns null when the certificate is not found.
@@ -74,8 +67,26 @@ public class TefcaConformanceService
     };
 
     /// <summary>
-    /// Loads the end-entity certificate and its stored issuing chain (nearest first) and checks it. Used by
-    /// issuance, which has already checked the operator. Returns null when the certificate is not found.
+    /// The check issuance runs by itself: the same as <see cref="CheckAsync"/>, and only where the certificate's
+    /// trust domain (the one its issuing CA is in) follows TEFCA. Null anywhere else. What the profile is called
+    /// plays no part.
+    /// </summary>
+    internal static async Task<IReadOnlyList<ConformanceCheckResult>?> CheckWhereFollowedAsync(
+        SigyllDbContext db, int issuedCertificateId, CancellationToken cancellationToken = default)
+    {
+        var trustDomainId = await db.IssuedCertificates.AsNoTracking()
+            .Where(c => c.Id == issuedCertificateId)
+            .Select(c => (int?)c.IssuingCaCertificate.TrustDomainId)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (trustDomainId is not int id || await AdoptedFrameworks.TefcaOfTrustDomainAsync(db, id, cancellationToken) is null)
+            return null;
+
+        return await CheckAsync(db, issuedCertificateId, new TefcaConformanceOptions(), cancellationToken);
+    }
+
+    /// <summary>
+    /// Loads the end-entity certificate and its stored issuing chain (nearest first) and checks it, whatever its
+    /// trust domain follows: an operator may ask of any certificate. Returns null when the certificate is not found.
     /// <see cref="TefcaConformanceOptions.ExchangePurposeQueryParameter"/> is taken from the certificate's trust
     /// domain, whatever <paramref name="options"/> says.
     /// </summary>

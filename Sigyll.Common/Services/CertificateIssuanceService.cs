@@ -136,16 +136,16 @@ public class CertificateIssuanceService
             (request.IssuingCaCertificateId is int issuer ? $"Issued by CA #{issuer}" : "Self-signed")
                 + NewCaAddressesNote(result, request.NewCaAddresses),
             request.SubjectDn, result.Error, result.Warnings);
-        await AttachTefcaConformanceAsync(result, request.ProfileId);
+        await AttachTefcaConformanceAsync(result);
         return result;
     }
 
     /// <summary>
-    /// After an end-entity certificate is issued from a TEFCA profile, checks it against the TEFCA FHIR profile and
-    /// puts the results on <paramref name="result"/>. Offline only: CDP/AIA reachability is left to the Explorer.
-    /// A failed check is logged and reported; it never undoes the issuance.
+    /// After an end-entity certificate is issued in a trust domain that follows TEFCA, checks it against the TEFCA
+    /// FHIR profile and puts the results on <paramref name="result"/>. Offline only: CDP/AIA reachability is left
+    /// to the Explorer. A failed check is logged and reported; it never undoes the issuance.
     /// </summary>
-    private async Task AttachTefcaConformanceAsync(CertificateIssuanceResult result, int profileId)
+    private async Task AttachTefcaConformanceAsync(CertificateIssuanceResult result)
     {
         if (!result.Success || result.EntityType != "IssuedCertificate" || result.EntityId is not int issuedId)
             return;
@@ -153,16 +153,13 @@ public class CertificateIssuanceService
         try
         {
             await using var db = await _dbFactory.CreateDbContextAsync();
-            var profile = await db.CertificateProfiles.FindAsync(profileId);
-            if (!TefcaConformanceService.IsTefcaProfile(profile))
-                return;
-
-            // Where a purpose may sit in a name is the TEFCA setting of the certificate's trust domain, read there.
-            result.ConformanceResults = await TefcaConformanceService.CheckAsync(db, issuedId, new TefcaConformanceOptions());
+            // Checked only where the certificate's trust domain follows TEFCA; where a purpose may sit in a name is
+            // that trust domain's TEFCA setting.
+            result.ConformanceResults = await TefcaConformanceService.CheckWhereFollowedAsync(db, issuedId);
             var failed = result.ConformanceResults?.Where(r => r.Outcome == ConformanceOutcome.Fail).Select(r => r.Name).ToList();
             if (failed is { Count: > 0 })
-                _logger.LogWarning("Certificate #{CertificateId} from TEFCA profile '{Profile}' fails TEFCA checks: {Checks}",
-                    issuedId, profile!.Name, string.Join("; ", failed));
+                _logger.LogWarning("Certificate #{CertificateId}, issued in a trust domain that follows TEFCA, fails TEFCA checks: {Checks}",
+                    issuedId, string.Join("; ", failed));
         }
         catch (Exception ex)
         {
@@ -779,7 +776,7 @@ public class CertificateIssuanceService
             await RecordIssuanceAsync(identity, result.Success, result.EntityType, result.EntityId, result.SerialNumber,
                 $"Issued from a CSR by CA #{request.IssuingCaCertificateId}{note} ({request.Evidence.Describe()})",
                 request.CertificateName, result.Error, result.Warnings);
-        await AttachTefcaConformanceAsync(result, request.ProfileId);
+        await AttachTefcaConformanceAsync(result);
         return result;
     }
 
