@@ -17,6 +17,12 @@ namespace Sigyll.Common.ViewModels;
 /// </summary>
 public class CsrIssuanceRequest
 {
+    /// <summary>
+    /// What stands behind the order: its route, who asked, and on whose word its names and exchange purposes are
+    /// taken. Required, so no caller reaches the issuance core without saying.
+    /// </summary>
+    public required Services.Issuance.IssuanceEvidence Evidence { get; init; }
+
     /// <summary>The issuing CA. Required — CSR issuance always produces a CA-signed end-entity cert.</summary>
     public int IssuingCaCertificateId { get; set; }
 
@@ -79,4 +85,8 @@ public class CsrIssuanceResult : CertificateIssuanceResult
 
     public static new CsrIssuanceResult Failure(string error) =>
         new() { Success = false, Error = error };
+
+    /// <summary>The order was understood and is not allowed: a rule of the issuance gate refused it.</summary>
+    public static CsrIssuanceResult Refusal(string error) =>
+        new() { Success = false, Error = error, Refused = true };
 }

@@ -76,12 +76,13 @@ public class IssuanceRulesPostgresTests(SigyllApp app)
         List<ApiSanEntry> sans = [new() { Type = "Uri", Value = "https://rules.example.test/fhir" }];
         var reviewed = new IssuanceApiRequest
         {
-            CsrPem = csr, ProfileId = clientProfilePublicId, TrustDomainId = trustDomainPublicId,RequesterRef = "tester",
-            RaApprovalRef = "approved in a test", RequestedSans = sans,
+            CsrPem = csr, ProfileId = clientProfilePublicId, TrustDomainId = trustDomainPublicId, Route = IssuanceApiRoutes.Request, RequesterRef = "tester",
+            RaApprovalRef = "approved in a test", AuthorizedExchangePurposes = [], RequestedSans = sans,
         };
         var forClient = new ClientIssuanceApiRequest
         {
-            CsrPem = csr, ProfileId = clientProfilePublicId, TrustDomainId = trustDomainPublicId,ClientRef = "client-1", RequestedSans = sans,
+            CsrPem = csr, ProfileId = clientProfilePublicId, TrustDomainId = trustDomainPublicId, ClientRef = "client-1", AuthorizedExchangePurposes = [],
+            RequestedSans = sans,
         };
 
         // No base URL yet, so the CA could be given no address: neither endpoint issues.

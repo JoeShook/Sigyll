@@ -88,6 +88,7 @@ public class RenewalIdentityTests
             .CreateSigningRequestPem();
         var second = await CreateService().IssueCertificateFromCsrAsync(new CsrIssuanceRequest
         {
+            Evidence = TestEvidence.StaffApproved(),
             IssuingCaCertificateId = seed.CaId,
             ProfileId = seed.ProfileId,
             TrustDomainId = seed.TrustDomainId,

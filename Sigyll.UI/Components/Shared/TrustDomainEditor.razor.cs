@@ -64,6 +64,8 @@ public partial class TrustDomainEditor
     private PqcChainPolicy editOriginalPqcChainPolicy;
     private bool editApiSoftwareP12;
     private bool editApiP12IncludesRoot = true;
+    private bool editUsesExchangePurposes;
+    private bool editOriginalUsesExchangePurposes;
 
     /// <summary>Stands for "no CA chosen" in the list; a real CA never has id 0.</summary>
     private static readonly OrderIssuerChoice NoOrderIssuer = new() { Name = "Not chosen" };
@@ -167,6 +169,7 @@ public partial class TrustDomainEditor
         editPqcChainPolicy = editOriginalPqcChainPolicy = trustDomain.PqcChainPolicy;
         editApiSoftwareP12 = trustDomain.ApiSoftwareP12;
         editApiP12IncludesRoot = trustDomain.ApiP12IncludesRoot;
+        editUsesExchangePurposes = editOriginalUsesExchangePurposes = trustDomain.UsesExchangePurposes;
         // A chosen CA that can no longer sign is not in the list, so the list falls back to "Not chosen".
         orderIssuerChoices = [NoOrderIssuer, .. trustDomain.OrderIssuers];
         editOriginalOrderIssuerId = trustDomain.OrderIssuingCaId;
@@ -201,6 +204,8 @@ public partial class TrustDomainEditor
         if (Access.CanAdminister)
             await TrustDomainService.SetApiSoftwareP12Async(
                 editTrustDomainId, editApiSoftwareP12, editApiP12IncludesRoot);
+        if (Access.CanAdminister && editUsesExchangePurposes != editOriginalUsesExchangePurposes)
+            await TrustDomainService.SetUsesExchangePurposesAsync(editTrustDomainId, editUsesExchangePurposes);
         var orderIssuerId = editOrderIssuer == NoOrderIssuer ? (int?)null : editOrderIssuer.Id;
         if (Access.CanAdminister && orderIssuerId != editOriginalOrderIssuerId)
             await TrustDomainService.SetOrderIssuingCaAsync(editTrustDomainId, orderIssuerId);

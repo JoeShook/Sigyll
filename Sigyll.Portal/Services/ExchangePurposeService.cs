@@ -69,12 +69,12 @@ public class ExchangePurposeService(
             .OrderBy(x => x.Code)
             .ToListAsync(ct);
 
-    /// <summary>The codes the organization is authorized for; empty when there is no organization.</summary>
+    /// <summary>The codes the organization is authorized for; empty when there is no organization or it is disabled.</summary>
     public async Task<IReadOnlySet<string>> AuthorizedCodesAsync(int? organizationId, CancellationToken ct = default)
     {
         if (organizationId is null) return new HashSet<string>(StringComparer.Ordinal);
         var codes = await db.OrganizationExchangePurposes
-            .Where(x => x.OrganizationId == organizationId)
+            .Where(x => x.OrganizationId == organizationId && x.Organization.Enabled)
             .Select(x => x.Code)
             .ToListAsync(ct);
         return codes.ToHashSet(StringComparer.Ordinal);

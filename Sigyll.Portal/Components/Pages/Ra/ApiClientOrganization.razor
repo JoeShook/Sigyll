@@ -1,0 +1,132 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@* The organization an app acts for: it is authorized for that organization's exchange purposes and no others. *@
+@using Sigyll.Portal.Data.Entities
+@using Sigyll.Portal.Services.ApiAccess
+@inject ApiClientService Clients
+@inject AuthenticationStateProvider AuthState
+
+<div class="app-grants" data-testid="api-client-organization">
+    <h3>Organization it acts for</h3>
+    @if (!_editing)
+    {
+        @if (Client.Organization is { } organization)
+        {
+            <p style="margin: 0 0 .25rem;">
+                <strong data-testid="api-client-organization-name">@organization.Name</strong>
+                @if (!organization.Enabled)
+                {
+                    <span class="state state-bad" style="margin-left: .4rem;">Disabled</span>
+                }
+            </p>
+            <p class="key-dates" style="margin: 0 0 .5rem;" data-testid="api-client-organization-purposes">@PurposesOf(organization)</p>
+        }
+        else
+        {
+            <p class="panel-empty" data-testid="api-client-organization-none">
+                None. A name that carries an exchange purpose (such as T-TRTMNT) is refused for this app.
+            </p>
+        }
+        <FluentButton Appearance="ButtonAppearance.Subtle" OnClick="@Open" data-testid="api-client-organization-edit"
+                      IconStart="@(new Icons.Regular.Size16.Edit())">@(Client.Organization is null ? "Choose an organization" : "Change")</FluentButton>
+    }
+    else
+    {
+        <p class="key-dates" style="margin: 0 0 .5rem;">
+            The app may then ask for names that carry the exchange purposes the organization is authorized for, in a
+            trust domain that uses them. Organizations and their exchange purposes are set on their own pages.
+        </p>
+        @if (_organizations is null)
+        {
+            <p class="panel-empty">Loading organizations.</p>
+        }
+        else if (_organizations.Count == 0 && Client.OrganizationId is null)
+        {
+            <p class="panel-empty" data-testid="api-client-organization-no-choices">
+                There is no organization to choose. Add or enable one on the <a href="ra/organizations">Organizations</a> page.
+            </p>
+        }
+        <div class="grant-form">
+            @if (_organizations is { } choices && (choices.Count > 0 || Client.OrganizationId is not null))
+            {
+                <label>
+                    <span>Organization</span>
+                    <select value="@_chosen" @onchange="@(e => _chosen = e.Value?.ToString() ?? "")"
+                            aria-label="@($"Organization {Client.Name} acts for")" data-testid="api-client-organization-choice">
+                        <option value="">None</option>
+                        @if (Client.Organization is { } now && choices.All(o => o.Id != now.Id))
+                        {
+                            <option value="@now.Id">@now.Name (disabled)</option>
+                        }
+                        @foreach (var organization in choices)
+                        {
+                            <option value="@organization.Id">@organization.Name</option>
+                        }
+                    </select>
+                </label>
+            }
+            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(_busy || _organizations is null)" OnClick="@Save"
+                          data-testid="api-client-organization-save">Save</FluentButton>
+            <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => _editing = false)">Close</FluentButton>
+            @if (_error is not null)
+            {
+                <span role="alert" class="state state-bad" data-testid="api-client-organization-error">@_error</span>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ApiClient Client { get; set; } = null!;
+
+    /// <summary>Called after the organization is saved, with what to tell the person.</summary>
+    [Parameter] public EventCallback<string> Saved { get; set; }
+
+    private bool _editing;
+    private bool _busy;
+    private string _chosen = "";
+    private string? _error;
+    private List<Organization>? _organizations;
+
+    private static string PurposesOf(Organization organization)
+    {
+        if (!organization.Enabled) return "While it is disabled the app is authorized for no exchange purpose.";
+        var codes = organization.ExchangePurposes.Select(x => x.Code).Order(StringComparer.Ordinal).ToList();
+        return codes.Count == 0
+            ? "It is authorized for no exchange purpose, so neither is the app."
+            : $"Authorized for {string.Join(", ", codes)}.";
+    }
+
+    private async Task Open()
+    {
+        _chosen = Client.OrganizationId?.ToString() ?? "";
+        _error = null;
+        _editing = true;
+        var me = (await AuthState.GetAuthenticationStateAsync()).User;
+        _organizations = await Clients.ListOrganizationsAsync(me);
+    }
+
+    private async Task Save()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var me = (await AuthState.GetAuthenticationStateAsync()).User;
+            int? organizationId = int.TryParse(_chosen, out var id) ? id : null;
+            await Clients.SetOrganizationAsync(me, Client.Id, organizationId);
+            _editing = false;
+            var name = _organizations?.FirstOrDefault(o => o.Id == organizationId)?.Name;
+            await Saved.InvokeAsync(name is null
+                ? $"'{Client.Name}' no longer acts for an organization."
+                : $"'{Client.Name}' now acts for '{name}'.");
+        }
+        catch (ApiClientException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

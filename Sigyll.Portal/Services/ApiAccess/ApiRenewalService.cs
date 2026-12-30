@@ -194,6 +194,7 @@ public class ApiRenewalService(
                     RecipeId = old.RecipeRun.RecipeId,
                     ClientRef = clientRef,
                     RequesterRef = record.Requester,
+                    AuthorizedExchangePurposes = await ApiClientService.AuthorizedExchangePurposesAsync(db, client.OrganizationId, CancellationToken.None),
                     P12Password = renewal.P12Password,
                     Subject = subject,
                     RequestedSans = sans,
@@ -207,7 +208,7 @@ public class ApiRenewalService(
                         : made is null ? "The CA does not renew one certificate of a recipe yet."
                         : made.Certificate.Error ?? "The CA did not issue the certificate.";
                     await ApiIssuanceService.FailAsync(db, record, reason);
-                    throw result.Refused
+                    throw result.Refused && !result.NamesRefused
                         ? new ApiProblemException(403, "recipe-refused", "The CA does not let this certificate be renewed.", reason)
                         : new ApiProblemException(400, "issuance-refused", "The CA did not issue the certificate.", reason);
                 }
@@ -226,6 +227,8 @@ public class ApiRenewalService(
                     ProfileId = record.ProfileId,
                     ClientRef = clientRef,
                     RequesterRef = record.Requester,
+                    Renewal = true,
+                    AuthorizedExchangePurposes = await ApiClientService.AuthorizedExchangePurposesAsync(db, client.OrganizationId, CancellationToken.None),
                     CsrPem = old.ServerMadeKey ? null : renewal.Csr,
                     KeyAlgorithm = old.ServerMadeKey ? old.KeyAlgorithm : null,
                     P12Password = old.ServerMadeKey ? renewal.P12Password : null,
@@ -237,9 +240,7 @@ public class ApiRenewalService(
                 {
                     var reason = issued.Error ?? "The CA did not issue the certificate.";
                     await ApiIssuanceService.FailAsync(db, record, reason);
-                    throw issued.Refused
-                        ? new ApiProblemException(403, "server-made-key-not-allowed", "This trust domain does not make keys for API clients.", reason)
-                        : new ApiProblemException(400, "issuance-refused", "The CA did not issue the certificate.", reason);
+                    throw ApiIssuanceService.NotIssued(issued, reason);
                 }
                 ApiIssuanceService.Record(record, issued);
                 pkcs12 = issued.Pkcs12Base64;

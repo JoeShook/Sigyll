@@ -4,6 +4,20 @@ Changes to the API that an app can see, newest first. The number is the portal's
 page. Within `/api/v1` changes are additive, with the one exception marked **Breaking** below: see
 [Versioning](README.md#versioning).
 
+## 1.76.0
+
+- **Changed:** a name that carries an exchange purpose (a TEFCA XP code such as `T-TRTMNT`, in a URI name's
+  fragment, last path segment or query) is now checked on [an order](certificates.md#ask-for-a-certificate), a
+  [renewal](certificates.md#renew-a-certificate) and a [recipe run](recipes.md#run-a-recipe). It is issued only in
+  a trust domain that uses exchange purposes, and only when the portal's staff have said which organization the
+  app acts for and that organization is authorized for the code. Otherwise the answer is 400 `issuance-refused`
+  with the reason in `detail`, and nothing is issued. Before this version such a name was not checked.
+- **Changed:** when the CA refuses an order for a reason other than "this trust domain takes CSRs only", the
+  answer is 400 `issuance-refused` with the CA's reason. Some such refusals were answered 403
+  `server-made-key-not-allowed` before.
+- **What to change in an app:** nothing in the requests. If your names carry an exchange purpose, ask the
+  portal's staff to set the organization your app acts for.
+
 ## 1.73.0
 
 **Breaking.** Trust domains, certificate profiles and recipes are referred to by id, not by name. An id is given

@@ -26,6 +26,7 @@ using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services;
 using Sigyll.Common.Services.Export;
+using Sigyll.Common.Services.Issuance;
 using Sigyll.Common.Services.Jobs;
 using Sigyll.Common.Services.Signing;
 using Sigyll.Common.Validators;
@@ -576,6 +577,7 @@ try
                 Enabled = t.Enabled,
                 ApiSoftwareP12 = t.ApiSoftwareP12,
                 ApiP12IncludesRoot = t.ApiP12IncludesRoot,
+                UsesExchangePurposes = t.UsesExchangePurposes,
                 IssuerThumbprint = issuers[t.Id],
             }).ToList(),
             Recipes = recipes.Select(r => new CatalogRecipe
@@ -621,8 +623,7 @@ try
         IssuanceApiRequest apiRequest,
         IDbContextFactory<SigyllDbContext> dbFactory,
         OperatorContext operatorContext,
-        CertificateIssuanceService issuanceService,
-        IOptions<ExchangePurposeSanOptions> exchangePurposeSan) =>
+        CertificateIssuanceService issuanceService) =>
     {
         if (!RaAuth.IsAuthorized(http, raOptions)) return Results.Unauthorized();
         operatorContext.RunAs(RaClient);
@@ -637,41 +638,28 @@ try
         if (profile == null)
             return Results.BadRequest(IssuanceApiResult.Failure($"Unknown profile '{apiRequest.ProfileId}'."));
 
-        // Defense in depth: re-check the RA's claim. Every DNS identifier must be domain-validated
-        // unless a human RA approved the request.
-        if (string.IsNullOrWhiteSpace(apiRequest.RaApprovalRef))
+        // The endpoint only says what stands behind the order. Whether that is enough is decided by the issuance
+        // gate inside the core, which every route passes (Sigyll.Common/Services/Issuance/IssuanceGate.cs).
+        IssuanceRoute? route = apiRequest.Route switch
         {
-            var validated = new HashSet<string>(apiRequest.ValidatedIdentifiers, StringComparer.OrdinalIgnoreCase);
-            var unvalidated = apiRequest.RequestedSans
-                .Where(s => string.Equals(s.Type, "Dns", StringComparison.OrdinalIgnoreCase))
-                .Select(s => s.Value)
-                .Where(d => !validated.Contains(d))
-                .ToList();
-            if (unvalidated.Count > 0)
-                return Results.Json(IssuanceApiResult.Failure(
-                    $"Identifiers are not domain-validated and no RA approval is present: {string.Join(", ", unvalidated)}"),
-                    statusCode: StatusCodes.Status403Forbidden);
-        }
+            IssuanceApiRoutes.Request => IssuanceRoute.PortalRequest,
+            IssuanceApiRoutes.Acme => IssuanceRoute.Acme,
+            _ => null,
+        };
+        if (route is null)
+            return Results.BadRequest(IssuanceApiResult.Failure(
+                $"The request does not say how the certificate was asked for (route: '{IssuanceApiRoutes.Request}' or '{IssuanceApiRoutes.Acme}')."));
+        if (apiRequest.AuthorizedExchangePurposes is not { } authorizedPurposes)
+            return Results.BadRequest(IssuanceApiResult.Failure(
+                "The request does not say which exchange purposes the subscriber is authorized for (authorizedExchangePurposes; an empty list for none)."));
 
-        // Defense in depth: when the RA sends the subscriber's authorized exchange purposes, every exchange purpose
-        // a URI SAN carries must be among them, and no SAN may carry conflicting exchange purposes.
-        if (apiRequest.AuthorizedExchangePurposes is { } authorizedPurposes)
+        var subjectAltNames = new List<SanEntry>();
+        foreach (var san in apiRequest.RequestedSans)
         {
-            var authorizedSet = authorizedPurposes
-                .Select(ExchangePurposeSan.Normalize).OfType<string>().ToHashSet(StringComparer.Ordinal);
-            var scan = ExchangePurposeSan.Scan(apiRequest.RequestedSans, exchangePurposeSan.Value.QueryParameterName);
-            if (scan.AmbiguousSans.Count > 0)
-                return Results.Json(IssuanceApiResult.Failure(
-                    $"SAN(s) carry conflicting exchange purposes: {string.Join(", ", scan.AmbiguousSans)}"),
-                    statusCode: StatusCodes.Status403Forbidden);
-            var unauthorized = scan.Codes
-                .Where(xp => !authorizedSet.Contains(xp))
-                .Order(StringComparer.Ordinal)
-                .ToList();
-            if (unauthorized.Count > 0)
-                return Results.Json(IssuanceApiResult.Failure(
-                    $"The subscriber is not authorized for exchange purpose(s): {string.Join(", ", unauthorized)}"),
-                    statusCode: StatusCodes.Status403Forbidden);
+            if (ClientIssuanceService.ParseSanType(san.Type) is not { } sanType || string.IsNullOrWhiteSpace(san.Value))
+                return Results.BadRequest(IssuanceApiResult.Failure(
+                    $"Subject Alternative Name '{san.Type}:{san.Value}' is not understood. Types are uri, dns, email, ip and npi."));
+            subjectAltNames.Add(new SanEntry(sanType, san.Value));
         }
 
         // The CA an operator would have picked on the admin page.
@@ -681,16 +669,26 @@ try
 
         var csrRequest = new CsrIssuanceRequest
         {
+            Evidence = new IssuanceEvidence
+            {
+                Route = route.Value,
+                Requester = apiRequest.RequesterRef ?? string.Empty,
+                Names = string.IsNullOrWhiteSpace(apiRequest.RaApprovalRef)
+                    ? new NameAuthority.DomainValidation(apiRequest.ValidatedIdentifiers ?? [])
+                    : new NameAuthority.StaffApproval(apiRequest.RaApprovalRef),
+                Purposes = new PurposeAuthority.Subscriber(authorizedPurposes),
+            },
             IssuingCaCertificateId = issuingCa.Id,
             ProfileId = profile.Id,
             TrustDomainId = trustDomain.Id,
             CsrPem = apiRequest.CsrPem,
-            SubjectAltNames = apiRequest.RequestedSans.Select(MapSan).ToList(),
+            SubjectAltNames = subjectAltNames,
         };
 
         var result = await issuanceService.IssueCertificateFromCsrAsync(csrRequest);
         if (!result.Success)
-            return Results.BadRequest(IssuanceApiResult.Failure(result.Error ?? "Issuance failed."));
+            return Results.Json(IssuanceApiResult.Failure(result.Error ?? "Issuance failed."),
+                statusCode: result.Refused ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest);
 
         return Results.Ok(new IssuanceApiResult
         {
@@ -782,19 +780,6 @@ finally
 {
     Log.CloseAndFlush();
 }
-
-// Maps a wire SAN entry from the RA portal to the internal SanEntry type.
-static SanEntry MapSan(ApiSanEntry s) => new(
-    s.Type.ToLowerInvariant() switch
-    {
-        "uri" => SanType.Uri,
-        "dns" => SanType.Dns,
-        "email" => SanType.Email,
-        "ipaddress" or "ip" => SanType.IpAddress,
-        "npi" => SanType.Npi,
-        _ => SanType.Dns
-    },
-    s.Value);
 
 // Key passwords (PfxPassword, KeyPassword) are encrypted with a master key from Vault KV (Vault:KeyProtectionPath,
 // read with the Vault credentials) or, without Vault, from configuration (KeyProtection:MasterKey, base64 of 32

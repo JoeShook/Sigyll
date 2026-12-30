@@ -68,6 +68,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
             .Include(c => c.Keys.OrderBy(k => k.Id))
             .Include(c => c.Grants.OrderBy(g => g.TrustDomainName).ThenBy(g => g.ProfileName))
             .Include(c => c.RecipeGrants.OrderBy(g => g.TrustDomainName).ThenBy(g => g.RecipeName))
+            .Include(c => c.Organization!).ThenInclude(o => o.ExchangePurposes)
             .OrderBy(c => c.Status == ApiClientStatus.Pending ? 0 : 1).ThenByDescending(c => c.Id)
             .ToListAsync(ct);
         var ownerIds = clients.Select(c => c.OwnerUserId).Distinct().ToList();
@@ -337,6 +338,60 @@ public class ApiClientService(IServiceScopeFactory scopes)
                 : $"API client {client.ClientId} ('{client.Name}') no longer has a limit on the names it may ask for.");
         return rule;
     }
+
+    /// <summary>
+    /// Says which organization a client acts for, or with null that it acts for none. The client is authorized for
+    /// that organization's exchange purposes and no others. Staff only.
+    /// </summary>
+    public async Task SetOrganizationAsync(ClaimsPrincipal staff, int id, int? organizationId, CancellationToken ct = default)
+    {
+        var actor = DemandStaff(staff);
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var client = await db.ApiClients.FirstOrDefaultAsync(c => c.Id == id, ct)
+            ?? throw new ApiClientException("That app no longer exists.");
+        if (client.OrganizationId == organizationId)
+            throw new ApiClientException("That is what the app already has.");
+
+        Organization? organization = null;
+        if (organizationId is { } wanted)
+        {
+            organization = await db.Organizations.FirstOrDefaultAsync(o => o.Id == wanted, ct)
+                ?? throw new ApiClientException("That organization no longer exists.");
+            if (!organization.Enabled)
+                throw new ApiClientException($"Organization '{organization.Name}' is disabled.");
+        }
+
+        client.OrganizationId = organizationId;
+        client.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+
+        await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientOrganizationChanged, await OwnerAsync(db, client, ct),
+            organization is not null
+                ? $"API client {client.ClientId} ('{client.Name}') now acts for organization '{organization.Name}' (#{organization.Id}) and is authorized for its exchange purposes."
+                : $"API client {client.ClientId} ('{client.Name}') no longer acts for an organization and is authorized for no exchange purpose.");
+    }
+
+    /// <summary>The organizations staff may say a client acts for: the enabled ones, by name. Staff only.</summary>
+    public async Task<List<Organization>> ListOrganizationsAsync(ClaimsPrincipal staff, CancellationToken ct = default)
+    {
+        DemandStaff(staff);
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        return await db.Organizations.AsNoTracking().Include(o => o.ExchangePurposes)
+            .Where(o => o.Enabled).OrderBy(o => o.Name).ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// The exchange purpose codes a client is authorized for: those of the organization it acts for while that
+    /// organization is enabled, and none otherwise. What every order, renewal and recipe run tells the CA.
+    /// </summary>
+    public static async Task<List<string>> AuthorizedExchangePurposesAsync(PortalDbContext db, int? organizationId, CancellationToken ct = default) =>
+        organizationId is null ? []
+            : await db.OrganizationExchangePurposes.AsNoTracking()
+                .Where(x => x.OrganizationId == organizationId && x.Organization.Enabled)
+                .Select(x => x.Code).OrderBy(code => code).ToListAsync(ct);
 
     /// <summary>
     /// Gives a client its own hourly and daily limit on requests for certificates, in place of the portal's

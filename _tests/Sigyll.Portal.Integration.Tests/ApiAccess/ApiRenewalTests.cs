@@ -16,6 +16,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
+using Sigyll.Portal.Integration.Tests.Acme;
 using Sigyll.Portal.Services;
 using Sigyll.Portal.Services.ApiAccess;
 
@@ -315,6 +316,44 @@ public class ApiRenewalTests(PortalApp app)
         // The grant is what allows it: without it, the certificate's own ids give nothing.
         await host.WithAsync<PortalDbContext>(db => db.ApiClientGrants.Where(g => g.ApiClientId == client.Client.Id).ExecuteDeleteAsync());
         (await client.PostAsync(Renew(single.Text("serialNumber")!), new { p12Password = Password })).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+    }
+
+    [Fact]
+    public async Task ACertificateWhoseNameCarriesAnExchangePurpose_IsNotRenewed_AndTheOldOneIsLeftAsItWas()
+    {
+        await using var host = new ApiIssuanceHost(app);
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId));
+        var first = await client.OrderAsync(new
+        {
+            trustDomainId = SoftwareId, profileId = ClientProfileId, subjectAltNames = new[] { new { type = "uri", value = Name } },
+            keyAlgorithm = "ECDSA-P256", p12Password = Password,
+        });
+        first.Status.ShouldBe(HttpStatusCode.Created, first.Body);
+        var serial = first.Text("serialNumber")!;
+        // Issued while nothing refused such a name.
+        await host.WithAsync<PortalDbContext>(db => db.ApiCertificates.Where(c => c.ApiClientId == client.Client.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(c => c.SubjectAltNames, $$"""[{"type":"uri","value":"{{Name}}/T-TRTMNT"}]""")));
+
+        foreach (var (used, reason) in new[]
+                 {
+                     (false, FakePurposeRule.NotUsed(FakeIssuingCa.SoftwareTrust, "T-TRTMNT")), (true, FakePurposeRule.NotAuthorized("T-TRTMNT")),
+                 })
+        {
+            host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).UsesExchangePurposes = used;
+            var problem = (await client.PostAsync(Renew(serial), new { p12Password = Password, revokeReplaced = true }))
+                .ShouldBeProblem(HttpStatusCode.BadRequest, "issuance-refused");
+            problem.Text("title").ShouldBe("The CA did not issue the certificate.");
+            problem.Text("detail").ShouldBe(reason);
+            var asked = host.Ca.Requests.Last();
+            asked.Renewal.ShouldBeTrue();
+            asked.AuthorizedExchangePurposes.ShouldNotBeNull().ShouldBeEmpty();
+        }
+
+        // No new certificate, and the old one was not revoked though the app asked for that.
+        host.Ca.Revocations.ShouldBeEmpty();
+        var mine = (await client.GetAsync("/api/v1/certificates")).Json.GetProperty("certificates").EnumerateArray().ShouldHaveSingleItem();
+        (mine.GetProperty("serialNumber").GetString(), mine.GetProperty("status").GetString()).ShouldBe((serial, "issued"));
+        (await app.AuditEventsAsync(client.OwnerEmail)).ShouldNotContain(e => e.Action == PortalAuditActions.ApiCertificateRenewed);
     }
 
     [Fact]

@@ -162,6 +162,8 @@ else
 
             <ApiClientNameRule @key="client.Id" Client="client" Saved="NameRuleSaved" />
 
+            <ApiClientOrganization @key="@($"organization-{client.Id}")" Client="client" Saved="NameRuleSaved" />
+
             <ApiClientLimits @key="@($"limits-{client.Id}")" Client="client" Saved="NameRuleSaved" />
         </section>
     }

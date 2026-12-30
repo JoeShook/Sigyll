@@ -323,6 +323,7 @@ public class ApiIssuanceService(
                 ProfileId = record.ProfileId,
                 ClientRef = $"{client.ClientId} ('{client.Name}')",
                 RequesterRef = record.Requester,
+                AuthorizedExchangePurposes = await ApiClientService.AuthorizedExchangePurposesAsync(db, client.OrganizationId, CancellationToken.None),
                 CsrPem = serverMadeKey ? null : order.Csr,
                 KeyAlgorithm = serverMadeKey ? order.KeyAlgorithm : null,
                 P12Password = serverMadeKey ? order.P12Password : null,
@@ -342,9 +343,7 @@ public class ApiIssuanceService(
         {
             var reason = issued.Error ?? "The CA did not issue the certificate.";
             await FailAsync(db, record, reason);
-            throw issued.Refused
-                ? new ApiProblemException(403, "server-made-key-not-allowed", "This trust domain does not make keys for API clients.", reason)
-                : new ApiProblemException(400, "issuance-refused", "The CA did not issue the certificate.", reason);
+            throw NotIssued(issued, reason);
         }
 
         Record(record, issued);
@@ -359,6 +358,11 @@ public class ApiIssuanceService(
 
         return new CertificateOrderResult(record, issued.Pkcs12Base64, serverMadeKey && trustDomain.ApiP12IncludesRoot, Replayed: false);
     }
+
+    /// <summary>What the client is told when the CA did not issue: that the trust domain makes no keys, or the CA's own reason.</summary>
+    internal static ApiProblemException NotIssued(ClientIssuanceApiResult issued, string reason) => issued.NoServerMadeKeys
+        ? new ApiProblemException(403, "server-made-key-not-allowed", "This trust domain does not make keys for API clients.", reason)
+        : new ApiProblemException(400, "issuance-refused", "The CA did not issue the certificate.", reason);
 
     /// <summary>The client's own certificates, newest first: issued and revoked ones unless a status is named.</summary>
     public async Task<List<ApiCertificate>> ListAsync(

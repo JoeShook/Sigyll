@@ -553,6 +553,38 @@ public class TreeExportImportTests
     private static Task<List<string>> OfferedNamesAsync(SigyllDbContext db, int trustDomainId) =>
         TrustDomainProfiles.OfferedIn(db, trustDomainId).OrderBy(p => p.Name).Select(p => p.Name).ToListAsync();
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_trust_domain_takes_along_whether_its_names_may_carry_an_exchange_purpose(bool used)
+    {
+        var seeded = await SeedAsync(usesExchangePurposes: used);
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        TreeArchive.Read(file.Bytes).Manifest.TrustDomain.UsesExchangePurposes.ShouldBe(used);
+
+        await Importer().ImportAsync(file.Bytes, null, null);
+
+        await using var db = _destination.CreateDbContext();
+        (await db.TrustDomains.SingleAsync()).UsesExchangePurposes.ShouldBe(used);
+    }
+
+    [Fact]
+    public async Task A_file_from_before_the_exchange_purpose_setting_imports_with_it_on()
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        var (manifest, files) = TreeArchive.Read(file.Bytes);
+        manifest.TrustDomain.UsesExchangePurposes = null;
+        var older = TreeArchive.Write(manifest, files.Where(f => f.Key != TreeArchive.ManifestName));
+        System.Text.Encoding.UTF8.GetString(TreeArchive.Read(older).Files[TreeArchive.ManifestName]).ShouldNotContain("usesExchangePurposes");
+
+        await Importer().ImportAsync(older, null, null);
+
+        // Nothing refused such a name when the file was made, so its certificates can still be renewed.
+        await using var db = _destination.CreateDbContext();
+        (await db.TrustDomains.SingleAsync()).UsesExchangePurposes.ShouldBeTrue();
+    }
+
     private static List<string> EntryNames(byte[] zip)
     {
         using var archive = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read);
@@ -562,7 +594,7 @@ public class TreeExportImportTests
     private sealed record Seeded(int TrustDomainId, int IntermediateId, string RootThumbprint, string RevokedSerial);
 
     /// <summary>Lab: Root → Intermediate → two leaves (one revoked), a CRL on the intermediate, all with keys.</summary>
-    private async Task<Seeded> SeedAsync()
+    private async Task<Seeded> SeedAsync(bool usesExchangePurposes = false)
     {
         using var rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var rootCert = Ca("CN=Root", rootKey, null, null);
@@ -577,6 +609,7 @@ public class TreeExportImportTests
             CrlValidityDays = 3,
             ApiSoftwareP12 = true,
             ApiP12IncludesRoot = false,
+            UsesExchangePurposes = usesExchangePurposes,
             BaseUrls = [new TrustDomainBaseUrl { Url = "http://crl.example.test", SortOrder = 0, PublishingBasePath = "C:/publish/here" }]
         };
         var profile = new CertificateProfile { Name = "Lab client", CertificateType = CertificateType.EndEntityClient, ValidityDays = 90 };

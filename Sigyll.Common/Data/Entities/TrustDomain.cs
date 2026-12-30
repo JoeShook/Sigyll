@@ -69,6 +69,13 @@ public class TrustDomain
     public bool ApiP12IncludesRoot { get; set; } = true;
 
     /// <summary>
+    /// Whether names in this trust domain's certificates may carry an exchange purpose (a TEFCA XP code). Off, a
+    /// name that carries one is refused on every route; on, each route's own authorization for the code applies.
+    /// Only an Admin changes it.
+    /// </summary>
+    public bool UsesExchangePurposes { get; set; }
+
+    /// <summary>
     /// The CA in this trust domain that signs orders from the portal and its API. Not set, the only CA that can
     /// sign does (an intermediate before a root); where several can, orders are refused until an Admin chooses
     /// (see <see cref="Services.OrderIssuer"/>).

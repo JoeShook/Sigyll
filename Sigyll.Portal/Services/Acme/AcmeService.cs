@@ -344,6 +344,7 @@ public partial class AcmeService(
                 // An order from before ids whose names the CA no longer has holds no id, and the CA refuses it.
                 ProfileId = order.ProfileId,
                 TrustDomainId = order.TrustDomainId,
+                Route = IssuanceApiRoutes.Acme,
                 RequesterRef = account.UserId is null ? $"acme:{account.Id:N}" : $"acme:{account.Id:N};user:{account.UserId}",
                 RaApprovalRef = null,
                 ValidatedIdentifiers = [.. names],

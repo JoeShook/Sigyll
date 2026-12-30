@@ -134,7 +134,8 @@ public sealed class AcmeHostFixture(PortalApp app) : IAsyncLifetime
 /// <summary>
 /// Stands in for the CA's RA API: a catalog with one trust domain, a server profile that auto-issues and a client
 /// profile that needs RA approval; and issuance from a CSR under a root and an intermediate made for the test run.
-/// Like the CA, it refuses a DNS name that is not among the validated identifiers. It goes by the ids it is sent: a
+/// Like the CA, it refuses a DNS name that is not among the validated identifiers, and an order that does not say
+/// how it was asked for, who asked, and which exchange purposes the subscriber is authorized for. It goes by the ids it is sent: a
 /// request without them, or for a pair its catalog does not offer, is refused, whatever names it carries.
 /// </summary>
 public sealed class FakeCa : HttpMessageHandler
@@ -200,6 +201,16 @@ public sealed class FakeCa : HttpMessageHandler
                     return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure(RefuseWith));
                 if (Catalog.FindById(issue.TrustDomainId, issue.ProfileId) is null)
                     return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure(NotOffered));
+                if (issue.Route is not (IssuanceApiRoutes.Request or IssuanceApiRoutes.Acme))
+                    return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure("The request does not say how the certificate was asked for."));
+                if (issue.AuthorizedExchangePurposes is null)
+                    return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure("The request does not say which exchange purposes the subscriber is authorized for."));
+                if (issue.Route == IssuanceApiRoutes.Acme && !string.IsNullOrWhiteSpace(issue.RaApprovalRef))
+                    return Json(HttpStatusCode.Forbidden, IssuanceApiResult.Failure("An ACME order's names are not staff's to approve."));
+                if (string.IsNullOrWhiteSpace(issue.RequesterRef))
+                    return Json(HttpStatusCode.Forbidden, IssuanceApiResult.Failure("The order does not say who asked for the certificate."));
+                if (FakePurposeRule.Refusal(Catalog.TrustDomains.First(t => t.Id == issue.TrustDomainId), issue.RequestedSans, issue.AuthorizedExchangePurposes) is { } purpose)
+                    return Json(HttpStatusCode.Forbidden, IssuanceApiResult.Failure(purpose));
 
                 var dnsNames = issue.RequestedSans.Where(s => s.Type == "Dns").Select(s => s.Value).ToList();
                 if (issue.RaApprovalRef is null && dnsNames.Except(issue.ValidatedIdentifiers).Any())
@@ -230,6 +241,24 @@ public sealed class FakeCa : HttpMessageHandler
     }
 
     private static HttpResponseMessage Json<T>(HttpStatusCode status, T body) => new(status) { Content = JsonContent.Create(body) };
+}
+
+/// <summary>The CA's rule about exchange purposes in names, in its words, for the stand-ins.</summary>
+internal static class FakePurposeRule
+{
+    public static string? Refusal(CatalogTrustDomain trustDomain, IEnumerable<ApiSanEntry> names, IReadOnlyCollection<string> authorized)
+    {
+        var codes = ExchangePurposeSan.Scan(names, queryParameterName: null).Codes;
+        if (codes.Count == 0) return null;
+        if (!trustDomain.UsesExchangePurposes) return NotUsed(trustDomain.Name, string.Join(", ", codes.Order(StringComparer.Ordinal)));
+        var unauthorized = codes.Except(authorized).Order(StringComparer.Ordinal).ToList();
+        return unauthorized.Count == 0 ? null : NotAuthorized(string.Join(", ", unauthorized));
+    }
+
+    public static string NotUsed(string trustDomain, string codes) =>
+        $"Trust Domain '{trustDomain}' does not use exchange purposes, so a name may not carry one: {codes}.";
+
+    public static string NotAuthorized(string codes) => $"The subscriber is not authorized for exchange purpose(s): {codes}";
 }
 
 /// <summary>

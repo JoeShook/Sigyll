@@ -105,6 +105,7 @@ public class TefcaCertificateProfilesTests
                 NullLogger<CertificateIssuanceService>.Instance)
             .IssueCertificateFromCsrAsync(new CsrIssuanceRequest
             {
+                Evidence = TestEvidence.StaffApproved(),
                 IssuingCaCertificateId = caId,
                 ProfileId = profileId,
                 TrustDomainId = trustDomainId,
@@ -148,6 +149,7 @@ public class TefcaCertificateProfilesTests
                 NullLogger<CertificateIssuanceService>.Instance)
             .IssueCertificateFromCsrAsync(new CsrIssuanceRequest
             {
+                Evidence = TestEvidence.StaffApproved(),
                 IssuingCaCertificateId = caId,
                 ProfileId = profileId,
                 TrustDomainId = trustDomainId,

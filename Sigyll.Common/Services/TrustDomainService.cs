@@ -83,6 +83,7 @@ public class TrustDomainService
         RequireHardwareKeys = c.RequireHardwareKeys,
         ApiSoftwareP12 = c.ApiSoftwareP12,
         ApiP12IncludesRoot = c.ApiP12IncludesRoot,
+        UsesExchangePurposes = c.UsesExchangePurposes,
         OrderIssuingCaId = c.OrderIssuingCaId,
         OrderIssuers = c.CaCertificates
             .Where(ca => ca.Enabled && !ca.IsArchived && !ca.IsRevoked
@@ -256,6 +257,27 @@ public class TrustDomainService
             allowed
                 ? $"API clients may now be given a key made by Sigyll, as a P12 {(includesRoot ? "with" : "without")} the root certificate."
                 : "API clients must now send a CSR; Sigyll no longer makes keys for them.", ct: ct);
+    }
+
+    /// <summary>
+    /// Sets whether names in this trust domain's certificates may carry an exchange purpose. Off, issuance refuses
+    /// such a name on every route.
+    /// </summary>
+    public async Task SetUsesExchangePurposesAsync(int id, bool used, CancellationToken ct = default)
+    {
+        var identity = await _operator.DemandAsync(Permission.Administer);
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var entity = await db.TrustDomains.FindAsync([id], ct)
+            ?? throw new ArgumentException("Trust domain not found.");
+        if (entity.UsesExchangePurposes == used) return;
+
+        entity.UsesExchangePurposes = used;
+        await db.SaveChangesAsync(ct);
+        await _audit.RecordAsync(identity, AuditActions.TrustDomainExchangePurposesChanged, AuditTarget.Of(entity),
+            used
+                ? "Names in its certificates may now carry an exchange purpose the requester is authorized for."
+                : "Names in its certificates may no longer carry an exchange purpose.", ct: ct);
     }
 
     /// <summary>

@@ -118,6 +118,7 @@ public class HardwareKeyPolicyTests
         using var key = RSA.Create(2048);
         var fromCsr = await service.IssueCertificateFromCsrAsync(new CsrIssuanceRequest
         {
+            Evidence = TestEvidence.Validated("api.example.com"),
             IssuingCaCertificateId = caId,
             ProfileId = seed.LeafProfileId,
             TrustDomainId = seed.TrustDomainId,

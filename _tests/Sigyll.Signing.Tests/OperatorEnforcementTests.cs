@@ -110,7 +110,7 @@ public class OperatorEnforcementTests
         var issuance = new CertificateIssuanceService(_dbFactory, RaClient, NullLogger<CertificateIssuanceService>.Instance);
 
         // Passes the permission check, then fails on the (missing) profile.
-        var fromCsr = await issuance.IssueCertificateFromCsrAsync(new CsrIssuanceRequest { ProfileId = 999 });
+        var fromCsr = await issuance.IssueCertificateFromCsrAsync(new CsrIssuanceRequest { Evidence = TestEvidence.StaffApproved(), ProfileId = 999 });
         fromCsr.Success.ShouldBeFalse();
 
         await Should.ThrowAsync<OperatorAccessDeniedException>(

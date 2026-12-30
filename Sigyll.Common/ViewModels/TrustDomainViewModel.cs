@@ -31,6 +31,9 @@ public class TrustDomainViewModel
     public bool ApiSoftwareP12 { get; set; }
     public bool ApiP12IncludesRoot { get; set; } = true;
 
+    /// <summary>Whether names in this trust domain's certificates may carry an exchange purpose.</summary>
+    public bool UsesExchangePurposes { get; set; }
+
     /// <summary>The CA chosen to sign orders from the portal and its API, if one is.</summary>
     public int? OrderIssuingCaId { get; set; }
 

@@ -96,6 +96,10 @@ public class CatalogTrustDomain
     /// <summary>Whether such a P12 holds the root certificate as well as the issuing CAs.</summary>
     public bool ApiP12IncludesRoot { get; set; }
 
+    /// <summary>Whether a name in this trust domain's certificates may carry an exchange purpose. Off, the CA
+    /// refuses such a name whoever asks.</summary>
+    public bool UsesExchangePurposes { get; set; }
+
     /// <summary>The ids of the end-entity profiles this trust domain offers, each one also in <see cref="CatalogResponse.Profiles"/>.</summary>
     public List<string> ProfileIds { get; set; } = [];
 

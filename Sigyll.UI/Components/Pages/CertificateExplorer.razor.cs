@@ -2974,8 +2974,10 @@ public partial class CertificateExplorer : IDisposable
         issuanceKeyAlgorithm = profile == null ? null : ProfileKeys.DefaultOf(profile);
         if (profile == null) return;
 
-        issuanceNotBeforeNullable = DateTime.UtcNow;
-        var desiredNotAfter = DateTime.UtcNow.AddDays(profile.ValidityDays);
+        // Both dates from one reading of the clock: the profile's days are the longest the certificate may be valid.
+        var now = DateTime.UtcNow;
+        issuanceNotBeforeNullable = now;
+        var desiredNotAfter = now.AddDays(profile.ValidityDays);
         if (issuingCaNotAfter.HasValue && desiredNotAfter > issuingCaNotAfter.Value)
             desiredNotAfter = issuingCaNotAfter.Value;
         issuanceNotAfterNullable = desiredNotAfter;

@@ -200,6 +200,8 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
             e.Property(c => c.OwnerUserId).IsRequired();
             e.Property(c => c.DecidedBy).HasMaxLength(256);
             e.HasOne<PortalUser>().WithMany().HasForeignKey(c => c.OwnerUserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(c => c.Organization).WithMany().HasForeignKey(c => c.OrganizationId).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(c => c.OrganizationId);
         });
 
         builder.Entity<ApiClientKey>(e =>
