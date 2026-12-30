@@ -166,6 +166,13 @@ public class CatalogProfile
     public string? DefaultKey { get; set; }
 
     /// <summary>
+    /// The certificate policy OIDs the CA writes into every certificate from this profile (the certificatePolicies
+    /// extension, 2.5.29.32), in the profile's order. Empty when the profile names none, and from a CA that
+    /// predates the list.
+    /// </summary>
+    public List<string> PolicyOids { get; set; } = [];
+
+    /// <summary>
     /// The ids of profiles that were merged into this one. What refers to one of them means this profile. Empty
     /// from a CA that predates ids.
     /// </summary>

@@ -1662,6 +1662,7 @@
           "profile",
           "sanTypes",
           "keyAlgorithms",
+          "policyOids",
           "uriPrefixes"
         ],
         "type": "object",
@@ -1743,6 +1744,13 @@
               "string"
             ],
             "description": "The profile's default key. Null when the CA is too old to say."
+          },
+          "policyOids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The certificate policy OIDs the CA writes into every certificate from this profile. Empty when the profile names none."
           },
           "uriPrefixes": {
             "type": "array",

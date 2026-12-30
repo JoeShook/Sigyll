@@ -11,6 +11,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -176,6 +177,50 @@ public class RequestCatalogueTests(PortalApp app)
         // One trust domain: it is stated, not asked for.
         page.Html.ShouldContain(CatalogueCa.TrustDomain);
         page.Html.ShouldNotContain("data-testid=\"catalogue-group\"");
+    }
+
+    [Fact]
+    public async Task AChosenKind_NamesItsCertificatePolicies_AndSaysNothingWhenItHasNone()
+    {
+        var catalog = CatalogueCa.Catalog;
+        catalog.Profiles.Single(p => p.Id == CatalogueCa.UdapClientId).PolicyOids = ["2.16.840.1.113883.3.7204.1.5.1", "1.3.6.1.4.1.41179.0.2"];
+        catalog.Profiles.Single(p => p.Id == CatalogueCa.ServerId).PolicyOids = ["1.3.6.1.4.1.41179.0.1"];
+        // Sent as null, which reads as none.
+        catalog.Profiles.Single(p => p.Id == CatalogueCa.MtlsClientId).PolicyOids = null!;
+        await using var portal = Portal(catalog);
+        using var browser = await SignedInAsync(portal);
+
+        // The line as a reader sees it: a space between the OIDs, so that they do not run together.
+        async Task<string?> PoliciesAsync(string profileId)
+        {
+            var page = await Browser.GetAsync(browser, "/requests/new?profile=" + profileId);
+            page.Status.ShouldBe(HttpStatusCode.OK);
+            page.Html.ShouldContain("data-testid=\"request-chosen\"");
+            var line = Regex.Match(page.Html, "<p[^>]*data-testid=\"request-policies\"[^>]*>(.*?)</p>", RegexOptions.Singleline);
+            return line.Success ? Regex.Replace(line.Groups[1].Value, @"\s+", " ").Trim() : null;
+        }
+
+        (await PoliciesAsync(CatalogueCa.UdapClientId)).ShouldBe(
+            "Certificate policies: <code>2.16.840.1.113883.3.7204.1.5.1</code> <code>1.3.6.1.4.1.41179.0.2</code>");
+        (await PoliciesAsync(CatalogueCa.ServerId)).ShouldBe("Certificate policy: <code>1.3.6.1.4.1.41179.0.1</code>");
+        (await PoliciesAsync(CatalogueCa.ReviewedServerId)).ShouldBeNull();
+        (await PoliciesAsync(CatalogueCa.MtlsClientId)).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(""","policyOids":null""")]
+    [InlineData(""","policyOids":[]""")]
+    public void ACatalogWithoutPolicies_ReadsAsNone(string policies)
+    {
+        // The first is as a CA from before the list sends it.
+        var catalog = System.Text.Json.JsonSerializer.Deserialize<CatalogResponse>(
+            $$"""
+            {"trustDomains":[{"id":"td_a","name":"A","enabled":true,"profileIds":["prof_a"]}],
+             "profiles":[{"id":"prof_a","name":"TLS Server","certificateType":"EndEntityServer"{{policies}}}]}
+            """, System.Text.Json.JsonSerializerOptions.Web)!;
+
+        Offering.From(catalog).ShouldHaveSingleItem().PolicyOids.ShouldBeEmpty();
     }
 
     [Theory]

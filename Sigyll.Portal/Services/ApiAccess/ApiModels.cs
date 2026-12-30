@@ -69,6 +69,9 @@ public sealed record ApiProfile
     /// <summary>The profile's default key. Null when the CA is too old to say.</summary>
     public string? DefaultKey { get; init; }
 
+    /// <summary>The certificate policy OIDs the CA writes into every certificate from this profile. Empty when the profile names none.</summary>
+    public required IReadOnlyList<string> PolicyOids { get; init; }
+
     /// <summary>The app's name rule, the same in every entry: every name it asks for must be a URI starting with one of these. Empty when it has no such rule.</summary>
     public required IReadOnlyList<string> UriPrefixes { get; init; }
 }

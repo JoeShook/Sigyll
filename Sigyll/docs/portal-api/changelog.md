@@ -4,6 +4,12 @@ Changes to the API that an app can see, newest first. The number is the portal's
 page. Within `/api/v1` changes are additive, with the one exception marked **Breaking** below: see
 [Versioning](README.md#versioning).
 
+## 1.78.0
+
+- **Added:** `policyOids` on each entry of [`GET /api/v1/profiles`](certificates.md#what-the-app-may-ask-for):
+  the certificate policy OIDs the CA writes into every certificate from that profile. Empty when the profile
+  names none.
+
 ## 1.76.0
 
 - **Changed:** a name that carries an exchange purpose (a TEFCA XP code such as `T-TRTMNT`, in a URI name's

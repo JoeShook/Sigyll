@@ -612,6 +612,7 @@ try
                 ValidityDays = t.ValidityDays,
                 AllowedKeys = [.. ProfileKeys.AllowedBy(t)],
                 DefaultKey = ProfileKeys.DefaultOf(t),
+                PolicyOids = [.. Sigyll.Common.Services.CertificatePolicyExtension.Parse(t.CertificatePolicyOids)],
                 FormerIds = [.. t.FormerNames.Select(f => f.PublicId).OfType<string>().OrderBy(n => n, StringComparer.Ordinal)],
             }).ToList(),
         };

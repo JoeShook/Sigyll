@@ -215,6 +215,29 @@ public class TrustDomainProfilesPostgresTests(SigyllApp app)
     }
 
     [Fact]
+    public async Task TheCatalog_GivesAProfilesCertificatePolicies_InItsOrder_AndAnEmptyListForOneWithNone()
+    {
+        var lab = await Lab.CreateAsync(app, withCa: false);
+        await lab.WithDbAsync(async db =>
+        {
+            (await db.CertificateProfiles.SingleAsync(p => p.Name == lab.Client)).CertificatePolicyOids =
+                "2.16.840.1.113883.3.7204.1.5.1;1.3.6.1.4.1.41179.0.2;1.3.6.1.4.1.41179.0.1";
+            await db.SaveChangesAsync();
+        });
+        using var ra = app.RaClient();
+
+        using var catalog = System.Text.Json.JsonDocument.Parse(await ra.GetStringAsync("/api/ra/catalog"));
+
+        string?[] PoliciesOf(string profileId) =>
+        [
+            .. catalog.RootElement.GetProperty("profiles").EnumerateArray().Single(p => p.GetProperty("id").GetString() == profileId)
+                .GetProperty("policyOids").EnumerateArray().Select(o => o.GetString()),
+        ];
+        PoliciesOf(lab.ClientId).ShouldBe(["2.16.840.1.113883.3.7204.1.5.1", "1.3.6.1.4.1.41179.0.2", "1.3.6.1.4.1.41179.0.1"]);
+        PoliciesOf(lab.ServerId).ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task TheCatalogGivesEachThingAnId_AndAnOrderByIdIsIssued_WhateverTheThingIsCalledNow()
     {
         var lab = await Lab.CreateAsync(app);

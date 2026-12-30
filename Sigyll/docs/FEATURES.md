@@ -237,7 +237,8 @@
 - **Asking for a certificate starts from what is on offer** (`/requests/new`): every Certificate Profile in the CA's
   catalog, grouped by who it is for (a server; a client or an app), each with its description, how long it is valid,
   the names it takes and how it is issued (on domain proof, or after a reviewer approves). Choosing one opens the
-  request for it (`/requests/new?profile=<the profile's id>`), which states what was chosen and, when there is only one trust
+  request for it (`/requests/new?profile=<the profile's id>`), which states what was chosen, with its certificate
+  policy OIDs when it has any, and, when there is only one trust
   domain, states that too instead of asking. `Offering` (Sigyll.Portal/Services) puts a profile into these words.
   A profile is listed only when a trust domain offers it, and the request for it can be made only in the trust
   domains that do; a request for any other pair is not taken
@@ -1043,12 +1044,13 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
   offered** on the page; it counts again if the CA offers the pair again. Until then an order for it is answered
   `issuance-refused` with the CA's reason
 - `GET /api/v1/profiles` lists the app's grants whose trust domain still offers the profile:
-  `{"profiles":[{"trustDomainId","trustDomain","profileId","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[],"allowedKeys":[],"defaultKey","uriPrefixes":[]}],"limits":{"certificatesPerHour","certificatesPerDay","requestsPerMinute"}}`.
+  `{"profiles":[{"trustDomainId","trustDomain","profileId","profile","description","certificateType","sanTypes":[],"maxValidityDays","serverMadeKey","p12IncludesRoot","keyAlgorithms":[],"allowedKeys":[],"defaultKey","policyOids":[],"uriPrefixes":[]}],"limits":{"certificatesPerHour","certificatesPerDay","requestsPerMinute"}}`.
   `serverMadeKey` says whether the trust domain lets the CA make the key; `keyAlgorithms` is empty when it does not,
   and otherwise holds the keys the CA will make from this profile. `trustDomainId` and `profileId` are what an order sends and what a grant goes by;
   the names are what each is called now. The id of a profile merged into another means the one that stayed. `allowedKeys` is every key the profile allows,
   the ones a CSR may carry, with the default first; `defaultKey` is that default. Both are null when the CA is too
-  old to say, and the CA then decides.
+  old to say, and the CA then decides. `policyOids` is the certificate policy OIDs the CA writes into every
+  certificate from the profile, empty when it names none.
   `limits` are the ones that hold for this app now (see Limits); a number, or null for no limit
 - **Names an app may ask for**: staff can give an app URI prefixes on the same page, one per line, each an http or
   https address ending in a slash (such as `https://app.example.org/client/`; at most 10). Every subject alternative

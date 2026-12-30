@@ -76,6 +76,7 @@ DPoP: eyJ0eXAiOiJkcG9wK2p3dCIs…
       "keyAlgorithms": ["RSA-2048", "RSA-3072", "RSA-4096", "ECDSA-P256", "ECDSA-P384"],
       "allowedKeys": ["RSA-2048", "RSA-3072", "RSA-4096", "ECDSA-P256", "ECDSA-P384"],
       "defaultKey": "RSA-2048",
+      "policyOids": [],
       "uriPrefixes": []
     }
   ],

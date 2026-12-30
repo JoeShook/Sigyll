@@ -134,6 +134,31 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
         (await client.OrderAsync(KeyOrder("ecdsa-p384"))).Status.ShouldBe(HttpStatusCode.Created);
     }
 
+    [Fact]
+    public async Task Profiles_CarryTheCertificatePoliciesTheCaWrites_AndAnEmptyListWhenThereAreNone()
+    {
+        // A portal of its own: what its CA's profiles say changes here.
+        await using var host = new ApiIssuanceHost(app);
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId), (SoftwareId, FakeIssuingCa.ServerProfileId));
+        async Task<string?[]> PoliciesAsync(string profileId)
+        {
+            var reply = await client.GetAsync("/api/v1/profiles");
+            reply.Status.ShouldBe(HttpStatusCode.OK, reply.Body);
+            var entry = reply.Json.GetProperty("profiles").EnumerateArray().Single(p => p.GetProperty("profileId").GetString() == profileId);
+            return [.. entry.GetProperty("policyOids").EnumerateArray().Select(o => o.GetString())];
+        }
+
+        (await PoliciesAsync(ClientProfileId)).ShouldBeEmpty();
+
+        // In the CA's order, which is not sorted here. A null from the CA is an empty list to the app.
+        host.Ca.Profiles.Single(p => p.Id == ClientProfileId).PolicyOids = ["2.16.840.1.113883.3.7204.1.5.1", "1.3.6.1.4.1.41179.0.2"];
+        host.Ca.Profiles.Single(p => p.Id == FakeIssuingCa.ServerProfileId).PolicyOids = null!;
+        await host.CatalogChangedAsync();
+
+        (await PoliciesAsync(ClientProfileId)).ShouldBe(["2.16.840.1.113883.3.7204.1.5.1", "1.3.6.1.4.1.41179.0.2"]);
+        (await PoliciesAsync(FakeIssuingCa.ServerProfileId)).ShouldBeEmpty();
+    }
+
     /// <summary>A profile the CA has beside the client one, offered in the software trust domain until it is merged.</summary>
     private const string OldId = "prof_client-rsa-2048";
     private const string OldName = "Client (RSA 2048)";
