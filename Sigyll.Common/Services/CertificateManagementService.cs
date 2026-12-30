@@ -605,7 +605,17 @@ public class CertificateManagementService
 
         var issued = matches[0];
         if (issued.IsRevoked)
-            return new ClientRevocationApiResult { Success = true, AlreadyRevoked = true, RevokedAt = issued.RevokedAt };
+        {
+            // Asked again, perhaps because the CRL failed the first time: relying parties only see the CRL.
+            var again = new ClientRevocationApiResult { Success = true, AlreadyRevoked = true, RevokedAt = issued.RevokedAt };
+            if (!await IsOnCurrentCrlAsync(db, issued, ct))
+            {
+                var missed = await _crlGenService.GenerateCrlAsync(issued.IssuingCaCertificateId, ct: ct);
+                if (!missed.IsSuccess)
+                    again.CrlError = $"CRL for CA {issued.IssuingCaCertificateId} failed: {missed.Error}";
+            }
+            return again;
+        }
 
         issued.IsRevoked = true;
         issued.RevokedAt = DateTime.UtcNow;
@@ -622,6 +632,16 @@ public class CertificateManagementService
         if (!crl.IsSuccess)
             result.CrlError = $"CRL for CA {issued.IssuingCaCertificateId} failed: {crl.Error}";
         return result;
+    }
+
+    /// <summary>Whether the latest CRL of the certificate's issuing CA lists it.</summary>
+    private static async Task<bool> IsOnCurrentCrlAsync(SigyllDbContext db, IssuedCertificate issued, CancellationToken ct)
+    {
+        var currentCrlId = await db.Crls
+            .Where(c => c.CaCertificateId == issued.IssuingCaCertificateId && !c.IsArchived)
+            .OrderByDescending(c => c.CrlNumber).Select(c => (int?)c.Id).FirstOrDefaultAsync(ct);
+        return currentCrlId != null && await db.CertificateRevocations
+            .AnyAsync(r => r.CrlId == currentCrlId && r.RevokedCertSerialNumber.ToUpper() == issued.SerialNumber.ToUpper(), ct);
     }
 
     public async Task<int?> FindCaBySkiAsync(int trustDomainId, string authorityKeyIdentifier, CancellationToken ct = default)

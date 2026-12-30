@@ -367,6 +367,14 @@ public class ClientIssuanceServiceTests
         again.Success.ShouldBeTrue();
         again.AlreadyRevoked.ShouldBeTrue();
 
+        // It is on the CRL, so asking again made no other. Had that CRL failed, asking again would make it.
+        await using (var crls = _dbFactory.CreateDbContext())
+        {
+            crls.Crls.RemoveRange(crls.Crls.ToList().ShouldHaveSingleItem());
+            await crls.SaveChangesAsync();
+        }
+        (await management.RevokeForClientAsync(issued.SerialNumber!, null, "client-1", "client-1")).AlreadyRevoked.ShouldBeTrue();
+
         await using var db = _dbFactory.CreateDbContext();
         var row = db.IssuedCertificates.Single();
         row.IsRevoked.ShouldBeTrue();

@@ -124,6 +124,22 @@ public class CrlGenerationServiceTests
     }
 
     [Fact]
+    public async Task ARevokedCertificateThatWasArchived_IsStillOnTheCrl()
+    {
+        var (caId, _) = await SeedImportedSubCaAsync("RSA");
+        var serial = await SeedRevokedIssuedCertificateAsync(caId, reason: 1);
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.IssuedCertificates.SingleAsync(c => c.SerialNumber == serial)).IsArchived = true;
+            await db.SaveChangesAsync();
+        }
+
+        (await _service.GenerateCrlAsync(caId)).RevokedCount.ShouldBe(1);
+
+        (await LoadLatestCrlAsync(caId)).GetRevokedCertificate(new BigInteger(serial, 16)).ShouldNotBeNull();
+    }
+
+    [Fact]
     public async Task ATrustDomainThatPublishesToABucket_GetsEachNewCrlThere_AndTheScheduledJobKeepsItThere()
     {
         var (caId, subCaCert) = await SeedImportedSubCaAsync("RSA");

@@ -88,6 +88,10 @@ public class CrlGenerationService
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
+        // One CRL of a CA at a time, from reading what is revoked to publishing: two at once would take the same
+        // number, and the one read first could replace the one that lists more.
+        await using var turn = await CrlTurn.TakeAsync(db, caCertificateId, ct);
+
         var ca = await db.CaCertificates
             .Include(c => c.Crls.Where(crl => !crl.IsArchived))
             .FirstOrDefaultAsync(c => c.Id == caCertificateId, ct);
@@ -103,9 +107,9 @@ public class CrlGenerationService
             validity = TimeSpan.FromDays(days);
         }
 
-        // Collect revoked issued certificates for this CA
+        // Collect revoked issued certificates for this CA. Archiving one only puts it out of sight here; it stays revoked.
         var revokedCerts = await db.IssuedCertificates
-            .Where(c => c.IssuingCaCertificateId == caCertificateId && c.IsRevoked && !c.IsArchived)
+            .Where(c => c.IssuingCaCertificateId == caCertificateId && c.IsRevoked)
             .Select(c => new
             {
                 c.SerialNumber,
@@ -116,7 +120,7 @@ public class CrlGenerationService
 
         // Collect revoked child CAs (intermediates signed by this CA)
         var revokedChildCas = await db.CaCertificates
-            .Where(c => c.ParentId == caCertificateId && c.IsRevoked && !c.IsArchived)
+            .Where(c => c.ParentId == caCertificateId && c.IsRevoked)
             .Select(c => new
             {
                 c.SerialNumber,
@@ -263,6 +267,7 @@ public class CrlGenerationService
         await _operator.DemandAsync(Permission.Operate);
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var turn = await CrlTurn.TakeAsync(db, caCertificateId, ct);
 
         var ca = await db.CaCertificates
             .Include(c => c.Crls.Where(crl => !crl.IsArchived))
