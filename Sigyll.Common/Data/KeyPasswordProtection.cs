@@ -73,12 +73,20 @@ public static class KeyPasswordProtection
 
     public static bool IsProtected(string? value) => value?.StartsWith(Prefix, StringComparison.Ordinal) == true;
 
-    /// <summary>Encrypts with the process master key; returns the value unchanged when none is set.</summary>
-    public static string Protect(string value)
-    {
-        var key = Volatile.Read(ref _masterKey);
-        return key is null || IsProtected(value) ? value : Protect(value, key);
-    }
+    /// <summary>
+    /// The form a password is stored in: encrypted with the process master key, or as it is when none is set.
+    /// </summary>
+    public static string Protect(string value) => ToStored(value, Volatile.Read(ref _masterKey));
+
+    /// <summary>
+    /// A password is always encrypted when there is a key, also one that happens to start with <see cref="Prefix"/>:
+    /// stored as it is, it would be taken for ciphertext and its row could not be read again. Without a key such a
+    /// password can't be told from ciphertext, so it is refused.
+    /// </summary>
+    internal static string ToStored(string value, byte[]? key) =>
+        key is not null ? Protect(value, key)
+        : !IsProtected(value) ? value
+        : throw new ArgumentException($"A key password cannot start with '{Prefix}'. Choose another password.", nameof(value));
 
     /// <summary>Decrypts with the process master key; a value without the prefix is returned unchanged.</summary>
     public static string Unprotect(string value)

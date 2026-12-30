@@ -64,6 +64,25 @@ public class KeyPasswordProtectionTests
     }
 
     [Fact]
+    public void APasswordThatLooksEncrypted_IsEncryptedLikeAnyOther()
+    {
+        const string password = KeyPasswordProtection.Prefix + "my own password";
+
+        var stored = KeyPasswordProtection.ToStored(password, Key);
+
+        stored.ShouldNotBe(password);
+        KeyPasswordProtection.Unprotect(stored, Key).ShouldBe(password);
+    }
+
+    [Fact]
+    public void WithoutAMasterKey_APasswordThatLooksEncrypted_IsRefused()
+    {
+        KeyPasswordProtection.ToStored("plain", null).ShouldBe("plain");
+        Should.Throw<ArgumentException>(() => KeyPasswordProtection.ToStored(KeyPasswordProtection.Prefix + "x", null))
+            .Message.ShouldContain("cannot start with 'enc:v1:'");
+    }
+
+    [Fact]
     public void ParseMasterKey_RequiresThirtyTwoBytes()
     {
         KeyPasswordProtection.ParseMasterKey(Convert.ToBase64String(Key)).ShouldBe(Key);
