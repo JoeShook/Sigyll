@@ -155,3 +155,73 @@ document.addEventListener('click', function (e) {
         menu.querySelector('summary').focus();
     });
 })();
+
+// A session ends after a while without activity. An open page makes no requests of its own, so while the person is
+// active this calls the server to keep the session alive, and once they have been idle for the time in the page's
+// sigyll-idle-minutes (App.razor) it leaves for the page that says so. Activity in one window counts for the others.
+// The server holds a session to the same limits without this script.
+(function () {
+    var key = 'sigyll-portal-last-activity';
+    var last = 0, lastPing = 0, signedIn = false, leaving = false;
+
+    // Read each time: signing in or out can change the page without loading it whole.
+    function idleMs() {
+        var meta = document.querySelector('meta[name="sigyll-idle-minutes"]');
+        var ms = meta ? parseFloat(meta.content) * 60000 : 0;
+        return ms > 0 ? ms : 0;
+    }
+    function latest() {
+        var shared = 0;
+        try { shared = Number(localStorage.getItem(key)) || 0; } catch (e) { /* no storage: this window only */ }
+        return Math.max(last, Math.min(shared, Date.now()));
+    }
+    function touch() {
+        last = Date.now();
+        try { localStorage.setItem(key, String(last)); } catch (e) { /* no storage: this window only */ }
+    }
+    function leave(reason) {
+        if (leaving) return;
+        leaving = true;
+        location.href = '/Account/SessionExpired?reason=' + encodeURIComponent(reason)
+            + '&returnUrl=' + encodeURIComponent(location.pathname + location.search);
+    }
+    function ping() {
+        lastPing = Date.now();
+        fetch('/Account/KeepAlive', { method: 'POST', credentials: 'same-origin' }).then(function (response) {
+            if (response.status === 401) return response.text().then(leave);
+        }).catch(function () { /* no network: the next one tries again */ });
+    }
+    // Whether the page can stay.
+    function check() {
+        var idle = idleMs();
+        if (!idle || leaving) { signedIn = false; return false; }
+        if (!signedIn) {
+            // Opening the page is activity, and has just been a request.
+            signedIn = true;
+            touch();
+            lastPing = last;
+            return true;
+        }
+        if (Date.now() - latest() >= idle) { leave('idle'); return false; }
+        if (latest() > lastPing && Date.now() - lastPing >= Math.min(90000, idle / 3)) ping();
+        return true;
+    }
+    // Checked before it counts: the first movement after a computer wakes must not bring an idle session back.
+    function active() {
+        if (Date.now() - last < 1000) return;
+        if (check()) touch();
+    }
+
+    ['mousedown', 'mousemove', 'keydown', 'wheel', 'touchstart'].forEach(function (name) {
+        document.addEventListener(name, active, { passive: true });
+    });
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
+    window.addEventListener('pageshow', function (e) {
+        if (!e.persisted) return;
+        // Back from the browser's cache: the session may have ended since.
+        leaving = false;
+        if (check()) ping();
+    });
+    window.setInterval(check, 15000);
+    check();
+})();

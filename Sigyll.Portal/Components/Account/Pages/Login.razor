@@ -67,12 +67,6 @@ else
                     <ValidationMessage For="() => Input.Password" class="text-danger" />
                 </div>
                 <ShowPassword For="Input.Password" />
-                <div class="checkbox mb-3">
-                    <label class="form-label">
-                        <InputCheckbox @bind-Value="Input.RememberMe" class="darker-border-checkbox form-check-input" />
-                        Remember me
-                    </label>
-                </div>
                 <div>
                     <button type="submit" class="w-100 btn btn-lg btn-primary">Log in</button>
                 </div>
@@ -217,7 +211,7 @@ else
             }
             else
             {
-                result = await SignInManager.PasswordSignInAsync(Input.Email, Input.Password, Input.RememberMe, lockoutOnFailure: true);
+                result = await SignInManager.PasswordSignInAsync(Input.Email, Input.Password, isPersistent: false, lockoutOnFailure: true);
             }
         }
 
@@ -234,13 +228,13 @@ else
                 var sent = await EmailCodeService.SendAsync(emailed);
                 RedirectManager.RedirectTo(
                     "Account/LoginWithEmailCode",
-                    new() { ["returnUrl"] = ReturnUrl, ["rememberMe"] = Input.RememberMe, ["sent"] = sent.ToString() });
+                    new() { ["returnUrl"] = ReturnUrl, ["sent"] = sent.ToString() });
                 return;
             }
 
             RedirectManager.RedirectTo(
                 "Account/LoginWith2fa",
-                new() { ["returnUrl"] = ReturnUrl, ["rememberMe"] = Input.RememberMe });
+                new() { ["returnUrl"] = ReturnUrl });
         }
         else if (result.IsLockedOut)
         {
@@ -268,9 +262,6 @@ else
         [Required]
         [DataType(DataType.Password)]
         public string Password { get; set; } = "";
-
-        [Display(Name = "Remember me?")]
-        public bool RememberMe { get; set; }
 
         public PasskeyInputModel? Passkey { get; set; }
     }
