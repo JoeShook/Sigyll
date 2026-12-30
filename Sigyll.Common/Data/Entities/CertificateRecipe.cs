@@ -48,6 +48,12 @@ public class CertificateRecipeEntry
 {
     public int Id { get; set; }
 
+    /// <summary>
+    /// What the portal and its API clients know the entry by (<see cref="PublicIds"/>). It stays with the entry
+    /// through every edit, its label included, and is never given to another.
+    /// </summary>
+    public string PublicId { get; set; } = PublicIds.New(PublicIds.RecipeEntry);
+
     public int CertificateRecipeId { get; set; }
     public CertificateRecipe CertificateRecipe { get; set; } = null!;
 

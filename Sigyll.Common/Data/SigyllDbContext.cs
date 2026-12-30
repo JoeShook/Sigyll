@@ -155,6 +155,8 @@ public class SigyllDbContext : DbContext
         modelBuilder.Entity<CertificateRecipeEntry>(entity =>
         {
             entity.HasKey(e => e.Id);
+            entity.Property(e => e.PublicId).HasMaxLength(PublicIds.MaxLength).IsRequired();
+            entity.HasIndex(e => e.PublicId).IsUnique();
             entity.Property(e => e.Label).HasMaxLength(64).IsRequired();
             entity.Property(e => e.Description).HasMaxLength(500);
             entity.Property(e => e.KeyAlgorithm).HasMaxLength(32).IsRequired();

@@ -4,6 +4,20 @@ Changes to the API that an app can see, newest first. The number is the portal's
 page. Within `/api/v1` changes are additive, with the one exception marked **Breaking** below: see
 [Versioning](README.md#versioning).
 
+## 1.80.0
+
+- **Added:** every certificate a recipe makes has a permanent `id` (`rce_...`) in
+  [`GET /api/v1/recipes`](recipes.md#list-recipes) and in a run's manifest, and a certificate's `recipe` object
+  carries it as `entryId`. The id stays with the entry when an operator edits it, its label included. Compare a
+  set with its recipe [by id](recipes.md#what-changed-in-a-recipe), not by label.
+- **Added:** `entryIds` on [`POST /api/v1/recipes/run`](recipes.md#make-only-some-of-a-recipe) makes only the
+  entries named, so a set can gain a certificate that was added to the recipe after the set was made.
+- **Changed:** a renewal finds a recipe certificate's entry by its id, so it still renews after the entry's label
+  was edited. The new certificate's `recipe.label` is what the entry is labelled now. A certificate made before this
+  version is found by its label once. An entry that was taken out is `entry-gone`, even when another entry has been
+  given its label.
+- **What to change in an app:** nothing has to change. To use the ids, keep `entryId` with each certificate.
+
 ## 1.79.0
 
 - **Added:** `ECDSA-P521` is a key the CA can make. A profile that allows it lists it in `keyAlgorithms`, and an

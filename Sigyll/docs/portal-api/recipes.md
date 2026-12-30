@@ -40,6 +40,7 @@ What the app may run now, with everything a run takes and everything it makes.
       },
       "certificates": [
         {
+          "id": "rce_5b0c7a1e9d2f4c36a8e0b1d2c3f4a5b6",
           "label": "good-ec",
           "fileName": "good-ec.p12",
           "description": "A good one.",
@@ -56,6 +57,7 @@ What the app may run now, with everything a run takes and everything it makes.
           "fingerprint": "a41c07e29b3d5f68"
         },
         {
+          "id": "rce_c2d4e6f8a0b14c3d9e5f7a9b1c3d5e7f",
           "label": "expired",
           "fileName": "expired.p12",
           "description": null,
@@ -95,7 +97,8 @@ What the app may run now, with everything a run takes and everything it makes.
 
 | Field | Type | |
 |---|---|---|
-| `label` | string | The certificate's name in the recipe: lowercase letters, digits and hyphens. It does not change when the certificate is renewed |
+| `id` | string | The entry's id (`rce_` and 32 hex characters). It stays with the entry through every edit, its label included, and is never given to another: keep it with the certificate |
+| `label` | string | The certificate's name in the recipe: lowercase letters, digits and hyphens. For people and file names; an operator can change it |
 | `fileName` | string | Its P12 in the zip: `<label>.p12` |
 | `profile`, `certificateType`, `keyAlgorithm`, `validityDays`, `sanTypes` | | What it is made from |
 | `expectedToWork` | boolean | False for a certificate that is wrong on purpose |
@@ -104,7 +107,8 @@ What the app may run now, with everything a run takes and everything it makes.
 | `namePatterns` | object or null | How a faulted certificate's names are made from the names sent; null when it carries them as sent |
 | `fingerprint` | string or null | 16 hex characters. See [What changed](#what-changed-in-a-recipe) |
 
-`version`, `changedAt`, `issuer` and `fingerprint` are null when the CA behind the portal is older than 1.70.0.
+`version`, `changedAt`, `issuer` and `fingerprint` are null when the CA behind the portal is older than 1.70.0,
+and `id` when it is older than 1.80.0.
 
 ## Faults
 
@@ -136,6 +140,7 @@ stays under the app's URI prefixes.
 | `p12Password` | string | Required, up to 256 characters. One password, the app's own, for every P12 of the run |
 | `requester` | string | Optional, up to 256 characters |
 | `subject` | object | Optional, as for [a certificate](certificates.md#ask-for-a-certificate). Used for every certificate of the run |
+| `entryIds` | array of string | Optional. Left out, every certificate of the recipe is made. Given, only the entries with these ids are made: see [Make only some of a recipe](#make-only-some-of-a-recipe) |
 
 ```json
 {
@@ -162,6 +167,34 @@ the P12s are everything there is to keep.
 A run counts as **one request** towards the app's limits, however many certificates it makes. Running a recipe
 again makes a new set and leaves the old one alone.
 
+### Make only some of a recipe
+
+Send `entryIds` to make only some of the recipe's certificates: one or more entry ids from
+`GET /api/v1/recipes`, each once. The use is a set that should gain what was added to the recipe after the set
+was made, without making the rest again.
+
+```json
+{
+  "trustDomainId": "td_3f9a1c2e5b7d4e6f8a0b1c2d3e4f5a6b",
+  "recipeId": "rcp_0e340b8e87744d60ac212d570460328d",
+  "subjectAltNames": [ { "type": "uri", "value": "https://app.example.org/client" } ],
+  "p12Password": "the app's own password",
+  "entryIds": ["rce_c2d4e6f8a0b14c3d9e5f7a9b1c3d5e7f"]
+}
+```
+
+- **Names:** send the names the set was first made with. Each certificate gets its own names from them exactly
+  as in a full run, so one with a fault has its label added.
+- **The answer:** a zip and manifest as for any run, holding only the certificates asked for, in the recipe's
+  order. It is a run of its own with its own `runId`.
+- **Limits:** one request, as any run.
+- **An id the recipe does not have:** `400` `invalid-request` naming it, and nothing is made. So is an empty
+  list, or an id sent twice.
+- **`Idempotency-Key`:** `entryIds` is part of the request it stands for.
+- **Older versions:** send `entryIds` only when `GET /api/v1/recipes` gives the certificates an `id`. A portal older
+  than 1.80.0 does not know the field and makes the whole recipe. When only the CA behind the portal is older, every
+  `id` is null and the run is refused with `400` `issuance-refused`.
+
 ### The manifest
 
 ```json
@@ -179,6 +212,7 @@ again makes a new set and leaves the old one alone.
   "p12IncludesRoot": true,
   "certificates": [
     {
+      "id": "rce_5b0c7a1e9d2f4c36a8e0b1d2c3f4a5b6",
       "label": "good-ec",
       "description": "A good one.",
       "profileId": "prof_7c1d9e2f4a6b4c8d9e0f1a2b3c4d5e6f",
@@ -232,7 +266,8 @@ and nothing was issued either.
 
 Every certificate of a run is one of the app's certificates. It is in
 [`GET /api/v1/certificates`](certificates.md#list-certificates) with
-`"recipe": {"runId", "label", "fault", "version", "fingerprint"}` and is revoked or renewed like any other.
+`"recipe": {"runId", "entryId", "label", "fault", "version", "fingerprint"}` and is revoked or renewed like any
+other. `entryId` is the `id` of the entry it was made from; it is null on a certificate made before 1.80.0.
 
 ## What changed in a recipe
 
@@ -242,21 +277,26 @@ the next day. Three values let an app tell.
 | Value | Moves when |
 |---|---|
 | `version` | The recipe is edited: its name, its description, or anything about what it makes |
-| `fingerprint` (per certificate) | That certificate would come out differently: its entry in the recipe changed (key, validity, fault) **or** its profile changed what it puts in a certificate |
+| `fingerprint` (per certificate) | That certificate would come out differently: its entry in the recipe changed (label, key, validity, fault) **or** its profile changed what it puts in a certificate |
 | `issuer` | Another CA takes over signing in the trust domain |
 
 Each value appears twice: **as it is now** in `GET /api/v1/recipes`, and **as it was when a certificate was
 made** in the manifest (`recipeVersion`, each certificate's `fingerprint`) and on each certificate's record
 (`recipe.version`, `recipe.fingerprint`).
 
-To find the certificates of a set that are out of date, compare by `label`:
+To compare a set with the recipe as it is now, go by the entry's `id`:
 
 ```text
 for each certificate the app holds from this recipe:
-    now = the entry with the same label in GET /api/v1/recipes
+    now = the entry with the same id in GET /api/v1/recipes
     if there is no such entry        -> the recipe no longer makes it
     if now.fingerprint != held one   -> out of date: renew it
+for each entry in GET /api/v1/recipes whose id no held certificate has:
+    -> new since the set was made: run the recipe with entryIds
 ```
+
+A certificate made before 1.80.0 has no `entryId`. Match it by `label` once and keep the id from then on; the
+certificate that replaces it at a renewal carries the id.
 
 The fingerprint is the precise test. `version` alone says only that something in the recipe changed, and it does
 not move when a profile is edited.
@@ -271,5 +311,6 @@ reasons:
 - it is about to expire (`notAfter`)
 - its `fingerprint` no longer matches the recipe's
 
-A certificate whose label the recipe no longer has cannot be renewed (`409` `entry-gone`). An entry that was
-added to the recipe after the set was made is only made by a new run.
+A certificate whose entry the recipe no longer has cannot be renewed (`409` `entry-gone`). An entry that was
+added to the recipe after the set was made is made by a run that names it:
+[Make only some of a recipe](#make-only-some-of-a-recipe).

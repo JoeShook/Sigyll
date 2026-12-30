@@ -227,6 +227,7 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
 
         var certificates = recipe.GetProperty("certificates").EnumerateArray().ToList();
         certificates.Select(c => c.GetProperty("label").GetString()).ShouldBe(["good-ec", "good-rsa", "revoked", "expired"]);
+        certificates.Select(c => c.GetProperty("id").GetString()).ShouldBe(["rce_good-ec", "rce_good-rsa", "rce_revoked", "rce_expired"]);
         var good = certificates[0];
         good.GetProperty("fileName").GetString().ShouldBe("good-ec.p12");
         good.GetProperty("description").GetString().ShouldBe("A good one.");
@@ -532,6 +533,117 @@ public class ApiRecipeTests(PortalApp app) : IAsyncLifetime
         var given = await _host.WithAsync<PortalDbContext, ApiRecipeRun>(db => db.ApiRecipeRuns.AsNoTracking().SingleAsync(r => r.Id == open.Id));
         given.Status.ShouldBe(ApiRecipeRunStatus.Failed);
         given.Error.ShouldBe(ApiRecipeService.AbandonedError);
+    }
+
+    /// <summary>A run of the entries first labelled <paramref name="labels"/>, by their ids.</summary>
+    private static object SomeOf(params string[] labels) => WithEntryIds([.. labels.Select(FakeIssuingCa.EntryId)]);
+
+    private static object WithEntryIds(params string?[] entryIds) => new
+    {
+        trustDomainId = SoftwareId, recipeId = TestSetId, subjectAltNames = new[] { new { type = "uri", value = Name } },
+        p12Password = Password, requester = "someone@example.test", entryIds,
+    };
+
+    [Fact]
+    public async Task ARunOfSomeEntries_HandsOverOnlyThose_NamedAsInAFullRun()
+    {
+        await using var host = new ApiIssuanceHost(app, limits => limits.CertificatesPerHour = 2);
+        await host.CaOffersRecipesAsync(SoftwareId, TestSetId);
+        var client = await ClientAsync(host, SoftwareId);
+        var whole = await RunAsync(client, Order());
+        host.Ca.RecipeRuns.Last().EntryIds.ShouldBeNull();
+
+        // A certificate is added to the recipe after the set was made; the set gains it, and one more.
+        await host.CaChangesRecipeAsync(TestSetId, recipe => recipe.Entries.Add(new Sigyll.Contracts.CatalogRecipeEntry
+        {
+            Id = "rce_added", Label = "added", ProfileId = FakeIssuingCa.ClientProfileId, ProfileName = FakeIssuingCa.ClientProfile,
+            KeyAlgorithm = "ECDSA-P256", ValidityDays = 30,
+        }));
+        var ran = await RunAsync(client, WithEntryIds("rce_added", FakeIssuingCa.EntryId("expired")));
+
+        var asked = host.Ca.RecipeRuns.Last();
+        asked.EntryIds.ShouldBe(["rce_added", FakeIssuingCa.EntryId("expired")]);
+        asked.OnlyEntryId.ShouldBeNull();
+        ran.Response.Headers.GetValues(ApiRecipeEndpoints.CompleteHeader).ShouldBe(["true"]);
+        ran.Files.Keys.Order().ShouldBe(["added.p12", "expired.p12"]);
+        // In the recipe's order, whatever order they were asked for in.
+        ran.Manifest.GetProperty("certificates").EnumerateArray().Select(c => c.GetProperty("id").GetString()).ShouldBe(["rce_expired", "rce_added"]);
+        Certificate(ran.Manifest, "expired").GetProperty("subjectAltNames")[0].GetProperty("value").GetString().ShouldBe(Name + "/expired");
+        Certificate(ran.Manifest, "added").GetProperty("subjectAltNames")[0].GetProperty("value").GetString().ShouldBe(Name);
+        var runId = ran.Manifest.GetProperty("runId").GetString();
+        runId.ShouldNotBe(whole.Manifest.GetProperty("runId").GetString());
+
+        // On record as a run of two, each with the entry it was made from.
+        var run = await host.WithAsync<PortalDbContext, ApiRecipeRun>(db => db.ApiRecipeRuns.AsNoTracking()
+            .Include(r => r.Certificates).OrderByDescending(r => r.Id).FirstAsync(r => r.ApiClientId == client.Client.Id));
+        (run.Asked, run.Made).ShouldBe((2, 2));
+        run.Certificates.OrderBy(c => c.Id).Select(c => (c.RecipeEntryId, c.RecipeLabel)).ShouldBe([("rce_expired", "expired"), ("rce_added", "added")]);
+        var one = await client.GetAsync($"{TestApiClient.Certificates}/{Certificate(ran.Manifest, "added").GetProperty("serialNumber").GetString()}");
+        one.Json.GetProperty("recipe").GetProperty("entryId").GetString().ShouldBe("rce_added");
+        (await app.AuditEventsAsync(client.OwnerEmail)).Where(e => e.Action == PortalAuditActions.ApiRecipeRun).ShouldContain(e =>
+            e.Detail!.Contains($"(run {runId}), for 2 of its 5 certificate(s). Made 2 of 2"));
+
+        // It was one request: with the full run that makes two, the app's limit here.
+        (await client.PostAsync(RunPath, SomeOf("good-ec"))).ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited");
+    }
+
+    [Fact]
+    public async Task ARunThatNamesEntriesTheRecipeDoesNotHave_OrNamesThemWrongly_MakesNothing()
+    {
+        var client = await ClientAsync(_host, SoftwareId);
+
+        foreach (var malformed in new object[] { WithEntryIds(), WithEntryIds("rce_good-ec", "rce_good-ec"), WithEntryIds("rce_good-ec", " "), WithEntryIds((string?)null) })
+            (await client.PostAsync(RunPath, malformed)).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request")
+                .Text("detail")!.ShouldStartWith("entryIds, when sent, names at least one");
+        // A label is not an id, and one that is wrong stops the ones that are right.
+        var unknown = (await client.PostAsync(RunPath, WithEntryIds("rce_good-ec", "rce_gone", "good-rsa"))).ShouldBeProblem(HttpStatusCode.BadRequest, "invalid-request");
+        unknown.Text("detail")!.ShouldStartWith($"entryIds names 'rce_gone', 'good-rsa', which recipe '{TestSet}' does not have.");
+
+        _host.Ca.RecipeRuns.ShouldBeEmpty();
+        (await _host.WithAsync<PortalDbContext, int>(db => db.ApiRecipeRuns.CountAsync(r => r.ApiClientId == client.Client.Id))).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task ACaThatGivesEntriesNoIds_IsNotAskedForSomeOfThem_AndStillRunsTheWholeRecipe()
+    {
+        var client = await ClientAsync(_host, SoftwareId);
+        await _host.CaChangesRecipeAsync(TestSetId, recipe => recipe.Entries.ForEach(e => e.Id = null));
+
+        (await client.GetAsync(Recipes)).Json.GetProperty("recipes")[0].GetProperty("certificates").EnumerateArray()
+            .ShouldAllBe(c => c.GetProperty("id").ValueKind == JsonValueKind.Null);
+        (await client.PostAsync(RunPath, SomeOf("good-ec"))).ShouldBeProblem(HttpStatusCode.BadRequest, "issuance-refused")
+            .Text("detail").ShouldBe("The CA is older than the portal. Nothing was issued.");
+        _host.Ca.RecipeRuns.ShouldBeEmpty();
+
+        var ran = await RunAsync(client, Order());
+        ran.Files.Count.ShouldBe(4);
+        ran.Manifest.GetProperty("certificates").EnumerateArray().ShouldAllBe(c => c.GetProperty("id").ValueKind == JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task TheEntriesNamed_ArePartOfWhatAnIdempotencyKeyStandsFor()
+    {
+        var client = await ClientAsync(_host, SoftwareId);
+        var (some, all) = (Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+
+        var ran = await RunAsync(client, SomeOf("good-ec"), some);
+        var serial = Certificate(ran.Manifest, "good-ec").GetProperty("serialNumber").GetString();
+        (await client.PostAsync(RunPath, SomeOf("good-ec"), some)).ShouldBeProblem(HttpStatusCode.Conflict, "p12-not-retained")
+            .Json.GetProperty("serialNumbers").EnumerateArray().Select(s => s.GetString()).ShouldBe([serial]);
+        foreach (var different in new[] { SomeOf("good-rsa"), SomeOf("good-ec", "good-rsa"), Order() })
+            (await client.PostAsync(RunPath, different, some)).ShouldBeProblem(HttpStatusCode.UnprocessableEntity, "idempotency-key-reused");
+
+        // A run of the whole recipe is the request it was before a run could name entries, so a repeat of one made
+        // just before the upgrade is known. This is how it was hashed then.
+        await RunAsync(client, Order(), all);
+        var then = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            trustDomainId = SoftwareId, recipeId = TestSetId, subjectAltNames = new[] { new { type = "uri", value = Name } },
+            requester = "someone@example.test", subject = (object?)null,
+        })));
+        (await _host.WithAsync<PortalDbContext, string?>(db => db.ApiRecipeRuns.Where(r => r.ApiClientId == client.Client.Id && r.IdempotencyKey == all)
+            .Select(r => r.RequestHash).SingleAsync())).ShouldBe(then);
+        _host.Ca.RecipeRuns.Count.ShouldBe(2);
     }
 
     [Fact]

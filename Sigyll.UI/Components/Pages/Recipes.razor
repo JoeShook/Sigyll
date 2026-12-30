@@ -99,7 +99,10 @@ else
                 @foreach (var entry in recipe.Entries)
                 {
                     <li style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.15rem 0.75rem; padding: 0.35rem 0; border-top: 1px solid var(--colorNeutralStroke2);">
-                        <code style="font-weight: 600;">@(entry.Label).p12</code>
+                        <span style="display: flex; align-items: center; gap: 0.25rem;">
+                            <code style="font-weight: 600;">@(entry.Label).p12</code>
+                            <PublicIdLine Value="@entry.PublicId" What="recipe entry" IconOnly="true" />
+                        </span>
                         <span>@entry.CertificateProfile.Name</span>
                         <span style="opacity: 0.75;">@entry.KeyAlgorithm</span>
                         <span style="opacity: 0.75;">@(entry.ValidityDays ?? entry.CertificateProfile.ValidityDays) days</span>
@@ -228,6 +231,8 @@ else
 @code {
     private sealed class EntryRow
     {
+        // The id of the stored entry this row edits; null for a row added here.
+        public string? PublicId { get; set; }
         public string Label { get; set; } = "";
         public string Description { get; set; } = "";
         public int ProfileId { get; set; }
@@ -280,6 +285,7 @@ else
         editDescription = recipe.Description ?? "";
         editEntries = [.. recipe.Entries.Select(e => new EntryRow
         {
+            PublicId = e.PublicId,
             Label = e.Label,
             Description = e.Description ?? "",
             ProfileId = e.CertificateProfileId,
@@ -342,6 +348,8 @@ else
                 Description = editDescription,
                 Entries = [.. editEntries.Select(e => new CertificateRecipeEntry
                 {
+                    // A row that edits a stored entry keeps that entry's id, whatever else changed.
+                    PublicId = e.PublicId ?? PublicIds.New(PublicIds.RecipeEntry),
                     Label = e.Label,
                     Description = e.Description,
                     CertificateProfileId = e.ProfileId,

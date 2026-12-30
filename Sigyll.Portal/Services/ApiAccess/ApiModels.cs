@@ -87,7 +87,13 @@ public sealed record ApiCertificateRecipe
     /// <summary>The run's number. A renewed certificate keeps the run of the one it replaces.</summary>
     public required string RunId { get; init; }
 
-    /// <summary>The certificate's label in the recipe.</summary>
+    /// <summary>
+    /// The id of the recipe's entry it was made from (<c>rce_...</c>), as <c>GET /api/v1/recipes</c> gives it.
+    /// Null for a certificate made before entries had ids.
+    /// </summary>
+    public string? EntryId { get; init; }
+
+    /// <summary>What the entry was labelled when the certificate was made.</summary>
     public string? Label { get; init; }
 
     /// <summary>The code of the fault it was made with; null for one that is expected to work.</summary>
