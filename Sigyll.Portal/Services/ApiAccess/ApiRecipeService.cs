@@ -102,7 +102,8 @@ public record RecipeCertificateView
 
     /// <summary>
     /// How the certificate's names are made from those sent, by type, where <c>{name}</c> is a name sent. Null
-    /// when the certificate carries the names as they were sent.
+    /// when the certificate carries the names as they were sent. In a URI, <c>{name}</c> is the path: a query, a
+    /// fragment, or a last path segment that is an exchange purpose code stays after the label.
     /// </summary>
     public IReadOnlyDictionary<string, string>? NamePatterns { get; init; }
 

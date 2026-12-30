@@ -39,7 +39,7 @@ The token endpoint is the exception: it answers with standard OAuth errors. See
 |---|---|---|---|
 | 400 | `invalid-request` | The request is malformed; `detail` says what | Fix the request |
 | 400 | `key-not-allowed` | The profile does not allow that key algorithm; `detail` lists the ones it allows | Use one of them |
-| 400 | `issuance-refused` | The CA would not issue it; `detail` is the CA's reason. One such reason: a name carries an exchange purpose (such as `T-TRTMNT`) the app is not authorized for, in a trust domain that follows TEFCA | Fix what the reason names, or ask the portal's staff |
+| 400 | `issuance-refused` | The CA would not issue it; `detail` is the CA's reason. In a trust domain that follows TEFCA the reasons include: a name carries an exchange purpose (such as `T-TRTMNT`) the app is not authorized for; a name carries a code TEFCA does not list; a client certificate has no URI name that carries an exchange purpose | Fix what the reason names, or ask the portal's staff |
 | 400 | `revocation-refused` | The CA would not revoke it | Ask the portal's staff |
 | 400 | `recipe-failed` | The CA made none of a recipe's certificates; nothing was issued | `detail` is its reason, or each certificate's |
 | 401 | `invalid-token` | No token, or one that is expired or not this portal's | Get a new token |

@@ -98,18 +98,18 @@ public class CertificateIssuanceService
         })?.Why;
 
     /// <summary>
-    /// Why the names may not be issued for the exchange purposes they carry, or null. Issues nothing. It asks what
-    /// the gate will: nothing where the trust domain has not adopted the TEFCA framework, otherwise that
-    /// framework's rule with the trust domain's settings; and a trust domain with a framework that cannot be
-    /// applied is refused here as the gate refuses it.
+    /// Why the names may not be issued from a profile of this type for the exchange purposes they carry or lack,
+    /// or null. Issues nothing. It asks what the gate will: nothing where the trust domain has not adopted the
+    /// TEFCA framework, otherwise that framework's rules about names with the trust domain's settings; and a
+    /// trust domain with a framework that cannot be applied is refused here as the gate refuses it.
     /// </summary>
     internal static async Task<string?> ExchangePurposeRefusalAsync(SigyllDbContext db, TrustDomain trustDomain,
-        IEnumerable<SanEntry> names, PurposeAuthority purposes, CancellationToken ct = default)
+        IEnumerable<SanEntry> names, PurposeAuthority purposes, CertificateType type, CancellationToken ct = default)
     {
         var adopted = await AdoptedFrameworks.LoadAsync(db, trustDomain.Id, ct);
         if (adopted.Refusal(trustDomain) is { } notUnderstood) return notUnderstood;
         return adopted.SettingsOf<Sigyll.Contracts.TefcaFrameworkSettings>(TefcaFramework.FrameworkId) is { } tefca
-            ? TefcaFramework.ExchangePurposes(names, purposes, tefca)
+            ? TefcaFramework.NamesRefusal(names, purposes, type, tefca)
             : null;
     }
 

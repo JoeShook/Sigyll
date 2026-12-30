@@ -66,14 +66,14 @@ public class IssuanceGateTests
         IssuanceEvidence evidence, IReadOnlyList<SanEntry>? names = null, bool enabled = true, bool tefca = false,
         DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null, string? queryParameter = null,
         X500DistinguishedName? subject = null, bool autoIssue = true, bool raApproval = false,
-        AdoptedFrameworks? frameworks = null) => new()
+        AdoptedFrameworks? frameworks = null, bool server = false) => new()
     {
         Evidence = evidence,
         TrustDomain = new TrustDomain { Name = "Labs", Enabled = enabled },
         Frameworks = frameworks ?? (tefca ? Tefca(queryParameter) : AdoptedFrameworks.None),
         Profile = new CertificateProfile
         {
-            Name = "Client", CertificateType = CertificateType.EndEntityClient, ValidityDays = 90,
+            Name = "Client", CertificateType = server ? CertificateType.EndEntityServer : CertificateType.EndEntityClient, ValidityDays = 90,
             AllowAutoIssue = autoIssue, RequiresRaApproval = raApproval,
         },
         SubjectAltNames = names ?? [],
@@ -113,7 +113,8 @@ public class IssuanceGateTests
     [Fact]
     public void EveryRuleThereIs_IsTheGatesOwn_ThenEachFrameworks()
     {
-        IssuanceGate.AllRules.Select(r => r.Id).ShouldBe([.. IssuanceGate.Rules.Select(r => r.Id), "exchange-purposes"]);
+        IssuanceGate.AllRules.Select(r => r.Id).ShouldBe(
+            [.. IssuanceGate.Rules.Select(r => r.Id), "exchange-purpose-listed", "exchange-purposes", "exchange-purpose-required"]);
         IssuanceGate.AllRules.Select(r => r.Id).ShouldBeUnique();
         IssuanceGate.AllRules.ShouldAllBe(r => r.Says.Length > 0);
     }
@@ -125,7 +126,7 @@ public class IssuanceGateTests
 
         IssuanceGate.RulesFor(Facts(joe)).Select(r => r.Id).ShouldBe(IssuanceGate.Rules.Select(r => r.Id));
         IssuanceGate.RulesFor(Facts(joe, tefca: true)).Select(r => r.Id)
-            .ShouldBe([.. IssuanceGate.Rules.Select(r => r.Id), "exchange-purposes"]);
+            .ShouldBe([.. IssuanceGate.Rules.Select(r => r.Id), "exchange-purpose-listed", "exchange-purposes", "exchange-purpose-required"]);
     }
 
     [Fact]
@@ -455,10 +456,53 @@ public class IssuanceGateTests
         var client = Evidence(IssuanceRoute.ApiOrder, new NameAuthority.StaffGrant("client-1"), new PurposeAuthority.Subscriber([]));
         SanEntry[] names = [Uri("https://fhir.example.test/r4?xp=T-TRTMNT")];
         IssuanceGate.Refusal(Facts(client, names)).ShouldBeNull();
-        IssuanceGate.Refusal(Facts(client, names, tefca: true)).ShouldBeNull();
-        IssuanceGate.Refusal(Facts(client, names, tefca: true, queryParameter: "other")).ShouldBeNull();
+        // Not read, so a server's certificate passes and a client's has no purpose.
+        IssuanceGate.Refusal(Facts(client, names, tefca: true, server: true)).ShouldBeNull();
+        IssuanceGate.Refusal(Facts(client, names, tefca: true, queryParameter: "other", server: true)).ShouldBeNull();
+        ShouldBeRefusedBy(Facts(client, names, tefca: true), "exchange-purpose-required",
+            "A client certificate in a trust domain that follows TEFCA carries an exchange purpose, and none of its URI names does. " +
+            "Add a code such as T-TRTMNT as the fragment or the last path segment of a URI name.");
+        ShouldBeRefusedBy(Facts(client, names, tefca: true, queryParameter: "other"), "exchange-purpose-required",
+            "A client certificate in a trust domain that follows TEFCA carries an exchange purpose, and none of its URI names does. " +
+            "Add a code such as T-TRTMNT as the fragment, the last path segment or the 'other' query parameter of a URI name.");
         ShouldBeRefusedBy(Facts(client, names, tefca: true, queryParameter: "xp"), "exchange-purposes",
             "The subscriber is not authorized for exchange purpose(s): T-TRTMNT");
+    }
+
+    // ---- exchange-purpose-listed and exchange-purpose-required ----
+
+    [Fact]
+    public void WhereItHas_ACodeTefcaDoesNotList_IsRefused_WhoeverAsks_OnAnyCertificate()
+    {
+        foreach (var evidence in WithAnyName("T-NOTONE", Purpose))
+            foreach (var server in new[] { false, true })
+                ShouldBeRefusedBy(Facts(evidence, [Uri("urn:oid:1.2.3#T-NOTONE"), Uri(PurposeUri), Uri("https://fhir.example.test/T-ALSONOT")], tefca: true, server: server),
+                    "exchange-purpose-listed", "Not a TEFCA exchange purpose: T-ALSONOT, T-NOTONE. A name may carry only a code on TEFCA's list.");
+
+        foreach (var code in Sigyll.Contracts.ExchangePurposeSan.ListedCodes)
+            IssuanceGate.Refusal(Facts(IssuanceEvidence.ByOperator("joe"), [Uri($"urn:oid:1.2.3#{code}")], tefca: true)).ShouldBeNull(code);
+    }
+
+    [Fact]
+    public void WhereItHas_AClientCertificateWithNoExchangePurpose_IsRefused_WhoeverAsks()
+    {
+        foreach (var evidence in WithAnyName(Purpose))
+            foreach (var names in new SanEntry[][] { [], [Uri("https://fhir.example.test/r4")], [Dns("fhir.example.test")] })
+            {
+                // An ACME order's or a domain-validated request's names are refused before this for what they are.
+                if (evidence.Names is NameAuthority.DomainValidation && names.Any(n => n.Type == SanType.Uri)) continue;
+                var facts = Facts(evidence, names, tefca: true);
+                if (IssuanceGate.Refusal(facts) is { Rule.Id: "names-validated" }) continue;
+                ShouldBeRefusedBy(facts, "exchange-purpose-required",
+                    "A client certificate in a trust domain that follows TEFCA carries an exchange purpose, and none of its URI names does. " +
+                    "Add a code such as T-TRTMNT as the fragment or the last path segment of a URI name.");
+            }
+
+        // One name with a purpose is enough, beside others with none; and a server's certificate needs none.
+        var joe = IssuanceEvidence.ByOperator("joe");
+        IssuanceGate.Refusal(Facts(joe, [Uri("https://fhir.example.test/r4"), Uri(PurposeUri), Dns("fhir.example.test")], tefca: true)).ShouldBeNull();
+        IssuanceGate.Refusal(Facts(joe, [Uri("https://fhir.example.test/r4")], tefca: true, server: true)).ShouldBeNull();
+        IssuanceGate.Refusal(Facts(joe, [Uri("https://fhir.example.test/r4")])).ShouldBeNull();
     }
 
     // ---- frameworks-understood ----

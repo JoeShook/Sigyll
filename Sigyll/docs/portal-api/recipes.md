@@ -129,6 +129,13 @@ the name sent with its label added: `https://app.example.org/client` becomes
 `https://app.example.org/client/expired`. `namePatterns` shows the rule per type. A name made this way from a URI
 stays under the app's URI prefixes.
 
+In a URI, `{name}` is the path. The label goes at the end of it, and what follows stays after the label: a query,
+a fragment, and a last path segment that is an exchange purpose code (such as `T-TRTMNT`). So
+`https://app.example.org/client#T-TRTMNT` becomes `https://app.example.org/client/expired#T-TRTMNT`, and
+`https://app.example.org/client/T-TRTMNT` becomes `https://app.example.org/client/expired/T-TRTMNT`. The
+certificate keeps its exchange purpose that way, and is held to the same rules about purposes as a good one. The
+run's manifest gives each certificate's names as they were made.
+
 ## Run a recipe
 
 `POST /api/v1/recipes/run`
@@ -259,7 +266,8 @@ made:
 `complete` is false when a certificate failed, or one that should have come back revoked was issued and not
 revoked. The others are still in the zip. When no certificate at all could be made, the answer is a problem
 instead (`recipe-failed`) and nothing was issued. A run whose names the CA refuses outright, such as a name that
-carries an exchange purpose the app is not authorized for in a trust domain that follows TEFCA, is answered
+carries an exchange purpose the app is not authorized for, or a client certificate's names that carry none, in a
+trust domain that follows TEFCA, is answered
 `issuance-refused` with the CA's reason, and nothing was issued either.
 
 ### After a run

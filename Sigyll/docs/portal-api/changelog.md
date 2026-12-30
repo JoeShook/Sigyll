@@ -4,12 +4,34 @@ Changes to the API that an app can see, newest first. The number is the portal's
 page. Within `/api/v1` changes are additive, with the one exception marked **Breaking** below: see
 [Versioning](README.md#versioning).
 
-## NEXT
+## 1.85.0
 
 - **Changed:** the `issuer` (an assertion's `aud`), the token endpoint discovery gives and the address a DPoP proof's `htu` must be on are the portal's
   configured public address. On a portal that had none configured they followed the host the request was sent to.
 - **What to change in an app:** nothing when it reaches the portal at its public address and takes `aud` from
   discovery's `issuer`. An app that reaches the portal by another name signs for the public address.
+
+## 1.83.0
+
+In a trust domain that follows the TEFCA framework only. Nothing changed anywhere else.
+
+- **Changed:** a client certificate must carry an exchange purpose (a TEFCA XP code such as `T-TRTMNT`) in at
+  least one URI name: its fragment or its last path segment (or the query parameter the trust domain names, if it
+  names one). An [order](certificates.md#ask-for-a-certificate), a [renewal](certificates.md#renew-a-certificate)
+  or a [recipe run](recipes.md#run-a-recipe) for a client certificate with no such name is answered 400
+  `issuance-refused` with the reason in `detail`, and nothing is issued. Before this version it was issued.
+  A certificate may carry several names, each with a purpose. A server certificate needs none.
+- **Changed:** a code in a name must be one TEFCA lists. A name carrying anything else that reads as a code
+  (`T-` and upper-case letters, such as `T-NOTONE`) is refused the same way, on any certificate.
+- **Changed:** in a recipe, a certificate that is wrong on purpose keeps the exchange purpose of the name sent.
+  Its label is added at the end of the path: before a query or fragment, and before a last path segment that is a
+  code. `https://app.example.org/client#T-TRTMNT` becomes `https://app.example.org/client/expired#T-TRTMNT`, and
+  `https://app.example.org/client/T-TRTMNT` becomes `https://app.example.org/client/expired/T-TRTMNT`. A name with
+  no query, fragment or code is made as before. See [Faults](recipes.md#faults).
+- No route, field or problem code changed.
+- **What to change in an app:** send at least one URI name with an exchange purpose the app's organization is
+  authorized for when it asks for a client certificate in such a trust domain. If the app works out a faulted
+  certificate's names itself, follow the rule above, or read them from the run's manifest.
 
 ## 1.82.0
 
