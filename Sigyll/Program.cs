@@ -211,6 +211,7 @@ try
 
     builder.Services.AddScoped<CrlGenerationService>();
     builder.Services.AddScoped<CsrGenerationService>();
+    builder.Services.AddScoped<ServerFileReader>();
     builder.Services.AddScoped<Pkcs12BundleService>();
     builder.Services.AddScoped<ExternalCertificateRequestService>();
     builder.Services.AddScoped<DirectPqcPairService>();
