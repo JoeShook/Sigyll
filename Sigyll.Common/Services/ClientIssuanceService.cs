@@ -65,6 +65,10 @@ public sealed class ClientIssuanceService(
             return ClientIssuanceApiResult.Failure("Only a recipe sets a certificate's dates or has it signed by a throwaway CA.");
         if (string.IsNullOrWhiteSpace(request.ClientRef))
             return ClientIssuanceApiResult.Failure("The order does not say which API client it is for (clientRef).");
+        if (string.IsNullOrWhiteSpace(request.ClientId))
+            return ClientIssuanceApiResult.Failure("The order does not say which API client it is for (clientId).");
+        if (request.ClientId.Trim().Length > 64)
+            return ClientIssuanceApiResult.Failure("The API client's id (clientId) is longer than 64 characters.");
         if (request.AuthorizedExchangePurposes is null)
             return ClientIssuanceApiResult.Failure(
                 "The order does not say which exchange purposes the client is authorized for (authorizedExchangePurposes; an empty list for none).");
@@ -158,6 +162,7 @@ public sealed class ClientIssuanceService(
             NotAfter = window?.NotAfter ?? (request.ValidityDays is { } validity ? now.AddDays(validity) : null),
             AuditNote = wantsKey ? $"{note}, with a key made by Sigyll and returned as a P12" : note,
             UntrustedIssuer = untrustedIssuer,
+            ApiClientId = request.ClientId.Trim(),
         };
 
         if (wantsCsr)

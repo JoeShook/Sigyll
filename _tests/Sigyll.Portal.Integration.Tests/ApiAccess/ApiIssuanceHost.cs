@@ -306,6 +306,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
 
     private readonly ECDsa _intermediateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     private readonly ConcurrentDictionary<string, DateTime> _revoked = new();
+    private readonly ConcurrentDictionary<string, string> _issuedTo = new();
 
     public FakeIssuingCa()
     {
@@ -464,7 +465,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 Requests.Enqueue(issue);
                 if (RefuseWith is not null)
                     return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(RefuseWith));
-                if (string.IsNullOrWhiteSpace(issue.ClientRef))
+                if (string.IsNullOrWhiteSpace(issue.ClientRef) || string.IsNullOrWhiteSpace(issue.ClientId))
                     return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure("The order does not say which API client it is for (clientRef)."));
                 if (issue.AuthorizedExchangePurposes is null)
                     return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure("The order does not say which exchange purposes the client is authorized for."));
@@ -491,7 +492,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 if (recipe is null || run.TrustDomainId is null || OfferedRecipes.GetValueOrDefault(run.TrustDomainId)?.Contains(recipe.Id!) != true)
                     return Json(HttpStatusCode.Forbidden, RecipeRunApiResult.Failure(
                         $"Recipe '{recipe?.Name ?? run.RecipeId}' is not offered in Trust Domain '{TrustDomainOf(run.TrustDomainId)?.Name}'. Offer it in the trust domain's settings.", refused: true));
-                if (string.IsNullOrWhiteSpace(run.ClientRef))
+                if (string.IsNullOrWhiteSpace(run.ClientRef) || string.IsNullOrWhiteSpace(run.ClientId))
                     return Json(HttpStatusCode.BadRequest, RecipeRunApiResult.Failure("The run does not say which API client it is for (clientRef)."));
                 if (run.AuthorizedExchangePurposes is null)
                     return Json(HttpStatusCode.BadRequest, RecipeRunApiResult.Failure("The run does not say which exchange purposes the client is authorized for."));
@@ -502,6 +503,8 @@ public sealed class FakeIssuingCa : HttpMessageHandler
             case "/api/ra/revoke-for-client":
                 var revoke = (await request.Content!.ReadFromJsonAsync<ClientRevocationApiRequest>(ct))!;
                 Revocations.Enqueue(revoke);
+                if (_issuedTo.GetValueOrDefault(revoke.SerialNumber) != revoke.ClientId)
+                    return Json(HttpStatusCode.BadRequest, ClientRevocationApiResult.Failure("The certificate with this serial number was not issued to this API client."));
                 var now = DateTime.UtcNow;
                 var at = _revoked.GetOrAdd(revoke.SerialNumber, now);
                 return Json(HttpStatusCode.OK, new ClientRevocationApiResult { Success = true, AlreadyRevoked = at != now, RevokedAt = at });
@@ -566,7 +569,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
             }
             made.Certificate = Issue(new ClientIssuanceApiRequest
             {
-                TrustDomainId = run.TrustDomainId, ProfileId = entry.ProfileId, KeyAlgorithm = entry.KeyAlgorithm,
+                TrustDomainId = run.TrustDomainId, ProfileId = entry.ProfileId, ClientId = run.ClientId, KeyAlgorithm = entry.KeyAlgorithm,
                 P12Password = run.P12Password, Subject = run.Subject, RequestedSans = names, ValidityDays = entry.ValidityDays,
             });
             if (entry.Fault == "revoked")
@@ -643,6 +646,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
         using var leaf = leafRequest.Create(Intermediate.SubjectName, X509SignatureGenerator.CreateForECDsa(_intermediateKey),
             DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(issue.ValidityDays ?? MaxValidityDays),
             RandomNumberGenerator.GetBytes(12));
+        _issuedTo[leaf.SerialNumber] = issue.ClientId;
 
         string? p12 = null;
         if (attachKey is not null)

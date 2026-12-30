@@ -81,7 +81,7 @@ public class IssuanceRulesPostgresTests(SigyllApp app)
         };
         var forClient = new ClientIssuanceApiRequest
         {
-            CsrPem = csr, ProfileId = clientProfilePublicId, TrustDomainId = trustDomainPublicId, ClientRef = "client-1", AuthorizedExchangePurposes = [],
+            CsrPem = csr, ProfileId = clientProfilePublicId, TrustDomainId = trustDomainPublicId, ClientId = "client-1", ClientRef = "client-1", AuthorizedExchangePurposes = [],
             RequestedSans = sans,
         };
 

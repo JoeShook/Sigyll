@@ -44,7 +44,7 @@ public class RecipesPostgresTests(SigyllApp app)
         using var ra = app.RaClient();
         RecipeRunApiRequest Run() => new()
         {
-            TrustDomainId = lab.TrustDomainPublicId, RecipeId = lab.RecipeId, ClientRef ="api-client-1 ('Test app')",
+            TrustDomainId = lab.TrustDomainPublicId, RecipeId = lab.RecipeId, ClientId = "client-1", ClientRef = "api-client-1 ('Test app')",
             RequesterRef = "someone@example.test", AuthorizedExchangePurposes = [], P12Password = Password, RequestedSans = [new() { Type = "uri", Value = Name }],
         };
 
@@ -178,7 +178,7 @@ public class RecipesPostgresTests(SigyllApp app)
         {
             var reply = await ra.PostAsJsonAsync("/api/ra/run-recipe-for-client", new
             {
-                trustDomainId, recipeId, trustDomainName = trustDomainNow, recipeName = recipeNow, clientRef = "client-1",
+                trustDomainId, recipeId, trustDomainName = trustDomainNow, recipeName = recipeNow, clientId = "client-1", clientRef = "client-1",
                 authorizedExchangePurposes = Array.Empty<string>(), p12Password = Password,
                 requestedSans = new[] { new { type = "uri", value = Name } },
             });
@@ -222,7 +222,7 @@ public class RecipesPostgresTests(SigyllApp app)
         using var ra = app.RaClient();
         var answer = await ra.PostAsJsonAsync("/api/ra/run-recipe-for-client", new RecipeRunApiRequest
         {
-            TrustDomainId = lab.TrustDomainPublicId, RecipeId = lab.RecipeId, ClientRef ="client-1", AuthorizedExchangePurposes = [], P12Password = Password,
+            TrustDomainId = lab.TrustDomainPublicId, RecipeId = lab.RecipeId, ClientId = "client-1", ClientRef = "client-1", AuthorizedExchangePurposes = [], P12Password = Password,
             RequestedSans = [new ApiSanEntry { Type = "Uri", Value = "https://app.example.test/client" }],
         });
 
@@ -243,7 +243,7 @@ public class RecipesPostgresTests(SigyllApp app)
         using var ra = app.RaClient();
         System.Text.Json.Nodes.JsonObject Run(string name = purposeName, string? onlyEntry = null, params string[] codes) => new()
         {
-            ["trustDomainId"] = lab.TrustDomainPublicId, ["recipeId"] = lab.RecipeId, ["clientRef"] = "client-1", ["p12Password"] = Password,
+            ["trustDomainId"] = lab.TrustDomainPublicId, ["recipeId"] = lab.RecipeId, ["clientId"] = "client-1", ["clientRef"] = "client-1", ["p12Password"] = Password,
             ["authorizedExchangePurposes"] = new System.Text.Json.Nodes.JsonArray([.. codes.Select(c => System.Text.Json.Nodes.JsonValue.Create(c))]),
             ["requestedSans"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["type"] = "uri", ["value"] = name }),
             ["onlyEntryId"] = onlyEntry is null ? null : entryIds[onlyEntry],
@@ -308,7 +308,7 @@ public class RecipesPostgresTests(SigyllApp app)
         {
             var run = new RecipeRunApiRequest
             {
-                TrustDomainId = lab.TrustDomainPublicId, RecipeId = lab.RecipeId, ClientRef = "client-1", AuthorizedExchangePurposes = [],
+                TrustDomainId = lab.TrustDomainPublicId, RecipeId = lab.RecipeId, ClientId = "client-1", ClientRef = "client-1", AuthorizedExchangePurposes = [],
                 P12Password = Password, RequestedSans = [new() { Type = "uri", Value = Name }],
             };
             change(run);

@@ -462,7 +462,7 @@ public class IssuanceGatePostgresTests(SigyllApp app)
         /// <summary>An API client's order, as the portal sends it.</summary>
         public JsonObject ForClient(string name = PlainName) => new()
         {
-            ["csrPem"] = Csr(), ["trustDomainId"] = TrustDomainPublicId, ["profileId"] = _profileId, ["clientRef"] = "client-1",
+            ["csrPem"] = Csr(), ["trustDomainId"] = TrustDomainPublicId, ["profileId"] = _profileId, ["clientId"] = "client-1", ["clientRef"] = "client-1",
             ["authorizedExchangePurposes"] = new JsonArray(), ["requestedSans"] = Names(name, "uri"),
         };
 

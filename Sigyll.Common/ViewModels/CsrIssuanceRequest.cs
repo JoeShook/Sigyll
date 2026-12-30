@@ -44,6 +44,9 @@ public class CsrIssuanceRequest
     /// <summary>Who this was issued for, added to the audit trail's entry (e.g. the API client that asked).</summary>
     public string? AuditNote { get; set; }
 
+    /// <summary>The client id of the portal's API client the certificate is for; null when it is not for one.</summary>
+    public string? ApiClientId { get; set; }
+
     /// <summary>Friendly display name; defaults to the CSR subject CN when empty.</summary>
     public string CertificateName { get; set; } = string.Empty;
 

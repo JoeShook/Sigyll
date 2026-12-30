@@ -1069,6 +1069,8 @@ public class CertificateIssuanceService
                     NotAfter = cert.NotAfter.ToUniversalTime(),
                     Version = renewalVersion,
                     RenewalOfId = renewalOfId,
+                    IssuedThroughRa = request.Evidence.Route != IssuanceRoute.Operator,
+                    ApiClientId = request.ApiClientId,
                 };
 
                 db.IssuedCertificates.Add(issuedEntity);

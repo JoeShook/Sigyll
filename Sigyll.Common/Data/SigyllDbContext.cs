@@ -331,6 +331,7 @@ public class SigyllDbContext : DbContext
             entity.Property(e => e.SerialNumber).HasMaxLength(100).IsRequired();
             entity.Property(e => e.KeyAlgorithm).HasMaxLength(64);
             entity.Property(e => e.StoreProviderHint).HasMaxLength(200);
+            entity.Property(e => e.ApiClientId).HasMaxLength(64);
 
             entity.HasOne(e => e.IssuingCaCertificate)
                 .WithMany(ca => ca.IssuedCertificates)

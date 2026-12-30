@@ -424,9 +424,9 @@ included. Some can be wrong on purpose, to show software that should refuse them
   older CA reads, so the older CA stops working once it has run, and going back needs that column put back
 - **The RA API says what stands behind an order**: `POST /api/ra/issue` requires `route` (`request` or `acme`),
   `requesterRef` and `authorizedExchangePurposes` (an empty list for none), and `POST /api/ra/issue-for-client`
-  requires `clientRef` and `authorizedExchangePurposes`; a request without them is refused. A Subject Alternative
+  requires `clientId`, `clientRef` and `authorizedExchangePurposes`; a request without them is refused. A Subject Alternative
   Name of a type the CA does not know is refused on every route (it used to be read as a DNS name on one).
-  `POST /api/ra/run-recipe-for-client` requires the same two: a recipe says which certificates are made, but
+  `POST /api/ra/run-recipe-for-client` requires the same three: a recipe says which certificates are made, but
   their names are the client's, so they are held to the same rule as an order's
 - **An app acts for an organization** (portal, API clients page, "Organization it acts for"; staff only, audited
   as `api-client.organization-changed`; `ApiClients.OrganizationId`, `V23__api_client_organization.sql`). On an
@@ -1393,7 +1393,13 @@ configuration; 0 turns one off:
 ### The CA's side
 - The portal holds no CA key. It asks the CA host over the internal RA API: `POST /api/ra/issue-for-client` and
   `POST /api/ra/revoke-for-client` (`Sigyll/Program.cs`, contracts in `Sigyll.Contracts/ClientIssuanceApi.cs`,
-  `ClientIssuanceService`). The catalog now also carries each trust domain's two API settings and each profile's
+  `ClientIssuanceService`).
+- The CA keeps with each certificate that the portal asked for it (`IssuedCertificates.IssuedThroughRa`) and which API
+  client it is for (`ApiClientId`, from the order's `clientId`). `revoke-for-client` names the client and is refused
+  for a certificate that is not that client's, and `revoke-by-exchange-purpose` skips one the portal did not ask for;
+  an operator can revoke either. `V39__issued_through_portal.sql` marks the certificates issued before from the audit
+  trail. **Upgrade the portal first, or both together**: the CA refuses the orders of a portal that sends no `clientId`
+- The catalog now also carries each trust domain's two API settings and each profile's
   validity
 - An order names a trust domain and a profile, not a CA, so `OrderIssuer` picks the CA an operator would have picked
   on the admin page. The CRL and issuer addresses are built by the issuance core, as for every other request. The CA that signs is the one chosen in the trust domain's settings ("CA that signs orders from

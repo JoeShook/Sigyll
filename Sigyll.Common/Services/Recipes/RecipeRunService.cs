@@ -69,6 +69,8 @@ public sealed class RecipeRunService(
 
         if (string.IsNullOrWhiteSpace(request.ClientRef))
             return RecipeRunApiResult.Failure("The run does not say which API client it is for (clientRef).");
+        if (string.IsNullOrWhiteSpace(request.ClientId))
+            return RecipeRunApiResult.Failure("The run does not say which API client it is for (clientId).");
         if (request.AuthorizedExchangePurposes is null)
             return RecipeRunApiResult.Failure(
                 "The run does not say which exchange purposes the client is authorized for (authorizedExchangePurposes; an empty list for none).");
@@ -217,6 +219,7 @@ public sealed class RecipeRunService(
             {
                 TrustDomainId = trustDomain.PublicId,
                 ProfileId = entry.CertificateProfile.PublicId,
+                ClientId = request.ClientId,
                 ClientRef = $"{request.ClientRef}, recipe '{recipe.Name}', '{entry.Label}'",
                 RequesterRef = request.RequesterRef,
                 AuthorizedExchangePurposes = request.AuthorizedExchangePurposes,
@@ -231,7 +234,7 @@ public sealed class RecipeRunService(
                 continue;
 
             var revoked = await management.RevokeForClientAsync(
-                result.Certificate.SerialNumber!, (int)reason, request.ClientRef, $"recipe '{recipe.Name}'", CancellationToken.None);
+                result.Certificate.SerialNumber!, (int)reason, request.ClientId, request.ClientRef, $"recipe '{recipe.Name}'", CancellationToken.None);
             if (revoked.Success)
             {
                 result.RevokedAt = revoked.RevokedAt;

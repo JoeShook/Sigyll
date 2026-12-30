@@ -513,6 +513,7 @@ public class CertificateManagementService
         {
             var issued = candidates.FirstOrDefault(c => string.Equals(c.SerialNumber, serial, StringComparison.OrdinalIgnoreCase));
             if (issued is null) { result.Skipped[serial] = "No certificate with this serial number."; continue; }
+            if (!issued.IssuedThroughRa) { result.Skipped[serial] = "It was not issued through the portal; an operator can revoke it."; continue; }
             if (issued.IsRevoked) { result.Skipped[serial] = "Already revoked."; continue; }
             var frameworks = frameworksOf[issued.IssuingCaCertificate.TrustDomainId];
             if (frameworks.SettingsOf<TefcaFrameworkSettings>(TefcaFramework.FrameworkId) is not { } tefca)
@@ -577,11 +578,11 @@ public class CertificateManagementService
 
     /// <summary>
     /// Revokes one end-entity certificate, found by serial number, that an API client of the portal was issued, and
-    /// publishes a new CRL for its issuing CA. Never a CA certificate. The portal has checked whose it is;
-    /// <paramref name="clientRef"/> and <paramref name="requestedBy"/> go to the audit trail.
+    /// publishes a new CRL for its issuing CA. Never a CA certificate, and never one that was not issued to the client
+    /// <paramref name="clientId"/> names. <paramref name="clientRef"/> and <paramref name="requestedBy"/> go to the audit trail.
     /// </summary>
     public async Task<ClientRevocationApiResult> RevokeForClientAsync(
-        string serialNumber, int? reasonCode, string clientRef, string requestedBy, CancellationToken ct = default)
+        string serialNumber, int? reasonCode, string clientId, string clientRef, string requestedBy, CancellationToken ct = default)
     {
         var identity = await _operator.DemandAsync(Permission.Operate, Permission.RevokeFromRa);
 
@@ -593,6 +594,8 @@ public class CertificateManagementService
         var serial = (serialNumber ?? "").Trim().ToUpperInvariant();
         if (serial.Length == 0)
             return ClientRevocationApiResult.Failure("A serial number is required.");
+        if (string.IsNullOrWhiteSpace(clientId))
+            return ClientRevocationApiResult.Failure("The revocation does not say which API client it is for (clientId).");
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var matches = await db.IssuedCertificates.Where(c => c.SerialNumber.ToUpper() == serial).ToListAsync(ct);
@@ -602,6 +605,8 @@ public class CertificateManagementService
                 : "More than one certificate has this serial number.");
 
         var issued = matches[0];
+        if (!string.Equals(issued.ApiClientId, clientId.Trim(), StringComparison.Ordinal))
+            return ClientRevocationApiResult.Failure("The certificate with this serial number was not issued to this API client.");
         if (issued.IsRevoked)
         {
             // Asked again, perhaps because the CRL failed the first time: relying parties only see the CRL.

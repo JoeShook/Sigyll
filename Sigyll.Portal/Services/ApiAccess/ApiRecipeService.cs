@@ -396,6 +396,7 @@ public class ApiRecipeService(
             {
                 TrustDomainId = run.TrustDomainId,
                 RecipeId = run.RecipeId,
+                ClientId = client.ClientId,
                 ClientRef = clientRef,
                 RequesterRef = run.Requester,
                 AuthorizedExchangePurposes = await ApiClientService.AuthorizedExchangePurposesAsync(db, client.OrganizationId, CancellationToken.None),

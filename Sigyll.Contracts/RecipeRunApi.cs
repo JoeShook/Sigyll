@@ -23,7 +23,13 @@ public class RecipeRunApiRequest
     /// <summary>The recipe's id from the catalog (<c>rcp_...</c>).</summary>
     public string? RecipeId { get; set; }
 
-    /// <summary>The API client's identifier, for the CA's audit trail.</summary>
+    /// <summary>
+    /// The API client's client id. Required: the CA keeps it with each certificate, and revokes a certificate only
+    /// for that client.
+    /// </summary>
+    public string ClientId { get; set; } = string.Empty;
+
+    /// <summary>The API client as the CA's audit trail names it.</summary>
     public string ClientRef { get; set; } = string.Empty;
 
     /// <summary>Who the client says asked (free text from the client), for the audit trail.</summary>

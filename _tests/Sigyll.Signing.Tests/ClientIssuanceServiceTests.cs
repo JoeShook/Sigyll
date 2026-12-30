@@ -47,7 +47,7 @@ public class ClientIssuanceServiceTests
     {
         TrustDomainId = TrustDomainId,
         ProfileId = ClientProfileId,
-        ClientRef = "client-1",
+        ClientId = "client-1", ClientRef = "client-1",
         RequesterRef = "someone@example.test",
         KeyAlgorithm = algorithm,
         P12Password = Password,
@@ -358,12 +358,21 @@ public class ClientIssuanceServiceTests
         issued.Success.ShouldBeTrue(issued.Error);
         var management = Management(TestOperators.With(Permission.RevokeFromRa));
 
-        var revoked = await management.RevokeForClientAsync(issued.SerialNumber!.ToLowerInvariant(), 1, "client-1", "client-1");
+        // Another client's word is not enough, nor is an empty one, whoever the portal says is asking.
+        foreach (var other in new[] { "client-2", "CLIENT-1", " " })
+            (await management.RevokeForClientAsync(issued.SerialNumber!, 1, other, "client-1", "client-1")).Success.ShouldBeFalse();
+        await using (var before = _dbFactory.CreateDbContext())
+        {
+            var held = before.IssuedCertificates.Single();
+            (held.IsRevoked, held.IssuedThroughRa, held.ApiClientId).ShouldBe((false, true, "client-1"));
+        }
+
+        var revoked = await management.RevokeForClientAsync(issued.SerialNumber!.ToLowerInvariant(), 1, "client-1", "client-1", "client-1");
         revoked.Success.ShouldBeTrue(revoked.Error);
         revoked.AlreadyRevoked.ShouldBeFalse();
         revoked.CrlError.ShouldBeNull();
 
-        var again = await management.RevokeForClientAsync(issued.SerialNumber!, null, "client-1", "staff@example.test");
+        var again = await management.RevokeForClientAsync(issued.SerialNumber!, null, "client-1", "client-1", "staff@example.test");
         again.Success.ShouldBeTrue();
         again.AlreadyRevoked.ShouldBeTrue();
 
@@ -373,7 +382,7 @@ public class ClientIssuanceServiceTests
             crls.Crls.RemoveRange(crls.Crls.ToList().ShouldHaveSingleItem());
             await crls.SaveChangesAsync();
         }
-        (await management.RevokeForClientAsync(issued.SerialNumber!, null, "client-1", "client-1")).AlreadyRevoked.ShouldBeTrue();
+        (await management.RevokeForClientAsync(issued.SerialNumber!, null, "client-1", "client-1", "client-1")).AlreadyRevoked.ShouldBeTrue();
 
         await using var db = _dbFactory.CreateDbContext();
         var row = db.IssuedCertificates.Single();
@@ -382,8 +391,8 @@ public class ClientIssuanceServiceTests
         db.Crls.ShouldNotBeEmpty();
 
         var caSerial = db.CaCertificates.First().SerialNumber;
-        (await management.RevokeForClientAsync(caSerial, null, "client-1", "client-1")).Success.ShouldBeFalse();
-        (await management.RevokeForClientAsync(issued.SerialNumber!, 6, "client-1", "client-1")).Success.ShouldBeFalse();
+        (await management.RevokeForClientAsync(caSerial, null, "client-1", "client-1", "client-1")).Success.ShouldBeFalse();
+        (await management.RevokeForClientAsync(issued.SerialNumber!, 6, "client-1", "client-1", "client-1")).Success.ShouldBeFalse();
         db.CaCertificates.ShouldAllBe(c => !c.IsRevoked);
     }
 
