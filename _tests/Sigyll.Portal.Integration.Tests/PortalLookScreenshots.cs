@@ -43,6 +43,9 @@ public class PortalLookScreenshots(PortalApp app)
         ("landing", "/"),
         ("sign-in", "/Account/Login"),
         ("register", "/Account/Register"),
+        ("session-expired-idle", "/Account/SessionExpired?reason=idle&returnUrl=%2Frequests"),
+        ("session-expired-limit", "/Account/SessionExpired?reason=limit"),
+        ("session-expired-other", "/Account/SessionExpired"),
     ];
 
     private static readonly (string Name, string Path)[] SignedIn =

@@ -18,6 +18,11 @@
     @* Paint the first frame in the theme the page will open in (the same rule as FluentUI's script: the saved
        mode, else the system preference). *@
     <script src="@Assets["js/theme-preload.js"]"></script>
+    @if (HttpContext.User.Identity?.IsAuthenticated == true)
+    {
+        @* Read by portal.js: leave after this many idle minutes, and keep the session alive while active. *@
+        <meta name="sigyll-idle-minutes" content="@Session.Value.IdleTimeout.TotalMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture)" />
+    }
     <HeadOutlet />
 </head>
 
@@ -33,3 +38,10 @@
 </body>
 
 </html>
+
+@inject Microsoft.Extensions.Options.IOptions<Sigyll.Portal.Components.Account.PortalSessionOptions> Session
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+}

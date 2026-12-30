@@ -148,7 +148,8 @@ accounts.
 - **Lockout:** five failed passwords or codes in a row lock the account for 15 minutes.
 - **Session limits:** a session ends after 30 minutes without activity and 8 hours after sign-in, however active
   (`Auth:Session`). The server enforces both, for requests and for open interactive pages; nothing is remembered
-  between browser sessions, and there is no "remember this machine".
+  between browser sessions, and there is no "remember this machine". The portal holds everyone who signs in to it to
+  the same two limits, with its own `Auth:Session` settings (`PortalSession.cs`).
 - **Admin recovery:** an Admin can unlock an account, or reset an operator's second factor when they lose it, which
   signs them out; both are recorded in the audit trail. A role change also ends the operator's open sessions.
   Every session is checked against its account once a minute (`Auth:Session:AccountCheckInterval`), so these, a
