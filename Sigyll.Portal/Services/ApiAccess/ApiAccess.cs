@@ -68,10 +68,10 @@ public static class ApiAccess
                 options.RegisterScopes(IssueScope);
                 options.SetAccessTokenLifetime(AccessTokenLifetime);
 
-                // An assertion must name this server as its audience. Behind a proxy the request's host may not be
-                // the public one; set ApiAccess:Issuer to the portal's public address. Unset, it is the request's.
-                if (configuration["ApiAccess:Issuer"] is { Length: > 0 } issuer)
-                    options.SetIssuer(new Uri(issuer));
+                // An assertion must name this server as its audience, by the portal's public address. Only in
+                // Development may that be unset, and then it is the request's.
+                if (PublicAddress.Issuer(configuration) is { } issuer)
+                    options.SetIssuer(issuer);
 
                 // Access tokens are protected with the Data Protection keys, which are kept in the database, so
                 // they work on every instance and outlive a restart. OpenIddict still wants a signing and an
@@ -102,8 +102,15 @@ public static class ApiAccess
                     .SetOrder(int.MinValue + 100_000));
 
                 options.AddEventHandler<HandleConfigurationRequestContext>(handler => handler
-                    .UseInlineHandler(static context =>
+                    .UseInlineHandler(context =>
                     {
+                        // The endpoints are where the issuer is, whatever host this request names.
+                        if (PublicAddress.Issuer(configuration) is { } address)
+                        {
+                            context.TokenEndpoint = OnAddress(context.TokenEndpoint);
+                            context.JsonWebKeySetEndpoint = OnAddress(context.JsonWebKeySetEndpoint);
+                            Uri? OnAddress(Uri? endpoint) => endpoint is null ? null : new Uri(address, endpoint.AbsolutePath);
+                        }
                         context.Metadata["dpop_signing_alg_values_supported"] = new OpenIddictParameter(System.Text.Json.JsonSerializer.SerializeToElement(Dpop.Algorithms));
                         // The one way a client proves itself here; client secrets are refused.
                         context.TokenEndpointAuthenticationMethods.Clear();

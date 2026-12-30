@@ -20,8 +20,8 @@ public class AcmeOptions
 
     /// <summary>
     /// The public origin clients reach the portal at, such as <c>https://portal.example.org</c>. Every URL the
-    /// server hands out, and the URL each signed request must name, is built from it. When empty the request's own
-    /// scheme and host are used, which is only right when nothing in front of the portal rewrites them.
+    /// server hands out, and the URL each signed request must name, is built from it. When empty it is the portal's
+    /// public address (<see cref="PublicAddress"/>), which is right unless ACME has an address of its own.
     /// </summary>
     public string? BaseUrl { get; set; }
 

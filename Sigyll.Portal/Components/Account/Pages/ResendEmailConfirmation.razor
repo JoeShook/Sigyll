@@ -10,6 +10,7 @@
 @inject UserManager<PortalUser> UserManager
 @inject IEmailSender<PortalUser> EmailSender
 @inject NavigationManager NavigationManager
+@inject Sigyll.Portal.Services.PublicAddress PublicAddress
 @inject IdentityRedirectManager RedirectManager
 
 <PageTitle>Resend email confirmation</PageTitle>
@@ -57,7 +58,7 @@
         var code = await UserManager.GenerateEmailConfirmationTokenAsync(user);
         code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code));
         var callbackUrl = NavigationManager.GetUriWithQueryParameters(
-            NavigationManager.ToAbsoluteUri("Account/ConfirmEmail").AbsoluteUri,
+            PublicAddress.Page("Account/ConfirmEmail"),
             new Dictionary<string, object?> { ["userId"] = userId, ["code"] = code });
         await EmailSender.SendConfirmationLinkAsync(user, Input.Email, HtmlEncoder.Default.Encode(callbackUrl));
 

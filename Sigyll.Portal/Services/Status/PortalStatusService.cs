@@ -142,7 +142,7 @@ public class PortalStatusService(
             string.IsNullOrWhiteSpace(portal.Value.CaBaseUrl) ? "(not set)" : portal.Value.CaBaseUrl,
             mail.IsConfigured ? $"{mail.Host}:{mail.Port}, from {mail.FromAddress}" : "Not set up: no account mail is sent",
             StaffMfa.IsRequired(configuration, environment),
-            configuration["ApiAccess:Issuer"] is { Length: > 0 } issuer ? issuer : "The address each request arrives on",
+            PublicAddress.Issuer(configuration)?.AbsoluteUri ?? "The address each request arrives on",
             limits.Value,
             ReadSignIn(provider.Value),
             accounts, staff, staffWithout, requests, pendingClients, approvedClients, issued,

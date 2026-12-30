@@ -54,6 +54,7 @@ public sealed class PortalApp : IAsyncLifetime
         // variables, as a deployment's would.
         Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Production");
         Environment.SetEnvironmentVariable("ConnectionStrings__PortalDb", _postgres.GetConnectionString());
+        Environment.SetEnvironmentVariable("Portal__PublicUrl", "https://localhost");
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", BootstrapAdmin);
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Password", Password);
         // A saved sign-in provider is taken up when a portal starts and when it is saved there, never by this

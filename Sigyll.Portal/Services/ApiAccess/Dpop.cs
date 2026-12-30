@@ -52,13 +52,13 @@ public static class Dpop
 
     /// <summary>
     /// The address a proof for this request must name (<c>htu</c>): the request's own, on the portal's public
-    /// address when <c>ApiAccess:Issuer</c> sets one. Query and fragment are not part of it.
+    /// address when one is set (<see cref="PublicAddress"/>). Query and fragment are not part of it.
     /// </summary>
     public static Uri RequestUrl(HttpRequest request, IConfiguration configuration)
     {
         var path = request.PathBase.Add(request.Path).Value;
-        return configuration["ApiAccess:Issuer"] is { Length: > 0 } issuer
-            ? new Uri(new Uri(issuer), path)
+        return PublicAddress.Issuer(configuration) is { } issuer
+            ? new Uri(issuer, path)
             : new Uri($"{request.Scheme}://{request.Host}{path}");
     }
 

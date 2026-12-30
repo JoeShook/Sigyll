@@ -188,6 +188,23 @@ public class ApiAccessTests(PortalApp app)
     }
 
     [Fact]
+    public async Task ARequestThatNamesAnotherHost_DoesNotMakeThatHostTheAudience()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var client = await RegisterAsync(TestKeys.Certificate(key), approve: true);
+        using var http = app.Factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://another.example"), AllowAutoRedirect = false, HandleCookies = false,
+        });
+        const string there = "https://another.example/connect/token";
+
+        // What an app signed for someone else is no use here, and neither is a proof made for them.
+        (await TokenAsync(http, Assertion(client, key, audience: "https://another.example/"), dpop: Proof(TestDpop.Key, "POST", there))).ShouldBeRefused();
+        (await TokenAsync(http, Assertion(client, key), dpop: Proof(TestDpop.Key, "POST", there))).ShouldBeRefused();
+        (await TokenAsync(http, Assertion(client, key))).Status.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task AnExpiredAssertion_OrOneValidForTooLong_IsRefused()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);

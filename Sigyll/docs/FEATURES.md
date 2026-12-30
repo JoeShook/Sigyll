@@ -746,6 +746,10 @@ included. Some can be wrong on purpose, to show software that should refuse them
 The portal sends its account mail (confirm an email address, reset a password) through any mail server that takes
 authenticated SMTP: a mail provider's or one's own (`Sigyll.Portal/Services/Email`, MailKit).
 
+- **The portal's own address is a setting, `Portal:PublicUrl`** (such as `https://portal.example.org`), and outside
+  Development the portal does not start without it. Links in mail, the token issuer, the address of a DPoP proof and the
+  ACME server's URLs are built from it, never from the host name a request carries, which its sender chooses. Where only
+  `ApiAccess:Issuer` is set, that address is used (`PublicAddress`). In Development it may be left out
 - Settings are under `Portal:Email`: `Host`, `Port` (587), `Security` (`StartTls`, `Tls`, or `None` in Development
   only), `Username`, `Password` (from the deployment's secret store), `FromAddress`, `FromName`. They are checked at
   start-up, so a mistake stops the portal there instead of at the first message
@@ -792,7 +796,7 @@ key: a finalized order is issued by the CA through the RA API, like a request ma
 - `jwk` on newAccount only, `kid` (the account URL) everywhere else; the protected `url` must be the URL posted to
 - Nonces are random, stored in the database, expire (`Acme:NonceLifetimeMinutes`, 15) and work once, also across
   several portal instances. A missing, unknown, expired or reused nonce gets `badNonce` with a fresh nonce
-- Set `Acme:BaseUrl` to the portal's public address; without it, URLs follow each request's scheme and host
+- URLs are on the portal's public address (`Portal:PublicUrl`); `Acme:BaseUrl` sets another for ACME alone
 
 ### External Account Binding
 - Required by default (`Acme:RequireExternalAccountBinding`): a new ACME account must carry a binding (RFC 8555
@@ -1065,7 +1069,7 @@ The assertion:
   key; `kid` is the key identifier shown on the API Access page
 - `iss` and `sub` are both the `client_id`
 - `aud` is the portal's address (the issuer), for example `https://portal.example.org/`, not the token endpoint's
-  address. Behind a proxy that changes the host name, set `ApiAccess:Issuer` to the public address
+  address. The issuer is the portal's public address (`Portal:PublicUrl`), or `ApiAccess:Issuer` where that is set
 - `exp` is at most 5 minutes ahead; `jti` is required and each assertion works once
 
 The request also carries a DPoP proof (below). The answer is a standard token response: `access_token`, `token_type` `DPoP` and `expires_in` (10 minutes). There
@@ -1101,7 +1105,7 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
 - **Required**: a token request without a proof is refused, and so is a token that is not bound to a key. A portal
   that must still serve apps without DPoP sets `ApiAccess:RequireDpop` to `false`; it then gives a plain `Bearer`
   token to a request without a proof and takes it as `Authorization: Bearer`
-- Behind a proxy `htu` is checked against the public address in `ApiAccess:Issuer`
+- `htu` is checked against the issuer's address, not against the host the request names
 - A request the portal never finished answering (it was cut off, for example by a restart) is given up after 10
   minutes: it is marked failed, stops counting toward the limits, and its `Idempotency-Key` works again. Staff see it
   with a note that the CA may still have issued
