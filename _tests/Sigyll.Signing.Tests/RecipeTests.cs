@@ -169,6 +169,15 @@ public class RecipeTests
         byLabel["expired"].SubjectAltNames.Single().Value.ShouldBe("https://fhir.example.test/client/1/expired");
         byLabel["revoked"].SubjectAltNames.Single().Value.ShouldBe("https://fhir.example.test/client/1/revoked");
         byLabel["good"].SubjectAltNames.Single().Value.ShouldBe("https://fhir.example.test/client/1");
+        // An exchange purpose stays where it is read from: the label goes before a query, a fragment, or a last
+        // path segment that is a code.
+        RecipeEntryNames.Faulted("uri", "https://fhir.example.test/r4#T-TRTMNT", "expired").ShouldBe("https://fhir.example.test/r4/expired#T-TRTMNT");
+        RecipeEntryNames.Faulted("uri", "https://fhir.example.test/r4/?xp=T-TRTMNT#frag", "expired").ShouldBe("https://fhir.example.test/r4/expired?xp=T-TRTMNT#frag");
+        RecipeEntryNames.Faulted("uri", "https://fhir.example.test/r4/T-TRTMNT", "expired").ShouldBe("https://fhir.example.test/r4/expired/T-TRTMNT");
+        RecipeEntryNames.Faulted("uri", "urn:oid:1.2.3#T-TRTMNT", "expired").ShouldBe("urn:oid:1.2.3/expired#T-TRTMNT");
+        RecipeEntryNames.Faulted("uri", "https://T-HOST", "expired").ShouldBe("https://T-HOST/expired");
+        foreach (var name in new[] { "https://fhir.example.test/r4#T-TRTMNT", "https://fhir.example.test/r4/T-TRTMNT", "https://fhir.example.test/r4?xp=T-TRTMNT" })
+            ExchangePurposeSan.Extract(RecipeEntryNames.Faulted("uri", name, "expired"), "xp").ShouldBe("T-TRTMNT");
         RecipeEntryNames.Faulted("dns", "*.example.test", "expired").ShouldBe("expired.example.test");
         RecipeEntryNames.Faulted("email", "a@example.test", "expired").ShouldBe("a+expired@example.test");
         RecipeEntryNames.Faulted("npi", "1234567893", "expired").ShouldBe("1234567893");

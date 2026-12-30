@@ -490,11 +490,19 @@ public class TefcaConformanceTests
     public async Task Service_TakesTheQueryParameter_FromTheTefcaSettingsOfTheCertificatesTrustDomain()
     {
         var factory = new TestDbContextFactory();
-        var seed = await SeedAsync(factory, "UDAP Client");
+        // Issued before the trust domain followed TEFCA: with no parameter named it carries no purpose, and a
+        // client's certificate without one is not issued where TEFCA is followed.
+        var seed = await SeedAsync(factory, "UDAP Client", followsTefca: false);
         var issued = await IssueAsync(factory, seed, "https://client.example.org/fhir?configuredName=T-IAS");
         var service = new TefcaConformanceService(factory, TestOperators.Full);
 
         // Adopted, with no parameter named.
+        await using (var db = factory.CreateDbContext())
+        {
+            db.TrustDomainFrameworks.Add(new TrustDomainFramework
+                { TrustDomainId = seed.TrustDomainId, FrameworkId = TefcaFramework.FrameworkId, AdoptedBy = "test" });
+            await db.SaveChangesAsync();
+        }
         var unnamed = await service.CheckIssuedCertificateAsync(issued.EntityId!.Value);
 
         await using (var db = factory.CreateDbContext())

@@ -411,8 +411,12 @@ public class IssuanceGatePostgresTests(SigyllApp app)
         // A recipe may use the name; this order may not, whatever else it says.
         (await AskAsync(ra, IssueForClient, Asking(PurposeName))).ShouldBe((HttpStatusCode.Forbidden, "The subscriber is not authorized for exchange purpose(s): T-TRTMNT"));
 
+        // A client's certificate here carries a purpose, whatever the order says of itself.
+        (await AskAsync(ra, IssueForClient, Asking(PlainName))).Error!.ShouldStartWith(
+            "A client certificate in a trust domain that follows TEFCA carries an exchange purpose, and none of its URI names does.");
+
         // With a name it may have, the rest is not read: the trust domain's own CA signs, from now.
-        var reply = await ra.PostAsJsonAsync(IssueForClient, Asking(PlainName));
+        var reply = await ra.PostAsJsonAsync(IssueForClient, Asking(PurposeName).With("authorizedExchangePurposes", new JsonArray("T-TRTMNT")));
         reply.StatusCode.ShouldBe(HttpStatusCode.OK, await reply.Content.ReadAsStringAsync());
         using var issued = X509Certificate2.CreateFromPem((await reply.Content.ReadFromJsonAsync<ClientIssuanceApiResult>())!.CertificatePem!);
         issued.Issuer.ShouldBe($"CN={lab.RootName}");
@@ -420,7 +424,7 @@ public class IssuanceGatePostgresTests(SigyllApp app)
         (issued.NotAfter.ToUniversalTime() - issued.NotBefore.ToUniversalTime()).TotalDays.ShouldBe(90, 0.01);
         await lab.WithDbAsync(async db => (await db.AuditEvents
                 .Where(e => e.Action == AuditActions.CertificateIssued && e.Succeeded && e.Detail!.Contains(issued.SerialNumber)).SingleAsync()).Detail!
-            .ShouldContain("(route api-order; asked by API client client-1; names by the staff grant to API client client-1; exchange purposes none authorized)"));
+            .ShouldContain("(route api-order; asked by API client client-1; names by the staff grant to API client client-1; exchange purposes authorized for T-TRTMNT)"));
     }
 
     // ---- asking ----

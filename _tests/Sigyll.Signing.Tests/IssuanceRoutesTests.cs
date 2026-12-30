@@ -470,10 +470,52 @@ public partial class IssuanceRoutesTests
     [Fact]
     public async Task ThePurposeInAQueryParameter_IsNotRead_WhereTheTrustDomainsTefcaSettingsNameNone()
     {
-        await SeedAsync(tefca: true);
+        await SeedAsync(tefca: true, server: true);
 
         ToOutcome(await Core().IssueCertificateFromCsrAsync(CsrRequest(TestEvidence.StaffApproved(), "https://fhir.example.test/r4?xp=T-TRTMNT")))
             .ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryRouteThatTakesUris))]
+    public async Task WhereTefcaIsFollowed_AClientCertificate_CarriesAListedExchangePurpose_WhoeverAsks(IssuanceRoute route)
+    {
+        const string required = "A client certificate in a trust domain that follows TEFCA carries an exchange purpose, and none of its URI names does. " +
+            "Add a code such as T-TRTMNT as the fragment or the last path segment of a URI name.";
+        const string unlisted = "https://fhir.example.test/r4/T-NOTONE";
+        await SeedAsync(tefca: true);
+
+        // Authorized for everything asked, and an operator besides: it is the certificate that is wrong.
+        (await AskAsync(route, PlainName, "T-TRTMNT")).ShouldBe(new Outcome(false, true, required));
+        (await AskAsync(route, unlisted, "T-NOTONE")).ShouldBe(new Outcome(false, true,
+            "Not a TEFCA exchange purpose: T-NOTONE. A name may carry only a code on TEFCA's list."));
+        await NothingIsIssuedAsync();
+
+        (await AskAsync(route, PurposeName, "T-TRTMNT")).ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryRouteThatTakesUris))]
+    public async Task WhereTefcaIsNotFollowed_NoExchangePurposeIsAskedFor(IssuanceRoute route)
+    {
+        await SeedAsync();
+
+        (await AskAsync(route, PlainName)).ShouldBe(new Outcome(true, false, null));
+        (await AskAsync(route, "https://fhir.example.test/r4/T-NOTONE")).ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Fact]
+    public async Task ARecipesFaultyCertificate_KeepsItsExchangePurpose_AndIsHeldToTheSameRules()
+    {
+        await SeedAsync(tefca: true);
+        await SaveRecipeAsync(fault: "expired");
+
+        var run = await RunRecipeAsync(PurposeName, onlyEntry: null, "T-TRTMNT");
+
+        run.Success.ShouldBeTrue(run.Error);
+        var entry = run.Entries.ShouldHaveSingleItem();
+        entry.Certificate.Success.ShouldBeTrue(entry.Certificate.Error);
+        entry.SubjectAltNames.ShouldHaveSingleItem().Value.ShouldBe($"https://fhir.example.test/r4/{entry.Label}/T-TRTMNT");
     }
 
     // ---- what the gate leaves to an operator ----
@@ -539,7 +581,7 @@ public partial class IssuanceRoutesTests
     [Fact]
     public async Task TheAuditEntry_SaysTheRoute_WhoAsked_AndOnWhoseWordTheNamesAndPurposesWereTaken()
     {
-        await SeedAsync(tefca: true);
+        await SeedAsync(tefca: true, server: true);
         await using var db = _dbFactory.CreateDbContext();
 
         async Task ShouldSayAsync(IssuanceRoute route, string expected, bool succeeded = true, params string[] codes)
@@ -708,7 +750,11 @@ public partial class IssuanceRoutesTests
         await db.SaveChangesAsync();
     }
 
-    private async Task SeedAsync(bool tefca = false, string? queryParameter = null)
+    /// <param name="server">
+    /// The profile makes server certificates. In a trust domain that follows TEFCA a client certificate must carry
+    /// an exchange purpose, so a test about something else, with a name that carries none, asks for a server's.
+    /// </param>
+    private async Task SeedAsync(bool tefca = false, string? queryParameter = null, bool server = false)
     {
         await using (var db = _dbFactory.CreateDbContext())
         {
@@ -725,7 +771,8 @@ public partial class IssuanceRoutesTests
             };
             var client = new CertificateProfile
             {
-                PublicId = ProfileId, Name = "Client", CertificateType = CertificateType.EndEntityClient, KeyAlgorithm = "ECDSA", KeySize = 256,
+                PublicId = ProfileId, Name = "Client", KeyAlgorithm = "ECDSA", KeySize = 256,
+                CertificateType = server ? CertificateType.EndEntityServer : CertificateType.EndEntityClient,
                 EcdsaCurve = "nistP256", AllowedKeys = TestKeys.AnySigning, ValidityDays = 90, KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature,
                 AllowAutoIssue = true,
             };

@@ -189,7 +189,7 @@ public class TrustFrameworkTests
         adopted.Problems.ShouldBeEmpty();
         var tefca = adopted.Known.ShouldHaveSingleItem();
         tefca.Framework.ShouldBeOfType<TefcaFramework>();
-        tefca.Rules.Select(r => r.Id).ShouldBe(["exchange-purposes"]);
+        tefca.Rules.Select(r => r.Id).ShouldBe(["exchange-purpose-listed", "exchange-purposes", "exchange-purpose-required"]);
         adopted.SettingsOf<TefcaFrameworkSettings>("tefca").ShouldNotBeNull().ExchangePurposeQueryParameter.ShouldBe("purpose");
     }
 

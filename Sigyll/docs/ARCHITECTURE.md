@@ -141,7 +141,9 @@ hold in every trust domain, and then the rules of each framework the trust domai
 
   | Framework | Rule | What it holds every route to, where the framework is adopted |
   |---|---|---|
+  | `tefca` | `exchange-purpose-listed` | A name carries only an exchange purpose code that is on TEFCA's list (`ExchangePurposeSan.ListedCodes`), whoever asks and whatever the certificate is for |
   | `tefca` | `exchange-purposes` | A name never carries two exchange purposes that conflict and, where a subscriber is behind the order, only a code that subscriber is authorized for |
+  | `tefca` | `exchange-purpose-required` | A client certificate carries at least one exchange purpose in a URI name, whoever asks. A server certificate's name is its address and needs none |
 
 - **A refusal is told apart from a fault.** A rule's refusal comes back with `Refused` set, and the RA API answers
   403 for it and 400 for a request it could not carry out.
@@ -159,12 +161,7 @@ purposes mean nothing in another PKI. A rule of the second kind is not a column 
 a table of loose keys and values. It belongs to a **framework**: a class in the code with a permanent id, which a
 trust domain **adopts**.
 
-```
-TrustDomain 1 ──── * TrustDomainFramework            TrustFrameworks.All (in code)
-                       FrameworkId  "tefca"  ───────►  TefcaFramework : TrustFramework<TefcaFrameworkSettings>
-                       Settings     jsonb                Id, Name, Description, ConflictsWith
-                       AdoptedAt, AdoptedBy              Check(settings), Rules(settings)
-```
+The classes and tables are drawn in [Object model](#object-model-the-gate-frameworks-and-adoption).
 
 - **A framework is code.** `TrustFramework` (`Sigyll.Common/Services/Frameworks`) has an id that never changes
   (lowercase, such as `tefca`), a name and description for the editor, the ids of frameworks it cannot be adopted
@@ -211,6 +208,153 @@ TrustDomain 1 ──── * TrustDomainFramework            TrustFrameworks.All
   `TrustFrameworks.All`, and name in `ConflictsWith` any it cannot live with. If it has settings an operator
   edits, add their fields to `TrustDomainFrameworksSection.razor` (the "Frameworks" section of the trust domain
   editor). No table changes. Never reuse or change an id: rows, exports and the portal's catalogue refer to it.
+
+### Object model: the gate, frameworks and adoption
+
+The classes behind the two sections above, and how an order travels through them. GitHub draws the diagram from
+the text below; change the text when a class changes. `TypedTrustFramework<TSettings>` in the drawing is the class
+`TrustFramework<TSettings>`.
+
+```mermaid
+classDiagram
+    direction TB
+
+    class CertificateIssuanceService {
+        IssueCertificateAsync(request)
+        IssueCertificateFromCsrAsync(request)
+        -RefusalInAsync(...)
+    }
+    class IssuanceGate {
+        <<static>>
+        Rules : IssuanceRule[]
+        AllRules : IssuanceRule[]
+        RulesFor(facts) IssuanceRule[]
+        Refusal(facts) FirstRuleThatFails
+    }
+    class IssuanceRule {
+        Id : string
+        Says : string
+        Refusal(facts) string?
+    }
+    class IssuanceFacts {
+        Evidence
+        TrustDomain
+        Profile
+        SubjectAltNames
+        Subject, NotBefore, NotAfter
+        Frameworks
+    }
+    class IssuanceEvidence {
+        Route : IssuanceRoute
+        Requester : string
+        Names : NameAuthority
+        Purposes : PurposeAuthority
+    }
+    class IssuanceRoute {
+        <<enumeration>>
+        Operator
+        PortalRequest
+        Acme
+        ApiOrder
+        ApiRenewal
+        Recipe
+    }
+    class AdoptedFrameworks {
+        LoadAsync(db, trustDomainId)$
+        Known : AdoptedFramework[]
+        Problems : string[]
+        SettingsOf~T~(frameworkId)
+    }
+    class AdoptedFramework {
+        Framework : TrustFramework
+        Settings : object
+        Rules : IssuanceRule[]
+    }
+    class TrustFrameworks {
+        <<registry>>
+        All : TrustFramework[]
+        Find(id)
+        Conflict(framework, adopted)
+    }
+    class TrustFramework {
+        <<abstract>>
+        Id : string
+        Name, Description
+        ConflictsWith : string[]
+        ReadSettings(json)
+        Rules(settings) IssuanceRule[]
+    }
+    class TypedTrustFramework~TSettings~ {
+        <<abstract>>
+        #Check(settings) string?
+        #Rules(settings) IssuanceRule[]
+    }
+    class TefcaFramework {
+        Id : tefca
+        rule exchange-purpose-listed
+        rule exchange-purposes
+        rule exchange-purpose-required
+    }
+    class TefcaFrameworkSettings {
+        ExchangePurposeQueryParameter : string?
+    }
+    class TrustDomain {
+        <<table>>
+        PublicId, Name, Enabled
+    }
+    class TrustDomainFramework {
+        <<table>>
+        FrameworkId : string
+        Settings : jsonb
+        AdoptedAt, AdoptedBy
+    }
+    class TrustDomainService {
+        SetFrameworksAsync(trustDomainId, frameworks)
+    }
+
+    CertificateIssuanceService ..> IssuanceFacts : builds
+    CertificateIssuanceService ..> IssuanceGate : asks before signing
+    IssuanceGate o-- IssuanceRule : core rules
+    IssuanceGate ..> IssuanceFacts : reads
+    IssuanceFacts *-- IssuanceEvidence
+    IssuanceFacts *-- AdoptedFrameworks
+    IssuanceFacts --> TrustDomain
+    IssuanceEvidence --> IssuanceRoute
+    AdoptedFrameworks *-- AdoptedFramework
+    AdoptedFramework --> TrustFramework
+    AdoptedFramework o-- IssuanceRule : framework rules with this trust domain settings
+    AdoptedFrameworks ..> TrustDomainFramework : loaded from
+    AdoptedFrameworks ..> TrustFrameworks : finds each id in
+    TrustFrameworks o-- TrustFramework
+    TrustFramework <|-- TypedTrustFramework
+    TypedTrustFramework <|-- TefcaFramework
+    TefcaFramework ..> TefcaFrameworkSettings : settings
+    TrustDomain "1" *-- "*" TrustDomainFramework : adopts
+    TrustDomainService ..> TrustDomainFramework : writes and audits
+```
+
+| Class | File | What it is |
+|---|---|---|
+| `CertificateIssuanceService` | `Sigyll.Common/Services/CertificateIssuanceService.cs` | The core every route ends in. Builds the facts, loads the trust domain's frameworks, asks the gate, then signs |
+| `IssuanceGate`, `IssuanceFacts`, `IssuanceRule` | `Sigyll.Common/Services/Issuance/IssuanceGate.cs` | The one list of rules, what a rule is told, and what a rule is |
+| `IssuanceEvidence`, `IssuanceRoute`, `NameAuthority`, `PurposeAuthority` | `Sigyll.Common/Services/Issuance/IssuanceEvidence.cs` | What stands behind an order: the route, who asked, and on whose word its names and purposes are taken |
+| `TrustFramework`, `TrustFramework<TSettings>` | `Sigyll.Common/Services/Frameworks/TrustFramework.cs` | The base of every framework: a permanent id, typed settings, and the rules it adds |
+| `TrustFrameworks` | `Sigyll.Common/Services/Frameworks/TrustFrameworks.cs` | The registry: every framework there is, in the order their rules run |
+| `TefcaFramework` | `Sigyll.Common/Services/Frameworks/TefcaFramework.cs` | The first framework, and its rules |
+| `TefcaFrameworkSettings` | `Sigyll.Contracts/TrustFrameworks.cs` | TEFCA's settings, in the contracts so the portal reads the same class |
+| `AdoptedFrameworks`, `AdoptedFramework` | `Sigyll.Common/Services/Frameworks/AdoptedFrameworks.cs` | What one trust domain adopted, as the gate is told it |
+| `TrustDomainFramework` | `Sigyll.Common/Data/Entities` (table `TrustDomainFrameworks`) | One row for each framework a trust domain adopted, with its settings |
+| `TrustDomainService.SetFrameworksAsync` | `Sigyll.Common/Services/TrustDomainService.cs` | The only writer of those rows; the editor's section is `TrustDomainFrameworksSection.razor` |
+
+Where a new thing goes:
+
+- **A rule for every trust domain:** a line in `IssuanceGate.Rules`.
+- **A rule for one community:** a line in that framework's `Rules(settings)`.
+- **A new community:** a new `TrustFramework<TSettings>` class, added to `TrustFrameworks.All`.
+- **A new way to ask for a certificate:** a member of `IssuanceRoute`, and a line in `evidence-fits-route`.
+
+Each of these fails `IssuanceRuleByRouteTests` until the new rule is shown to refuse on every route, so a rule
+cannot hold on one route and be missing on another.
 
 ### Published addresses belong to the CA
 

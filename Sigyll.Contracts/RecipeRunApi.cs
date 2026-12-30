@@ -148,24 +148,44 @@ public class RecipeRunEntryResult
 /// <summary>
 /// The names a recipe's certificates get. A certificate that is expected to work carries the names the client
 /// sent. One that is wrong on purpose carries those names with its entry's label added, so the name itself says
-/// which certificate it is and nobody mistakes it for a good one. A URI gains a last path segment and a DNS name
+/// which certificate it is and nobody mistakes it for a good one. A URI gains a path segment and a DNS name
 /// a first label, so the name stays inside whatever the client is allowed to ask for. The CA makes the names and
 /// the portal describes them from this one place.
+/// <para>
+/// In a URI the label goes at the end of the path: before a query or fragment, and before a last path segment
+/// that is an exchange purpose code. An exchange purpose the name carries is then still read from it, so a
+/// certificate that is wrong on purpose is held to the same exchange purpose rules as a good one.
+/// </para>
 /// </summary>
 public static class RecipeEntryNames
 {
     /// <summary>The name a faulted entry labelled <paramref name="label"/> gets in place of <paramref name="value"/>.</summary>
     public static string Faulted(string type, string value, string label) => type.Trim().ToLowerInvariant() switch
     {
-        "uri" => value.TrimEnd('/') + "/" + label,
+        "uri" => FaultedUri(value, label),
         "dns" => label + "." + value.TrimStart('*', '.'),
         "email" when value.IndexOf('@') is > 0 and var at => value[..at] + "+" + label + value[at..],
         _ => value,
     };
 
+    private static string FaultedUri(string value, string label)
+    {
+        // Split by hand, as ExchangePurposeSan reads a name: nothing is decoded or normalized.
+        var cut = value.IndexOfAny(['?', '#']);
+        var path = cut >= 0 ? value[..cut] : value;
+        var rest = cut >= 0 ? value[cut..] : "";
+
+        var slash = path.LastIndexOf('/');
+        // A '/' of the "//" before the authority starts no path segment.
+        if (slash > 0 && path[slash - 1] != '/' && ExchangePurposeSan.IsCode(path[(slash + 1)..]))
+            return path[..slash].TrimEnd('/') + "/" + label + path[slash..] + rest;
+        return path.TrimEnd('/') + "/" + label + rest;
+    }
+
     /// <summary>
     /// How a faulted entry's name is made from the one sent, by type, for showing before a run:
-    /// <c>{name}</c> stands for the name sent. Types not listed are used as sent.
+    /// <c>{name}</c> stands for the name sent. Types not listed are used as sent. For a URI, <c>{name}</c> is its
+    /// path: a query, a fragment, or a last path segment that is an exchange purpose code stays after the label.
     /// </summary>
     public static IReadOnlyDictionary<string, string> FaultedPatterns(string label) => new Dictionary<string, string>
     {

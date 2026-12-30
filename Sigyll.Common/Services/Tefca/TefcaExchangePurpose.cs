@@ -25,14 +25,7 @@ internal static class TefcaExchangePurpose
     public const string CodeSystemOid = "2.16.840.1.113883.3.7204.1.5.2.1";
 
     /// <summary>The authorized XP codes (Exchange Purposes (XPs) SOP v5.1, Table 1).</summary>
-    public static readonly IReadOnlySet<string> Codes = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "T-TREAT", "T-TRTMNT", "T-PYMNT",
-        "T-HCO", "T-HCO-CC", "T-HCO-HED", "T-HCO-QAI", "T-HCO-POP", "T-HCO-PTSAFETY", "T-HCO-PERF",
-        "T-PH", "T-PH-ECR", "T-PH-ELR",
-        "T-IAS",
-        "T-GOVDTRM", "T-GOVDTRM-SSD", "T-GOVDTRM-ACP",
-    };
+    public static IReadOnlySet<string> Codes => Sigyll.Contracts.ExchangePurposeSan.ListedCodes;
 
     /// <summary>Where in a SAN URI an exchange purpose code was found.</summary>
     public enum SanForm

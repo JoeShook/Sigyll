@@ -67,6 +67,22 @@ public static partial class ExchangePurposeSan
     /// <summary>True when <paramref name="value"/> is exactly an exchange purpose code.</summary>
     public static bool IsCode(string? value) => value is not null && CodePattern().IsMatch(value);
 
+    /// <summary>
+    /// The exchange purpose codes TEFCA lists (Exchange Purposes (XPs) SOP v5.1, Table 1). <see cref="IsCode"/>
+    /// says what reads as a code; this says which codes there are. A certificate is issued only for these.
+    /// </summary>
+    public static IReadOnlySet<string> ListedCodes { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "T-TREAT", "T-TRTMNT", "T-PYMNT",
+        "T-HCO", "T-HCO-CC", "T-HCO-HED", "T-HCO-QAI", "T-HCO-POP", "T-HCO-PTSAFETY", "T-HCO-PERF",
+        "T-PH", "T-PH-ECR", "T-PH-ELR",
+        "T-IAS",
+        "T-GOVDTRM", "T-GOVDTRM-SSD", "T-GOVDTRM-ACP",
+    };
+
+    /// <summary>True when <paramref name="code"/> is one of <see cref="ListedCodes"/>, exactly.</summary>
+    public static bool IsListed(string? code) => code is not null && ListedCodes.Contains(code);
+
     /// <summary>A code typed by a person, with surrounding white space removed, or null when it isn't a code.</summary>
     public static string? Normalize(string? code) => code?.Trim() is { } trimmed && IsCode(trimmed) ? trimmed : null;
 
