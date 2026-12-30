@@ -283,7 +283,7 @@ public static class ApiCertificateEndpoints
     private static ApiCertificateRecipe? Recipe(ApiCertificate c) => c.RecipeRunId is { } run
         ? new ApiCertificateRecipe
         {
-            RunId = run.ToString(CultureInfo.InvariantCulture), Label = c.RecipeLabel, Fault = c.RecipeFault,
+            RunId = run.ToString(CultureInfo.InvariantCulture), EntryId = c.RecipeEntryId, Label = c.RecipeLabel, Fault = c.RecipeFault,
             Version = c.RecipeVersion, Fingerprint = c.RecipeFingerprint,
         }
         : null;

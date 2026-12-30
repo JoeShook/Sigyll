@@ -110,9 +110,9 @@ public class ApiRenewalTests(PortalApp app)
         var renewed = await client.PostAsync(Renew(serial), new { p12Password = Password });
         renewed.Status.ShouldBe(HttpStatusCode.Created, renewed.Body);
 
-        // One certificate, asked of the CA by its label, with the names and subject of the one it replaces.
+        // One certificate, asked of the CA by its entry's id, with the names and subject of the one it replaces.
         var asked = host.Ca.RecipeRuns.Last();
-        asked.OnlyLabel.ShouldBe("good-ec");
+        (asked.OnlyEntryId, asked.EntryIds, asked.OnlyLabel).ShouldBe((FakeIssuingCa.EntryId("good-ec"), null, null));
         asked.RequestedSans.Select(s => s.Value).ShouldBe([Name]);
         asked.Subject!.CommonName.ShouldBe("Renewal test");
         asked.RequesterRef.ShouldBe("someone@example.test");
@@ -125,12 +125,14 @@ public class ApiRenewalTests(PortalApp app)
         renewed.Json.GetProperty("subjectAltNames")[0].GetProperty("value").GetString().ShouldBe(Name);
         var recipe = renewed.Json.GetProperty("recipe");
         recipe.GetProperty("runId").GetString().ShouldBe(manifest.GetProperty("runId").GetString());
+        recipe.GetProperty("entryId").GetString().ShouldBe(FakeIssuingCa.EntryId("good-ec"));
         recipe.GetProperty("label").GetString().ShouldBe("good-ec");
         recipe.GetProperty("version").GetInt32().ShouldBe(2);
         recipe.GetProperty("fingerprint").GetString().ShouldNotBe(old.GetProperty("fingerprint").GetString());
 
         // The same certificate as a run's manifest would give it, and its P12 opens under the password sent.
         var entry = renewed.Json.GetProperty("recipeEntry");
+        entry.GetProperty("id").GetString().ShouldBe(FakeIssuingCa.EntryId("good-ec"));
         entry.GetProperty("label").GetString().ShouldBe("good-ec");
         entry.GetProperty("expectedToWork").GetBoolean().ShouldBeTrue();
         entry.GetProperty("serialNumber").GetString().ShouldBe(renewed.Text("serialNumber"));
@@ -225,6 +227,84 @@ public class ApiRenewalTests(PortalApp app)
             await db.SaveChangesAsync();
         });
         (await client.PostAsync(Renew(serial), new { p12Password = Password })).ShouldBeProblem(HttpStatusCode.Forbidden, "not-granted");
+        host.Ca.RecipeRuns.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task ARelabelledEntry_StillRenewsItsCertificates_AndTheLabelItHadLeadsNowhere()
+    {
+        await using var host = new ApiIssuanceHost(app);
+        var client = await RecipeClientAsync(host);
+        var (manifest, made) = await RunAsync(client);
+        string SerialOf(string label) => made[label].GetProperty("serialNumber").GetString()!;
+
+        // One entry is relabelled and another takes the label it had; a third goes, and a new one takes its label.
+        await host.CaChangesRecipeAsync(TestSetId, recipe =>
+        {
+            recipe.Entries.Single(e => e.Label == "revoked").Label = "withdrawn";
+            recipe.Entries.Single(e => e.Label == "good-rsa").Label = "revoked";
+            recipe.Entries.Single(e => e.Label == "expired").Id = "rce_another";
+        });
+
+        var renewed = await client.PostAsync(Renew(SerialOf("revoked")), new { p12Password = Password });
+        renewed.Status.ShouldBe(HttpStatusCode.Created, renewed.Body);
+        host.Ca.RecipeRuns.Last().OnlyEntryId.ShouldBe(FakeIssuingCa.EntryId("revoked"));
+        // The entry it was made from, under the label it has now; the certificate's names are the ones it had.
+        var recipe = renewed.Json.GetProperty("recipe");
+        (recipe.GetProperty("entryId").GetString(), recipe.GetProperty("label").GetString(), recipe.GetProperty("fault").GetString())
+            .ShouldBe((FakeIssuingCa.EntryId("revoked"), "withdrawn", "revoked"));
+        recipe.GetProperty("runId").GetString().ShouldBe(manifest.GetProperty("runId").GetString());
+        renewed.Json.GetProperty("subjectAltNames")[0].GetProperty("value").GetString().ShouldBe(Name + "/revoked");
+        var entry = renewed.Json.GetProperty("recipeEntry");
+        (entry.GetProperty("id").GetString(), entry.GetProperty("label").GetString()).ShouldBe((FakeIssuingCa.EntryId("revoked"), "withdrawn"));
+        // The one it replaces keeps what the entry was called when it was made.
+        (await client.GetAsync($"/api/v1/certificates/{SerialOf("revoked")}")).Json.GetProperty("recipe").GetProperty("label").GetString().ShouldBe("revoked");
+
+        // The entry that has the label now is another one, so there is nothing to renew this certificate from.
+        (await client.PostAsync(Renew(SerialOf("expired")), new { p12Password = Password })).ShouldBeProblem(HttpStatusCode.Conflict, "entry-gone")
+            .Text("detail")!.ShouldContain("('expired')");
+        host.Ca.RecipeRuns.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task ACertificateFromBeforeEntryIds_IsFoundByItsLabelOnce_AndWhatReplacesItHasTheId()
+    {
+        await using var host = new ApiIssuanceHost(app);
+        var client = await RecipeClientAsync(host);
+        var (_, made) = await RunAsync(client);
+        var serial = made["good-ec"].GetProperty("serialNumber").GetString()!;
+        await host.WithAsync<PortalDbContext>(db => db.ApiCertificates.Where(c => c.ApiClientId == client.Client.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(c => c.RecipeEntryId, (string?)null)));
+        var before = (await client.GetAsync($"/api/v1/certificates/{serial}")).Json.GetProperty("recipe");
+        before.GetProperty("entryId").ValueKind.ShouldBe(JsonValueKind.Null);
+        before.GetProperty("label").GetString().ShouldBe("good-ec");
+
+        var renewed = await client.PostAsync(Renew(serial), new { p12Password = Password });
+        renewed.Status.ShouldBe(HttpStatusCode.Created, renewed.Body);
+        renewed.Json.GetProperty("recipe").GetProperty("entryId").GetString().ShouldBe(FakeIssuingCa.EntryId("good-ec"));
+
+        // From here the label may change: the new certificate is renewed by the id, the old one has nothing to go by.
+        await host.CaChangesRecipeAsync(TestSetId, recipe => recipe.Entries.Single(e => e.Label == "good-ec").Label = "good-p256");
+        var again = await client.PostAsync(Renew(renewed.Text("serialNumber")!), new { p12Password = Password });
+        again.Status.ShouldBe(HttpStatusCode.Created, again.Body);
+        again.Json.GetProperty("recipe").GetProperty("label").GetString().ShouldBe("good-p256");
+        (await client.PostAsync(Renew(serial), new { p12Password = Password })).ShouldBeProblem(HttpStatusCode.Conflict, "entry-gone");
+    }
+
+    [Fact]
+    public async Task ACaThatGivesEntriesNoIds_IsNotAskedToRenewOne_AndTheEntryIsNotSaidToBeGone()
+    {
+        await using var host = new ApiIssuanceHost(app);
+        var client = await RecipeClientAsync(host);
+        var (_, made) = await RunAsync(client);
+        await host.WithAsync<PortalDbContext>(db => db.ApiCertificates.Where(c => c.ApiClientId == client.Client.Id && c.RecipeLabel == "good-rsa")
+            .ExecuteUpdateAsync(set => set.SetProperty(c => c.RecipeEntryId, (string?)null)));
+        await host.CaChangesRecipeAsync(TestSetId, recipe => recipe.Entries.ForEach(e => e.Id = null));
+
+        // One with an id on record, as when the CA is put back to an older version, and one without.
+        foreach (var label in new[] { "good-ec", "good-rsa" })
+            (await client.PostAsync(Renew(made[label].GetProperty("serialNumber").GetString()!), new { p12Password = Password }))
+                .ShouldBeProblem(HttpStatusCode.BadRequest, "issuance-refused").Text("detail").ShouldBe("The CA is older than the portal. Nothing was issued.");
         host.Ca.RecipeRuns.Count.ShouldBe(1);
     }
 

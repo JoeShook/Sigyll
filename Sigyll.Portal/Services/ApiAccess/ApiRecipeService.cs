@@ -41,6 +41,13 @@ public sealed class RecipeRunOrder
 
     /// <summary>The subject for every certificate of the run. Left out: CN = the first name of each.</summary>
     public ClientSubject? Subject { get; set; }
+
+    /// <summary>
+    /// Left out: every certificate of the recipe is made. Given: only the entries with these ids (<c>rce_...</c>,
+    /// from <c>GET /api/v1/recipes</c>) are made, each once, so a set gains what was added to the recipe after
+    /// it was made.
+    /// </summary>
+    public List<string>? EntryIds { get; set; }
 }
 
 /// <summary>What is deliberately wrong with a recipe's certificate: a code that does not change, and a sentence for people.</summary>
@@ -51,7 +58,13 @@ public sealed record RecipeFaultView(string Code, string Description);
 /// <summary>One certificate of a recipe as a client is told about it, before a run and in a run's manifest.</summary>
 public record RecipeCertificateView
 {
-    /// <summary>The certificate's name in the recipe: lowercase letters, digits and hyphens. It does not change when the certificate is renewed.</summary>
+    /// <summary>
+    /// The entry's id (<c>rce_...</c>). It stays with the entry through every edit, its label included, and is
+    /// never given to another: keep it with the certificate. Null only from a CA older than entry ids.
+    /// </summary>
+    public string? Id { get; init; }
+
+    /// <summary>The certificate's name in the recipe: lowercase letters, digits and hyphens. For people and file names: it can be edited at the CA, so refer to the entry by <c>id</c>.</summary>
     public required string Label { get; init; }
 
     /// <summary>What the certificate is for, in the words of whoever wrote the recipe.</summary>
@@ -183,7 +196,7 @@ public sealed record RecipeManifest
     /// <summary>Whether each P12 holds the root certificate as well as the issuing CAs.</summary>
     public bool P12IncludesRoot { get; init; }
 
-    /// <summary>Every certificate of the recipe, in the recipe's order, made or not.</summary>
+    /// <summary>Every certificate the run was asked for (all of the recipe's, unless the run named some), in the recipe's order, made or not.</summary>
     public required IReadOnlyList<RecipeManifestCertificate> Certificates { get; init; }
 }
 
@@ -327,6 +340,17 @@ public class ApiRecipeService(
         if (offered.FindRecipeById(trustDomainId, recipeId) is not var (trustDomain, recipe))
             throw new ApiProblemException(403, "recipe-not-offered", "The trust domain does not offer this recipe.",
                 "GET /api/v1/recipes lists the recipes the client may run.");
+        if (order.EntryIds is { } wanted)
+        {
+            // A CA that gives its entries no id does not know how to make some alone: asked, it would make them all.
+            if (recipe.Entries.Any(e => e.Id is null))
+                throw new ApiProblemException(400, "issuance-refused", "The CA cannot make some of a recipe's certificates yet.",
+                    "The CA is older than the portal. Nothing was issued.");
+            var unknown = wanted.Where(id => recipe.Entries.All(e => e.Id != id)).ToList();
+            if (unknown.Count > 0)
+                throw Invalid($"entryIds names {string.Join(", ", unknown.Select(id => $"'{id}'"))}, which recipe '{recipe.Name}' does not have. " +
+                    "GET /api/v1/recipes gives the id of each certificate the recipe makes.");
+        }
         if (!trustDomain.ApiSoftwareP12)
             throw new ApiProblemException(403, "server-made-key-not-allowed", "This trust domain does not make keys for API clients.",
                 "A recipe makes every key, so it cannot be run here.");
@@ -347,7 +371,7 @@ public class ApiRecipeService(
             RecipeName = recipe.Name,
             Requester = ApiIssuanceService.Clean(order.Requester),
             Status = ApiRecipeRunStatus.Pending,
-            Asked = recipe.Entries.Count,
+            Asked = order.EntryIds?.Count ?? recipe.Entries.Count,
             RecipeVersion = recipe.Version > 0 ? recipe.Version : null,
             IdempotencyKey = idempotencyKey,
             RequestHash = requestHash,
@@ -378,6 +402,7 @@ public class ApiRecipeService(
                 P12Password = order.P12Password,
                 Subject = order.Subject,
                 RequestedSans = sans,
+                EntryIds = order.EntryIds,
             }, CancellationToken.None);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
@@ -441,7 +466,8 @@ public class ApiRecipeService(
         var madeLabels = certificates.Where(c => c.Status != "failed")
             .Select(c => $"'{c.Label}' {c.SerialNumber}{(c.Status == "revoked" ? " (revoked)" : "")}").ToList();
         await Audit(scope).RecordAsync(client.ClientId, PortalAuditActions.ApiRecipeRun, await OwnerAsync(db, client.OwnerUserId),
-            $"API client {clientRef} ran recipe '{run.RecipeName}' in '{run.TrustDomainName}' (run {run.Id}). " +
+            $"API client {clientRef} ran recipe '{run.RecipeName}' in '{run.TrustDomainName}' (run {run.Id})" +
+            (order.EntryIds is null ? ". " : $", for {order.EntryIds.Count} of its {recipe.Entries.Count} certificate(s). ") +
             $"Made {run.Made} of {run.Asked}, each with a key made by the CA, returned as P12s in a zip" +
             (madeLabels.Count > 0 ? $": {string.Join(", ", madeLabels)}." : ".") +
             (failures.Count > 0 ? $" Failed: {string.Join(" ", failures)}" : "") +
@@ -481,9 +507,9 @@ public class ApiRecipeService(
 
     /// <summary>What the recipe says of the entry the CA answered for; made up from the answer when the catalog no longer has it.</summary>
     internal static RecipeCertificateView Described(RecipeRunEntryResult entry, CatalogRecipe recipe, CatalogResponse offered) =>
-        View(recipe.Entries.FirstOrDefault(e => e.Label == entry.Label) ?? new CatalogRecipeEntry
+        View(recipe.Entries.FirstOrDefault(e => entry.EntryId is null ? e.Label == entry.Label : e.Id == entry.EntryId) ?? new CatalogRecipeEntry
         {
-            Label = entry.Label, Description = entry.Description, ProfileId = entry.ProfileId, ProfileName = entry.ProfileName,
+            Id = entry.EntryId, Label = entry.Label, Description = entry.Description, ProfileId = entry.ProfileId, ProfileName = entry.ProfileName,
             KeyAlgorithm = entry.Certificate.KeyAlgorithm ?? "", Fault = entry.Fault,
         }, offered);
 
@@ -511,6 +537,7 @@ public class ApiRecipeService(
         record.RevokedAt = revoked ? entry.RevokedAt : null;
         record.RevokedBy = revoked ? $"recipe '{recipeName}'" : null;
         record.RevocationReason = revoked ? entry.RevocationReason : null;
+        record.RecipeEntryId = entry.EntryId;
         record.RecipeLabel = entry.Label;
         record.RecipeFault = entry.Fault;
         record.RecipeVersion = recipeVersion;
@@ -525,6 +552,7 @@ public class ApiRecipeService(
         var revoked = made && entry.RevokedAt is not null;
         return new RecipeManifestCertificate
         {
+            Id = entry.EntryId ?? described.Id,
             Label = entry.Label,
             Description = entry.Description,
             ProfileId = entry.ProfileId ?? described.ProfileId,
@@ -566,6 +594,7 @@ public class ApiRecipeService(
         return new ApiRecipeCertificate
         {
             FileName = FileName(entry.Label),
+            Id = entry.Id,
             Label = entry.Label,
             Description = entry.Description,
             ProfileId = profile?.Id,
@@ -633,6 +662,9 @@ public class ApiRecipeService(
         if (order.SubjectAltNames.Any(s => s is null || string.IsNullOrWhiteSpace(s.Type) || string.IsNullOrWhiteSpace(s.Value) || s.Value.Length > 2000))
             throw Invalid("Each of subjectAltNames needs a type (uri, dns, email, ip or npi) and a value.");
         if (order.Requester is { Length: > 256 }) throw Invalid("requester can be at most 256 characters.");
+        if (order.EntryIds is { } entryIds
+            && (entryIds.Count == 0 || entryIds.Any(string.IsNullOrWhiteSpace) || entryIds.Distinct(StringComparer.Ordinal).Count() != entryIds.Count))
+            throw Invalid("entryIds, when sent, names at least one of the recipe's certificates by id, each once. Leave it out to make them all.");
         // Always the client's own, one for every P12 of the run: the portal never makes up a password and never keeps one.
         if (string.IsNullOrEmpty(order.P12Password))
             throw Invalid("p12Password is required.");
@@ -648,6 +680,10 @@ public class ApiRecipeService(
         {
             order.TrustDomainId, order.RecipeId, order.SubjectAltNames, order.Requester, order.Subject,
         }, Json);
+        // Added only when sent: a run of the whole recipe is the same request as before there were entry ids, so a
+        // repeat of one made just before the upgrade is still known for what it is.
+        if (order.EntryIds is not null)
+            canonical += JsonSerializer.Serialize(order.EntryIds, Json);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 

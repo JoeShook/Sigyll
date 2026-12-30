@@ -120,10 +120,18 @@ public class ApiRenewalService(
             if (found.Version == 0)
                 throw new ApiProblemException(400, "issuance-refused", "The CA cannot renew one certificate of a recipe yet.",
                     "The CA is older than the portal. Nothing was issued.");
+            // Nor does one that gives entries no id. Asked first: by id, every entry of such a CA would seem to be gone.
+            if (found.Entries.Any(e => e.Id is null))
+                throw new ApiProblemException(400, "issuance-refused", "The CA cannot renew one certificate of a recipe yet.",
+                    "The CA is older than the portal. Nothing was issued.");
             (trustDomain, recipe) = (recipeTrustDomain, found);
-            entry = recipe.Entries.FirstOrDefault(e => e.Label == old.RecipeLabel)
+            // By the entry's id, whatever it is labelled now. A certificate made before entries had ids is found by
+            // the label it was made under, once: what replaces it keeps the id.
+            entry = (old.RecipeEntryId is { } entryId
+                    ? recipe.Entries.FirstOrDefault(e => e.Id == entryId)
+                    : recipe.Entries.FirstOrDefault(e => e.Label == old.RecipeLabel))
                 ?? throw new ApiProblemException(409, "entry-gone", "The recipe no longer makes this certificate.",
-                    $"Recipe '{recipe.Name}' has no certificate labelled '{old.RecipeLabel}' any more, so there is nothing to renew it from. " +
+                    $"Recipe '{recipe.Name}' no longer makes the certificate this one was made as ('{old.RecipeLabel}'), so there is nothing to renew it from. " +
                     "GET /api/v1/recipes lists what the recipe makes now.");
         }
         else
@@ -166,7 +174,8 @@ public class ApiRenewalService(
             CreatedAt = now,
             ReplacesSerialNumber = old.SerialNumber,
             RecipeRunId = old.RecipeRunId,
-            RecipeLabel = old.RecipeLabel,
+            RecipeEntryId = entry?.Id,
+            RecipeLabel = entry?.Label ?? old.RecipeLabel,
             RecipeFault = entry?.Fault,
         };
         db.ApiCertificates.Add(record);
@@ -198,11 +207,11 @@ public class ApiRenewalService(
                     P12Password = renewal.P12Password,
                     Subject = subject,
                     RequestedSans = sans,
-                    OnlyLabel = old.RecipeLabel,
+                    OnlyEntryId = entry!.Id,
                 }, CancellationToken.None);
                 // Exactly the one entry asked for: a CA that does not know how to make one alone answers with them all.
                 var made = result.Success && result.Entries.Count == 1 ? result.Entries[0] : null;
-                if (made is null || made.Label != old.RecipeLabel || !ApiRecipeService.Made(made))
+                if (made is null || made.EntryId != entry.Id || !ApiRecipeService.Made(made))
                 {
                     var reason = !result.Success ? result.Error ?? "The CA did not renew the certificate."
                         : made is null ? "The CA does not renew one certificate of a recipe yet."

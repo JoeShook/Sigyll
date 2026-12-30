@@ -100,6 +100,6 @@ assuming: staff, and the CA behind the portal, can change what is offered at any
 - A field that an older portal or an older CA behind it cannot fill is present and `null`. The reference says so
   wherever it applies.
 - A route that the portal does not have yet answers `404` without a `code`. See [Errors](errors.md#a-route-that-does-not-exist).
-- A trust domain, a certificate profile and a recipe each have an id that never changes (`td_…`, `prof_…`,
-  `rcp_…`). Keep and send ids; names are for people to read and can change at the CA.
+- A trust domain, a certificate profile, a recipe and each entry of a recipe have an id that never changes (`td_…`,
+  `prof_…`, `rcp_…`, `rce_…`). Keep and send ids; names and labels are for people to read and can change at the CA.
 - The portal's own version is shown on its System page and in the [changelog](changelog.md).

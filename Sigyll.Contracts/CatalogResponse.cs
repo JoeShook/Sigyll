@@ -214,6 +214,12 @@ public class CatalogRecipe
 /// <summary>One certificate a recipe makes.</summary>
 public class CatalogRecipeEntry
 {
+    /// <summary>
+    /// The entry's id (<c>rce_...</c>): it stays with the entry through every edit, its label included, and is
+    /// never given to another. Null from a CA that predates entry ids.
+    /// </summary>
+    public string? Id { get; set; }
+
     /// <summary>The certificate's name within the recipe, and its P12's file name without the extension.</summary>
     public string Label { get; set; } = string.Empty;
 

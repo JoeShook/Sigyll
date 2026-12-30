@@ -84,7 +84,8 @@ public sealed partial class CertificateRecipeService(
 
     /// <summary>
     /// Creates the recipe (<c>Id</c> 0) or replaces the stored one and its entries. The entries are taken in the
-    /// order given.
+    /// order given. An entry that carries the <see cref="CertificateRecipeEntry.PublicId"/> of one the stored
+    /// recipe has is that entry, edited, and keeps the id; any other is new and gets an id of its own.
     /// </summary>
     /// <exception cref="RecipeException">The recipe can't be saved as it is; the message says what to change.</exception>
     public async Task<CertificateRecipe> SaveAsync(CertificateRecipe recipe, CancellationToken ct = default)
@@ -104,6 +105,12 @@ public sealed partial class CertificateRecipeService(
             throw new RecipeException($"There is already a recipe named '{name}'.");
         var profileIds = recipe.Entries.Select(e => e.CertificateProfileId).Distinct().ToList();
         var profiles = await db.CertificateProfiles.Where(p => profileIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
+
+        // The ids this recipe's entries have now: the only ones a saved entry may keep.
+        var heldIds = recipe.Id == 0
+            ? []
+            : (await db.CertificateRecipeEntries.Where(e => e.CertificateRecipeId == recipe.Id).Select(e => e.PublicId).ToListAsync(ct))
+                .ToHashSet(StringComparer.Ordinal);
 
         var entries = new List<CertificateRecipeEntry>();
         foreach (var (given, position) in recipe.Entries.Select((e, i) => (e, i)))
@@ -134,6 +141,8 @@ public sealed partial class CertificateRecipeService(
 
             entries.Add(new CertificateRecipeEntry
             {
+                // Each held id is kept once; an entry given twice is one edited and one new.
+                PublicId = given.PublicId is { } id && heldIds.Remove(id) ? id : PublicIds.New(PublicIds.RecipeEntry),
                 Position = position,
                 Label = label,
                 Description = description,
@@ -162,10 +171,10 @@ public sealed partial class CertificateRecipeService(
             // Saved as it was, it is still the same version.
             changed = stored.Name != name || stored.Description != said
                 || !stored.Entries.OrderBy(e => e.Position).Select(Said).SequenceEqual(entries.Select(Said));
+            // The old rows go and the new ones come in the one save below, so a save that fails part way loses no
+            // entry and no id. The database is told of the removals first: a label may move between entries.
             db.CertificateRecipeEntries.RemoveRange(stored.Entries);
             stored.Entries.Clear();
-            // The old rows go first: a label may move from one entry to another.
-            await db.SaveChangesAsync(ct);
         }
 
         // Renamed: everything that refers to it does so by its id, so nothing else has to change.
@@ -252,8 +261,8 @@ public sealed partial class CertificateRecipeService(
     }
 
     /// <summary>Everything an entry says, for telling whether a save changed it.</summary>
-    private static (string Label, string? Description, int ProfileId, string Key, int? ValidityDays, string? Fault) Said(
-        CertificateRecipeEntry e) => (e.Label, e.Description, e.CertificateProfileId, e.KeyAlgorithm, e.ValidityDays, e.Fault);
+    private static (string Id, string Label, string? Description, int ProfileId, string Key, int? ValidityDays, string? Fault) Said(
+        CertificateRecipeEntry e) => (e.PublicId, e.Label, e.Description, e.CertificateProfileId, e.KeyAlgorithm, e.ValidityDays, e.Fault);
 
     internal static AuditTarget Target(CertificateRecipe recipe) => new("CertificateRecipe", recipe.Id, recipe.Name);
 }

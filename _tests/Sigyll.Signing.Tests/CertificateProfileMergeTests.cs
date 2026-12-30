@@ -35,6 +35,7 @@ public class CertificateProfileMergeTests
     public async Task Merging_MovesEverythingThatUsedTheProfile_AndItsIdLeadsToTheOneThatStays()
     {
         int fromId, intoId, bothId, onlyFromId, recipeEntryId;
+        string recipeEntryPublicId;
         string fromPublicId, intoPublicId;
         await using (var db = _dbFactory.CreateDbContext())
         {
@@ -70,6 +71,7 @@ public class CertificateProfileMergeTests
             await db.SaveChangesAsync();
             (fromId, intoId, bothId, onlyFromId, recipeEntryId) = (from.Id, into.Id, both.Id, onlyFrom.Id, entry.Id);
             (fromPublicId, intoPublicId) = (from.PublicId, into.PublicId);
+            recipeEntryPublicId = entry.PublicId;
         }
 
         var preview = (await Service().PreviewAsync(fromId, intoId)).ShouldNotBeNull();
@@ -100,7 +102,8 @@ public class CertificateProfileMergeTests
         (await after.IssuedCertificates.OrderBy(c => c.Name).Select(c => new { c.Name, c.ProfileId }).ToListAsync())
             .Select(c => (c.Name, c.ProfileId)).ShouldBe([("four", null), ("one", intoId), ("three", intoId), ("two", intoId)]);
         (await after.IssuedCertificates.SingleAsync(c => c.Name == "one")).Subject.ShouldBe("CN=one", "only the profile of a certificate is touched");
-        (await after.CertificateRecipeEntries.SingleAsync(e => e.Id == recipeEntryId)).CertificateProfileId.ShouldBe(intoId);
+        var moved = await after.CertificateRecipeEntries.SingleAsync(e => e.Id == recipeEntryId);
+        (moved.CertificateProfileId, moved.PublicId).ShouldBe((intoId, recipeEntryPublicId));
         (await after.TrustDomainCertificateProfiles.Where(o => o.CertificateProfileId == intoId).Select(o => o.TrustDomainId).ToListAsync())
             .OrderBy(id => id).ShouldBe(new[] { bothId, onlyFromId }.OrderBy(id => id));
         (await after.TrustDomainCertificateProfiles.AnyAsync(o => o.CertificateProfileId == fromId)).ShouldBeFalse();

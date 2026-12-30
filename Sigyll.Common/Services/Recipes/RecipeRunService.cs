@@ -52,8 +52,16 @@ public sealed class RecipeRunService(
         $"Recipe '{recipeName}' is not offered in Trust Domain '{trustDomainName}'. Offer it in the trust domain's settings.";
 
     /// <summary>What the portal is told when the certificate it wants renewed is no longer one the recipe makes.</summary>
-    public static string NoSuchEntry(string recipeName, string label) =>
-        $"Recipe '{recipeName}' no longer makes a certificate labelled '{label}'.";
+    public static string NoSuchEntry(string recipeName, string entryId) =>
+        $"Recipe '{recipeName}' no longer makes the certificate with id '{entryId}'.";
+
+    /// <summary>What the portal is told when a run names entries the recipe does not have.</summary>
+    public static string UnknownEntries(string recipeName, IEnumerable<string> entryIds) =>
+        $"Recipe '{recipeName}' has no certificate with id {string.Join(", ", entryIds.Select(id => $"'{id}'"))}.";
+
+    /// <summary>What a portal older than entry ids is told when it asks for one certificate by its label.</summary>
+    public const string ByLabelRefused =
+        "One certificate of a recipe is asked for by its entry id (onlyEntryId), not its label. The portal is older than the CA. Nothing was issued.";
 
     public async Task<RecipeRunApiResult> RunAsync(RecipeRunApiRequest request, CancellationToken ct = default)
     {
@@ -64,6 +72,13 @@ public sealed class RecipeRunService(
         if (request.AuthorizedExchangePurposes is null)
             return RecipeRunApiResult.Failure(
                 "The run does not say which exchange purposes the client is authorized for (authorizedExchangePurposes; an empty list for none).");
+        if (request.OnlyLabel is not null)
+            return RecipeRunApiResult.Failure(ByLabelRefused);
+        if (request.OnlyEntryId is not null && request.EntryIds is not null)
+            return RecipeRunApiResult.Failure("A run names one entry to renew (onlyEntryId) or the entries to make (entryIds), not both.");
+        if (request.EntryIds is { } asked
+            && (asked.Count == 0 || asked.Any(string.IsNullOrWhiteSpace) || asked.Distinct(StringComparer.Ordinal).Count() != asked.Count))
+            return RecipeRunApiResult.Failure("entryIds names at least one entry, each once.");
         if (string.IsNullOrEmpty(request.P12Password))
             return RecipeRunApiResult.Failure("A P12 password is required: Sigyll makes the keys.");
         if (request.RequestedSans.Count == 0)
@@ -112,11 +127,19 @@ public sealed class RecipeRunService(
 
             // One certificate of a set is renewed: only its entry is made, as the recipe has it now.
             var entries = recipe.Entries;
-            if (request.OnlyLabel is { } only)
+            if (request.OnlyEntryId is { } only)
             {
-                entries = [.. recipe.Entries.Where(e => e.Label == only)];
+                entries = [.. recipe.Entries.Where(e => e.PublicId == only)];
                 if (entries.Count == 0)
                     return RecipeRunApiResult.Failure(NoSuchEntry(recipe.Name, only), refused: true);
+            }
+            // A set gains what the recipe gained: only the entries named are made, as a full run would make them.
+            else if (request.EntryIds is { } some)
+            {
+                var unknown = some.Where(id => recipe.Entries.All(e => e.PublicId != id)).ToList();
+                if (unknown.Count > 0)
+                    return RecipeRunApiResult.Failure(UnknownEntries(recipe.Name, unknown));
+                entries = [.. recipe.Entries.Where(e => some.Contains(e.PublicId, StringComparer.Ordinal))];
             }
 
             var offeredProfileIds = (await db.TrustDomainCertificateProfiles
@@ -163,7 +186,7 @@ public sealed class RecipeRunService(
 
                 // A certificate that is wrong on purpose is named for its entry, so its name says which it is.
                 // One that replaces another already has those names.
-                var names = fault is null || request.OnlyLabel is not null
+                var names = fault is null || request.OnlyEntryId is not null
                     ? own
                     : [.. own.Select(s => s with { Value = RecipeEntryNames.Faulted(WireType(s.Type), s.Value, entry.Label) })];
                 var plan = new RecipeCertificatePlan(names, entry.ValidityDays ?? profile.ValidityDays, now);
@@ -178,6 +201,7 @@ public sealed class RecipeRunService(
             var wire = plan.SubjectAltNames.Select(ToWire).ToList();
             var result = new RecipeRunEntryResult
             {
+                EntryId = entry.PublicId,
                 Label = entry.Label,
                 Description = entry.Description,
                 ProfileId = entry.CertificateProfile.PublicId,
@@ -224,7 +248,9 @@ public sealed class RecipeRunService(
         var failed = results.Where(r => !r.Certificate.Success).Select(r => $"{r.Label} ({r.Certificate.Error})").ToList();
         await _audit.RecordAsync(identity, AuditActions.RecipeRun,
             CertificateRecipeService.Target(recipe) with { TrustDomainId = trustDomain.Id },
-            (request.OnlyLabel is null ? "Run" : $"'{request.OnlyLabel}' renewed") + $" in '{trustDomain.Name}' for API client {request.ClientRef}" +
+            (request.OnlyEntryId is not null ? $"'{results[0].Label}' renewed"
+                : request.EntryIds is not null ? $"Run for {results.Count} of its {recipe.Entries.Count} certificate(s)"
+                : "Run") + $" in '{trustDomain.Name}' for API client {request.ClientRef}" +
             (string.IsNullOrWhiteSpace(request.RequesterRef) ? "" : $" (requester: {request.RequesterRef.Trim()})") +
             $". Made {made.Count} of {results.Count}" + (made.Count > 0 ? $": {string.Join(", ", made)}." : ".") +
             (failed.Count > 0 ? $" Failed: {string.Join("; ", failed)}." : ""),

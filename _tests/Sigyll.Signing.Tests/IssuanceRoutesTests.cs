@@ -172,12 +172,12 @@ public class IssuanceRoutesTests
 
         foreach (var codes in new string[][] { [], ["T-PYMNT"] })
         {
-            var refused = await RunRecipeAsync(PurposeName, onlyLabel: "client", codes);
+            var refused = await RunRecipeAsync(PurposeName, onlyEntry: "client", codes);
             (refused.Success, refused.Refused, refused.NamesRefused, refused.Error).ShouldBe((false, true, true, NotAuthorized));
         }
         await NothingIsIssuedAsync();
 
-        ToOutcome((await RunRecipeAsync(PurposeName, onlyLabel: "client", "T-TRTMNT")).Entries.ShouldHaveSingleItem().Certificate)
+        ToOutcome((await RunRecipeAsync(PurposeName, onlyEntry: "client", "T-TRTMNT")).Entries.ShouldHaveSingleItem().Certificate)
             .ShouldBe(new Outcome(true, false, null));
     }
 
@@ -555,7 +555,7 @@ public class IssuanceRoutesTests
                 return ToOutcome(await Orders().IssueAsync(order));
             case IssuanceRoute.Recipe:
                 await SaveRecipeAsync();
-                var run = await RunRecipeAsync(uri, onlyLabel: null, authorizedCodes);
+                var run = await RunRecipeAsync(uri, onlyEntry: null, authorizedCodes);
                 return run.Success ? ToOutcome(run.Entries.Single().Certificate) : new Outcome(false, run.Refused, run.Error);
             default:
                 throw new ArgumentOutOfRangeException(nameof(route), route, "Say here how a certificate is asked for by the new route.");
@@ -622,8 +622,17 @@ public class IssuanceRoutesTests
         await recipes.SetOfferedAsync(_trustDomainId, [recipe.Id]);
     }
 
-    private Task<RecipeRunApiResult> RunRecipeAsync(string uri, string? onlyLabel = null, params string[] authorizedCodes) =>
-        RunRecipeAsync(uri, r => (r.OnlyLabel, r.AuthorizedExchangePurposes) = (onlyLabel, [.. authorizedCodes]));
+    /// <summary>Runs the recipe, or makes only its entry labelled <paramref name="onlyEntry"/>, which is asked for by its id.</summary>
+    private async Task<RecipeRunApiResult> RunRecipeAsync(string uri, string? onlyEntry = null, params string[] authorizedCodes)
+    {
+        string? entryId = null;
+        if (onlyEntry is not null)
+        {
+            await using var db = _dbFactory.CreateDbContext();
+            entryId = (await db.CertificateRecipeEntries.SingleAsync(e => e.Label == onlyEntry)).PublicId;
+        }
+        return await RunRecipeAsync(uri, r => (r.OnlyEntryId, r.AuthorizedExchangePurposes) = (entryId, [.. authorizedCodes]));
+    }
 
     private async Task<RecipeRunApiResult> RunRecipeAsync(string uri, Action<RecipeRunApiRequest> change)
     {

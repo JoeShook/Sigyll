@@ -325,6 +325,7 @@ those keys. **Delete** on a profile's row (Admin only), then **Move to another p
   The CA's API for the portal takes ids only: a call that names a trust domain, profile or recipe without its id
   is refused. A name is what people read, and a rename changes nothing else; the lists of earlier names that
   renamed trust domains and recipes used to answer to are gone (`V34__drop_former_names.sql`).
+  Each entry of a recipe has an id of the same kind (`rce_`); see Recipes below.
 - All of it happens in one save or not at all, and is in the audit trail (`certificate-profile.merged`) with the
   counts. The merged profile is removed, a preset included. Nothing is merged on upgrade; an Admin decides.
 
@@ -337,6 +338,14 @@ included. Some can be wrong on purpose, to show software that should refuse them
   profile, the key to make (the keys the CA makes for an API client that the entry's profile allows), how long it is
   valid (the profile's when left out) and at most one fault. A recipe is not saved with a key its profile does not
   allow, and a recipe whose profile was narrowed afterwards is not run: the run is refused before anything is issued
+- Each certificate of a recipe is an entry with an id of its own (`rce_` and 32 hex digits,
+  `CertificateRecipeEntries.PublicId`, `V36__recipe_entry_ids.sql`). It stays with the entry when anything about it
+  is edited (label, order, profile, key, validity, fault, description) and is never given to another: one taken out
+  and put back, even under the same label, is a new entry with a new id. The portal and its API clients refer to an
+  entry by it; the label is what people read and what names the P12. The list has a button that copies it
+- A run makes every entry, only those named by id (`entryIds`: in the recipe's order, named as in a full run), or one
+  that replaces a certificate (`onlyEntryId`: under exactly the names sent). An id the recipe does not have stops
+  the run before anything is made
 - Faults are a list in code (`RecipeFault.All`); one more is one more entry there:
 
   | Fault | What the certificate is |
@@ -1168,12 +1177,14 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
     "requester":{"required":false,"maxLength":256},
     "subject":{"required":false}},
   "certificates":[{
-    "label", "fileName", "description", "profile", "certificateType", "keyAlgorithm", "validityDays",
+    "id", "label", "fileName", "description", "profile", "certificateType", "keyAlgorithm", "validityDays",
     "sanTypes":[], "expectedToWork", "fault":{"code","description"}, "revocable", "namePatterns":{"uri","dns","email"},
     "fingerprint"}]}],
  "limits":{"certificatesPerHour","certificatesPerDay","requestsPerMinute"}}
 ```
 
+- `id` is the entry's id at the CA (`rce_...`). It stays with the entry through every edit, so it is what an app
+  keeps with a certificate; `label` is for people and file names and can be edited
 - `requiredTypes` are the types of name a run must include at least one of: every type a certificate's profile
   names. `types` are the ones a run may include; a name of a type no certificate's profile names is not used
 - `expectedToWork` is false for a certificate with a fault. `fault` is null without one; its `code` does not
@@ -1193,7 +1204,13 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
 | `p12Password` | required: one password, the app's own, for every P12 of the run. It is never made up, defaulted or kept |
 | `requester` | optional, who asked: free text, recorded and not checked |
 | `subject` | optional, as for a certificate |
+| `entryIds` | optional: make only the entries with these ids, each named once. Left out, every certificate is made |
 
+- `entryIds` is how a set gains what was added to the recipe after the set was made. The names to send are the ones
+  the set was made with; each certificate's own come from them as in a full run. The zip and the manifest hold only
+  what was asked for, in the recipe's order, as a run of its own with its own `runId`. An id the recipe does not
+  have, an empty list or an id sent twice is `invalid-request`, and nothing is made. A CA from before 1.80.0 cannot
+  make some entries alone, so a run with `entryIds` is then `issuance-refused`; one without works as ever
 - The app's name rule applies to `subjectAltNames` as it does to an order
 - The answer is `200 OK`, `application/zip`, `Cache-Control: no-store`, with `Recipe-Run-Id` and `Recipe-Complete`
   (`true` or `false`) headers. The zip holds `<label>.p12` for every certificate that was made and `manifest.json`:
@@ -1201,7 +1218,7 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
 ```
 {"runId", "trustDomainId", "trustDomain", "recipeId", "recipe", "recipeVersion", "description", "requester", "createdAt", "complete", "p12IncludesRoot",
  "certificates":[{
-   "label", "description", "profile", "certificateType", "keyAlgorithm", "validityDays", "sanTypes":[],
+   "id", "label", "description", "profile", "certificateType", "keyAlgorithm", "validityDays", "sanTypes":[],
    "expectedToWork", "fault":{"code","description"}, "revocable", "namePatterns", "fingerprint",
    "fileName", "status", "error", "warning", "subjectAltNames":[{"type","value"}],
    "serialNumber", "thumbprint", "subject", "notBefore", "notAfter", "revokedAt", "revocationReason",
@@ -1216,13 +1233,14 @@ trust domain makes keys for API clients. A recipe is its own grant: the app need
   revoked (`warning` says so). The others are still in the zip. When no certificate could be made the answer is
   a problem instead, `recipe-failed`, and nothing was issued
 - Every certificate of a run is one of the app's certificates: it is in `GET /api/v1/certificates` with
-  `"recipe":{"runId","label","fault","version","fingerprint"}` (null for a certificate asked for on its own) and is revoked with
+  `"recipe":{"runId","entryId","label","fault","version","fingerprint"}` (null for a certificate asked for on its own;
+  `entryId` alone is null for one made before 1.80.0) and is revoked with
   `POST /api/v1/certificates/{serialNumber}/revoke` like any other, except one with the `untrusted` fault
   (`"revocable":false`). Its `chain` is the throwaway root that signed it, for a client to present, and its P12
   holds that root whatever `p12IncludesRoot` says. Running a recipe again makes a new set and leaves the old one alone
 - A run counts as one request towards the app's limits, however many certificates it makes. A run that made
   nothing does not count
-- `Idempotency-Key` works as for an order. The zip is not kept, so a repeat of a run that was answered is `409`
+- `Idempotency-Key` works as for an order, and `entryIds` is part of the request. The zip is not kept, so a repeat of a run that was answered is `409`
   `p12-not-retained` with `serialNumbers`, the certificates that run made. A run that made nothing frees its key
 
 ### What changed in a recipe
@@ -1252,8 +1270,10 @@ same names and a new key. The app sends no names: the portal has them. JSON:
 | `revokeReplaced` | optional, default `false`: `true` revokes the certificate being renewed (reason `superseded`) once the new one is issued |
 
 - **A certificate a recipe made** is made again from its entry as the recipe is now, so a renewal picks up a change
-  to the recipe or its profile. It stays in its set: `recipe.runId` and `recipe.label` are those of the one it
-  replaces, and `recipe.version` and `recipe.fingerprint` are what it was made from. One that is wrong on purpose
+  to the recipe or its profile. The entry is found by its id, whatever it is labelled now. The certificate stays in
+  its set: `recipe.runId` and `recipe.entryId` are those of the one it replaces, `recipe.label` is what the entry is
+  labelled now, and `recipe.version` and `recipe.fingerprint` are what it was made from. One made before 1.80.0 has
+  no `entryId` and is found by its label; the one that replaces it has the id. One that is wrong on purpose
   is made wrong in the same way and keeps the names it had: `expired` comes back expired, `revoked` is issued and
   revoked, `untrusted` gets a new throwaway CA
 - **A certificate asked for on its own** is asked for again from the same profile in the same trust domain, with
@@ -1267,14 +1287,18 @@ same names and a new key. The app sends no names: the portal has them. JSON:
   revoked only after the new one is issued; if that revocation fails the new certificate still stands and
   `warning` says so. One already revoked or with the `untrusted` fault is left as it is
 - A certificate that was revoked, or has expired, can be renewed like any other
-- Refused with `409` `entry-gone` when the recipe no longer makes a certificate of that label, `403` `not-granted`
+- Refused with `409` `entry-gone` when the recipe no longer has the entry the certificate was made from, also when
+  another entry has its label now, `403` `not-granted`
   or `recipe-not-offered` when the app may no longer run the recipe or use the profile there, `400`
   `key-not-allowed` when the profile no longer allows the key of a certificate asked for on its own, and `403`
   `name-not-allowed` when the app's name rule no longer covers the names
 - **Each renewal counts as one request** towards the app's limits, also for a certificate of a recipe's set
 - `Idempotency-Key` works as for an order. Audited as `api-client.certificate-renewed`
 - A portal from before 1.70.0 has no such call and answers `404` without a problem `code`. A CA from before 1.70.0 cannot make one certificate
-  of a recipe alone, so renewing a recipe's certificate is then `400` `issuance-refused` and nothing is issued
+  of a recipe alone, so renewing a recipe's certificate is then `400` `issuance-refused` and nothing is issued. From
+  1.80.0 the entry is asked for by its id, so the same holds while only one of the portal and the CA is on 1.80.0 or
+  later: whichever is upgraded first, renewing a recipe's certificate waits for the other. Full runs and
+  certificates asked for on their own go on working
 
 ### Refusals
 Every refusal from `/api/v1` is an RFC 9457 problem (`application/problem+json`) with `type`
@@ -1294,7 +1318,7 @@ Every refusal from `/api/v1` is an RFC 9457 problem (`application/problem+json`)
 | 403 | `server-made-key-not-allowed` | the trust domain takes CSRs only, so it makes no P12 and runs no recipe |
 | 404 | `not-found` | the app has no certificate with that serial number |
 | 409 | `request-in-progress`, `p12-not-retained` | see Sending a request again |
-| 409 | `entry-gone` | the recipe no longer makes the certificate asked to be renewed |
+| 409 | `entry-gone` | the recipe no longer has the entry the certificate asked to be renewed was made from |
 | 409 | `not-revocable` | the certificate was signed by a CA made for it and thrown away (a recipe's `untrusted` fault), so nothing can revoke it |
 | 422 | `idempotency-key-reused` | |
 | 429 | `rate-limited` | with `Retry-After` and `retryAfterSeconds`; `detail` names the limit that was reached, with the app's own number |
@@ -1331,7 +1355,8 @@ configuration; 0 turns one off:
 - Issuing and revoking go to the portal's audit trail (`api-client.certificate-issued`,
   `api-client.certificate-revoked`) and to the CA's
 - A run of a recipe is a row in `ApiRecipeRuns` and each of its certificates a row in `ApiCertificates` that names
-  the run, its label and its fault, with status Issued, Revoked or Failed (`V16__api_recipes.sql`, which also holds
+  the run, its entry's id (`V24__recipe_entry_id.sql`; null from before), what the entry was labelled then and its
+  fault, with status Issued, Revoked or Failed (`V16__api_recipes.sql`, which also holds
   `ApiClientRecipeGrants`). Audit: `api-client.recipe-granted`, `api-client.recipe-removed`, `api-client.recipe-run`
 
 ### The CA's side
@@ -1372,8 +1397,8 @@ configuration; 0 turns one off:
   password rule, repeats under an `Idempotency-Key`, both kinds of limit, lists and pages, an app's own
   certificates only, revoking by the app and by staff, and a suspended app
 - `_tests/Sigyll.Portal.Integration.Tests/ApiAccess/ApiRecipeTests.cs`: recipe grants, what `recipes` answers, the
-  zip and its manifest, the records, the password and name rules, a run counting once, repeats, a certificate that
-  fails, a run that makes nothing, and a certificate from a throwaway CA that cannot be revoked. An app's own
+  zip and its manifest, the records, the password and name rules, a run counting once, a run of some entries by
+  id, repeats, a certificate that fails, a run that makes nothing, and a certificate from a throwaway CA that cannot be revoked. An app's own
   limits are in `ApiIssuanceTests.cs`: the numbers the app is told, what it is held to, and who may set them
 - `_tests/Sigyll.Signing.Tests/ClientIssuanceServiceTests.cs`: the CA's side with real CAs: the P12 for RSA, ECDSA
   and ML-DSA-87, with and without the root, the trust domain setting, the subject rules, the order of subject
