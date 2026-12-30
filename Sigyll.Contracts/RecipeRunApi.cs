@@ -48,9 +48,22 @@ public class RecipeRunApiRequest
     public List<ApiSanEntry> RequestedSans { get; set; } = [];
 
     /// <summary>
-    /// When set, only the entry of this label is made: one certificate of a set is renewed, from the entry as it
-    /// is now. <see cref="RequestedSans"/> are then the names of the certificate being replaced and are used as
-    /// they are, so a certificate that is wrong on purpose keeps the names it had.
+    /// When set, only the entry of this id (<c>rce_...</c>) is made: one certificate of a set is renewed, from
+    /// the entry as it is now. <see cref="RequestedSans"/> are then the names of the certificate being replaced
+    /// and are used as they are, so a certificate that is wrong on purpose keeps the names it had.
+    /// </summary>
+    public string? OnlyEntryId { get; set; }
+
+    /// <summary>
+    /// When set, only the entries of these ids are made, in the recipe's order: a set gains the certificates
+    /// that were added to the recipe after it was made. <see cref="RequestedSans"/> are the names the set was
+    /// made with, and each certificate's own names come from them as in a full run. Not with <see cref="OnlyEntryId"/>.
+    /// </summary>
+    public List<string>? EntryIds { get; set; }
+
+    /// <summary>
+    /// How a portal older than entry ids asks for one certificate to be renewed. The CA refuses it: it would
+    /// otherwise not see the field and make the whole recipe.
     /// </summary>
     public string? OnlyLabel { get; set; }
 }
@@ -85,7 +98,7 @@ public class RecipeRunApiResult
     /// <summary>The version of the recipe that was run; null from a CA too old to say.</summary>
     public int? RecipeVersion { get; set; }
 
-    /// <summary>One for every entry of the recipe, in the recipe's order.</summary>
+    /// <summary>One for every entry that was asked for (all of the recipe's, unless the request named some), in the recipe's order.</summary>
     public List<RecipeRunEntryResult> Entries { get; set; } = [];
 
     public static RecipeRunApiResult Failure(string error, bool refused = false) =>
@@ -95,6 +108,9 @@ public class RecipeRunApiResult
 /// <summary>What came of one entry of a recipe.</summary>
 public class RecipeRunEntryResult
 {
+    /// <summary>The entry's id (<see cref="CatalogRecipeEntry.Id"/>): what the portal keeps with the certificate. Null from a CA that predates entry ids.</summary>
+    public string? EntryId { get; set; }
+
     public string Label { get; set; } = string.Empty;
     public string? Description { get; set; }
 

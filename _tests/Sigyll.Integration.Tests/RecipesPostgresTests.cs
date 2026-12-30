@@ -239,13 +239,14 @@ public class RecipesPostgresTests(SigyllApp app)
         const string purposeName = "https://app.example.test/client/T-TRTMNT";
         var lab = await Lab.CreateAsync(app);
         await lab.OfferAsync();
+        var entryIds = await lab.EntryIdsAsync();
         using var ra = app.RaClient();
-        System.Text.Json.Nodes.JsonObject Run(string name = purposeName, string? onlyLabel = null, params string[] codes) => new()
+        System.Text.Json.Nodes.JsonObject Run(string name = purposeName, string? onlyEntry = null, params string[] codes) => new()
         {
             ["trustDomainId"] = lab.TrustDomainPublicId, ["recipeId"] = lab.RecipeId, ["clientRef"] = "client-1", ["p12Password"] = Password,
             ["authorizedExchangePurposes"] = new System.Text.Json.Nodes.JsonArray([.. codes.Select(c => System.Text.Json.Nodes.JsonValue.Create(c))]),
             ["requestedSans"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["type"] = "uri", ["value"] = name }),
-            ["onlyLabel"] = onlyLabel,
+            ["onlyEntryId"] = onlyEntry is null ? null : entryIds[onlyEntry],
         };
         async Task<(HttpStatusCode Status, RecipeRunApiResult Result)> AskAsync(System.Text.Json.Nodes.JsonObject run)
         {
@@ -270,7 +271,7 @@ public class RecipesPostgresTests(SigyllApp app)
 
         // Said, and not allowed: refused, for the whole set and for one certificate of it.
         foreach (var label in new[] { null, "good" })
-            await ShouldBeAsync(Run(onlyLabel: label, codes: "T-TRTMNT"), HttpStatusCode.Forbidden,
+            await ShouldBeAsync(Run(onlyEntry: label, codes: "T-TRTMNT"), HttpStatusCode.Forbidden,
                 $"Trust Domain '{lab.TrustDomainName}' does not use exchange purposes, so a name may not carry one: T-TRTMNT.");
         await lab.WithDbAsync(async db =>
         {
@@ -279,8 +280,8 @@ public class RecipesPostgresTests(SigyllApp app)
         });
         foreach (var label in new[] { null, "good" })
         {
-            await ShouldBeAsync(Run(onlyLabel: label), HttpStatusCode.Forbidden, "The subscriber is not authorized for exchange purpose(s): T-TRTMNT");
-            await ShouldBeAsync(Run(onlyLabel: label, codes: "T-PYMNT"), HttpStatusCode.Forbidden, "The subscriber is not authorized for exchange purpose(s): T-TRTMNT");
+            await ShouldBeAsync(Run(onlyEntry: label), HttpStatusCode.Forbidden, "The subscriber is not authorized for exchange purpose(s): T-TRTMNT");
+            await ShouldBeAsync(Run(onlyEntry: label, codes: "T-PYMNT"), HttpStatusCode.Forbidden, "The subscriber is not authorized for exchange purpose(s): T-TRTMNT");
         }
         await lab.WithDbAsync(async db =>
             (await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId)).ShouldBe(0));
@@ -288,12 +289,82 @@ public class RecipesPostgresTests(SigyllApp app)
         // Authorized: every certificate, and one of them on its own.
         foreach (var (label, count) in new[] { (null, 5), ("good", 1) })
         {
-            var (status, made) = await AskAsync(Run(onlyLabel: label, codes: "T-TRTMNT"));
+            var (status, made) = await AskAsync(Run(onlyEntry: label, codes: "T-TRTMNT"));
             status.ShouldBe(HttpStatusCode.OK, made.Error);
             made.Entries.Count.ShouldBe(count);
             made.Entries.ShouldAllBe(e => e.Certificate.Success);
             made.Entries.Single(e => e.Label == "good").SubjectAltNames.ShouldHaveSingleItem().Value.ShouldBe(purposeName);
         }
+    }
+
+    [Fact]
+    public async Task TheCatalog_GivesEachEntryItsId_AndARunMakesOnlyTheOnesNamed()
+    {
+        var lab = await Lab.CreateAsync(app);
+        await lab.OfferAsync();
+        var ids = await lab.EntryIdsAsync();
+        using var ra = app.RaClient();
+        var listed = (await ra.GetFromJsonAsync<CatalogResponse>("/api/ra/catalog"))!.Recipes.Single(r => r.Name == lab.RecipeName);
+        listed.Entries.ToDictionary(e => e.Label, e => e.Id).ShouldBe(ids.ToDictionary(e => e.Key, e => (string?)e.Value), ignoreOrder: true);
+
+        async Task<(HttpStatusCode Status, RecipeRunApiResult Result)> AskAsync(Action<RecipeRunApiRequest> change)
+        {
+            var run = new RecipeRunApiRequest
+            {
+                TrustDomainId = lab.TrustDomainPublicId, RecipeId = lab.RecipeId, ClientRef = "client-1", AuthorizedExchangePurposes = [],
+                P12Password = Password, RequestedSans = [new() { Type = "uri", Value = Name }],
+            };
+            change(run);
+            var reply = await ra.PostAsJsonAsync("/api/ra/run-recipe-for-client", run);
+            return (reply.StatusCode, (await reply.Content.ReadFromJsonAsync<RecipeRunApiResult>())!);
+        }
+
+        // Refused with nothing made: one of the ids is not the recipe's, and a label from a portal that knows no ids.
+        var (status, refused) = await AskAsync(r => r.EntryIds = [ids["good"], "rce_gone"]);
+        (status, refused.Error).ShouldBe((HttpStatusCode.BadRequest, $"Recipe '{lab.RecipeName}' has no certificate with id 'rce_gone'."));
+        (status, refused) = await AskAsync(r => r.OnlyLabel = "good");
+        (status, refused.Error).ShouldBe((HttpStatusCode.BadRequest, RecipeRunService.ByLabelRefused));
+        await lab.WithDbAsync(async db =>
+            (await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId)).ShouldBe(0));
+
+        (status, var made) = await AskAsync(r => r.EntryIds = [ids["other-name"], ids["good"]]);
+        status.ShouldBe(HttpStatusCode.OK, made.Error);
+        made.Entries.Select(e => (e.EntryId, e.SubjectAltNames.Single().Value))
+            .ShouldBe([(ids["good"], Name), (ids["other-name"], $"{Name}/other-name")]);
+    }
+
+    [Fact]
+    public async Task AnEntrysId_StaysThroughEdits_AndASaveThatFailsLosesNothing()
+    {
+        var lab = await Lab.CreateAsync(app, withCa: false);
+        var other = await Lab.CreateAsync(app, withCa: false);
+        var (ids, othersIds) = (await lab.EntryIdsAsync(), await other.EntryIdsAsync());
+
+        // Two entries trade labels, one claims an id twice and one claims another recipe's: none of it meets the
+        // database's own rule that an id is used once, and each entry keeps what is its own.
+        await lab.WithRecipesAsync(async recipes =>
+        {
+            var recipe = (await recipes.GetAllAsync()).Single(r => r.Recipe.Name == lab.RecipeName).Recipe;
+            var e = recipe.Entries;
+            (e[0].Label, e[1].Label) = (e[1].Label, e[0].Label);
+            e[2].PublicId = e[0].PublicId;
+            e[3].PublicId = othersIds["good"];
+            await recipes.SaveAsync(recipe);
+        });
+        var now = await lab.EntryIdsAsync();
+        (now["expired"], now["good"], now["untrusted"]).ShouldBe((ids["good"], ids["expired"], ids["untrusted"]));
+        now.Values.ShouldBeUnique();
+        now.Values.ShouldNotContain(othersIds["good"]);
+        (await other.EntryIdsAsync()).ShouldBe(othersIds, ignoreOrder: true);
+
+        // PostgreSQL takes no zero character in text, so this save fails when the new rows are written.
+        await lab.WithRecipesAsync(async recipes =>
+        {
+            var recipe = (await recipes.GetAllAsync()).Single(r => r.Recipe.Name == lab.RecipeName).Recipe;
+            recipe.Entries[0].Description = "a\0b";
+            await Should.ThrowAsync<DbUpdateException>(() => recipes.SaveAsync(recipe));
+        });
+        (await lab.EntryIdsAsync()).ShouldBe(now, ignoreOrder: true);
     }
 
     [Fact]
@@ -419,6 +490,15 @@ public class RecipesPostgresTests(SigyllApp app)
                 new CertificateRecipeEntry { Label = "untrusted", CertificateProfileId = _clientProfileId, KeyAlgorithm = "ECDSA-P256", Fault = "untrusted" },
             ],
         };
+
+        /// <summary>The id of each entry the recipe has now, by its label.</summary>
+        public async Task<Dictionary<string, string>> EntryIdsAsync()
+        {
+            Dictionary<string, string> ids = [];
+            await WithDbAsync(async db => ids = await db.CertificateRecipeEntries.Where(e => e.CertificateRecipe.Name == RecipeName)
+                .ToDictionaryAsync(e => e.Label, e => e.PublicId));
+            return ids;
+        }
 
         /// <summary>Offers the recipe in the trust domain, as an administrator does in its settings.</summary>
         public Task OfferAsync() => WithRecipesAsync(async recipes =>

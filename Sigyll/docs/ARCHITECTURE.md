@@ -90,7 +90,9 @@ Every certificate Sigyll signs for a profile goes through one class, `Certificat
   catalog; a recipe is checked when saved and before a run), but none of them decides.
 - **The id.** Outside the CA a trust domain, a profile and a recipe are known by their public ids and by nothing
   else: the portal's grants, requests, ACME settings and the API's orders all carry ids, and the CA refuses a call
-  that names one without its id. A name is what people read and may change freely. A profile merged into another
+  that names one without its id. A name is what people read and may change freely. An entry of a recipe has such an
+  id too: it stays with the entry through every edit, and a run of some entries and a renewal go by it, never by the
+  label. A profile merged into another
   leaves its id behind (`CertificateProfileFormerNames`), which `CertificateProfileNames.FindAsync` leads to the
   one that stays; the catalog carries it as `FormerIds`, so a grant for the merged profile covers the one that
   stays.

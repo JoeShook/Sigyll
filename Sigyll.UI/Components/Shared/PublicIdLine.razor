@@ -3,8 +3,8 @@
                             Joseph.Shook@Surescripts.com
    See LICENSE in the project root for license information. *@
 
-@* The id the portal and its API clients know a trust domain, a profile or a recipe by, with a button that copies
-   it. It never changes, so it is what a client keeps to refer to the thing; the name is only what it is called. *@
+@* The id the portal and its API clients know a trust domain, a profile, a recipe or a recipe's entry by, with a
+   button that copies it. It never changes, so it is what a client keeps to refer to the thing; the name is only what it is called. *@
 @using Microsoft.JSInterop
 @inject IJSRuntime JS
 @inject IToastService ToastService
@@ -37,7 +37,7 @@ else if (!string.IsNullOrWhiteSpace(Value))
     /// <summary>The id; nothing is shown without one (a thing not saved yet has none to show).</summary>
     [Parameter] public string? Value { get; set; }
 
-    /// <summary>What the id is of, as it reads in a sentence: "trust domain", "profile", "recipe".</summary>
+    /// <summary>What the id is of, as it reads in a sentence: "trust domain", "profile", "recipe", "recipe entry".</summary>
     [Parameter] public string What { get; set; } = "item";
 
     /// <summary>True where the id is shown beside other details and the sentence about it would be in the way; the button's tooltip says it then.</summary>

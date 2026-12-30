@@ -501,11 +501,11 @@ public class RecipeTests
 
         // Saved as it was, it is the version it was.
         (await Recipes().SaveAsync(new CertificateRecipe
-            { Id = recipe.Id, Name = "Client set", Entries = [Entry("rsa", "RSA-2048"), Entry("ec", "ECDSA-P256")] })).Version.ShouldBe(1);
+            { Id = recipe.Id, Name = "Client set", Entries = [Edited(recipe.Entries[0]), Edited(recipe.Entries[1])] })).Version.ShouldBe(1);
 
         // One entry's key changed: the next version, and only that entry's fingerprint moved.
         (await Recipes().SaveAsync(new CertificateRecipe
-            { Id = recipe.Id, Name = "Client set", Entries = [Entry("rsa", "RSA-2048"), Entry("ec", "ECDSA-P384")] })).Version.ShouldBe(2);
+            { Id = recipe.Id, Name = "Client set", Entries = [Edited(recipe.Entries[0]), Edited(recipe.Entries[1], e => e.KeyAlgorithm = "ECDSA-P384")] })).Version.ShouldBe(2);
         var second = await Runner().RunAsync(Run());
         second.RecipeVersion.ShouldBe(2);
         second.Entries.Single(e => e.Label == "rsa").Fingerprint.ShouldBe(prints["rsa"]);
@@ -540,27 +540,223 @@ public class RecipeTests
 
         // The names are those of the certificate being replaced: they are not named for the entry a second time.
         var one = Run();
-        one.OnlyLabel = "revoked";
+        one.OnlyEntryId = recipe.Entries[1].PublicId;
         one.RequestedSans = names;
         var renewed = await Runner().RunAsync(one);
         renewed.Success.ShouldBeTrue(renewed.Error);
         var made = renewed.Entries.ShouldHaveSingleItem();
-        made.Label.ShouldBe("revoked");
+        (made.EntryId, made.Label).ShouldBe((recipe.Entries[1].PublicId, "revoked"));
         made.SubjectAltNames.Select(s => s.Value).ShouldBe(names.Select(s => s.Value));
         made.Certificate.Success.ShouldBeTrue(made.Certificate.Error);
         made.Certificate.SerialNumber.ShouldNotBe(whole.Entries.Single(e => e.Label == "revoked").Certificate.SerialNumber);
         made.RevokedAt.ShouldNotBeNull();
 
         var gone = Run();
-        gone.OnlyLabel = "no-longer-here";
+        gone.OnlyEntryId = "rce_no-longer-here";
         var refused = await Runner().RunAsync(gone);
         refused.Success.ShouldBeFalse();
         refused.Refused.ShouldBeTrue();
-        refused.Error.ShouldBe("Recipe 'Client set' no longer makes a certificate labelled 'no-longer-here'.");
+        refused.Error.ShouldBe("Recipe 'Client set' no longer makes the certificate with id 'rce_no-longer-here'.");
 
         await using var db = _dbFactory.CreateDbContext();
         db.AuditEvents.Where(e => e.Action == AuditActions.RecipeRun).OrderBy(e => e.Id).Last().Detail.ShouldStartWith("'revoked' renewed in ");
     }
+
+    [Fact]
+    public async Task AnEntry_KeepsItsId_WhateverIsEditedAboutIt()
+    {
+        await SeedAsync(softwareP12: true);
+        int otherProfileId;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var other = new CertificateProfile
+            {
+                Name = "Other client", CertificateType = CertificateType.EndEntityClient, KeyAlgorithm = "RSA", KeySize = 2048,
+                AllowedKeys = TestKeys.AnySigning, ValidityDays = 90, HashAlgorithm = "SHA256", SubjectAltNameTypes = "URI",
+            };
+            db.CertificateProfiles.Add(other);
+            await db.SaveChangesAsync();
+            otherProfileId = other.Id;
+        }
+        var recipe = await SaveAsync(Entry("first", "RSA-2048"), Entry("second", "ECDSA-P256"));
+        var (first, second) = (recipe.Entries[0].PublicId, recipe.Entries[1].PublicId);
+        first.ShouldMatch("^rce_[0-9a-f]{32}$");
+        second.ShouldNotBe(first);
+
+        // Each edit is a change to the recipe, so it is the next version; the ids stay where they are.
+        var edits = new Action<List<CertificateRecipeEntry>>[]
+        {
+            entries => entries[0].Label = "renamed",
+            entries => entries.Reverse(),
+            entries => entries.Single(e => e.PublicId == first).CertificateProfileId = otherProfileId,
+            entries => entries.Single(e => e.PublicId == first).KeyAlgorithm = "ECDSA-P384",
+            entries => entries.Single(e => e.PublicId == first).Fault = "expired",
+            entries => entries.Single(e => e.PublicId == first).ValidityDays = 12,
+            entries => entries.Single(e => e.PublicId == first).Description = "Said differently.",
+            // Each takes the other's label.
+            entries => (entries[0].Label, entries[1].Label) = (entries[1].Label, entries[0].Label),
+        };
+        var version = 1;
+        foreach (var edit in edits)
+        {
+            var entries = (await StoredAsync(recipe.Id)).Entries.Select(e => Edited(e)).ToList();
+            edit(entries);
+            (await SaveAgainAsync(recipe, entries)).Version.ShouldBe(++version);
+            (await StoredAsync(recipe.Id)).Entries.Select(e => e.PublicId).ShouldBe(entries.Select(e => e.PublicId));
+        }
+
+        var stored = await StoredAsync(recipe.Id);
+        stored.Entries.Select(e => (e.PublicId, e.Label, e.Fault)).ShouldBe([(second, "renamed", null), (first, "second", "expired")]);
+
+        // Saved as it is, nothing changed.
+        (await SaveAgainAsync(recipe, stored.Entries.Select(e => Edited(e)))).Version.ShouldBe(version);
+    }
+
+    [Fact]
+    public async Task AnEntryPutInARecipe_GetsAnIdOfItsOwn_AlsoWhenItTakesTheLabelOfOneTakenOut()
+    {
+        await SeedAsync(softwareP12: true);
+        var recipe = await SaveAsync(Entry("stays", "RSA-2048"), Entry("goes", "ECDSA-P256"));
+        var (stays, goes) = (recipe.Entries[0].PublicId, recipe.Entries[1].PublicId);
+
+        await SaveAgainAsync(recipe, [Edited(recipe.Entries[0]), Entry("goes", "ECDSA-P256")]);
+        var replaced = await StoredAsync(recipe.Id);
+        replaced.Entries[0].PublicId.ShouldBe(stays);
+        replaced.Entries[1].PublicId.ShouldNotBe(goes);
+        // The entry says the same as the one taken out, and is another: the recipe did change.
+        replaced.Version.ShouldBe(2);
+
+        // One taken out does not come back under the id it had, as when a page opened earlier is saved.
+        await SaveAgainAsync(recipe, [Edited(recipe.Entries[0]), Edited(recipe.Entries[1])]);
+        var again = await StoredAsync(recipe.Id);
+        again.Entries[0].PublicId.ShouldBe(stays);
+        again.Entries[1].PublicId.ShouldNotBeOneOf(goes, replaced.Entries[1].PublicId);
+    }
+
+    [Fact]
+    public async Task AnIdThatIsNotTheEntrysToHave_IsNotTaken()
+    {
+        await SeedAsync(softwareP12: true);
+        var recipe = await SaveAsync(Entry("rsa", "RSA-2048"));
+        var held = recipe.Entries[0].PublicId;
+        var other = await Recipes().SaveAsync(new CertificateRecipe { Name = "Other set", Entries = [Entry("rsa", "RSA-2048")] });
+
+        // The same id twice: the first is the entry edited, the second a new one.
+        // Another recipe's id, one nobody gave out, and none at all: new ones.
+        await SaveAgainAsync(recipe,
+        [
+            Edited(recipe.Entries[0]), Edited(recipe.Entries[0], e => e.Label = "copy"), Edited(other.Entries[0], e => e.Label = "from-another"),
+            Edited(recipe.Entries[0], e => (e.Label, e.PublicId) = ("made-up", "rce_made-up")),
+            Edited(recipe.Entries[0], e => (e.Label, e.PublicId) = ("none", null!)),
+        ]);
+
+        var ids = (await StoredAsync(recipe.Id)).Entries.Select(e => e.PublicId).ToList();
+        ids[0].ShouldBe(held);
+        ids.ShouldBeUnique();
+        ids.Skip(1).ShouldAllBe(id => id != other.Entries[0].PublicId && id != "rce_made-up" && id.Length == 36);
+        (await StoredAsync(other.Id)).Entries.Single().PublicId.ShouldBe(other.Entries[0].PublicId);
+
+        // A new recipe made from another's entries shares none of their ids.
+        var copy = await Recipes().SaveAsync(new CertificateRecipe { Name = "Copy", Entries = [Edited(recipe.Entries[0])] });
+        copy.Entries.Single().PublicId.ShouldNotBe(held);
+    }
+
+    [Fact]
+    public async Task SomeOfARecipe_AreMadeAlone_InItsOrder_NamedAsAFullRunNamesThem()
+    {
+        await SeedAsync(softwareP12: true);
+        var recipe = await SaveAsync(Entry("good", "ECDSA-P256"), Entry("expired", "ECDSA-P256", fault: "expired"), Entry("late", "ECDSA-P256"));
+        await OfferAsync(recipe);
+        var ids = recipe.Entries.Select(e => e.PublicId).ToList();
+
+        var some = Run();
+        some.EntryIds = [ids[2], ids[1]];
+        var result = await Runner().RunAsync(some);
+
+        result.Success.ShouldBeTrue(result.Error);
+        result.RecipeVersion.ShouldBe(1);
+        result.Entries.Select(e => (e.EntryId, e.Label, e.Certificate.Success)).ShouldBe([(ids[1], "expired", true), (ids[2], "late", true)]);
+        result.Entries.Select(e => e.SubjectAltNames.Single().Value)
+            .ShouldBe(["https://fhir.example.test/client/1/expired", "https://fhir.example.test/client/1"]);
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.Count().ShouldBe(2);
+        var said = db.AuditEvents.Single(e => e.Action == AuditActions.RecipeRun).Detail!;
+        said.ShouldStartWith($"Run for 2 of its 3 certificate(s) in '{TrustDomainName}' for API client client-1");
+        said.ShouldContain("Made 2 of 2: expired, late.");
+
+        // A run that names none makes them all, each with its id.
+        (await Runner().RunAsync(Run())).Entries.Select(e => e.EntryId).ShouldBe(ids);
+    }
+
+    [Fact]
+    public async Task ARunThatNamesEntriesWrongly_IsRefused_BeforeAnythingIsMade()
+    {
+        await SeedAsync(softwareP12: true);
+        var recipe = await SaveAsync(Entry("good", "ECDSA-P256"), Entry("second", "ECDSA-P256"));
+        await OfferAsync(recipe);
+        var id = recipe.Entries[0].PublicId;
+        async Task<RecipeRunApiResult> AskAsync(Action<RecipeRunApiRequest> change)
+        {
+            var run = Run();
+            change(run);
+            var result = await Runner().RunAsync(run);
+            (result.Success, result.Entries.Count).ShouldBe((false, 0));
+            return result;
+        }
+
+        // One the recipe does not have stops the ones it does. A label is not an id.
+        (await AskAsync(r => r.EntryIds = [id, "rce_gone", "second"])).Error
+            .ShouldBe("Recipe 'Client set' has no certificate with id 'rce_gone', 'second'.");
+        foreach (var malformed in new List<string>[] { [], [id, id], [id, " "], [null!] })
+            (await AskAsync(r => r.EntryIds = malformed)).Error.ShouldBe("entryIds names at least one entry, each once.");
+        (await AskAsync(r => (r.EntryIds, r.OnlyEntryId) = ([id], id))).Error!.ShouldContain("not both");
+        (await AskAsync(r => r.OnlyEntryId = "")).Refused.ShouldBeTrue();
+
+        // A portal from before entry ids names a label. The CA says so; it does not make the whole recipe.
+        foreach (var label in new[] { "good", "" })
+            (await AskAsync(r => r.OnlyLabel = label)).Error.ShouldBe(RecipeRunService.ByLabelRefused);
+
+        await using var db = _dbFactory.CreateDbContext();
+        db.IssuedCertificates.ShouldBeEmpty();
+        db.AuditEvents.Where(e => e.Action == AuditActions.RecipeRun).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task ACertificate_IsRenewedByItsEntrysId_AfterTheEntryWasRelabelled()
+    {
+        await SeedAsync(softwareP12: true);
+        var recipe = await SaveAsync(Entry("expired", "ECDSA-P256", fault: "expired"), Entry("good", "ECDSA-P256"));
+        await OfferAsync(recipe);
+        var names = (await Runner().RunAsync(Run())).Entries[0].SubjectAltNames;
+        var id = recipe.Entries[0].PublicId;
+
+        // The label moves to another entry; the id does not.
+        await SaveAgainAsync(recipe,
+            [Edited(recipe.Entries[0], e => e.Label = "out-of-date"), Edited(recipe.Entries[1], e => e.Label = "expired")]);
+        var one = Run();
+        (one.OnlyEntryId, one.RequestedSans) = (id, names);
+        var made = (await Runner().RunAsync(one)).Entries.ShouldHaveSingleItem();
+
+        (made.EntryId, made.Label, made.Fault).ShouldBe((id, "out-of-date", "expired"));
+        made.SubjectAltNames.Single().Value.ShouldBe("https://fhir.example.test/client/1/expired");
+    }
+
+    /// <summary>A stored entry as the edit page sends it back: with its id, and one thing changed.</summary>
+    private static CertificateRecipeEntry Edited(CertificateRecipeEntry stored, Action<CertificateRecipeEntry>? change = null)
+    {
+        var entry = new CertificateRecipeEntry
+        {
+            PublicId = stored.PublicId, Label = stored.Label, Description = stored.Description, CertificateProfileId = stored.CertificateProfileId,
+            KeyAlgorithm = stored.KeyAlgorithm, ValidityDays = stored.ValidityDays, Fault = stored.Fault,
+        };
+        change?.Invoke(entry);
+        return entry;
+    }
+
+    private Task<CertificateRecipe> SaveAgainAsync(CertificateRecipe recipe, IEnumerable<CertificateRecipeEntry> entries) =>
+        Recipes().SaveAsync(new CertificateRecipe { Id = recipe.Id, Name = recipe.Name, Description = recipe.Description, Entries = [.. entries] });
+
+    private async Task<CertificateRecipe> StoredAsync(int id) => (await Recipes().GetAllAsync()).Single(r => r.Recipe.Id == id).Recipe;
 
     private string? _recipeId;
 

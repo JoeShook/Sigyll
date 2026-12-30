@@ -385,6 +385,9 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     public const string UntrustedSet = "Untrusted issuer set";
     public const string UntrustedDescription = "The certificate is signed by a CA made for it and thrown away.";
 
+    /// <summary>The id of the entry that was first labelled <paramref name="label"/>. Relabelling an entry leaves its id as it is.</summary>
+    public static string EntryId(string label) => "rce_" + label;
+
     /// <summary>The recipes the CA has. None is offered anywhere until a test puts it in <see cref="OfferedRecipes"/>.</summary>
     public List<CatalogRecipe> Recipes { get; } =
     [
@@ -393,16 +396,16 @@ public sealed class FakeIssuingCa : HttpMessageHandler
             Id = TestSetId, Name = TestSet, Description = "Client certificates that work and some that should be refused.",
             Entries =
             [
-                new CatalogRecipeEntry { Label = "good-ec", Description = "A good one.", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30 },
-                new CatalogRecipeEntry { Label = "good-rsa", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "RSA-2048", ValidityDays = MaxValidityDays },
+                new CatalogRecipeEntry { Id = EntryId("good-ec"), Label = "good-ec", Description = "A good one.", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30 },
+                new CatalogRecipeEntry { Id = EntryId("good-rsa"), Label = "good-rsa", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "RSA-2048", ValidityDays = MaxValidityDays },
                 new CatalogRecipeEntry
                 {
-                    Label = "revoked", Description = "Revoked as soon as it is made.", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256",
+                    Id = EntryId("revoked"), Label = "revoked", Description = "Revoked as soon as it is made.", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256",
                     ValidityDays = 30, Fault = "revoked", FaultDescription = "The certificate is revoked straight after it is issued.",
                 },
                 new CatalogRecipeEntry
                 {
-                    Label = "expired", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P384",
+                    Id = EntryId("expired"), Label = "expired", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P384",
                     ValidityDays = 30, Fault = "expired", FaultDescription = "The certificate's validity ended a day ago.",
                 },
             ],
@@ -415,10 +418,10 @@ public sealed class FakeIssuingCa : HttpMessageHandler
         Id = UntrustedSetId, Name = UntrustedSet, Description = "One that works and one from a CA no one trusts.",
         Entries =
         [
-            new CatalogRecipeEntry { Label = "good", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30 },
+            new CatalogRecipeEntry { Id = EntryId("good"), Label = "good", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30 },
             new CatalogRecipeEntry
             {
-                Label = "untrusted", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30,
+                Id = EntryId("untrusted"), Label = "untrusted", ProfileId = ClientProfileId, ProfileName = ClientProfile, KeyAlgorithm = "ECDSA-P256", ValidityDays = 30,
                 Fault = RecipeFaultCodes.Untrusted, FaultDescription = UntrustedDescription,
             },
         ],
@@ -508,7 +511,6 @@ public sealed class FakeIssuingCa : HttpMessageHandler
         }
     }
 
-    /// <summary>Runs a recipe as the CA does: the names of a faulted entry carry its label, and a revoked one is revoked at once.</summary>
     /// <summary>What a real CA's fingerprint stands for, near enough: what the entry says.</summary>
     public static string Fingerprint(CatalogRecipeEntry entry) =>
         Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
@@ -523,23 +525,37 @@ public sealed class FakeIssuingCa : HttpMessageHandler
         return recipe;
     }
 
+    /// <summary>
+    /// Runs a recipe as the CA does: the names of a faulted entry carry its label, and a revoked one is revoked at
+    /// once. Only the entries the run names are made, unless the entries have no ids: such a CA is older than they
+    /// are, does not see that the run names any, and makes them all.
+    /// </summary>
     private RecipeRunApiResult Run(RecipeRunApiRequest run, CatalogRecipe recipe)
     {
         Stamp(recipe);
-        var entries = run.OnlyLabel is null ? recipe.Entries : [.. recipe.Entries.Where(e => e.Label == run.OnlyLabel)];
-        if (entries.Count == 0)
-            return RecipeRunApiResult.Failure($"Recipe '{recipe.Name}' no longer makes a certificate labelled '{run.OnlyLabel}'.", refused: true);
+        var entries = recipe.Entries;
+        if (recipe.Entries.All(e => e.Id is not null))
+        {
+            if (run.OnlyLabel is not null)
+                return RecipeRunApiResult.Failure("One certificate of a recipe is asked for by its entry id.");
+            if (run.OnlyEntryId is { } only)
+                entries = [.. recipe.Entries.Where(e => e.Id == only)];
+            else if (run.EntryIds is { } some)
+                entries = [.. recipe.Entries.Where(e => some.Contains(e.Id!))];
+            if (entries.Count < (run.OnlyEntryId is null ? run.EntryIds?.Count ?? 1 : 1))
+                return RecipeRunApiResult.Failure($"Recipe '{recipe.Name}' does not have every entry the run names.", refused: run.OnlyEntryId is not null);
+        }
 
         var result = new RecipeRunApiResult { Success = true, RecipeVersion = recipe.Version };
         foreach (var entry in entries)
         {
             // A certificate that replaces another already has its names.
-            var names = entry.Fault is null || run.OnlyLabel is not null
+            var names = entry.Fault is null || run.OnlyEntryId is not null
                 ? run.RequestedSans
                 : [.. run.RequestedSans.Select(s => new ApiSanEntry { Type = s.Type, Value = RecipeEntryNames.Faulted(s.Type, s.Value, entry.Label) })];
             var made = new RecipeRunEntryResult
             {
-                Label = entry.Label, Description = entry.Description, ProfileName = entry.ProfileName, Fault = entry.Fault, SubjectAltNames = names,
+                EntryId = entry.Id, Label = entry.Label, Description = entry.Description, ProfileName = entry.ProfileName, Fault = entry.Fault, SubjectAltNames = names,
                 Fingerprint = entry.Fingerprint,
             };
             result.Entries.Add(made);

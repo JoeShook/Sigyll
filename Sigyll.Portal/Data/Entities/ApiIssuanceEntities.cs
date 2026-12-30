@@ -124,7 +124,13 @@ public class ApiCertificate
     public long? RecipeRunId { get; set; }
     public ApiRecipeRun? RecipeRun { get; set; }
 
-    /// <summary>The certificate's label in its recipe; null outside a recipe.</summary>
+    /// <summary>
+    /// The entry of the recipe the certificate was made from, by the id the CA gives it (<c>rce_...</c>). Null
+    /// outside a recipe, and for a certificate made before entries had ids.
+    /// </summary>
+    public string? RecipeEntryId { get; set; }
+
+    /// <summary>What the entry was labelled when the certificate was made, for people to read; null outside a recipe.</summary>
     public string? RecipeLabel { get; set; }
 
     /// <summary>What the recipe made deliberately wrong with it (<c>expired</c>, <c>revoked</c>, ...); null for nothing.</summary>

@@ -27,7 +27,7 @@ Every route that answers with a certificate answers with this object. A list lea
 | `revocationReason` | string or null | See [Revoke a certificate](#revoke-a-certificate) |
 | `revocable` | boolean | False only for a recipe's `untrusted` certificate: there is no CA that could revoke it |
 | `replaces` | string or null | The serial number of the certificate this one renewed; null when it renewed none |
-| `recipe` | object or null | For a certificate a [recipe](recipes.md) made: `{runId, label, fault, version, fingerprint}`. Null for one asked for on its own |
+| `recipe` | object or null | For a certificate a [recipe](recipes.md) made: `{runId, entryId, label, fault, version, fingerprint}`. `entryId` is null for one made before 1.80.0. Null for one asked for on its own |
 | `certificate` | string | *Full only.* The certificate, PEM |
 | `chain` | string | *Full only.* Its issuing CAs, PEM, the issuer first |
 | `pkcs12` | string or null | *Full only.* Base64 P12. Only in the answer that issues a certificate whose key the CA made; null everywhere else |
@@ -219,10 +219,12 @@ the portal has them. Since version 1.70.0.
 - **A certificate asked for on its own** is asked for again from the same trust domain and profile, with the same
   key algorithm, valid for as long as the one it replaces or the profile's `maxValidityDays` if that is now less.
 - **A certificate a recipe made** is made again from its entry *as the recipe is now*: profile, key, validity and
-  fault. So a renewal picks up a change to the recipe. It stays in its set: `recipe.runId` and `recipe.label` are
-  those of the certificate it replaces, and `recipe.version` and `recipe.fingerprint` say what it was made from.
+  fault. So a renewal picks up a change to the recipe. It stays in its set: `recipe.runId` and `recipe.entryId` are
+  those of the certificate it replaces, `recipe.label` is what the entry is labelled now, and `recipe.version` and
+  `recipe.fingerprint` say what it was made from.
   One that is wrong on purpose is made wrong in the same way and keeps the names it had: an `expired` one comes
-  back expired, a `revoked` one comes back revoked, an `untrusted` one gets a new throwaway CA.
+  back expired, a `revoked` one comes back revoked, an `untrusted` one gets a new throwaway CA. Those names have the
+  label the entry had when the set was made, also after the entry was given another.
 
 **The answer** is `201 Created` with `Location` and `Cache-Control: no-store`: the certificate object in full,
 with `pkcs12` when the CA made the key, and
@@ -250,7 +252,7 @@ request** towards the app's limits, also for a certificate of a recipe's set.
 | 403 | `recipe-not-offered` | The trust domain no longer offers the recipe |
 | 403 | `name-not-allowed` | The app's name rule no longer covers the certificate's names |
 | 404 | `not-found` | The app has no certificate with that serial number |
-| 409 | `entry-gone` | The recipe no longer makes a certificate with that label |
+| 409 | `entry-gone` | The recipe no longer has the entry the certificate was made from, even if another entry has its label now |
 | 429 | `rate-limited` | See [Limits](limits-and-idempotency.md) |
 
 A portal older than 1.70.0 does not have this route and answers `404` without a `code`.

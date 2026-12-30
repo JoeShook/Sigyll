@@ -21,6 +21,7 @@ public static class PublicIds
     public const string TrustDomain = "td";
     public const string Profile = "prof";
     public const string Recipe = "rcp";
+    public const string RecipeEntry = "rce";
 
     public const int MaxLength = 64;
 

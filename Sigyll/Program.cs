@@ -589,6 +589,7 @@ try
                 ChangedAt = DateTime.SpecifyKind(r.UpdatedAt, DateTimeKind.Utc),
                 Entries = r.Entries.Select(e => new CatalogRecipeEntry
                 {
+                    Id = e.PublicId,
                     Label = e.Label,
                     Description = e.Description,
                     ProfileName = e.CertificateProfile.Name,

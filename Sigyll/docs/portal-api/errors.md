@@ -54,7 +54,7 @@ The token endpoint is the exception: it answers with standard OAuth errors. See
 | 409 | `request-in-progress` | A request with this `Idempotency-Key` is still being answered | Wait `Retry-After` seconds and send it again |
 | 409 | `p12-not-retained` | The request was answered before, and its P12 is not kept | See [Limits and repeats](limits-and-idempotency.md#sending-a-request-again) |
 | 409 | `not-revocable` | The certificate was signed by a CA made for it and thrown away, so nothing can revoke it | Nothing: no one trusts it as it is |
-| 409 | `entry-gone` | The recipe no longer makes the certificate asked to be renewed | Read `GET /api/v1/recipes` again |
+| 409 | `entry-gone` | The recipe no longer has the entry the certificate was made from. Another entry that has its label now does not count | Read `GET /api/v1/recipes` again |
 | 422 | `idempotency-key-reused` | This `Idempotency-Key` was used for a different request | Send a new key with a new request |
 | 429 | `rate-limited` | The app reached a limit; `detail` names it | Wait `Retry-After` seconds |
 | 502 | `ca-unavailable` | The CA could not be reached | Try again later. See below |

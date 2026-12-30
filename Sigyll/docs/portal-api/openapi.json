@@ -174,7 +174,7 @@
           "Recipes"
         ],
         "summary": "Run a recipe",
-        "description": "Makes every certificate of a recipe for the names sent and answers with them in one zip. A run counts as one request against the app's limits. A run in which some certificates could not be made still answers 200: `Recipe-Complete` is then `false` and the manifest says which.",
+        "description": "Makes every certificate of a recipe for the names sent, or only those `entryIds` names, and answers with them in one zip. A run counts as one request against the app's limits. A run in which some certificates could not be made still answers 200: `Recipe-Complete` is then `false` and the manifest says which.",
         "operationId": "runRecipe",
         "parameters": [
           {
@@ -1368,12 +1368,19 @@
             "type": "string",
             "description": "The run's number. A renewed certificate keeps the run of the one it replaces."
           },
+          "entryId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The id of the recipe's entry it was made from (`rce_...`), as `GET /api/v1/recipes` gives it. Null for a certificate made before entries had ids."
+          },
           "label": {
             "type": [
               "null",
               "string"
             ],
-            "description": "The certificate's label in the recipe."
+            "description": "What the entry was labelled when the certificate was made."
           },
           "fault": {
             "type": [
@@ -1887,9 +1894,16 @@
             "type": "string",
             "description": "Its P12 in the zip a run answers with."
           },
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The entry's id (`rce_...`). It stays with the entry through every edit, its label included, and is never given to another: keep it with the certificate. Null only from a CA older than entry ids."
+          },
           "label": {
             "type": "string",
-            "description": "The certificate's name in the recipe: lowercase letters, digits and hyphens. It does not change when the certificate is renewed."
+            "description": "The certificate's name in the recipe: lowercase letters, digits and hyphens. For people and file names: it can be edited at the CA, so refer to the entry by `id`."
           },
           "description": {
             "type": [
@@ -2604,9 +2618,16 @@
                   ],
                   "description": "Its issuing CAs, PEM, the issuer first. For the `untrusted` fault, the throwaway root that signed it."
                 },
+                "id": {
+                  "type": [
+                    "null",
+                    "string"
+                  ],
+                  "description": "The entry's id (`rce_...`). It stays with the entry through every edit, its label included, and is never given to another: keep it with the certificate. Null only from a CA older than entry ids."
+                },
                 "label": {
                   "type": "string",
-                  "description": "The certificate's name in the recipe: lowercase letters, digits and hyphens. It does not change when the certificate is renewed."
+                  "description": "The certificate's name in the recipe: lowercase letters, digits and hyphens. For people and file names: it can be edited at the CA, so refer to the entry by `id`."
                 },
                 "description": {
                   "type": [
@@ -2703,7 +2724,7 @@
               },
               "description": "One certificate in a run's `manifest.json`: what the recipe says of it, and what was made."
             },
-            "description": "Every certificate of the recipe, in the recipe's order, made or not."
+            "description": "Every certificate the run was asked for (all of the recipe's, unless the run named some), in the recipe's order, made or not."
           }
         },
         "description": "A run's `manifest.json`: everything about the set except the keys and the password."
@@ -2814,9 +2835,16 @@
             ],
             "description": "Its issuing CAs, PEM, the issuer first. For the `untrusted` fault, the throwaway root that signed it."
           },
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The entry's id (`rce_...`). It stays with the entry through every edit, its label included, and is never given to another: keep it with the certificate. Null only from a CA older than entry ids."
+          },
           "label": {
             "type": "string",
-            "description": "The certificate's name in the recipe: lowercase letters, digits and hyphens. It does not change when the certificate is renewed."
+            "description": "The certificate's name in the recipe: lowercase letters, digits and hyphens. For people and file names: it can be edited at the CA, so refer to the entry by `id`."
           },
           "description": {
             "type": [
@@ -2957,6 +2985,16 @@
                 "$ref": "#/components/schemas/ClientSubject"
               }
             ]
+          },
+          "entryIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Left out: every certificate of the recipe is made. Given: only the entries with these ids (`rce_...`, from `GET /api/v1/recipes`) are made, each once, so a set gains what was added to the recipe after it was made."
           }
         },
         "description": "What an API client sends to run a recipe (`POST /api/v1/recipes/run`)."

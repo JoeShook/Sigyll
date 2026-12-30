@@ -54,8 +54,8 @@ public static class ApiRecipeEndpoints
             .WithName("runRecipe").WithTags(RecipesTag)
             .WithSummary("Run a recipe")
             .WithDescription(
-                "Makes every certificate of a recipe for the names sent and answers with them in one zip. A run " +
-                "counts as one request against the app's limits. A run in which some certificates could not be " +
+                "Makes every certificate of a recipe for the names sent, or only those `entryIds` names, and answers " +
+                "with them in one zip. A run counts as one request against the app's limits. A run in which some certificates could not be " +
                 "made still answers 200: `Recipe-Complete` is then `false` and the manifest says which.")
             .Accepts<RecipeRunOrder>(MediaTypeNames.Application.Json)
             .Produces(StatusCodes.Status200OK, contentType: MediaTypeNames.Application.Zip)

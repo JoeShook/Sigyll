@@ -304,6 +304,7 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
         builder.Entity<ApiCertificate>(e =>
         {
             e.HasIndex(c => c.RecipeRunId).HasFilter("\"RecipeRunId\" IS NOT NULL");
+            e.Property(c => c.RecipeEntryId).HasMaxLength(64);
             e.Property(c => c.RecipeLabel).HasMaxLength(64);
             e.Property(c => c.RecipeFault).HasMaxLength(32);
             e.Property(c => c.RecipeFingerprint).HasMaxLength(64);
