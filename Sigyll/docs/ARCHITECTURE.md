@@ -193,7 +193,8 @@ TrustDomain 1 ──── * TrustDomainFramework            TrustFrameworks.All
   chose.
 - **Everything else that reads a framework's rule asks the same way.** The conformance check and revocation by
   exchange purpose take the TEFCA settings of the certificate's own trust domain, and leave a certificate alone
-  where TEFCA is not adopted. The portal gets each trust domain's `frameworks` in the catalogue
+  where TEFCA is not adopted. The check issuance runs by itself goes by the same thing, never by a profile's name
+  (`TefcaConformanceService.CheckWhereFollowedAsync`); an operator may still ask it of any certificate. The portal gets each trust domain's `frameworks` in the catalogue
   (`CatalogTrustDomain.Frameworks`, ids and settings) and checks a request's purposes only where `tefca` is
   listed; the CA has the last word either way. A framework the portal does not know changes nothing there: the
   portal neither fails nor guesses at its rules, and the CA applies them. The portal's Exchange Purposes page, its

@@ -422,18 +422,14 @@ public class TefcaConformanceTests
 
     // ---- issuance hook and the stored-certificate service ----
 
+    // What the profile is called plays no part: the trust domain follows TEFCA, so its certificates are checked.
     [Theory]
-    [InlineData("TEFCA FHIR Client", true)]
-    [InlineData("my tefca profile", true)]
-    [InlineData("UDAP Client", false)]
-    public void IsTefcaProfile_ByName(string name, bool expected) =>
-        TefcaConformanceService.IsTefcaProfile(new CertificateProfile { Name = name }).ShouldBe(expected);
-
-    [Fact]
-    public async Task IssuanceFromTefcaProfile_AttachesTheCheck()
+    [InlineData("TEFCA FHIR Client")]
+    [InlineData("UDAP Client")]
+    public async Task IssuanceWhereTefcaIsFollowed_AttachesTheCheck(string profileName)
     {
         var factory = new TestDbContextFactory();
-        var seed = await SeedAsync(factory, "TEFCA FHIR Client");
+        var seed = await SeedAsync(factory, profileName);
 
         var result = await IssueAsync(factory, seed);
 
@@ -444,11 +440,13 @@ public class TefcaConformanceTests
         Result(result.ConformanceResults, "CDP/AIA reachable").Outcome.ShouldBe(ConformanceOutcome.Skipped);
     }
 
-    [Fact]
-    public async Task IssuanceFromOtherProfile_DoesNotCheck()
+    [Theory]
+    [InlineData("TEFCA FHIR Client")]
+    [InlineData("UDAP Client")]
+    public async Task IssuanceWhereTefcaIsNotFollowed_DoesNotCheck(string profileName)
     {
         var factory = new TestDbContextFactory();
-        var seed = await SeedAsync(factory, "UDAP Client");
+        var seed = await SeedAsync(factory, profileName, followsTefca: false);
 
         var result = await IssueAsync(factory, seed);
 
@@ -542,11 +540,13 @@ public class TefcaConformanceTests
     }
 
     private static async Task<(int IntermediateId, int ProfileId, int TrustDomainId)> SeedAsync(
-        TestDbContextFactory factory, string profileName, CertificateType type = CertificateType.EndEntityClient)
+        TestDbContextFactory factory, string profileName, CertificateType type = CertificateType.EndEntityClient,
+        bool followsTefca = true)
     {
         await using var db = factory.CreateDbContext();
         var trustDomain = new TrustDomain { Name = "TEFCA", Enabled = true };
-        trustDomain.Frameworks.Add(new TrustDomainFramework { FrameworkId = TefcaFramework.FrameworkId, AdoptedBy = "test" });
+        if (followsTefca)
+            trustDomain.Frameworks.Add(new TrustDomainFramework { FrameworkId = TefcaFramework.FrameworkId, AdoptedBy = "test" });
         db.TrustDomains.Add(trustDomain);
         var profile = new CertificateProfile
         {
