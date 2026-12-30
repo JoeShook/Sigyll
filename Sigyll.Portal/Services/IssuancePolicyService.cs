@@ -26,10 +26,15 @@ public class IssuancePolicyService
     /// org membership; it never blocks domain-validated auto-issue (TLS is open like ACME), but a
     /// lack of authorization keeps non-auto-issue requests on the human RA path.
     /// </summary>
+    /// <param name="subjectCommonNameOnly">The common name of the CSR's subject, when that is all the subject says.</param>
+    /// <param name="subjectIsEmpty">The CSR has no subject. Neither has a default: a caller that has no CSR yet has to
+    /// say what it will hold the subject to.</param>
     public PolicyDecision Evaluate(
         CatalogProfile? profile,
         IReadOnlyList<ApiSanEntry> sans,
-        bool requesterAuthorizedForTrustDomain)
+        bool requesterAuthorizedForTrustDomain,
+        string? subjectCommonNameOnly,
+        bool subjectIsEmpty)
     {
         if (profile is null)
             return new PolicyDecision(PolicyDecisionKind.Denied, "Unknown or unavailable profile.");
@@ -49,6 +54,15 @@ public class IssuancePolicyService
         bool allDns = sans.Count > 0 &&
             sans.All(s => string.Equals(s.Type, "Dns", StringComparison.OrdinalIgnoreCase));
         bool isServer = string.Equals(profile.CertificateType, "EndEntityServer", StringComparison.OrdinalIgnoreCase);
+
+        // Nobody reads the subject of an auto-issued certificate, so it may say only what domain validation proves:
+        // nothing, or one of the names being validated. Any other subject is a person's to review.
+        bool subjectProven = subjectIsEmpty || (subjectCommonNameOnly is not null
+            && sans.Any(s => string.Equals(s.Value, subjectCommonNameOnly, StringComparison.OrdinalIgnoreCase)));
+
+        if (profile.AllowAutoIssue && isServer && allDns && !subjectProven)
+            return new PolicyDecision(PolicyDecisionKind.RequiresRaApproval,
+                $"The CSR's subject says more than the DNS names being validated, so a person reviews it ({membershipNote}).");
 
         if (profile.AllowAutoIssue && isServer && allDns)
             return new PolicyDecision(PolicyDecisionKind.AutoIssue,

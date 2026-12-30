@@ -653,6 +653,10 @@ try
             return Results.BadRequest(IssuanceApiResult.Failure(
                 "The request does not say which exchange purposes the subscriber is authorized for (authorizedExchangePurposes; an empty list for none)."));
 
+        if (!string.IsNullOrWhiteSpace(apiRequest.RaApprovalRef) && apiRequest.ApprovedSubject is null)
+            return Results.BadRequest(IssuanceApiResult.Failure(
+                "The request carries an RA approval and does not say which subject was approved (approvedSubject; empty for none)."));
+
         var subjectAltNames = new List<SanEntry>();
         foreach (var san in apiRequest.RequestedSans)
         {
@@ -675,7 +679,7 @@ try
                 Requester = apiRequest.RequesterRef ?? string.Empty,
                 Names = string.IsNullOrWhiteSpace(apiRequest.RaApprovalRef)
                     ? new NameAuthority.DomainValidation(apiRequest.ValidatedIdentifiers ?? [])
-                    : new NameAuthority.StaffApproval(apiRequest.RaApprovalRef),
+                    : new NameAuthority.StaffApproval(apiRequest.RaApprovalRef, apiRequest.ApprovedSubject),
                 Purposes = new PurposeAuthority.Subscriber(authorizedPurposes),
             },
             IssuingCaCertificateId = issuingCa.Id,

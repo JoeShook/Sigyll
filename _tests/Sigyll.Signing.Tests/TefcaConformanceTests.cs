@@ -514,7 +514,7 @@ public class TefcaConformanceTests
         var service = new CertificateIssuanceService(factory, TestOperators.Full, NullLogger<CertificateIssuanceService>.Instance);
         return service.IssueCertificateFromCsrAsync(new CsrIssuanceRequest
         {
-            Evidence = TestEvidence.StaffApproved("T-TRTMNT"),
+            Evidence = TestEvidence.StaffApprovedFor($"CN={sanUri}, OU=RCE-FHIR, O=Example", "T-TRTMNT"),
             IssuingCaCertificateId = seed.IntermediateId,
             ProfileId = seed.ProfileId,
             TrustDomainId = seed.TrustDomainId,

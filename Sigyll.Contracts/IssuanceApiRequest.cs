@@ -39,6 +39,10 @@ public class IssuanceApiRequest
     /// (domain-validated) requests. Presence authorizes identifiers that were not domain-validated.</summary>
     public string? RaApprovalRef { get; set; }
 
+    /// <summary>With <see cref="RaApprovalRef"/>: the subject the RA was shown and approved, as an X.500 name
+    /// (empty for a CSR with no subject). Required then; the CA refuses a CSR whose subject is another.</summary>
+    public string? ApprovedSubject { get; set; }
+
     /// <summary>DNS identifiers the portal proved control of (http-01). The CA requires every DNS
     /// SAN in the CSR/request to appear here unless an <see cref="RaApprovalRef"/> is present.</summary>
     public List<string> ValidatedIdentifiers { get; set; } = [];

@@ -75,8 +75,8 @@ public sealed class RequestReferenceTests : IAsyncLifetime
 
     private Task<CertificateRequest> SubmitAsync(string requesterId, string trustDomainId, string profileId) =>
         WithAsync<RequestWorkflowService, CertificateRequest>(workflow => workflow.SubmitAsync(
-            requesterId, null, trustDomainId, profileId, "CN=app.example.test",
-            [new ApiSanEntry { Type = "Dns", Value = "app.example.test" }],
+            requesterId, null, trustDomainId, profileId,
+            [new ApiSanEntry { Type = "Uri", Value = "https://app.example.test/fhir" }],
             PemEncoding.WriteString("CERTIFICATE REQUEST", TestAcmeClient.Csr(["app.example.test"], "CN=app.example.test"))));
 
     private Task<CertificateRequest> StoredAsync(int id) =>
@@ -164,6 +164,7 @@ public sealed class RequestReferenceTests : IAsyncLifetime
         // The CA is told how it was asked for, by whom, who approved it, and that no exchange purpose is authorized.
         (asked.Route, asked.RequesterRef).ShouldBe((IssuanceApiRoutes.Request, requesterId));
         asked.RaApprovalRef.ShouldNotBeNull().ShouldStartWith("ra:ra-user:");
+        asked.ApprovedSubject.ShouldBe("CN=app.example.test");
         asked.AuthorizedExchangePurposes.ShouldNotBeNull().ShouldBeEmpty();
         // The row keeps what the two were called when the request was sent.
         var stored = await StoredAsync(request.Id);
@@ -183,7 +184,7 @@ public sealed class RequestReferenceTests : IAsyncLifetime
         async Task<CertificateRequest> ApprovedAsync()
         {
             var request = await WithAsync<RequestWorkflowService, CertificateRequest>(workflow => workflow.SubmitAsync(
-                requesterId, null, CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId, "CN=app.example.test",
+                requesterId, null, CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId,
                 [new ApiSanEntry { Type = "Uri", Value = "https://fhir.example.test/r4/T-TRTMNT" }],
                 PemEncoding.WriteString("CERTIFICATE REQUEST", TestAcmeClient.Csr(["app.example.test"], "CN=app.example.test"))));
             return await WithAsync<RequestWorkflowService, CertificateRequest>(w => w.ApproveAsync(request.Id, "ra-user", "Looks right."));

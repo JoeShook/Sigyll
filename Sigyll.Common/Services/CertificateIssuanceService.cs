@@ -70,13 +70,14 @@ public class CertificateIssuanceService
 
     /// <summary>Puts an order for an end-entity certificate to <see cref="IssuanceGate"/>: why it is refused, or null.</summary>
     private string? GateRefusal(IssuanceEvidence evidence, TrustDomain trustDomain, CertificateProfile profile,
-        IReadOnlyList<SanEntry> subjectAltNames, DateTimeOffset notBefore, DateTimeOffset notAfter) =>
+        X500DistinguishedName subject, IReadOnlyList<SanEntry> subjectAltNames, DateTimeOffset notBefore, DateTimeOffset notAfter) =>
         IssuanceGate.Refusal(new IssuanceFacts
         {
             Evidence = evidence,
             TrustDomain = trustDomain,
             Profile = profile,
             SubjectAltNames = subjectAltNames,
+            Subject = subject,
             NotBefore = notBefore,
             NotAfter = notAfter,
             ExchangePurposeQueryParameter = _exchangePurposeQueryParameter,
@@ -208,8 +209,18 @@ public class CertificateIssuanceService
         // An operator's end-entity certificate passes the same gate as every order from the portal.
         if (profile.CertificateType is not (CertificateType.RootCa or CertificateType.IntermediateCa))
         {
+            X500DistinguishedName subject;
+            try
+            {
+                // Read the way it is written into the certificate below.
+                subject = new X500DistinguishedName(DistinguishedNameText.Normalize(request.SubjectDn));
+            }
+            catch (CryptographicException ex)
+            {
+                return CertificateIssuanceResult.Failure($"The subject is not a valid X.500 name: {ex.Message}");
+            }
             var startsAt = request.NotBefore ?? DateTimeOffset.UtcNow;
-            if (GateRefusal(IssuanceEvidence.ByOperator(operatorName), trustDomain, profile, request.SubjectAltNames,
+            if (GateRefusal(IssuanceEvidence.ByOperator(operatorName), trustDomain, profile, subject, request.SubjectAltNames,
                     startsAt, request.NotAfter ?? startsAt.AddDays(profile.ValidityDays)) is { } refused)
                 return new CertificateIssuanceResult { Success = false, Error = refused, Refused = true };
         }
@@ -844,7 +855,7 @@ public class CertificateIssuanceService
         // the longest a requester may have; a shorter or back-dated one is theirs to ask for.
         var notBefore = request.NotBefore ?? DateTimeOffset.UtcNow;
         var notAfter = request.NotAfter ?? notBefore.AddDays(profile.ValidityDays);
-        if (GateRefusal(request.Evidence, trustDomain, profile, request.SubjectAltNames, notBefore, notAfter) is { } refused)
+        if (GateRefusal(request.Evidence, trustDomain, profile, subjectName, request.SubjectAltNames, notBefore, notAfter) is { } refused)
             return CsrIssuanceResult.Refusal(refused);
 
         // Renewal lineage: the predecessor determines the new certificate's version

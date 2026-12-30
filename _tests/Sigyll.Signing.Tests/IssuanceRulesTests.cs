@@ -416,7 +416,7 @@ public class IssuanceRulesTests
 
         using var small = RSA.Create(1024);
         var weak = CsrRequest();
-        weak.CsrPem = new CertificateRequest("CN=small key", small, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+        weak.CsrPem = new CertificateRequest(TestEvidence.CsrSubject, small, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
             .CreateSigningRequestPem();
         (await Core().IssueCertificateFromCsrAsync(weak)).Error
             .ShouldBe("The CSR's RSA key is 1024 bits. The smallest accepted is 2048.");
@@ -782,8 +782,8 @@ public class IssuanceRulesTests
         {
             var request = CsrRequest();
             request.CsrPem = key is RSA rsa
-                ? new CertificateRequest("CN=csr", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSigningRequestPem()
-                : new CertificateRequest("CN=csr", (ECDsa)key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+                ? new CertificateRequest(TestEvidence.CsrSubject, rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSigningRequestPem()
+                : new CertificateRequest(TestEvidence.CsrSubject, (ECDsa)key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
             return request;
         }
         using var rsa2048 = RSA.Create(2048);
@@ -827,7 +827,7 @@ public class IssuanceRulesTests
     private static string NewCsr()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        return new CertificateRequest("CN=from a csr", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+        return new CertificateRequest(TestEvidence.CsrSubject, key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
     }
 
     [Fact]

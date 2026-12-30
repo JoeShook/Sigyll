@@ -402,6 +402,16 @@ included. Some can be wrong on purpose, to show software that should refuse them
   for, while it is enabled. An app that acts for none is authorized for none, so a name of its that carries an
   exchange purpose is refused (`issuance-refused`, with the CA's reason). Until now nothing checked an app's names
   for exchange purposes at all
+- **The subject of a requested certificate is vouched for** (1.77.0). The portal reads the subject from the CSR
+  it stores, never from the request page, so what a reviewer is shown is what the CSR says. A request is issued
+  without review only when the CSR's subject is empty or is one common name equal to a DNS name being validated;
+  any other subject goes to the RA queue. On approval the portal sends the subject the reviewer saw
+  (`approvedSubject`, required with `raApprovalRef`) and the CA refuses a CSR whose subject is another. The CA
+  holds both rules itself, and also: a non-DNS name is refused where names stand on domain validation, and domain
+  validation alone is enough only for a profile that allows issuing without review (which the ACME profile must
+  therefore be)
+- **A CSR for a key the portal's own system cannot check is still taken** (1.77.0), such as ML-DSA where the system's
+  OpenSSL is older than 3.5: the portal reads its subject and names, and the CA checks its signature when it issues
 - The audit entry of a certificate issued from a CSR names the route, who asked, and on whose word the names and
   exchange purposes were taken
 - Located in `Sigyll.Common` for reuse by CLI/API consumers

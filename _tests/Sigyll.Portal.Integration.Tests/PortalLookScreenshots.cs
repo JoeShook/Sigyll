@@ -10,6 +10,7 @@
 
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -549,6 +550,8 @@ public class PortalLookScreenshots(PortalApp app)
                 }
                 if (theme == "light" && Wanted($"{shape}-{theme}-selects"))
                     await EverySelectOpensInFullAsync(member);
+                if (shape == "desktop" && theme == "light" && Wanted($"{shape}-{theme}-request-csr"))
+                    await AChangedCsr_IsReadAgainBeforeItIsSentAsync(member, Path.Combine(folder, $"portal-{shape}-{theme}-request-csr.png"));
                 if (shape == "desktop" && Wanted($"{shape}-{theme}-menu"))
                 {
                     // On a wide screen the header's button folds the menu down to its icons and back; the menu
@@ -680,6 +683,44 @@ public class PortalLookScreenshots(PortalApp app)
                 await page.Keyboard.PressAsync("Escape");
             }
         }
+    }
+
+    /// <summary>
+    /// The request form does not send names read from one CSR with another: a change clears the subject, says to read
+    /// the CSR again, and holds the request back until that is done.
+    /// </summary>
+    private static async Task AChangedCsr_IsReadAgainBeforeItIsSentAsync(IPage page, string picture)
+    {
+        static string Csr(string name) => PemEncoding.WriteString("CERTIFICATE REQUEST", Acme.TestAcmeClient.Csr([name], $"CN={name}"));
+
+        await page.GotoAsync("/requests/new?profile=prof_tls-server");
+        await page.WaitForTimeoutAsync(2500);
+        var box = page.Locator("fluent-textarea textarea");
+        var read = page.Locator("fluent-button", new() { HasText = "Read the names from the CSR" });
+        var send = page.Locator("fluent-button", new() { HasText = "Send the request" });
+        var again = page.GetByTestId("read-again");
+
+        await Assertions.Expect(page.GetByTestId("subject-note")).ToBeVisibleAsync();
+        await box.FillAsync(Csr("first.example.test"));
+        await box.BlurAsync();
+        await read.ClickAsync();
+        await Assertions.Expect(page.Locator("fluent-text-input input").First).ToHaveValueAsync("CN=first.example.test");
+        await Assertions.Expect(again).ToHaveCountAsync(0);
+
+        // Straight from the box to the button: nothing is sent, and the page says why.
+        await box.FillAsync(Csr("second.example.test"));
+        await send.ClickAsync(new() { Force = true });
+        await Assertions.Expect(again).ToBeVisibleAsync();
+        await Assertions.Expect(send).ToHaveAttributeAsync("disabled", "");
+        await Assertions.Expect(page.Locator("input[value='CN=first.example.test']")).ToHaveCountAsync(0);
+        page.Url.ShouldContain("/requests/new");
+        await again.ScrollIntoViewIfNeededAsync();
+        await page.ScreenshotAsync(new() { Path = picture });
+
+        await read.ClickAsync();
+        await Assertions.Expect(page.Locator("fluent-text-input input").First).ToHaveValueAsync("CN=second.example.test");
+        await Assertions.Expect(again).ToHaveCountAsync(0);
+        await Assertions.Expect(send).Not.ToHaveAttributeAsync("disabled", "");
     }
 
     /// <summary>

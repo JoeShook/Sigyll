@@ -43,7 +43,7 @@ else
         <section class="panel app-panel" data-testid="ra-request" aria-label="@($"Request {id}")">
             <header class="app-head">
                 <div class="app-name">
-                    <h2>@request.SubjectDn</h2>
+                    <h2>@RequestWording.Subject(request.SubjectDn)</h2>
                     <span class="state state-@RequestWording.Warn">Waiting</span>
                 </div>
             </header>

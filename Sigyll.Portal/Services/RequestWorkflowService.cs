@@ -39,7 +39,6 @@ public class RequestWorkflowService(
         int? organizationId,
         string trustDomainId,
         string profileId,
-        string subjectDn,
         List<ApiSanEntry> sans,
         string csrPem,
         CancellationToken ct = default)
@@ -51,6 +50,21 @@ public class RequestWorkflowService(
         // A requester in exactly one enabled organization requests for it: the subscriber whose exchange purpose
         // authorizations apply and whose certificates a bulk revocation finds.
         organizationId ??= await SoleOrganizationAsync(requesterId, ct);
+
+        // The subject is read here from the CSR that is stored, never taken from the page: what the RA is shown is
+        // what the CSR says. A CSR that cannot be read is refused now, not when the CA is asked.
+        CsrParser.ParsedCsr parsedCsr;
+        try
+        {
+            parsedCsr = CsrParser.Parse(csrPem);
+        }
+        catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or System.Formats.Asn1.AsnContentException
+            or ArgumentException or FormatException or NotSupportedException)
+        {
+            // Shown to the person as it is, with the same words the page's own reading of the CSR uses.
+            throw new InvalidOperationException($"The CSR could not be read: {ex.Message}", ex);
+        }
+        var subjectDn = parsedCsr.SubjectDn;
 
         // Kept as the certificate will carry them, so every check and the RA read the same names.
         sans = [.. sans.Select(s => new ApiSanEntry { Type = s.Type, Value = s.Value?.Trim() ?? string.Empty })];
@@ -76,7 +90,7 @@ public class RequestWorkflowService(
         // Classify.
         var authorized = await db.Organizations.Where(o => o.Memberships.Any(m => m.UserId == requesterId))
             .AnyAuthorizedForAsync(trustDomain.Id!, ct);
-        var decision = policy.Evaluate(profile, sans, authorized);
+        var decision = policy.Evaluate(profile, sans, authorized, parsedCsr.SubjectCommonNameOnly, parsedCsr.SubjectIsEmpty);
         request.PolicyDecision = decision.Kind;
         request.PolicyReason = decision.Reason;
         request.ValidationMethod = decision.ValidationMethod;
@@ -214,6 +228,8 @@ public class RequestWorkflowService(
             Route = IssuanceApiRoutes.Request,
             RequesterRef = request.RequesterId,
             RaApprovalRef = raApprovalRef,
+            // The subject the RA was shown; the CA refuses the CSR if its subject is another.
+            ApprovedSubject = raApprovalRef is null ? null : request.SubjectDn,
             ValidatedIdentifiers = validatedIdentifiers,
             RequestedSans = sans,
             // The CA re-checks every exchange purpose a SAN carries against this list.

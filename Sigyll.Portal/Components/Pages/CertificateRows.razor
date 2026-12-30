@@ -7,7 +7,7 @@
     {
         var state = certificate.StateAt(Now);
         <li class="sg-item" data-testid="certificate-row">
-            <a class="sg-item-title" href="@($"requests/{certificate.RequestId}")">@certificate.Subject</a>
+            <a class="sg-item-title" href="@($"requests/{certificate.RequestId}")">@RequestWording.Subject(certificate.Subject)</a>
             <span class="sg-item-detail">
                 @certificate.ProfileName, @certificate.TrustDomainName.
                 @RequestWording.Ends(certificate, Now)

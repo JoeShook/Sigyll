@@ -90,7 +90,7 @@ else
                     <ul>
                         @foreach (var r in found.Requests)
                         {
-                            <li><a href="@($"requests/{r.Id}")">#@r.Id</a> @r.SubjectDn, serial <code>@r.SerialNumber</code></li>
+                            <li><a href="@($"requests/{r.Id}")">#@r.Id</a> @RequestWording.Subject(r.SubjectDn), serial <code>@r.SerialNumber</code></li>
                         }
                     </ul>
                     @if (AuthorizedCodes(org).Contains(found.Code))

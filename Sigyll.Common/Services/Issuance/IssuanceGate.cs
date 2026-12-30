@@ -7,6 +7,9 @@
 // */
 #endregion
 
+using System.Formats.Asn1;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.ViewModels;
 using Sigyll.Contracts;
@@ -20,6 +23,9 @@ public sealed class IssuanceFacts
     public required TrustDomain TrustDomain { get; init; }
     public required CertificateProfile Profile { get; init; }
     public required IReadOnlyList<SanEntry> SubjectAltNames { get; init; }
+
+    /// <summary>The subject the certificate will carry.</summary>
+    public required X500DistinguishedName Subject { get; init; }
     public required DateTimeOffset NotBefore { get; init; }
     public required DateTimeOffset NotAfter { get; init; }
 
@@ -52,9 +58,15 @@ public static class IssuanceGate
         new("validity-within-profile",
             "The certificate is valid for no longer than the profile allows.",
             ValidityWithinProfile),
-        new("dns-names-validated",
-            "Where names stand on domain validation, every DNS name was validated.",
-            DnsNamesValidated),
+        new("review-honoured",
+            "A certificate is issued on domain validation alone only from a profile that allows it.",
+            ReviewHonoured),
+        new("names-validated",
+            "Where names stand on domain validation, every name is a DNS name that was validated.",
+            NamesValidated),
+        new("subject-vouched-for",
+            "The subject is the one staff approved or, on domain validation, empty or one validated name.",
+            SubjectVouchedFor),
         new("exchange-purposes",
             "A name carries an exchange purpose only where the trust domain uses them, and only one the subscriber is authorized for.",
             ExchangePurposes),
@@ -96,16 +108,95 @@ public static class IssuanceGate
             : null;
     }
 
-    private static string? DnsNamesValidated(IssuanceFacts facts)
+    private static string? ReviewHonoured(IssuanceFacts facts)
+    {
+        if (facts.Evidence.Names is not NameAuthority.DomainValidation) return null;
+        if (facts.Profile.RequiresRaApproval)
+            return $"Certificate Profile '{facts.Profile.Name}' requires Registration Authority approval, and none is present.";
+        return facts.Profile.AllowAutoIssue ? null
+            : $"Certificate Profile '{facts.Profile.Name}' does not allow a certificate to be issued on domain validation alone.";
+    }
+
+    private static string? NamesValidated(IssuanceFacts facts)
     {
         if (facts.Evidence.Names is not NameAuthority.DomainValidation proven) return null;
+        var notDns = facts.SubjectAltNames.Where(s => s.Type != SanType.Dns).Select(s => $"{s.Type}:{s.Value}").ToList();
+        if (notDns.Count > 0)
+            return $"Only a DNS name can be domain-validated, and no RA approval is present: {string.Join(", ", notDns)}";
         var validated = new HashSet<string>(proven.ValidatedDnsNames, StringComparer.OrdinalIgnoreCase);
-        var unvalidated = facts.SubjectAltNames
-            .Where(s => s.Type == SanType.Dns && !validated.Contains(s.Value))
-            .Select(s => s.Value)
-            .ToList();
+        var unvalidated = facts.SubjectAltNames.Where(s => !validated.Contains(s.Value)).Select(s => s.Value).ToList();
         return unvalidated.Count == 0 ? null
             : $"Identifiers are not domain-validated and no RA approval is present: {string.Join(", ", unvalidated)}";
+    }
+
+    private static string? SubjectVouchedFor(IssuanceFacts facts)
+    {
+        switch (facts.Evidence.Names)
+        {
+            case NameAuthority.DomainValidation proven:
+            {
+                // Nobody looked at this subject, so it may say only what was proven: nothing, or one validated name.
+                if (Parts(facts.Subject) is not { } parts)
+                    return "The CSR's subject could not be read, and no RA approval is present.";
+                if (parts.Count == 0) return null;
+                var validated = new HashSet<string>(proven.ValidatedDnsNames, StringComparer.OrdinalIgnoreCase);
+                return parts is [{ Oid: CommonNameOid } commonName] && validated.Contains(commonName.Value) ? null
+                    : $"The CSR's subject is '{facts.Subject.Name}'. Without RA approval it may be empty or one common name that is a validated DNS name.";
+            }
+            case NameAuthority.StaffApproval approval:
+            {
+                X500DistinguishedName approved;
+                try
+                {
+                    approved = new X500DistinguishedName(approval.ApprovedSubject);
+                }
+                catch (CryptographicException)
+                {
+                    return "The subject staff approved could not be read as an X.500 name.";
+                }
+                return Parts(facts.Subject) is { } asked && Parts(approved) is { } seen && asked.SequenceEqual(seen) ? null
+                    : $"The CSR's subject is '{facts.Subject.Name}', and staff approved '{approved.Name}'.";
+            }
+            default:
+                return null;
+        }
+    }
+
+    private const string CommonNameOid = "2.5.4.3";
+
+    /// <summary>
+    /// The subject's parts in order, each an attribute and its value, so two names are compared by what they say
+    /// and not by how each was written down. A multi-valued part stays one part, with its attributes in one order.
+    /// Null for a name with a part this cannot read.
+    /// </summary>
+    private static List<(string Oid, string Value)>? Parts(X500DistinguishedName name)
+    {
+        try
+        {
+            return [.. name.EnumerateRelativeDistinguishedNames().Select(part => part.HasMultipleElements
+                ? MultiValued(part.RawData)
+                : (part.GetSingleElementType().Value ?? "", part.GetSingleElementValue() ?? ""))];
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or CryptographicException or AsnContentException)
+        {
+            return null;
+        }
+    }
+
+    // RelativeDistinguishedName ::= SET OF SEQUENCE { type OBJECT IDENTIFIER, value ANY }. The length before each
+    // value keeps two different lists of attributes from reading the same.
+    private static (string Oid, string Value) MultiValued(ReadOnlyMemory<byte> part)
+    {
+        var set = new AsnReader(part, AsnEncodingRules.BER).ReadSetOf(skipSortOrderValidation: true);
+        var attributes = new List<(string Oid, string Value)>();
+        while (set.HasData)
+        {
+            var attribute = set.ReadSequence();
+            var oid = attribute.ReadObjectIdentifier();
+            attributes.Add((oid, attribute.ReadCharacterString((UniversalTagNumber)attribute.PeekTag().TagValue)));
+        }
+        attributes.Sort();
+        return (string.Join("+", attributes.Select(a => a.Oid)), string.Concat(attributes.Select(a => $"{a.Value.Length}:{a.Value}")));
     }
 
     private static string? ExchangePurposes(IssuanceFacts facts) =>

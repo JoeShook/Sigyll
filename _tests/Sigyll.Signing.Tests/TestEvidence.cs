@@ -16,11 +16,20 @@ public static class TestEvidence
 {
     public const string Requester = "user:1";
 
-    /// <summary>A person's request that staff approved.</summary>
-    public static IssuanceEvidence StaffApproved(params string[] authorizedCodes) => new()
+    /// <summary>The subject of the CSRs these tests send, unless one says otherwise.</summary>
+    public const string CsrSubject = "CN=from a csr";
+
+    /// <summary>The DNS name an ACME order is for, unless a test says otherwise.</summary>
+    public const string AcmeName = "acme.example.test";
+
+    /// <summary>A person's request that staff approved, with the subject <see cref="CsrSubject"/>.</summary>
+    public static IssuanceEvidence StaffApproved(params string[] authorizedCodes) => StaffApprovedFor(CsrSubject, authorizedCodes);
+
+    /// <summary>A person's request that staff approved with this subject.</summary>
+    public static IssuanceEvidence StaffApprovedFor(string subject, params string[] authorizedCodes) => new()
     {
         Route = IssuanceRoute.PortalRequest, Requester = Requester,
-        Names = new NameAuthority.StaffApproval("approval-1"),
+        Names = new NameAuthority.StaffApproval("approval-1", subject),
         Purposes = new PurposeAuthority.Subscriber(authorizedCodes),
     };
 
@@ -45,7 +54,7 @@ public static class TestEvidence
     {
         IssuanceRoute.Operator => IssuanceEvidence.ByOperator("test"),
         IssuanceRoute.PortalRequest => StaffApproved(authorizedCodes),
-        IssuanceRoute.Acme => Acme([], authorizedCodes),
+        IssuanceRoute.Acme => Acme([AcmeName], authorizedCodes),
         IssuanceRoute.ApiOrder or IssuanceRoute.ApiRenewal or IssuanceRoute.Recipe => new IssuanceEvidence
         {
             Route = route, Requester = "client-1", Names = new NameAuthority.StaffGrant("client-1"),

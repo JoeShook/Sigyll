@@ -56,7 +56,7 @@
                     @foreach (var request in _yours)
                     {
                         <li class="sg-item">
-                            <a class="sg-item-title" href="@($"requests/{request.Id}")">@request.Subject</a>
+                            <a class="sg-item-title" href="@($"requests/{request.Id}")">@RequestWording.Subject(request.Subject)</a>
                             <span class="sg-item-detail">Request @request.Id. @RequestWording.Next(request.Status)</span>
                             <span class="sg-item-side">
                                 <span class="state state-@RequestWording.Tone(request.Status)">@RequestWording.Label(request.Status)</span>
@@ -66,7 +66,7 @@
                     @foreach (var certificate in _soon)
                     {
                         <li class="sg-item">
-                            <a class="sg-item-title" href="@($"requests/{certificate.RequestId}")">@certificate.Subject</a>
+                            <a class="sg-item-title" href="@($"requests/{certificate.RequestId}")">@RequestWording.Subject(certificate.Subject)</a>
                             <span class="sg-item-detail">@RequestWording.Ends(certificate, _now). Request a new one to replace it.</span>
                             <span class="sg-item-side">
                                 <span class="state state-warn">Expires soon</span>
@@ -105,7 +105,7 @@
                         @foreach (var request in _open!.Take(Shown))
                         {
                             <li class="sg-item">
-                                <a class="sg-item-title" href="@($"requests/{request.Id}")">@request.Subject</a>
+                                <a class="sg-item-title" href="@($"requests/{request.Id}")">@RequestWording.Subject(request.Subject)</a>
                                 <span class="sg-item-detail">@request.ProfileName, sent @request.CreatedAt.ToString("d MMM yyyy")</span>
                                 <span class="sg-item-side">
                                     <span class="state state-@RequestWording.Tone(request.Status)">@RequestWording.Label(request.Status)</span>
