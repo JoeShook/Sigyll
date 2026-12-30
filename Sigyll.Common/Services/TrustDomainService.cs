@@ -15,6 +15,7 @@ using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Frameworks;
 using Sigyll.Common.Services.Pqc;
 using Sigyll.Common.ViewModels;
 
@@ -83,7 +84,12 @@ public class TrustDomainService
         RequireHardwareKeys = c.RequireHardwareKeys,
         ApiSoftwareP12 = c.ApiSoftwareP12,
         ApiP12IncludesRoot = c.ApiP12IncludesRoot,
-        UsesExchangePurposes = c.UsesExchangePurposes,
+        Frameworks = c.Frameworks.OrderBy(f => f.AdoptedAt).ThenBy(f => f.Id)
+            .Select(f => new AdoptedFrameworkViewModel
+            {
+                FrameworkId = f.FrameworkId, Settings = f.Settings, AdoptedAt = f.AdoptedAt, AdoptedBy = f.AdoptedBy,
+            })
+            .ToList(),
         OrderIssuingCaId = c.OrderIssuingCaId,
         OrderIssuers = c.CaCertificates
             .Where(ca => ca.Enabled && !ca.IsArchived && !ca.IsRevoked
@@ -260,25 +266,113 @@ public class TrustDomainService
     }
 
     /// <summary>
-    /// Sets whether names in this trust domain's certificates may carry an exchange purpose. Off, issuance refuses
-    /// such a name on every route.
+    /// Makes <paramref name="wanted"/> the trust frameworks (<see cref="TrustFrameworks"/>) the trust domain follows,
+    /// each with its settings here: one it does not follow yet is adopted, settings that differ are changed, and one
+    /// that is not wanted is dropped with its settings. A framework's rules then hold for what is issued in this trust
+    /// domain, and in no other. All of it is checked first and saved together, with one audit entry for each change,
+    /// so a refusal leaves everything as it was; nothing to change records nothing.
+    /// <para>
+    /// Refused for a framework this Sigyll does not know, for settings the framework does not accept, for one listed
+    /// twice, and for two that conflict. A framework that is not known and already adopted may stay, as it is, or be
+    /// left out, which takes it off.
+    /// </para>
     /// </summary>
-    public async Task SetUsesExchangePurposesAsync(int id, bool used, CancellationToken ct = default)
+    /// <param name="seen">
+    /// The frameworks as the caller last read them. When they have changed since, the call is refused: the list was
+    /// made without knowing of the change and would undo it. Null to set the list whatever is there.
+    /// </param>
+    /// <returns>The frameworks the trust domain follows now.</returns>
+    /// <exception cref="InvalidOperationException">Why it was refused, in words for the operator.</exception>
+    public async Task<List<AdoptedFrameworkViewModel>> SetFrameworksAsync(int id, IReadOnlyCollection<WantedFramework> wanted,
+        IReadOnlyCollection<AdoptedFrameworkViewModel>? seen = null, CancellationToken ct = default)
     {
         var identity = await _operator.DemandAsync(Permission.Administer);
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entity = await db.TrustDomains.FindAsync([id], ct)
             ?? throw new ArgumentException("Trust domain not found.");
-        if (entity.UsesExchangePurposes == used) return;
+        var held = await db.TrustDomainFrameworks.Where(f => f.TrustDomainId == id).ToDictionaryAsync(f => f.FrameworkId, StringComparer.Ordinal, ct);
+        var changedMeanwhile = $"The frameworks of trust domain '{entity.Name}' were changed by someone else in the meantime. " +
+                               "None of these changes was saved. Close this and open it again to see them.";
+        if (seen is not null && (seen.Count != held.Count
+                || seen.Any(s => !held.TryGetValue(s.FrameworkId, out var row) || !string.Equals(row.Settings, s.Settings, StringComparison.Ordinal))))
+            throw new InvalidOperationException(changedMeanwhile);
 
-        entity.UsesExchangePurposes = used;
-        await db.SaveChangesAsync(ct);
-        await _audit.RecordAsync(identity, AuditActions.TrustDomainExchangePurposesChanged, AuditTarget.Of(entity),
-            used
-                ? "Names in its certificates may now carry an exchange purpose the requester is authorized for."
-                : "Names in its certificates may no longer carry an exchange purpose.", ct: ct);
+        // Everything is checked before anything is changed.
+        var settingsOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        var known = new List<TrustFramework>();
+        foreach (var want in wanted)
+        {
+            if (settingsOf.ContainsKey(want.FrameworkId))
+                throw new InvalidOperationException($"The framework '{want.FrameworkId}' is listed twice.");
+            if (Registry.FirstOrDefault(f => string.Equals(f.Id, want.FrameworkId, StringComparison.Ordinal)) is not { } framework)
+            {
+                settingsOf[want.FrameworkId] = held.TryGetValue(want.FrameworkId, out var unknown) ? unknown.Settings
+                    : throw new InvalidOperationException($"This Sigyll knows no framework '{want.FrameworkId}'.");
+                continue;
+            }
+            var read = framework.ReadSettings(want.Settings);
+            if (!read.Usable)
+                throw new InvalidOperationException(read.Error);
+            if (TrustFrameworks.Conflict(framework, known) is { } other)
+                throw new InvalidOperationException(TrustFrameworks.ConflictMessage(framework, other));
+            settingsOf[framework.Id] = read.Json!;
+            known.Add(framework);
+        }
+
+        var target = AuditTarget.Of(entity);
+        foreach (var row in held.Values.Where(r => !settingsOf.ContainsKey(r.FrameworkId)).OrderBy(r => r.Id))
+        {
+            db.TrustDomainFrameworks.Remove(row);
+            var name = Registry.FirstOrDefault(f => f.Id == row.FrameworkId)?.Name ?? "unknown";
+            AuditTrail.Add(db, identity, AuditActions.TrustDomainFrameworkDropped, target,
+                $"Stopped using the {name} framework ({row.FrameworkId}); its settings were {row.Settings}. " +
+                $"Adopted {row.AdoptedAt:O} by {row.AdoptedBy}. Its rules no longer hold for what is issued here.");
+        }
+        foreach (var framework in known)
+        {
+            var settings = settingsOf[framework.Id];
+            if (!held.TryGetValue(framework.Id, out var row))
+            {
+                db.TrustDomainFrameworks.Add(new TrustDomainFramework
+                {
+                    TrustDomainId = id, FrameworkId = framework.Id, Settings = settings, AdoptedAt = DateTime.UtcNow, AdoptedBy = identity.Name,
+                });
+                AuditTrail.Add(db, identity, AuditActions.TrustDomainFrameworkAdopted, target,
+                    $"Adopted the {framework.Name} framework ({framework.Id}), with settings {settings}. Its rules now hold for what is issued here.");
+                continue;
+            }
+
+            // Compared as the framework writes them, so settings kept in another spelling of the same JSON are no change.
+            var before = framework.ReadSettings(row.Settings).Json ?? row.Settings;
+            if (string.Equals(before, settings, StringComparison.Ordinal)) continue;
+            row.Settings = settings;
+            AuditTrail.Add(db, identity, AuditActions.TrustDomainFrameworkSettingsChanged, target,
+                $"Settings of the {framework.Name} framework ({framework.Id}) changed from {before} to {settings}.");
+        }
+
+        try
+        {
+            // One save, and so one transaction: the frameworks and their audit entries are stored together or not at all.
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException
+            || ex.InnerException is System.Data.Common.DbException { SqlState: "23505" })   // unique_violation: adopted by someone else just now
+        {
+            throw new InvalidOperationException(changedMeanwhile, ex);
+        }
+
+        return await db.TrustDomainFrameworks.AsNoTracking().Where(f => f.TrustDomainId == id)
+            .OrderBy(f => f.AdoptedAt).ThenBy(f => f.Id)
+            .Select(f => new AdoptedFrameworkViewModel
+            {
+                FrameworkId = f.FrameworkId, Settings = f.Settings, AdoptedAt = f.AdoptedAt, AdoptedBy = f.AdoptedBy,
+            })
+            .ToListAsync(ct);
     }
+
+    /// <summary>The frameworks there are. A test puts its own here; everything else leaves it as <see cref="TrustFrameworks.All"/>.</summary>
+    internal IReadOnlyList<TrustFramework> Registry { get; init; } = TrustFrameworks.All;
 
     /// <summary>
     /// Sets the CA that signs orders from the portal and its API in this trust domain, or with <c>null</c> leaves

@@ -269,13 +269,10 @@ public class RecipesPostgresTests(SigyllApp app)
         await ShouldBeAsync(Run(Name).With("authorizedExchangePurposes", null), HttpStatusCode.BadRequest, noPurposes);
         await ShouldBeAsync(Run(Name).Without("authorizedExchangePurposes"), HttpStatusCode.BadRequest, noPurposes);
 
-        // Said, and not allowed: refused, for the whole set and for one certificate of it.
-        foreach (var label in new[] { null, "good" })
-            await ShouldBeAsync(Run(onlyEntry: label, codes: "T-TRTMNT"), HttpStatusCode.Forbidden,
-                $"Trust Domain '{lab.TrustDomainName}' does not use exchange purposes, so a name may not carry one: T-TRTMNT.");
+        // Said, and not allowed, in a trust domain that adopted TEFCA: refused, for the whole set and for one certificate of it.
         await lab.WithDbAsync(async db =>
         {
-            (await db.TrustDomains.SingleAsync(t => t.Id == lab.TrustDomainId)).UsesExchangePurposes = true;
+            db.TrustDomainFrameworks.Add(new TrustDomainFramework { TrustDomainId = lab.TrustDomainId, FrameworkId = "tefca", AdoptedBy = "test" });
             await db.SaveChangesAsync();
         });
         foreach (var label in new[] { null, "good" })

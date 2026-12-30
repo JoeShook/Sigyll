@@ -322,7 +322,10 @@ public class RequestCatalogueTests(PortalApp app)
     [Fact]
     public async Task ARequest_KeepsItsNamesAsTheCertificateWillCarryThem()
     {
-        await using var portal = Portal(CatalogueCa.CatalogWithLists);
+        // A purpose code is read only where the trust domain follows TEFCA.
+        var catalog = CatalogueCa.CatalogWithLists;
+        catalog.TrustDomains.Single(t => t.Id == CatalogueCa.TrustDomainId).AdoptTefca();
+        await using var portal = Portal(catalog);
         var email = $"user-{Guid.NewGuid():N}@example.test";
         await app.CreateUserAsync(email);
         var userId = (await app.FindUserAsync(email))!.Id;

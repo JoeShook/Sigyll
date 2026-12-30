@@ -11,46 +11,33 @@
 using Sigyll.Common.Services.Downloads;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
+using Sigyll.Common.Services.Frameworks;
 
 namespace Sigyll.Common.Services.Tefca;
 
-/// <summary>Configuration for the TEFCA conformance check (configuration section <c>TefcaConformance</c>).</summary>
-public sealed class TefcaConformanceSettings
-{
-    public const string SectionName = "TefcaConformance";
-
-    /// <summary>
-    /// The query parameter name that carries the exchange purpose in a client SAN URI (<c>?{name}=T-TRTMNT</c>),
-    /// compared case-sensitively. No default: unset, only the fragment and last-path-segment forms are recognized.
-    /// </summary>
-    public string? ExchangePurposeQueryParameter { get; set; }
-}
-
 /// <summary>
 /// Runs <see cref="TefcaConformanceChecker"/> on a certificate stored in Sigyll: an end-entity certificate issued here
-/// or imported, with its issuing chain taken from the stored CAs.
+/// or imported, with its issuing chain taken from the stored CAs. The query parameter that can carry an exchange
+/// purpose is the TEFCA framework's setting in the certificate's trust domain (the one its issuing CA is in); where
+/// that trust domain has not adopted TEFCA there is none, and only the fragment and last path segment are read.
 /// </summary>
 public class TefcaConformanceService
 {
     private readonly IDbContextFactory<SigyllDbContext> _dbFactory;
     private readonly IOperatorContext _operator;
     private readonly IUrlReachabilityProbe? _probe;
-    private readonly string? _queryParameter;
 
     public TefcaConformanceService(
         IDbContextFactory<SigyllDbContext> dbFactory,
         IOperatorContext operatorContext,
-        IUrlReachabilityProbe? probe = null,
-        IOptions<TefcaConformanceSettings>? settings = null)
+        IUrlReachabilityProbe? probe = null)
     {
         _dbFactory = dbFactory;
         _operator = operatorContext;
         _probe = probe;
-        _queryParameter = settings?.Value.ExchangePurposeQueryParameter;
     }
 
     /// <summary>Whether CDP/AIA reachability can be probed (a probe is configured).</summary>
@@ -75,11 +62,7 @@ public class TefcaConformanceService
 
         await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
         return await CheckAsync(db, issuedCertificateId,
-            new TefcaConformanceOptions
-            {
-                ReachabilityProbe = probeReachability ? _probe : null,
-                ExchangePurposeQueryParameter = _queryParameter,
-            }, cancellationToken);
+            new TefcaConformanceOptions { ReachabilityProbe = probeReachability ? _probe : null }, cancellationToken);
     }
 
     /// <summary>The role a profile's certificate type implies: client, server, or unknown for no profile.</summary>
@@ -93,6 +76,8 @@ public class TefcaConformanceService
     /// <summary>
     /// Loads the end-entity certificate and its stored issuing chain (nearest first) and checks it. Used by
     /// issuance, which has already checked the operator. Returns null when the certificate is not found.
+    /// <see cref="TefcaConformanceOptions.ExchangePurposeQueryParameter"/> is taken from the certificate's trust
+    /// domain, whatever <paramref name="options"/> says.
     /// </summary>
     internal static async Task<IReadOnlyList<ConformanceCheckResult>?> CheckAsync(
         SigyllDbContext db, int issuedCertificateId, TefcaConformanceOptions options, CancellationToken cancellationToken = default)
@@ -103,21 +88,22 @@ public class TefcaConformanceService
             {
                 c.X509CertificatePem,
                 c.IssuingCaCertificateId,
+                c.IssuingCaCertificate.TrustDomainId,
                 ProfileType = c.Profile == null ? (CertificateType?)null : c.Profile.CertificateType,
             })
             .FirstOrDefaultAsync(cancellationToken);
         if (issued == null)
             return null;
 
-        if (options.Role == TefcaCertificateRole.Unknown)
-            options = new TefcaConformanceOptions
-            {
-                Environment = options.Environment,
-                Role = RoleOf(issued.ProfileType),
-                ExchangePurposeQueryParameter = options.ExchangePurposeQueryParameter,
-                SanFormatRule = options.SanFormatRule,
-                ReachabilityProbe = options.ReachabilityProbe,
-            };
+        var tefca = await AdoptedFrameworks.TefcaOfTrustDomainAsync(db, issued.TrustDomainId, cancellationToken);
+        options = new TefcaConformanceOptions
+        {
+            Environment = options.Environment,
+            Role = options.Role == TefcaCertificateRole.Unknown ? RoleOf(issued.ProfileType) : options.Role,
+            ExchangePurposeQueryParameter = tefca?.ExchangePurposeQueryParameter,
+            SanFormatRule = options.SanFormatRule,
+            ReachabilityProbe = options.ReachabilityProbe,
+        };
 
         using var leaf = X509Certificate2.CreateFromPem(issued.X509CertificatePem);
         var issuers = new List<X509Certificate2>();

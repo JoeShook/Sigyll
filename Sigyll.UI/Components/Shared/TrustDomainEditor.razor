@@ -119,13 +119,8 @@
                 On unless you switch it off. Off, the P12 holds the certificate, its key and the intermediate CAs only.
             </div>
         }
-        <FluentSwitch Id="uses-exchange-purposes" @bind-Value="editUsesExchangePurposes" Disabled="@(!Access.CanAdminister)"
-                      Label="Names may carry an exchange purpose" Style="margin-top: 0.75rem;" />
-        <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
-            For a trust domain that uses TEFCA exchange purposes (XP codes such as T-TRTMNT) in a certificate's URI
-            names. On, a name may carry a code the requester is authorized for. Off, a name that carries one is
-            refused, whoever asks and by whatever route.
-        </div>
+        <TrustDomainFrameworksSection @ref="frameworks" TrustDomainId="@editTrustDomainId" Open="@(!editDialogHidden)"
+                                      Adopted="@editFrameworks" />
         <TrustDomainRecipesSection @ref="offeredRecipes" TrustDomainId="@editTrustDomainId" Open="@(!editDialogHidden)"
                                    @bind-MakesKeys="editApiSoftwareP12" />
         <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-top: 0.5rem;">Certificate Server Base URLs</FluentText>

@@ -109,7 +109,12 @@ public class TreeExportService
                 PqcChainPolicy = tree.TrustDomain.PqcChainPolicy,
                 ApiSoftwareP12 = tree.TrustDomain.ApiSoftwareP12,
                 ApiP12IncludesRoot = tree.TrustDomain.ApiP12IncludesRoot,
-                UsesExchangePurposes = tree.TrustDomain.UsesExchangePurposes,
+                Frameworks = (await db.TrustDomainFrameworks.AsNoTracking()
+                        .Where(f => f.TrustDomainId == tree.TrustDomain.Id)
+                        .OrderBy(f => f.AdoptedAt).ThenBy(f => f.Id)
+                        .Select(f => new { f.FrameworkId, f.Settings }).ToListAsync(ct))
+                    .Select(f => new ManifestFramework { Id = f.FrameworkId, Settings = TreeArchive.SettingsElement(f.Settings) })
+                    .ToList(),
                 CertificateProfiles = await TrustDomainProfiles.OfferedIn(db, tree.TrustDomain.Id)
                     .OrderBy(p => p.Name).Select(p => p.Name).ToListAsync(ct),
                 BaseUrls = tree.TrustDomain.BaseUrls.OrderBy(u => u.SortOrder).Select(u => u.Url).ToList()

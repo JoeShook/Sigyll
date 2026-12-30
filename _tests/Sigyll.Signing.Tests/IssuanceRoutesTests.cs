@@ -18,6 +18,7 @@ using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Frameworks;
 using Sigyll.Common.Services.Issuance;
 using Sigyll.Common.Services.Jobs;
 using Sigyll.Common.Services.Recipes;
@@ -31,19 +32,22 @@ namespace Sigyll.Signing.Tests;
 /// Every way an end-entity certificate is asked for, through the services that issue it: each is held to the rules
 /// of the issuance gate, and issues when the order passes them.
 /// </summary>
-public class IssuanceRoutesTests
+public partial class IssuanceRoutesTests
 {
     private const string Password = "routes-test-pw";
     private const string TrustDomainId = "td_routes";
     private const string ProfileId = "prof_routes-client";
     private const string PlainName = "https://fhir.example.test/r4";
     private const string PurposeName = "https://fhir.example.test/r4/T-TRTMNT";
-    private const string NoPurposesHere = "Trust Domain 'Routes' does not use exchange purposes, so a name may not carry one: T-TRTMNT.";
+
     private const string NotAuthorized = "The subscriber is not authorized for exchange purpose(s): T-TRTMNT";
     private const string TooLong = "The certificate would be valid for longer than the 90 days Certificate Profile 'Client' allows.";
 
     private readonly TestDbContextFactory _dbFactory = new();
     private int _trustDomainId, _profileId, _rootProfileId, _caId;
+
+    /// <summary>The id orders name their trust domain by: the seeded one's, until another is added.</summary>
+    private string _trustDomainPublicId = TrustDomainId;
 
     private static IOperatorContext Portal => TestOperators.With(Permission.IssueFromRa, Permission.RevokeFromRa);
 
@@ -94,20 +98,33 @@ public class IssuanceRoutesTests
 
     [Theory]
     [MemberData(nameof(EveryRouteThatTakesUris))]
-    public async Task ANameWithAnExchangePurpose_IsRefused_WhereTheTrustDomainUsesNone(IssuanceRoute route)
+    public async Task ANameWithAnExchangePurpose_IsIssuedUnread_WhereTheTrustDomainHasNotAdoptedTefca(IssuanceRoute route)
     {
         await SeedAsync();
 
-        // Authorized for the code or not makes no difference.
-        (await AskAsync(route, PurposeName, "T-TRTMNT")).ShouldBe(new Outcome(false, true, NoPurposesHere));
+        // Nobody is authorized for the code; here the name is not read for one.
+        (await AskAsync(route, PurposeName)).ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryRoute))]
+    public async Task ATrustDomainThatAdoptedAFrameworkThisSigyllDoesNotKnow_IssuesNothing(IssuanceRoute route)
+    {
+        await SeedAsync();
+        await AdoptAsync("from-a-newer-sigyll", "{}");
+
+        var outcome = await AskAsync(route, NameFor(route));
+
+        (outcome.Success, outcome.Refused).ShouldBe((false, true));
+        outcome.Error!.ShouldStartWith("Trust Domain 'Routes' cannot issue: It adopted a framework this Sigyll does not know ('from-a-newer-sigyll')");
         await NothingIsIssuedAsync();
     }
 
     [Theory]
     [MemberData(nameof(EveryRouteThatTakesUris))]
-    public async Task ANameWithConflictingPurposes_IsRefused_EvenWhereTheTrustDomainUsesThem(IssuanceRoute route)
+    public async Task ANameWithConflictingPurposes_IsRefused_WhereTheTrustDomainAdoptedTefca(IssuanceRoute route)
     {
-        await SeedAsync(usesPurposes: true);
+        await SeedAsync(tefca: true);
         const string conflicting = "https://fhir.example.test/T-PYMNT#T-TRTMNT";
 
         (await AskAsync(route, conflicting, "T-PYMNT", "T-TRTMNT"))
@@ -122,7 +139,7 @@ public class IssuanceRoutesTests
     [InlineData(IssuanceRoute.Recipe)]
     public async Task ASubscriber_GetsANameWithAnExchangePurpose_OnlyWhenAuthorizedForTheCode(IssuanceRoute route)
     {
-        await SeedAsync(usesPurposes: true);
+        await SeedAsync(tefca: true);
 
         // None is what the portal sends for an app that acts for no organization.
         (await AskAsync(route, PurposeName)).ShouldBe(new Outcome(false, true, NotAuthorized));
@@ -135,7 +152,7 @@ public class IssuanceRoutesTests
     [Fact]
     public async Task AnOperator_MayUseANameWithAnExchangePurpose_WhereTheTrustDomainDoes()
     {
-        await SeedAsync(usesPurposes: true);
+        await SeedAsync(tefca: true);
 
         (await AskAsync(IssuanceRoute.Operator, PurposeName)).ShouldBe(new Outcome(true, false, null));
     }
@@ -145,7 +162,7 @@ public class IssuanceRoutesTests
     [InlineData("https://fhir.example.test/r4#T-TRTMNT")]
     public async Task ARecipeRun_WithANameTheClientIsNotAuthorizedFor_MakesNothing_AlsoNotItsFaultyCertificates(string name)
     {
-        await SeedAsync(usesPurposes: true);
+        await SeedAsync(tefca: true);
         // The name of a certificate that is wrong on purpose gets its label added, which no longer reads as a code.
         await SaveRecipeAsync(fault: "expired", alsoAGoodOne: true);
 
@@ -167,7 +184,7 @@ public class IssuanceRoutesTests
     [Fact]
     public async Task ACertificateOfARecipe_IsRenewed_OnlyWhileTheClientIsAuthorizedForItsName()
     {
-        await SeedAsync(usesPurposes: true);
+        await SeedAsync(tefca: true);
         await SaveRecipeAsync();
 
         foreach (var codes in new string[][] { [], ["T-PYMNT"] })
@@ -184,7 +201,7 @@ public class IssuanceRoutesTests
     [Fact]
     public async Task ARecipeRun_WithoutAnApiClient_OrWithoutTheClientsPurposes_IsNotTaken()
     {
-        await SeedAsync(usesPurposes: true);
+        await SeedAsync(tefca: true);
         await SaveRecipeAsync();
         foreach (var client in new[] { null, "", " " })
         {
@@ -275,7 +292,7 @@ public class IssuanceRoutesTests
     [Fact]
     public async Task AnOrderWithoutAnApiClient_OrWithoutTheClientsPurposes_IsNotTaken()
     {
-        await SeedAsync(usesPurposes: true);
+        await SeedAsync(tefca: true);
         foreach (var renewal in new[] { false, true })
         {
             var noClient = Order(PlainName, renewal);
@@ -438,17 +455,25 @@ public class IssuanceRoutesTests
     }
 
     [Fact]
-    public async Task ThePurposeInAQueryParameter_CountsWhenTheCaIsToldTheParametersName()
+    public async Task ThePurposeInAQueryParameter_CountsWhereTheTrustDomainsTefcaSettingsNameTheParameter()
     {
-        await SeedAsync();
+        await SeedAsync(tefca: true, queryParameter: "xp");
         const string name = "https://fhir.example.test/r4?xp=T-TRTMNT";
-        var told = new CertificateIssuanceService(_dbFactory, TestOperators.Full, NullLogger<CertificateIssuanceService>.Instance,
-            exchangePurposeSan: Options.Create(new ExchangePurposeSanOptions { QueryParameterName = "xp" }));
 
-        ToOutcome(await told.IssueCertificateAsync(OperatorRequest(name))).ShouldBe(new Outcome(false, true, NoPurposesHere));
-        ToOutcome(await told.IssueCertificateFromCsrAsync(CsrRequest(TestEvidence.StaffApproved("T-TRTMNT"), name)))
-            .ShouldBe(new Outcome(false, true, NoPurposesHere));
-        ToOutcome(await Core().IssueCertificateAsync(OperatorRequest(name))).ShouldBe(new Outcome(true, false, null));
+        ToOutcome(await Core().IssueCertificateFromCsrAsync(CsrRequest(TestEvidence.StaffApproved(), name)))
+            .ShouldBe(new Outcome(false, true, "The subscriber is not authorized for exchange purpose(s): T-TRTMNT"));
+        await NothingIsIssuedAsync();
+        ToOutcome(await Core().IssueCertificateFromCsrAsync(CsrRequest(TestEvidence.StaffApproved("T-TRTMNT"), name)))
+            .ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Fact]
+    public async Task ThePurposeInAQueryParameter_IsNotRead_WhereTheTrustDomainsTefcaSettingsNameNone()
+    {
+        await SeedAsync(tefca: true);
+
+        ToOutcome(await Core().IssueCertificateFromCsrAsync(CsrRequest(TestEvidence.StaffApproved(), "https://fhir.example.test/r4?xp=T-TRTMNT")))
+            .ShouldBe(new Outcome(true, false, null));
     }
 
     // ---- what the gate leaves to an operator ----
@@ -499,7 +524,7 @@ public class IssuanceRoutesTests
     [Fact]
     public async Task AKeyTheTrustDomainDoesNotMake_IsToldApartFromTheGatesRefusals()
     {
-        await SeedAsync();
+        await SeedAsync(tefca: true);
         var gate = await Orders().IssueAsync(Order(PurposeName));
         (gate.Refused, gate.NoServerMadeKeys).ShouldBe((true, false));
 
@@ -514,7 +539,7 @@ public class IssuanceRoutesTests
     [Fact]
     public async Task TheAuditEntry_SaysTheRoute_WhoAsked_AndOnWhoseWordTheNamesAndPurposesWereTaken()
     {
-        await SeedAsync(usesPurposes: true);
+        await SeedAsync(tefca: true);
         await using var db = _dbFactory.CreateDbContext();
 
         async Task ShouldSayAsync(IssuanceRoute route, string expected, bool succeeded = true, params string[] codes)
@@ -595,18 +620,22 @@ public class IssuanceRoutesTests
         };
     }
 
-    private static ClientIssuanceApiRequest Order(string uri, bool renewal = false) => new()
+    private ClientIssuanceApiRequest Order(string uri, bool renewal = false) => new()
     {
-        TrustDomainId = TrustDomainId, ProfileId = ProfileId, ClientRef = "client-1", RequesterRef = "someone@example.test",
+        TrustDomainId = _trustDomainPublicId, ProfileId = ProfileId, ClientRef = "client-1", RequesterRef = "someone@example.test",
         KeyAlgorithm = "ECDSA-P256", P12Password = Password, Renewal = renewal, AuthorizedExchangePurposes = [],
         RequestedSans = [new ApiSanEntry { Type = "uri", Value = uri }],
     };
 
     private async Task SaveRecipeAsync(int? validityDays = null, string? fault = null, bool alsoAGoodOne = false)
     {
-        await using (var db = _dbFactory.CreateDbContext())
-            if (await db.CertificateRecipes.AnyAsync()) return;
         var recipes = new CertificateRecipeService(_dbFactory, TestOperators.Full);
+        await using (var db = _dbFactory.CreateDbContext())
+            if (await db.CertificateRecipes.Select(r => (int?)r.Id).SingleOrDefaultAsync() is { } made)
+            {
+                await recipes.SetOfferedAsync(_trustDomainId, [made]);
+                return;
+            }
         var recipe = await recipes.SaveAsync(new CertificateRecipe
         {
             Name = "One client",
@@ -645,7 +674,7 @@ public class IssuanceRoutesTests
                 new CrlGenerationService(_dbFactory, Portal, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider())));
         var request = new RecipeRunApiRequest
         {
-            TrustDomainId = TrustDomainId, RecipeId = recipeId, ClientRef = "client-1", P12Password = Password,
+            TrustDomainId = _trustDomainPublicId, RecipeId = recipeId, ClientRef = "client-1", P12Password = Password,
             AuthorizedExchangePurposes = [], RequestedSans = [new ApiSanEntry { Type = "uri", Value = uri }],
         };
         change(request);
@@ -679,14 +708,16 @@ public class IssuanceRoutesTests
         await db.SaveChangesAsync();
     }
 
-    private async Task SeedAsync(bool usesPurposes = false)
+    private async Task SeedAsync(bool tefca = false, string? queryParameter = null)
     {
         await using (var db = _dbFactory.CreateDbContext())
         {
             var trustDomain = new TrustDomain
             {
-                PublicId = TrustDomainId, Name = "Routes", Enabled = true, ApiSoftwareP12 = true, UsesExchangePurposes = usesPurposes,
+                PublicId = TrustDomainId, Name = "Routes", Enabled = true, ApiSoftwareP12 = true,
             };
+            if (tefca)
+                trustDomain.Frameworks.Add(Tefca(queryParameter));
             var root = new CertificateProfile
             {
                 Name = "Root", CertificateType = CertificateType.RootCa, KeyAlgorithm = "ECDSA", KeySize = 256, EcdsaCurve = "nistP256",
@@ -703,6 +734,30 @@ public class IssuanceRoutesTests
             (_trustDomainId, _rootProfileId, _profileId) = (trustDomain.Id, root.Id, client.Id);
         }
 
+        await MakeRootAsync();
+    }
+
+    /// <summary>Another trust domain with a CA of its own, which the orders from here on are for.</summary>
+    private async Task AddTrustDomainAsync(string name, params TrustDomainFramework[] frameworks)
+    {
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var trustDomain = new TrustDomain { PublicId = $"td_{name.ToLowerInvariant()}", Name = name, Enabled = true, ApiSoftwareP12 = true, Frameworks = [.. frameworks] };
+            db.TrustDomains.Add(trustDomain);
+            await db.SaveChangesAsync();
+            (_trustDomainId, _trustDomainPublicId) = (trustDomain.Id, trustDomain.PublicId);
+        }
+        await MakeRootAsync();
+    }
+
+    private static TrustDomainFramework Tefca(string? queryParameter = null) => new()
+    {
+        FrameworkId = TefcaFramework.FrameworkId, AdoptedBy = "test",
+        Settings = TefcaFramework.Write(new TefcaFrameworkSettings { ExchangePurposeQueryParameter = queryParameter }),
+    };
+
+    private async Task MakeRootAsync()
+    {
         var ca = await Core().IssueCertificateAsync(new CertificateIssuanceRequest
         {
             ProfileId = _rootProfileId, TrustDomainId = _trustDomainId, SubjectDn = "CN=Routes Root", PfxPassword = Password,

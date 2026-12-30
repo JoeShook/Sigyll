@@ -14,6 +14,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Services;
+using Microsoft.EntityFrameworkCore;
+using Sigyll.Common.Services.Frameworks;
 using Sigyll.Common.Services.Tefca;
 using Sigyll.Common.ViewModels;
 using Xunit;
@@ -487,19 +489,35 @@ public class TefcaConformanceTests
     }
 
     [Fact]
-    public async Task Service_UsesTheConfiguredQueryParameter()
+    public async Task Service_TakesTheQueryParameter_FromTheTefcaSettingsOfTheCertificatesTrustDomain()
     {
         var factory = new TestDbContextFactory();
         var seed = await SeedAsync(factory, "UDAP Client");
         var issued = await IssueAsync(factory, seed, "https://client.example.org/fhir?configuredName=T-IAS");
-        var settings = Microsoft.Extensions.Options.Options.Create(new TefcaConformanceSettings { ExchangePurposeQueryParameter = Param });
+        var service = new TefcaConformanceService(factory, TestOperators.Full);
 
-        var unconfigured = await new TefcaConformanceService(factory, TestOperators.Full).CheckIssuedCertificateAsync(issued.EntityId!.Value);
-        var configured = await new TefcaConformanceService(factory, TestOperators.Full, settings: settings).CheckIssuedCertificateAsync(issued.EntityId!.Value);
+        // Adopted, with no parameter named.
+        var unnamed = await service.CheckIssuedCertificateAsync(issued.EntityId!.Value);
 
-        Result(unconfigured!, TefcaSanFormatRule.CheckName).Outcome.ShouldBe(ConformanceOutcome.Warning);
-        Result(configured!, TefcaSanFormatRule.CheckName).Outcome.ShouldBe(ConformanceOutcome.Pass);
-        Result(configured!, TefcaConformanceChecker.TrailingSlashCheckName).Outcome.ShouldBe(ConformanceOutcome.Skipped);
+        await using (var db = factory.CreateDbContext())
+        {
+            (await db.TrustDomainFrameworks.SingleAsync()).Settings =
+                TefcaFramework.Write(new Sigyll.Contracts.TefcaFrameworkSettings { ExchangePurposeQueryParameter = Param });
+            await db.SaveChangesAsync();
+        }
+        var named = await service.CheckIssuedCertificateAsync(issued.EntityId!.Value);
+
+        await using (var db = factory.CreateDbContext())
+        {
+            db.TrustDomainFrameworks.Remove(await db.TrustDomainFrameworks.SingleAsync());
+            await db.SaveChangesAsync();
+        }
+        var notAdopted = await service.CheckIssuedCertificateAsync(issued.EntityId!.Value);
+
+        Result(unnamed!, TefcaSanFormatRule.CheckName).Outcome.ShouldBe(ConformanceOutcome.Warning);
+        Result(named!, TefcaSanFormatRule.CheckName).Outcome.ShouldBe(ConformanceOutcome.Pass);
+        Result(named!, TefcaConformanceChecker.TrailingSlashCheckName).Outcome.ShouldBe(ConformanceOutcome.Skipped);
+        Result(notAdopted!, TefcaSanFormatRule.CheckName).Outcome.ShouldBe(ConformanceOutcome.Warning);
     }
 
     private static ConformanceCheckResult Result(IEnumerable<ConformanceCheckResult> results, string name) =>
@@ -527,7 +545,8 @@ public class TefcaConformanceTests
         TestDbContextFactory factory, string profileName, CertificateType type = CertificateType.EndEntityClient)
     {
         await using var db = factory.CreateDbContext();
-        var trustDomain = new TrustDomain { Name = "TEFCA", Enabled = true, UsesExchangePurposes = true };
+        var trustDomain = new TrustDomain { Name = "TEFCA", Enabled = true };
+        trustDomain.Frameworks.Add(new TrustDomainFramework { FrameworkId = TefcaFramework.FrameworkId, AdoptedBy = "test" });
         db.TrustDomains.Add(trustDomain);
         var profile = new CertificateProfile
         {

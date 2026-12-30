@@ -17,6 +17,7 @@ using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Frameworks;
 using Sigyll.Common.Services.Signing;
 using Sigyll.Common.Services.Publishing;
 
@@ -138,11 +139,16 @@ public class TreeImportService
                 // A file from before these settings existed leaves them as a new trust domain has them.
                 ApiSoftwareP12 = manifest.TrustDomain.ApiSoftwareP12 ?? false,
                 ApiP12IncludesRoot = manifest.TrustDomain.ApiP12IncludesRoot ?? true,
-                // Before the setting existed nothing refused an exchange purpose, so such a file keeps that.
-                UsesExchangePurposes = manifest.TrustDomain.UsesExchangePurposes ?? true,
                 BaseUrls = manifest.TrustDomain.BaseUrls
                     .Select((url, index) => new TrustDomainBaseUrl { Url = url, SortOrder = index }).ToList()
             };
+            // The frameworks the file's trust domain followed, with their settings; the check above read them.
+            var adoptedAt = DateTime.UtcNow;
+            foreach (var (framework, settings) in check.Frameworks)
+                trustDomain.Frameworks.Add(new TrustDomainFramework
+                {
+                    FrameworkId = framework.Id, Settings = settings, AdoptedAt = adoptedAt, AdoptedBy = identity.Name,
+                });
             db.TrustDomains.Add(trustDomain);
         }
 
@@ -162,6 +168,10 @@ public class TreeImportService
 
         // The file's own list of the profiles the trust domain offers; a file without one gets every profile.
         var warnings = new List<string>();
+        // A file that says nothing either way is from before a trust domain said whether it uses exchange purposes.
+        if (isTrustDomain && manifest.TrustDomain.Frameworks is null && manifest.TrustDomain.UsesExchangePurposes is null)
+            warnings.Add($"The file is from before trust frameworks, so trust domain '{trustDomain!.Name}' follows none. " +
+                         "If its names carry TEFCA exchange purposes, adopt TEFCA under Frameworks in the trust domain's settings.");
         if (isTrustDomain && manifest.TrustDomain.CertificateProfiles is { } offeredNames)
         {
             db.StartWithListedProfilesOnly(trustDomain!);
@@ -356,7 +366,49 @@ public class TreeImportService
         TrustDomain? TargetTrustDomain,
         Dictionary<string, CaCertificate> ExistingIssuers,
         Dictionary<string, CertificateProfile> ExistingProfiles,
-        Dictionary<string, ParsedCertificate> Certificates);
+        Dictionary<string, ParsedCertificate> Certificates,
+        IReadOnlyList<(TrustFramework Framework, string Settings)> Frameworks);
+
+    /// <summary>
+    /// The frameworks a file's trust domain followed, with their settings as each framework reads them. A file
+    /// from before trust frameworks follows TEFCA when it says names may carry an exchange purpose, and none when
+    /// it says they may not or says nothing. A framework this Sigyll does not know, settings it cannot read and a
+    /// pair that cannot be followed together are <paramref name="problems"/>: such a file is not imported.
+    /// </summary>
+    internal static List<(TrustFramework Framework, string Settings)> FrameworksOf(ManifestTrustDomain trustDomain, List<string> problems)
+    {
+        var listed = trustDomain.Frameworks
+            ?? (trustDomain.UsesExchangePurposes == true ? [new ManifestFramework { Id = TefcaFramework.FrameworkId }] : []);
+
+        var adopted = new List<(TrustFramework Framework, string Settings)>();
+        foreach (var entry in listed)
+        {
+            if (TrustFrameworks.Find(entry.Id) is not { } framework)
+            {
+                problems.Add($"The file's trust domain follows a framework this Sigyll does not know ('{entry.Id}'), so its rules could not be kept. " +
+                             "Import it into a Sigyll that knows the framework.");
+                continue;
+            }
+            if (adopted.Any(a => a.Framework == framework))
+            {
+                problems.Add($"The file lists the {framework.Name} framework twice.");
+                continue;
+            }
+            var settings = framework.ReadSettings(entry.Settings?.GetRawText());
+            if (!settings.Usable)
+            {
+                problems.Add($"The file's settings for the {framework.Name} framework can't be used: {settings.Error}");
+                continue;
+            }
+            if (TrustFrameworks.Conflict(framework, adopted.Select(a => a.Framework)) is { } other)
+            {
+                problems.Add(TrustFrameworks.ConflictMessage(framework, other));
+                continue;
+            }
+            adopted.Add((framework, settings.Json!));
+        }
+        return adopted;
+    }
 
     /// <summary>Everything that decides whether the file can be imported, read from the file and the database.</summary>
     private static async Task<CheckResult> CheckAsync(
@@ -368,6 +420,8 @@ public class TreeImportService
         var name = manifest.TrustDomain.Name?.Trim() ?? string.Empty;
 
         TrustDomain? target = null;
+        // A CA export goes into a trust domain that is here, and follows that trust domain's frameworks.
+        List<(TrustFramework Framework, string Settings)> frameworks = [];
         if (isTrustDomain)
         {
             if (name.Length == 0)
@@ -376,6 +430,7 @@ public class TreeImportService
                 problems.Add($"A trust domain named '{name}' already exists here. An export is only imported as a new trust domain.");
             if (manifest.Cas.Any(c => c.IssuerOnly))
                 problems.Add("A trust domain export can't hold issuer-only CAs.");
+            frameworks = FrameworksOf(manifest.TrustDomain, problems);
         }
         else if (targetTrustDomainId is int id)
         {
@@ -526,7 +581,7 @@ public class TreeImportService
             manifest.Cas.Where(c => !c.HasKey && !string.IsNullOrEmpty(c.StoreProviderHint)).Select(c => c.Name)
                 .Concat(manifest.Certificates.Where(c => !c.HasKey && !string.IsNullOrEmpty(c.StoreProviderHint)).Select(c => c.Name)).ToList(),
             problems);
-        return new CheckResult(preview, target, existingIssuers, existingProfiles, certificates);
+        return new CheckResult(preview, target, existingIssuers, existingProfiles, certificates, frameworks);
     }
 
     private static bool HasParentCycle(List<ManifestCa> cas)

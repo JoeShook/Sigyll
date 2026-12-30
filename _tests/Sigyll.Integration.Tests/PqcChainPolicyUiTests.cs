@@ -193,7 +193,7 @@ public class PqcChainPolicyUiTests
             // ---- Edit…: set Refuse ----
             await menuItems.Filter(new() { HasText = "Edit…" }).ClickAsync();
             var dialog = page.Locator("fluent-dialog", new() { HasText = "Edit Trust Domain" });
-            var policy = dialog.Locator("fluent-dropdown");
+            var policy = dialog.Locator("fluent-dropdown", new() { HasText = "Warn:" });
             await policy.WaitForAsync();
             await policy.ClickAsync();
             await dialog.Locator("fluent-option", new() { HasText = "Refuse:" }).ClickAsync();
@@ -249,6 +249,41 @@ public class PqcChainPolicyUiTests
             await orderIssuer.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
             await using (var db = await factory.Services.GetRequiredService<IDbContextFactory<SigyllDbContext>>().CreateDbContextAsync())
                 (await db.TrustDomains.SingleAsync(t => t.Id == two.TrustDomainId)).OrderIssuingCaId.ShouldBe(secondRoot.EntityId);
+
+            // ---- Frameworks: adopted with a setting on Save, and a change made by someone else is not saved over ----
+            var section = dialog.Locator("#trust-domain-frameworks");
+            async Task<List<string>> FrameworksAsync()
+            {
+                await using var db = await factory.Services.GetRequiredService<IDbContextFactory<SigyllDbContext>>().CreateDbContextAsync();
+                return await db.TrustDomainFrameworks.Where(f => f.TrustDomainId == two.TrustDomainId)
+                    .Select(f => f.FrameworkId + " " + f.Settings + " by " + f.AdoptedBy).ToListAsync();
+            }
+            await details.Locator("fluent-button", new() { HasText = "Edit" }).ClickAsync();
+            await section.Locator("#framework-add").ClickAsync();
+            var parameter = section.Locator("#tefca-query-parameter input");
+            await parameter.FillAsync("not a name");
+            await parameter.PressAsync("Tab");
+            await section.GetByText("The query parameter name may hold only").WaitForAsync();
+            await parameter.FillAsync("purpose");
+            await parameter.PressAsync("Tab");
+            await section.GetByText("?purpose=T-TRTMNT").WaitForAsync();
+            (await FrameworksAsync()).ShouldBeEmpty();
+            await dialog.Locator("fluent-button", new() { HasText = "Save" }).ClickAsync();
+            await section.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+            (await FrameworksAsync()).ShouldBe([$"tefca {{\"exchangePurposeQueryParameter\": \"purpose\"}} by {AdminEmail}"]);
+
+            await details.Locator("fluent-button", new() { HasText = "Edit" }).ClickAsync();
+            await section.Locator("fluent-button", new() { HasText = "Stop using" }).ClickAsync();
+            await section.Locator("#framework-stop-yes").ClickAsync();
+            await section.Locator("#no-frameworks").WaitForAsync();
+            await using (var db = await factory.Services.GetRequiredService<IDbContextFactory<SigyllDbContext>>().CreateDbContextAsync())
+                await db.TrustDomainFrameworks.Where(f => f.TrustDomainId == two.TrustDomainId).ExecuteUpdateAsync(set => set.SetProperty(f => f.Settings, "{}"));
+            await dialog.Locator("fluent-button", new() { HasText = "Save" }).ClickAsync();
+            await section.Locator("#framework-error").Filter(new() { HasText = "changed by someone else" }).WaitForAsync();
+            (await FrameworksAsync()).ShouldBe([$"tefca {{}} by {AdminEmail}"]);
+            await dialog.Locator("fluent-button", new() { HasText = "Cancel" }).ClickAsync();
+            await section.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+
             await page.GotoAsync($"/trust-domains/{refuse.TrustDomainId}");
             await page.WaitForFunctionAsync("() => window.Blazor !== undefined");
             await details.Filter(new() { HasText = "PQC UI Refuse" }).WaitForAsync();

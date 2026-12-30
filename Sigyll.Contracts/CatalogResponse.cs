@@ -27,6 +27,13 @@ public class CatalogResponse
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsEmpty => TrustDomains.Count == 0 && Profiles.Count == 0;
 
+    /// <summary>
+    /// Whether an enabled trust domain adopted the TEFCA framework. When none did, exchange purposes count nowhere,
+    /// and a page about them has nothing to say.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool AnyFollowsTefca => TrustDomains.Any(t => t.Enabled && t.TefcaSettings() is not null);
+
     /// <summary>The enabled trust domain with that id; null when there is none.</summary>
     public CatalogTrustDomain? TrustDomainById(string? id) =>
         string.IsNullOrEmpty(id) ? null : TrustDomains.FirstOrDefault(t => t.Enabled && t.Id == id);
@@ -96,9 +103,32 @@ public class CatalogTrustDomain
     /// <summary>Whether such a P12 holds the root certificate as well as the issuing CAs.</summary>
     public bool ApiP12IncludesRoot { get; set; }
 
-    /// <summary>Whether a name in this trust domain's certificates may carry an exchange purpose. Off, the CA
-    /// refuses such a name whoever asks.</summary>
-    public bool UsesExchangePurposes { get; set; }
+    /// <summary>
+    /// The trust frameworks this trust domain adopted, each with its settings here. A framework's rules hold only
+    /// in the trust domains that adopted it; none means the CA applies no framework's rules here.
+    /// </summary>
+    public List<CatalogFramework> Frameworks { get; set; } = [];
+
+    /// <summary>
+    /// This trust domain's settings for the TEFCA framework, or null when it has not adopted TEFCA: a name here
+    /// is read for an exchange purpose only when this is not null.
+    /// </summary>
+    public TefcaFrameworkSettings? TefcaSettings()
+    {
+        var adopted = Frameworks.FirstOrDefault(f => string.Equals(f.Id, TefcaFrameworkSettings.FrameworkId, StringComparison.Ordinal));
+        if (adopted is null) return null;
+        try
+        {
+            return adopted.Settings.ValueKind == System.Text.Json.JsonValueKind.Object
+                ? System.Text.Json.JsonSerializer.Deserialize<TefcaFrameworkSettings>(adopted.Settings, TefcaFrameworkSettings.Json) ?? new()
+                : new();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // Adopted, with settings this portal cannot read: the CA decides when the certificate is asked for.
+            return new();
+        }
+    }
 
     /// <summary>The ids of the end-entity profiles this trust domain offers, each one also in <see cref="CatalogResponse.Profiles"/>.</summary>
     public List<string> ProfileIds { get; set; } = [];

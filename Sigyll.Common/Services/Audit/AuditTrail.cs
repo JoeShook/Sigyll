@@ -42,7 +42,11 @@ public static class AuditActions
     public const string TrustDomainKeyPolicyChanged = "trust-domain.key-policy-changed";
     public const string TrustDomainPqcPolicyChanged = "trust-domain.pqc-policy-changed";
     public const string TrustDomainOrderIssuerChanged = "trust-domain.order-issuer-changed";
+    /// <summary>No longer written: entries from before trust frameworks keep it, and the audit page still finds them by it.</summary>
     public const string TrustDomainExchangePurposesChanged = "trust-domain.exchange-purposes-changed";
+    public const string TrustDomainFrameworkAdopted = "trust-domain.framework-adopted";
+    public const string TrustDomainFrameworkSettingsChanged = "trust-domain.framework-settings-changed";
+    public const string TrustDomainFrameworkDropped = "trust-domain.framework-dropped";
     public const string TrustDomainProfilesChanged = "trust-domain.profiles-changed";
     public const string TrustDomainRecipesChanged = "trust-domain.recipes-changed";
     public const string RecipeCreated = "recipe.created";
@@ -81,7 +85,7 @@ public static class AuditActions
     [
         CertificateIssued, UntrustedCertificateMade, CertificateImported, CertificateRevoked, CertificatesRevokedByExchangePurpose, CertificateDeleted, CertificateArchived,
         CertificateMoved, CrlGenerated, CrlImported, CrlDeleted, KeyExported, TreeExported, TreeImported, VaultExported, VaultBackedUp, VaultUpdated,
-        VaultSecretsRemoved, RequestCreated, RequestFulfilled, RequestDeleted, TrustDomainDeleted, TrustDomainKeyPolicyChanged, TrustDomainExchangePurposesChanged, TrustDomainPqcPolicyChanged, TrustDomainOrderIssuerChanged, TrustDomainProfilesChanged, TrustDomainRecipesChanged,
+        VaultSecretsRemoved, RequestCreated, RequestFulfilled, RequestDeleted, TrustDomainDeleted, TrustDomainKeyPolicyChanged, TrustDomainExchangePurposesChanged, TrustDomainFrameworkAdopted, TrustDomainFrameworkSettingsChanged, TrustDomainFrameworkDropped, TrustDomainPqcPolicyChanged, TrustDomainOrderIssuerChanged, TrustDomainProfilesChanged, TrustDomainRecipesChanged,
         RecipeCreated, RecipeChanged, RecipeDeleted, RecipeRun, OperatorCreated,
         OperatorDeleted, OperatorRolesChanged, OperatorPasswordSet, OperatorUnlocked, OperatorSecondFactorReset,
         OperatorSignedIn, OperatorSignInFailed, OperatorLockedOut, OperatorSignedOut, OperatorSecurityChanged,
@@ -143,6 +147,16 @@ public class AuditTrail
         string? detail = null, bool succeeded = true, CancellationToken ct = default)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        Add(db, actor, action, target, detail, succeeded);
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Adds an event to <paramref name="db"/> for the caller to save with what it records, so neither is stored
+    /// without the other.
+    /// </summary>
+    internal static void Add(SigyllDbContext db, OperatorIdentity actor, string action, AuditTarget? target = null,
+        string? detail = null, bool succeeded = true) =>
         db.AuditEvents.Add(new AuditEvent
         {
             Actor = Truncate(actor.Name, 256)!,
@@ -157,8 +171,6 @@ public class AuditTrail
             TrustDomainId = target?.TrustDomainId,
             Detail = detail,
         });
-        await db.SaveChangesAsync(ct);
-    }
 
     /// <summary>Adds an event about the certificate, CRL or request with this id, described as it is now.</summary>
     internal async Task RecordAsync(OperatorIdentity actor, string action, string entityType, int entityId,

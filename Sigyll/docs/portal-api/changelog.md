@@ -4,6 +4,16 @@ Changes to the API that an app can see, newest first. The number is the portal's
 page. Within `/api/v1` changes are additive, with the one exception marked **Breaking** below: see
 [Versioning](README.md#versioning).
 
+## 1.82.0
+
+- **Changed:** a name that carries an exchange purpose (a TEFCA XP code such as `T-TRTMNT`) is checked only in a
+  trust domain that follows the TEFCA framework. In any other trust domain the name is issued as it is written and
+  the code in it means nothing to the CA. Before this version such a name was refused there with 400
+  `issuance-refused`. In a trust domain that follows TEFCA nothing changed: the organization the app acts for must
+  be authorized for the code.
+- No route, field or problem code changed.
+- **What to change in an app:** nothing.
+
 ## 1.80.0
 
 - **Added:** every certificate a recipe makes has a permanent `id` (`rce_...`) in

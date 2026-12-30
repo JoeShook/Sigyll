@@ -53,6 +53,21 @@ public static class TreeArchive
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { ProfileWithoutDatabaseFields } }
     };
 
+    /// <summary>A framework's stored settings as the manifest carries them; an empty object when they cannot be read as JSON.</summary>
+    internal static JsonElement SettingsElement(string? settings)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(settings) ? "{}" : settings);
+            return document.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            using var empty = JsonDocument.Parse("{}");
+            return empty.RootElement.Clone();
+        }
+    }
+
     /// <summary>A profile travels as its settings: not its row id, and not the rows that point at it.</summary>
     private static void ProfileWithoutDatabaseFields(JsonTypeInfo info)
     {
@@ -193,8 +208,17 @@ public sealed class ManifestTrustDomain
     /// <summary>Whether that P12 holds the root too. Null in a file from before the setting existed.</summary>
     public bool? ApiP12IncludesRoot { get; set; }
 
-    /// <summary>Whether names may carry an exchange purpose. Null in a file from before the setting existed.</summary>
+    /// <summary>
+    /// Read only, never written: a file from before trust frameworks said here whether names may carry an exchange
+    /// purpose. True in such a file means the trust domain follows the TEFCA framework.
+    /// </summary>
     public bool? UsesExchangePurposes { get; set; }
+
+    /// <summary>
+    /// The trust frameworks the trust domain adopted, each with its settings. Null in a file from before trust
+    /// frameworks; <see cref="UsesExchangePurposes"/> then says the one thing such a file could.
+    /// </summary>
+    public List<ManifestFramework>? Frameworks { get; set; }
 
     /// <summary>
     /// The names of the certificate profiles the trust domain offers. Null in a file from before a trust domain
@@ -203,6 +227,13 @@ public sealed class ManifestTrustDomain
     public List<string>? CertificateProfiles { get; set; }
 
     public List<string> BaseUrls { get; set; } = [];
+}
+
+/// <summary>A trust framework a trust domain adopted: the framework's id, and its settings there in the framework's own shape.</summary>
+public sealed class ManifestFramework
+{
+    public string Id { get; set; } = string.Empty;
+    public JsonElement? Settings { get; set; }
 }
 
 public sealed class ManifestKeyProtection

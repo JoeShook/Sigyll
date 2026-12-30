@@ -97,9 +97,11 @@ public class RequestWorkflowService(
         request.Status = RequestStatus.PolicyEvaluated;
         AddEvent(request, "system", "PolicyEvaluated", $"{decision.Kind}: {decision.Reason}");
 
-        // Flag SANs carrying an exchange purpose the subscriber is not authorized for, or conflicting exchange
-        // purposes; RA approval is blocked while either remains (see ApproveAsync).
-        var sanCheck = await exchangePurposes.CheckAsync(sans, organizationId, ct);
+        // In a trust domain that adopted TEFCA: flag SANs carrying an exchange purpose the subscriber is not
+        // authorized for, or conflicting exchange purposes; RA approval is blocked while either remains (see
+        // ApproveAsync). Anywhere else a name carries no exchange purpose and nothing is flagged.
+        var sanCheck = ExchangePurposeService.Check(
+            sans, await exchangePurposes.AuthorizedCodesAsync(organizationId, ct), trustDomain.TefcaSettings());
         if (!sanCheck.Passes)
         {
             var flag = sanCheck.Describe();
@@ -166,9 +168,9 @@ public class RequestWorkflowService(
         if (request.Status != RequestStatus.PendingRaApproval)
             return request;
 
-        // Blocked while any SAN carries an exchange purpose the subscriber is not authorized for, or conflicting
-        // exchange purposes. The request stays in the queue so it can be approved once the authorization is
-        // recorded, or rejected.
+        // In a trust domain that adopted TEFCA: blocked while any SAN carries an exchange purpose the subscriber is
+        // not authorized for, or conflicting exchange purposes. The request stays in the queue so it can be
+        // approved once the authorization is recorded, or rejected.
         var sanCheck = await exchangePurposes.CheckRequestAsync(request, ct);
         if (!sanCheck.Passes)
         {

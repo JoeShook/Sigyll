@@ -68,13 +68,16 @@ else
                     <dt>Added</dt>
                     <dd>@organization.CreatedAt.ToString("d MMM yyyy")</dd>
                 </div>
-                <div>
-                    <dt>Exchange purposes</dt>
-                    <dd>
-                        @(organization.ExchangePurposes.Count == 0 ? "None" : string.Join(", ", organization.ExchangePurposes.Select(x => x.Code).Order(StringComparer.Ordinal))).
-                        <a href="ra/exchange-purposes">Change</a>
-                    </dd>
-                </div>
+                @if (_catalog.AnyFollowsTefca)
+                {
+                    <div data-testid="organization-exchange-purposes">
+                        <dt>Exchange purposes</dt>
+                        <dd>
+                            @(organization.ExchangePurposes.Count == 0 ? "None" : string.Join(", ", organization.ExchangePurposes.Select(x => x.Code).Order(StringComparer.Ordinal))).
+                            <a href="ra/exchange-purposes">Change</a>
+                        </dd>
+                    </div>
+                }
             </dl>
 
             <div class="app-grants" data-testid="organization-trust-domains">

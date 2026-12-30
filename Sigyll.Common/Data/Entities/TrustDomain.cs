@@ -69,13 +69,6 @@ public class TrustDomain
     public bool ApiP12IncludesRoot { get; set; } = true;
 
     /// <summary>
-    /// Whether names in this trust domain's certificates may carry an exchange purpose (a TEFCA XP code). Off, a
-    /// name that carries one is refused on every route; on, each route's own authorization for the code applies.
-    /// Only an Admin changes it.
-    /// </summary>
-    public bool UsesExchangePurposes { get; set; }
-
-    /// <summary>
     /// The CA in this trust domain that signs orders from the portal and its API. Not set, the only CA that can
     /// sign does (an intermediate before a root); where several can, orders are refused until an Admin chooses
     /// (see <see cref="Services.OrderIssuer"/>).
@@ -87,6 +80,14 @@ public class TrustDomain
     /// trust domain starts with every profile (see <see cref="Services.TrustDomainProfiles"/>).
     /// </summary>
     public ICollection<TrustDomainCertificateProfile> OfferedProfiles { get; set; } = new List<TrustDomainCertificateProfile>();
+
+    /// <summary>
+    /// The trust frameworks this trust domain adopted, each with its settings here
+    /// (<see cref="Services.Frameworks.TrustFramework"/>). A new trust domain adopts none; only an Admin changes
+    /// them. Issuance reads them in a query of its own (<see cref="Services.Frameworks.AdoptedFrameworks.LoadAsync"/>),
+    /// never from this list.
+    /// </summary>
+    public ICollection<TrustDomainFramework> Frameworks { get; set; } = new List<TrustDomainFramework>();
 
     public ICollection<TrustDomainBaseUrl> BaseUrls { get; set; } = new List<TrustDomainBaseUrl>();
     public ICollection<CaCertificate> CaCertificates { get; set; } = new List<CaCertificate>();

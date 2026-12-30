@@ -410,20 +410,16 @@ public class ApiRenewalTests(PortalApp app)
         });
         first.Status.ShouldBe(HttpStatusCode.Created, first.Body);
         var serial = first.Text("serialNumber")!;
-        // Issued while nothing refused such a name.
+        // Issued before the trust domain adopted TEFCA, while its names were not read for a purpose.
         await host.WithAsync<PortalDbContext>(db => db.ApiCertificates.Where(c => c.ApiClientId == client.Client.Id)
             .ExecuteUpdateAsync(set => set.SetProperty(c => c.SubjectAltNames, $$"""[{"type":"uri","value":"{{Name}}/T-TRTMNT"}]""")));
 
-        foreach (var (used, reason) in new[]
-                 {
-                     (false, FakePurposeRule.NotUsed(FakeIssuingCa.SoftwareTrust, "T-TRTMNT")), (true, FakePurposeRule.NotAuthorized("T-TRTMNT")),
-                 })
+        host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).AdoptTefca();
         {
-            host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).UsesExchangePurposes = used;
             var problem = (await client.PostAsync(Renew(serial), new { p12Password = Password, revokeReplaced = true }))
                 .ShouldBeProblem(HttpStatusCode.BadRequest, "issuance-refused");
             problem.Text("title").ShouldBe("The CA did not issue the certificate.");
-            problem.Text("detail").ShouldBe(reason);
+            problem.Text("detail").ShouldBe(FakePurposeRule.NotAuthorized("T-TRTMNT"));
             var asked = host.Ca.Requests.Last();
             asked.Renewal.ShouldBeTrue();
             asked.AuthorizedExchangePurposes.ShouldNotBeNull().ShouldBeEmpty();

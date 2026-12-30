@@ -189,7 +189,7 @@ public class IssuanceGatePostgresTests(SigyllApp app)
     }
 
     [Fact]
-    public async Task ANameWithAnExchangePurpose_IsHeldToTheTrustDomainAndTheSubscriber_ByBothEndpoints()
+    public async Task ANameWithAnExchangePurpose_IsHeldToTheSubscriber_OnlyWhereTheTrustDomainAdoptedTefca_ByBothEndpoints()
     {
         var lab = await Lab.CreateAsync(app);
         using var ra = app.RaClient();
@@ -201,13 +201,10 @@ public class IssuanceGatePostgresTests(SigyllApp app)
         ];
         static string Endpoint(JsonObject order) => order.ContainsKey("clientRef") ? IssueForClient : Issue;
 
-        // Off, as in every new trust domain: refused, authorized or not.
-        foreach (var order in Orders("T-TRTMNT"))
-            (await AskAsync(ra, Endpoint(order), order)).ShouldBe((HttpStatusCode.Forbidden,
-                $"Trust Domain '{lab.TrustDomainName}' does not use exchange purposes, so a name may not carry one: T-TRTMNT."));
+        Task AsAdminAsync(Func<TrustDomainService, Task> work) => lab.WithServicesAsync((dbFactory, operatorContext) =>
+            work(new TrustDomainService(dbFactory, operatorContext, NullLogger<TrustDomainService>.Instance)));
 
-        await lab.WithServicesAsync((dbFactory, operatorContext) =>
-            new TrustDomainService(dbFactory, operatorContext, NullLogger<TrustDomainService>.Instance).SetUsesExchangePurposesAsync(lab.TrustDomainId, true));
+        await AsAdminAsync(trustDomains => trustDomains.SetFrameworksAsync(lab.TrustDomainId, [new WantedFramework("tefca")]));
 
         foreach (var order in Orders())
             (await AskAsync(ra, Endpoint(order), order)).ShouldBe((HttpStatusCode.Forbidden, "The subscriber is not authorized for exchange purpose(s): T-TRTMNT"));
@@ -218,28 +215,167 @@ public class IssuanceGatePostgresTests(SigyllApp app)
             issued.Status.ShouldBe(HttpStatusCode.OK, issued.Error);
         }
 
+        // The parameter the trust domain's settings name is read too, from then on.
+        var inAQuery = lab.ForClient(name: "https://app.example.test/client?purpose=T-PYMNT").With("authorizedExchangePurposes", List(["T-TRTMNT"]));
+        await AsAdminAsync(trustDomains => trustDomains.SetFrameworksAsync(
+            lab.TrustDomainId, [new WantedFramework("tefca", """{"exchangePurposeQueryParameter":"purpose"}""")]));
+        (await AskAsync(ra, IssueForClient, inAQuery)).ShouldBe((HttpStatusCode.Forbidden, "The subscriber is not authorized for exchange purpose(s): T-PYMNT"));
+
+        // A trust domain that follows no framework: the name is not read for a purpose, so nobody has to be authorized.
+        await AsAdminAsync(trustDomains => trustDomains.SetFrameworksAsync(lab.TrustDomainId, []));
+        foreach (var order in Orders().Append(inAQuery))
+        {
+            var issued = await AskAsync(ra, Endpoint(order), order);
+            issued.Status.ShouldBe(HttpStatusCode.OK, issued.Error);
+        }
+
         static JsonArray List(string[] codes) => [.. codes.Select(c => JsonValue.Create(c))];
     }
 
     [Fact]
-    public async Task TheCatalog_SaysWhereNamesMayCarryAnExchangePurpose()
+    public async Task ATrustDomainThatAdoptedAFrameworkThisSigyllDoesNotKnow_IssuesNothing_UntilItIsTakenOff()
     {
         var lab = await Lab.CreateAsync(app);
         using var ra = app.RaClient();
-        async Task<bool> SaidAsync()
-        {
-            using var catalog = JsonDocument.Parse(await ra.GetStringAsync("/api/ra/catalog"));
-            return catalog.RootElement.GetProperty("trustDomains").EnumerateArray()
-                .Single(t => t.GetProperty("id").GetString() == lab.TrustDomainPublicId).GetProperty("usesExchangePurposes").GetBoolean();
-        }
-
-        (await SaidAsync()).ShouldBeFalse();
         await lab.WithDbAsync(async db =>
         {
-            (await db.TrustDomains.SingleAsync(t => t.Id == lab.TrustDomainId)).UsesExchangePurposes = true;
+            db.TrustDomainFrameworks.Add(new TrustDomainFramework
+            {
+                TrustDomainId = lab.TrustDomainId, FrameworkId = "from-a-newer-sigyll", Settings = """{"anything": 1}""", AdoptedBy = "someone",
+            });
             await db.SaveChangesAsync();
         });
-        (await SaidAsync()).ShouldBeTrue();
+
+        var refused = await AskAsync(ra, IssueForClient, lab.ForClient());
+        refused.Status.ShouldBe(HttpStatusCode.Forbidden);
+        refused.Error!.ShouldStartWith($"Trust Domain '{lab.TrustDomainName}' cannot issue: It adopted a framework this Sigyll does not know ('from-a-newer-sigyll')");
+        (await lab.IssuedAsync()).ShouldBe(0);
+
+        await lab.WithServicesAsync(async (dbFactory, operatorContext) =>
+            (await new TrustDomainService(dbFactory, operatorContext, NullLogger<TrustDomainService>.Instance)
+                .SetFrameworksAsync(lab.TrustDomainId, [])).ShouldBeEmpty());
+        (await AskAsync(ra, IssueForClient, lab.ForClient())).Status.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task TheCatalog_SaysWhichFrameworksEachTrustDomainAdopted_WithTheirSettings()
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+        async Task<string> SaidAsync()
+        {
+            using var catalog = JsonDocument.Parse(await ra.GetStringAsync("/api/ra/catalog"));
+            var trustDomain = catalog.RootElement.GetProperty("trustDomains").EnumerateArray()
+                .Single(t => t.GetProperty("id").GetString() == lab.TrustDomainPublicId);
+            trustDomain.TryGetProperty("usesExchangePurposes", out _).ShouldBeFalse();
+            return trustDomain.GetProperty("frameworks").GetRawText();
+        }
+        Task AsAdminAsync(Func<TrustDomainService, Task> work) => lab.WithServicesAsync((dbFactory, operatorContext) =>
+            work(new TrustDomainService(dbFactory, operatorContext, NullLogger<TrustDomainService>.Instance)));
+
+        (await SaidAsync()).ShouldBe("[]");
+
+        await AsAdminAsync(trustDomains => trustDomains.SetFrameworksAsync(lab.TrustDomainId, [new WantedFramework("tefca")]));
+        (await SaidAsync()).ShouldBe("""[{"id":"tefca","settings":{}}]""");
+
+        await AsAdminAsync(trustDomains => trustDomains.SetFrameworksAsync(
+            lab.TrustDomainId, [new WantedFramework("tefca", """{"exchangePurposeQueryParameter":"purpose"}""")]));
+        (await SaidAsync()).ShouldBe("""[{"id":"tefca","settings":{"exchangePurposeQueryParameter":"purpose"}}]""");
+
+        // What the portal makes of it.
+        var read = (await ra.GetFromJsonAsync<CatalogResponse>("/api/ra/catalog"))!.TrustDomains.Single(t => t.Id == lab.TrustDomainPublicId);
+        read.TefcaSettings().ShouldNotBeNull().ExchangePurposeQueryParameter.ShouldBe("purpose");
+
+        // What this Sigyll can't read still has to be listed: a catalog that fails would stop every trust domain.
+        await lab.WithDbAsync(async db =>
+        {
+            (await db.TrustDomainFrameworks.SingleAsync(f => f.TrustDomainId == lab.TrustDomainId)).Settings = """{"fromANewerSigyll":true}""";
+            db.TrustDomainFrameworks.Add(new TrustDomainFramework
+            {
+                TrustDomainId = lab.TrustDomainId, FrameworkId = "from-a-newer-sigyll", Settings = """{"anything":1}""", AdoptedBy = "someone",
+            });
+            await db.SaveChangesAsync();
+        });
+        using var unread = JsonDocument.Parse(await SaidAsync());
+        unread.RootElement.EnumerateArray().Select(f => (f.GetProperty("id").GetString(), f.GetProperty("settings").GetRawText()))
+            .ShouldBe([("tefca", "{}"), ("from-a-newer-sigyll", "{}")], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task WhenAChangeOfFrameworksCannotBeRecorded_NoneOfItIsMade()
+    {
+        var lab = await Lab.CreateAsync(app);
+        await lab.WithDbAsync(async db =>
+        {
+            db.TrustDomainFrameworks.Add(new TrustDomainFramework
+            {
+                TrustDomainId = lab.TrustDomainId, FrameworkId = "from-a-newer-sigyll", Settings = "{}", AdoptedBy = "someone",
+            });
+            await db.SaveChangesAsync();
+        });
+        Task SaveAsync() => lab.WithServicesAsync((dbFactory, operatorContext) =>
+            new TrustDomainService(dbFactory, operatorContext, NullLogger<TrustDomainService>.Instance)
+                .SetFrameworksAsync(lab.TrustDomainId, [new WantedFramework("tefca")]));
+        var trigger = $"refuse_{Guid.NewGuid():N}";
+        Task RunAsync(string sql) => lab.WithDbAsync(db => db.Database.ExecuteSqlRawAsync(sql));
+
+        // The database takes the entry for the framework dropped, and not the one for the framework adopted.
+        await RunAsync($"""
+            CREATE FUNCTION sigil.{trigger}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$;
+            CREATE TRIGGER {trigger} BEFORE INSERT ON sigil."AuditEvents" FOR EACH ROW
+                WHEN (NEW."Action" = '{AuditActions.TrustDomainFrameworkAdopted}' AND NEW."TrustDomainId" = {lab.TrustDomainId}) EXECUTE FUNCTION sigil.{trigger}();
+            """);
+        try
+        {
+            (await Should.ThrowAsync<DbUpdateException>(SaveAsync)).InnerException!.Message.ShouldContain("refused by the test");
+        }
+        finally
+        {
+            await RunAsync($"""DROP TRIGGER {trigger} ON sigil."AuditEvents"; DROP FUNCTION sigil.{trigger}();""");
+        }
+
+        async Task<(string[] Frameworks, string[] Audited)> StateAsync()
+        {
+            (string[], string[]) state = default;
+            await lab.WithDbAsync(async db => state = (
+                await db.TrustDomainFrameworks.Where(f => f.TrustDomainId == lab.TrustDomainId).Select(f => f.FrameworkId).ToArrayAsync(),
+                await db.AuditEvents.Where(e => e.TrustDomainId == lab.TrustDomainId && e.Action.StartsWith("trust-domain.framework-")).OrderBy(e => e.Action).Select(e => e.Action).ToArrayAsync()));
+            return state;
+        }
+        var after = await StateAsync();
+        after.Frameworks.ShouldBe(["from-a-newer-sigyll"]);
+        after.Audited.ShouldBeEmpty();
+
+        await SaveAsync();
+        after = await StateAsync();
+        after.Frameworks.ShouldBe(["tefca"]);
+        after.Audited.ShouldBe([AuditActions.TrustDomainFrameworkAdopted, AuditActions.TrustDomainFrameworkDropped]);
+    }
+
+    [Fact]
+    public async Task TwoAdminsAdoptingTheSameFrameworkAtOnce_GiveOneRow_AndTheOtherIsToldToLookAgain()
+    {
+        var lab = await Lab.CreateAsync(app);
+        await lab.WithServicesAsync(async (dbFactory, operatorContext) =>
+        {
+            await using var other = await dbFactory.CreateDbContextAsync();
+            await using var open = await other.Database.BeginTransactionAsync();
+            other.TrustDomainFrameworks.Add(new TrustDomainFramework { TrustDomainId = lab.TrustDomainId, FrameworkId = "tefca", AdoptedBy = "other" });
+            await other.SaveChangesAsync();
+
+            // It can't see the other's row yet, and waits for it at the unique index.
+            var ours = new TrustDomainService(dbFactory, operatorContext, NullLogger<TrustDomainService>.Instance)
+                .SetFrameworksAsync(lab.TrustDomainId, [new WantedFramework("tefca")]);
+            await using (var watch = await dbFactory.CreateDbContextAsync())
+                for (var i = 0; i < 100 && await watch.Database.SqlQueryRaw<int>(
+                         "SELECT count(*)::int AS \"Value\" FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%TrustDomainFrameworks%'").SingleAsync() == 0; i++)
+                    await Task.Delay(100);
+            await open.CommitAsync();
+
+            (await Should.ThrowAsync<InvalidOperationException>(() => ours)).Message.ShouldContain("were changed by someone else in the meantime");
+            (await other.TrustDomainFrameworks.AsNoTracking().Where(f => f.TrustDomainId == lab.TrustDomainId).Select(f => f.AdoptedBy).ToListAsync()).ShouldBe(["other"]);
+            (await other.AuditEvents.CountAsync(e => e.TrustDomainId == lab.TrustDomainId && e.Action == AuditActions.TrustDomainFrameworkAdopted)).ShouldBe(0);
+        });
     }
 
     [Fact]
@@ -269,11 +405,8 @@ public class IssuanceGatePostgresTests(SigyllApp app)
             .With("names", new JsonObject { ["recipeId"] = "rcp_1" }).With("evidence", new JsonObject { ["route"] = "Recipe" })
             .With("notBefore", "2020-01-01T00:00:00Z").With("notAfter", "2020-02-01T00:00:00Z")
             .With("window", new JsonObject { ["notBefore"] = "2020-01-01T00:00:00Z", ["notAfter"] = "2020-02-01T00:00:00Z" });
-        await lab.WithDbAsync(async db =>
-        {
-            (await db.TrustDomains.SingleAsync(t => t.Id == lab.TrustDomainId)).UsesExchangePurposes = true;
-            await db.SaveChangesAsync();
-        });
+        await lab.WithServicesAsync((dbFactory, operatorContext) =>
+            new TrustDomainService(dbFactory, operatorContext, NullLogger<TrustDomainService>.Instance).SetFrameworksAsync(lab.TrustDomainId, [new WantedFramework("tefca")]));
 
         // A recipe may use the name; this order may not, whatever else it says.
         (await AskAsync(ra, IssueForClient, Asking(PurposeName))).ShouldBe((HttpStatusCode.Forbidden, "The subscriber is not authorized for exchange purpose(s): T-TRTMNT"));

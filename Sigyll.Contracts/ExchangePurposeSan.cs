@@ -14,22 +14,6 @@ using System.Text.RegularExpressions;
 
 namespace Sigyll.Contracts;
 
-/// <summary>
-/// How SAN URIs carry an exchange purpose. Bound from the <c>ExchangePurposeSan</c> configuration section of both the
-/// CA and the RA portal, which must agree.
-/// </summary>
-public sealed class ExchangePurposeSanOptions
-{
-    public const string Section = "ExchangePurposeSan";
-
-    /// <summary>
-    /// Name of the query parameter that carries the exchange purpose, e.g. <c>?&lt;name&gt;=T-TRTMNT</c>, matched
-    /// case-sensitively. The TEFCA client SAN format is not settled, so there is no default: unset, the query form is
-    /// not recognised at all and only the fragment and last-path-segment forms are.
-    /// </summary>
-    public string? QueryParameterName { get; set; }
-}
-
 /// <summary>What <see cref="ExchangePurposeSan.Parse"/> found in one SAN URI.</summary>
 /// <param name="Code">The exchange purpose code, or null when there is none or it is ambiguous.</param>
 /// <param name="Ambiguous">True when the URI carries conflicting exchange purposes; <paramref name="Code"/> is then null.</param>
@@ -53,8 +37,13 @@ public sealed record ExchangePurposeScan(IReadOnlySet<string> Codes, IReadOnlyLi
 /// An exchange purpose may appear in any of three places, and each value must equal a code exactly
 /// (<c>T-TRTMNT</c>, never <c>t-trtmnt</c> or <c>T%2DTRTMNT</c>):
 /// the fragment (<c>urn:oid:2.16.840.1.113883.3.7204.1.5.2.1#T-TRTMNT</c>); the last path segment
-/// (<c>https://example.org/fhir/T-TRTMNT</c>); and, only when <see cref="ExchangePurposeSanOptions.QueryParameterName"/>
-/// is configured, that query parameter (<c>https://example.org/fhir?&lt;name&gt;=T-TRTMNT</c>).
+/// (<c>https://example.org/fhir/T-TRTMNT</c>); and, only where the trust domain's TEFCA settings name one
+/// (<see cref="TefcaFrameworkSettings.ExchangePurposeQueryParameter"/>), that query parameter
+/// (<c>https://example.org/fhir?&lt;name&gt;=T-TRTMNT</c>).
+/// </para>
+/// <para>
+/// This only reads a name. Whether a name is read at all is the caller's to decide: exchange purposes belong to the
+/// TEFCA framework, so a name is read only for a trust domain that adopted it.
 /// </para>
 /// <para>
 /// Precedence: none of the places outranks another. If more than one carries a code, they must all carry the same

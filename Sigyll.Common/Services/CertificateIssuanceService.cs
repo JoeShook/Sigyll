@@ -17,6 +17,7 @@ using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Frameworks;
 using Sigyll.Common.Services.Issuance;
 using Sigyll.Common.Services.Publishing;
 using Sigyll.Common.Services.Pqc;
@@ -49,12 +50,8 @@ public class CertificateIssuanceService
         ISigningProvider? signingProvider = null,
         IssuanceValidator? validator = null,
         AuditTrail? audit = null,
-        PublishedFiles? publishedFiles = null,
-        Microsoft.Extensions.Options.IOptions<TefcaConformanceSettings>? tefcaSettings = null,
-        Microsoft.Extensions.Options.IOptions<Sigyll.Contracts.ExchangePurposeSanOptions>? exchangePurposeSan = null)
+        PublishedFiles? publishedFiles = null)
     {
-        _exchangePurposeQueryParameter = exchangePurposeSan?.Value.QueryParameterName;
-        _tefcaQueryParameter = tefcaSettings?.Value.ExchangePurposeQueryParameter;
         _dbFactory = dbFactory;
         _operator = operatorContext;
         _logger = logger;
@@ -65,12 +62,29 @@ public class CertificateIssuanceService
     }
 
     private readonly PublishedFiles _publishedFiles;
-    private readonly string? _tefcaQueryParameter;
-    private readonly string? _exchangePurposeQueryParameter;
 
-    /// <summary>Puts an order for an end-entity certificate to <see cref="IssuanceGate"/>: why it is refused, or null.</summary>
-    private string? GateRefusal(IssuanceEvidence evidence, TrustDomain trustDomain, CertificateProfile profile,
-        X500DistinguishedName subject, IReadOnlyList<SanEntry> subjectAltNames, DateTimeOffset notBefore, DateTimeOffset notAfter) =>
+    /// <summary>
+    /// Puts an order for an end-entity certificate to <see cref="IssuanceGate"/>: why it is refused, or null. The
+    /// frameworks the trust domain adopted are read here, in a query of their own, so the gate is told them
+    /// whatever the caller loaded. A certificate belongs to the trust domain of the CA that signs it, so an order
+    /// that names another trust domain than its CA's is put to the gate for both: naming another does not get
+    /// round the CA's own.
+    /// </summary>
+    private static async Task<string?> GateRefusalAsync(SigyllDbContext db, IssuanceEvidence evidence, TrustDomain trustDomain,
+        int? issuingCaId, CertificateProfile profile, X500DistinguishedName subject, IReadOnlyList<SanEntry> subjectAltNames,
+        DateTimeOffset notBefore, DateTimeOffset notAfter)
+    {
+        if (await RefusalInAsync(db, evidence, trustDomain, profile, subject, subjectAltNames, notBefore, notAfter) is { } refused)
+            return refused;
+        var issuers = await db.CaCertificates.Where(c => c.Id == issuingCaId && c.TrustDomainId != trustDomain.Id)
+            .Select(c => c.TrustDomain).FirstOrDefaultAsync();
+        return issuers is null ? null
+            : await RefusalInAsync(db, evidence, issuers, profile, subject, subjectAltNames, notBefore, notAfter);
+    }
+
+    private static async Task<string?> RefusalInAsync(SigyllDbContext db, IssuanceEvidence evidence, TrustDomain trustDomain,
+        CertificateProfile profile, X500DistinguishedName subject, IReadOnlyList<SanEntry> subjectAltNames,
+        DateTimeOffset notBefore, DateTimeOffset notAfter) =>
         IssuanceGate.Refusal(new IssuanceFacts
         {
             Evidence = evidence,
@@ -80,12 +94,24 @@ public class CertificateIssuanceService
             Subject = subject,
             NotBefore = notBefore,
             NotAfter = notAfter,
-            ExchangePurposeQueryParameter = _exchangePurposeQueryParameter,
+            Frameworks = await AdoptedFrameworks.LoadAsync(db, trustDomain.Id),
         })?.Why;
 
-    /// <summary>Why the names may not be issued for the exchange purposes they carry, or null. Issues nothing.</summary>
-    internal string? ExchangePurposeRefusal(TrustDomain trustDomain, IEnumerable<SanEntry> names, PurposeAuthority purposes) =>
-        IssuanceGate.ExchangePurposes(trustDomain, names, purposes, _exchangePurposeQueryParameter);
+    /// <summary>
+    /// Why the names may not be issued for the exchange purposes they carry, or null. Issues nothing. It asks what
+    /// the gate will: nothing where the trust domain has not adopted the TEFCA framework, otherwise that
+    /// framework's rule with the trust domain's settings; and a trust domain with a framework that cannot be
+    /// applied is refused here as the gate refuses it.
+    /// </summary>
+    internal static async Task<string?> ExchangePurposeRefusalAsync(SigyllDbContext db, TrustDomain trustDomain,
+        IEnumerable<SanEntry> names, PurposeAuthority purposes, CancellationToken ct = default)
+    {
+        var adopted = await AdoptedFrameworks.LoadAsync(db, trustDomain.Id, ct);
+        if (adopted.Refusal(trustDomain) is { } notUnderstood) return notUnderstood;
+        return adopted.SettingsOf<Sigyll.Contracts.TefcaFrameworkSettings>(TefcaFramework.FrameworkId) is { } tefca
+            ? TefcaFramework.ExchangePurposes(names, purposes, tefca)
+            : null;
+    }
 
     public IssuanceValidator Validator => _validator;
 
@@ -131,8 +157,8 @@ public class CertificateIssuanceService
             if (!TefcaConformanceService.IsTefcaProfile(profile))
                 return;
 
-            result.ConformanceResults = await TefcaConformanceService.CheckAsync(db, issuedId,
-                new TefcaConformanceOptions { ExchangePurposeQueryParameter = _tefcaQueryParameter });
+            // Where a purpose may sit in a name is the TEFCA setting of the certificate's trust domain, read there.
+            result.ConformanceResults = await TefcaConformanceService.CheckAsync(db, issuedId, new TefcaConformanceOptions());
             var failed = result.ConformanceResults?.Where(r => r.Outcome == ConformanceOutcome.Fail).Select(r => r.Name).ToList();
             if (failed is { Count: > 0 })
                 _logger.LogWarning("Certificate #{CertificateId} from TEFCA profile '{Profile}' fails TEFCA checks: {Checks}",
@@ -220,8 +246,8 @@ public class CertificateIssuanceService
                 return CertificateIssuanceResult.Failure($"The subject is not a valid X.500 name: {ex.Message}");
             }
             var startsAt = request.NotBefore ?? DateTimeOffset.UtcNow;
-            if (GateRefusal(IssuanceEvidence.ByOperator(operatorName), trustDomain, profile, subject, request.SubjectAltNames,
-                    startsAt, request.NotAfter ?? startsAt.AddDays(profile.ValidityDays)) is { } refused)
+            if (await GateRefusalAsync(db, IssuanceEvidence.ByOperator(operatorName), trustDomain,
+                    request.IssuingCaCertificateId, profile, subject, request.SubjectAltNames, startsAt, request.NotAfter ?? startsAt.AddDays(profile.ValidityDays)) is { } refused)
                 return new CertificateIssuanceResult { Success = false, Error = refused, Refused = true };
         }
 
@@ -855,7 +881,8 @@ public class CertificateIssuanceService
         // the longest a requester may have; a shorter or back-dated one is theirs to ask for.
         var notBefore = request.NotBefore ?? DateTimeOffset.UtcNow;
         var notAfter = request.NotAfter ?? notBefore.AddDays(profile.ValidityDays);
-        if (GateRefusal(request.Evidence, trustDomain, profile, subjectName, request.SubjectAltNames, notBefore, notAfter) is { } refused)
+        if (await GateRefusalAsync(db, request.Evidence, trustDomain, request.IssuingCaCertificateId, profile, subjectName,
+                request.SubjectAltNames, notBefore, notAfter) is { } refused)
             return CsrIssuanceResult.Refusal(refused);
 
         // Renewal lineage: the predecessor determines the new certificate's version

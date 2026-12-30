@@ -22,6 +22,7 @@ public class SigyllDbContext : DbContext
 
     public DbSet<TrustDomain> TrustDomains => Set<TrustDomain>();
     public DbSet<TrustDomainBaseUrl> TrustDomainBaseUrls => Set<TrustDomainBaseUrl>();
+    public DbSet<TrustDomainFramework> TrustDomainFrameworks => Set<TrustDomainFramework>();
     public DbSet<CaCertificate> CaCertificates => Set<CaCertificate>();
     public DbSet<IssuedCertificate> IssuedCertificates => Set<IssuedCertificate>();
     public DbSet<Crl> Crls => Set<Crl>();
@@ -125,6 +126,21 @@ public class SigyllDbContext : DbContext
             entity.HasIndex(e => e.Name).IsUnique();
             entity.Property(e => e.VaultNamespace).HasMaxLength(200);
             entity.Property(e => e.VaultLastBackupBy).HasMaxLength(256);
+        });
+
+        // TrustDomainFramework: a trust framework a trust domain adopted, with its settings there
+        modelBuilder.Entity<TrustDomainFramework>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.FrameworkId).HasMaxLength(64).IsRequired();
+            entity.Property(e => e.Settings).HasColumnType("jsonb").IsRequired();
+            entity.Property(e => e.AdoptedBy).HasMaxLength(256).IsRequired();
+            entity.HasIndex(e => new { e.TrustDomainId, e.FrameworkId }).IsUnique();
+
+            entity.HasOne(e => e.TrustDomain)
+                .WithMany(t => t.Frameworks)
+                .HasForeignKey(e => e.TrustDomainId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         // RaCallerKey: the public half of a key the portal signs its calls to the RA API with

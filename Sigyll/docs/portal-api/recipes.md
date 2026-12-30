@@ -259,8 +259,8 @@ made:
 `complete` is false when a certificate failed, or one that should have come back revoked was issued and not
 revoked. The others are still in the zip. When no certificate at all could be made, the answer is a problem
 instead (`recipe-failed`) and nothing was issued. A run whose names the CA refuses outright, such as a name that
-carries an exchange purpose the app is not authorized for, is answered `issuance-refused` with the CA's reason,
-and nothing was issued either.
+carries an exchange purpose the app is not authorized for in a trust domain that follows TEFCA, is answered
+`issuance-refused` with the CA's reason, and nothing was issued either.
 
 ### After a run
 

@@ -360,4 +360,84 @@ public sealed class OrganizationTests : IAsyncLifetime
         Held(bare).ShouldBeEmpty();
         bare.ShouldContain($"<option value=\"{CatalogueCa.TrustDomainId}\"");
     }
+
+    // ---- exchange purposes, which belong to TEFCA ----
+
+    private void AdoptsTefca(bool adopts) => CaChanges(catalog =>
+    {
+        var trustDomain = catalog.TrustDomains.Single(t => t.Id == CatalogueCa.TrustDomainId);
+        if (adopts) trustDomain.AdoptTefca();
+        else trustDomain.StopUsingTefca();
+    });
+
+    private const string MenuItem = "href=\"ra/exchange-purposes\"";
+    private const string OnTheOrganization = "data-testid=\"organization-exchange-purposes\"";
+
+    [Fact]
+    public async Task ExchangePurposes_AreInTheMenuAndOnThePages_OnlyWhileATrustDomainFollowsTefca_AndWhatWasRecordedStays()
+    {
+        var organization = await CreateAsync();
+        using (var scope = _portal.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<ExchangePurposeService>().AuthorizeAsync(organization.Id, "T-TRTMNT", _staffEmail);
+        using var staff = await SignedInAsync(_staffEmail, _staffKey);
+
+        async Task ShownAsync(bool shown)
+        {
+            (await Browser.GetAsync(staff, "/")).Html.Contains(MenuItem).ShouldBe(shown);
+            var organizations = (await Browser.GetAsync(staff, "/ra/organizations")).Html;
+            Row(organizations, organization.Name).Contains(OnTheOrganization).ShouldBe(shown);
+            Row(organizations, organization.Name).Contains("T-TRTMNT").ShouldBe(shown);
+
+            // The page's own address answers either way.
+            var page = await Browser.GetAsync(staff, "/ra/exchange-purposes");
+            (page.Status, page.Url.AbsolutePath).ShouldBe((HttpStatusCode.OK, "/ra/exchange-purposes"));
+            page.Html.Contains("data-testid=\"exchange-purposes-no-tefca\"").ShouldBe(!shown);
+            page.Html.Contains("No trust domain follows TEFCA, so exchange purposes are not used.").ShouldBe(!shown);
+            page.Html.Contains(organization.Name).ShouldBe(shown);
+            page.Html.Contains("Authorize exchange purpose").ShouldBe(shown);
+            page.Html.ShouldNotContain("exchange-purposes-no-catalog");
+
+            (await WithDbAsync(db => db.OrganizationExchangePurposes.Where(p => p.OrganizationId == organization.Id).Select(p => p.Code).ToListAsync()))
+                .ShouldBe(["T-TRTMNT"]);
+        }
+
+        await ShownAsync(false);
+        AdoptsTefca(true);
+        await ShownAsync(true);
+        AdoptsTefca(false);
+        await ShownAsync(false);
+
+        // A framework this portal does not know is no reason to show it, and breaks nothing.
+        CaChanges(catalog => catalog.TrustDomains.Single(t => t.Id == CatalogueCa.TrustDomainId).Frameworks.Add(new CatalogFramework { Id = "from-a-newer-sigyll" }));
+        await ShownAsync(false);
+        // Nor is a trust domain that is switched off.
+        CaChanges(catalog => catalog.TrustDomains.Single(t => t.Id == CatalogueCa.RetiredId).AdoptTefca());
+        await ShownAsync(false);
+
+        AdoptsTefca(true);
+        await ShownAsync(true);
+    }
+
+    [Fact]
+    public async Task WhenTheCatalogCannotBeRead_TheExchangePurposesPageSaysThat_NotThatNobodyFollowsTefca()
+    {
+        AdoptsTefca(true);
+        using var staff = await SignedInAsync(_staffEmail, _staffKey);
+        (await Browser.GetAsync(staff, "/")).Html.ShouldContain(MenuItem);
+
+        CaChanges(catalog => { catalog.TrustDomains.Clear(); catalog.Profiles.Clear(); });
+
+        var page = (await Browser.GetAsync(staff, "/ra/exchange-purposes")).Html;
+        page.ShouldContain("data-testid=\"exchange-purposes-no-catalog\"");
+        page.ShouldNotContain("No trust domain follows TEFCA");
+    }
+
+    [Fact]
+    public async Task ExchangePurposes_AreForStaff_WhateverTheTrustDomainsFollow()
+    {
+        AdoptsTefca(true);
+        using var requester = await SignedInAsync(await PersonAsync());
+        (await Browser.GetAsync(requester, "/")).Html.ShouldNotContain(MenuItem);
+        (await Browser.GetAsync(requester, "/ra/exchange-purposes")).Url.AbsolutePath.ShouldBe("/Account/AccessDenied");
+    }
 }

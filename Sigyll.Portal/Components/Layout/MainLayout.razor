@@ -1,6 +1,7 @@
 @* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
 @inherits LayoutComponentBase
 @inject NavigationManager Navigation
+@inject Sigyll.Portal.Services.CatalogService Catalog
 @inject Microsoft.Extensions.Options.IOptions<Sigyll.Portal.Services.SignIn.ProviderOptions> SignInProvider
 @using System.Security.Claims
 
@@ -90,7 +91,10 @@
                         <div class="app-nav-section">Review</div>
                         <FluentNavItem Href="ra/queue" IconRest="@(new Icons.Regular.Size20.ShieldTask())">RA Queue</FluentNavItem>
                         <FluentNavItem Href="ra/organizations" IconRest="@(new Icons.Regular.Size20.Building())">Organizations</FluentNavItem>
-                        <FluentNavItem Href="ra/exchange-purposes" IconRest="@(new Icons.Regular.Size20.PeopleTeam())">Exchange Purposes</FluentNavItem>
+                        @if (_exchangePurposes)
+                        {
+                            <FluentNavItem Href="ra/exchange-purposes" IconRest="@(new Icons.Regular.Size20.PeopleTeam())">Exchange Purposes</FluentNavItem>
+                        }
                         <FluentNavItem Href="ra/api-clients" IconRest="@(new Icons.Regular.Size20.PlugConnected())">API Clients</FluentNavItem>
                         <FluentNavItem Href="ra/api-certificates" IconRest="@(new Icons.Regular.Size20.Certificate())">API Certificates</FluentNavItem>
                     </Authorized>
@@ -127,10 +131,15 @@
     /// <summary>Who is signed in, or null for a visitor.</summary>
     private ClaimsPrincipal? _user;
 
+    /// <summary>Whether the menu has Exchange Purposes: for staff, while a trust domain of the CA follows TEFCA.</summary>
+    private bool _exchangePurposes;
+
     protected override async Task OnParametersSetAsync()
     {
         var user = AuthState is null ? null : (await AuthState).User;
         _user = user?.Identity?.IsAuthenticated == true ? user : null;
+        _exchangePurposes = !IsLanding && _user is { } staff && (staff.IsInRole("RA") || staff.IsInRole("PortalAdmin"))
+            && await Catalog.MenuShowsExchangePurposesAsync();
     }
 
     /// <summary>

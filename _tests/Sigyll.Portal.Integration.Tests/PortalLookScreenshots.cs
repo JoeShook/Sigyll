@@ -127,11 +127,12 @@ public class PortalLookScreenshots(PortalApp app)
         await MakeCaCallKeyAsync(email);
 
         var port = FreePort();
+        var catalog = CatalogWithARecipe();
         await using var factory = app.Factory.WithWebHostBuilder(builder =>
         {
             builder.UseStaticWebAssets();
             // A CA with a catalog, so the request page has kinds of certificate to offer.
-            builder.ConfigureTestServices(Requests.CatalogueCa.Using(CatalogWithARecipe()));
+            builder.ConfigureTestServices(Requests.CatalogueCa.Using(catalog));
         });
         factory.UseKestrel(options => options.ListenLocalhost(port, listen => listen.UseHttps()));
         factory.StartServer();
@@ -217,6 +218,19 @@ public class PortalLookScreenshots(PortalApp app)
                 var member = await OpenAsync(session);
                 foreach (var (name, path) in SignedIn)
                     await ShootAsync(member, name, path);
+                if (Wanted($"{shape}-{theme}-exchange-purposes-no-tefca"))
+                {
+                    // The same page, and the menu, where no trust domain follows TEFCA.
+                    void CaChanges(Action<Sigyll.Contracts.CatalogTrustDomain> change)
+                    {
+                        change(catalog.TrustDomains[0]);
+                        using var scope = factory.Services.CreateScope();
+                        scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Services.CatalogService>().Invalidate();
+                    }
+                    CaChanges(Acme.FakePurposeRule.StopUsingTefca);
+                    await ShootAsync(member, "exchange-purposes-no-tefca", "/ra/exchange-purposes");
+                    CaChanges(trustDomain => Acme.FakePurposeRule.AdoptTefca(trustDomain));
+                }
                 if (Wanted($"{shape}-{theme}-account-menu"))
                 {
                     // The account menu, opened from the header.
@@ -902,6 +916,8 @@ public class PortalLookScreenshots(PortalApp app)
         catalog.TrustDomains[0].ProfileIds = [.. catalog.Profiles.Select(p => p.Id!)];
         catalog.TrustDomains[0].RecipeIds = [TestSetId];
         catalog.TrustDomains[0].ApiSoftwareP12 = true;
+        // Staff see the exchange purpose pages only while a trust domain follows TEFCA.
+        Acme.FakePurposeRule.AdoptTefca(catalog.TrustDomains[0]);
         catalog.Recipes =
         [
             new Sigyll.Contracts.CatalogRecipe

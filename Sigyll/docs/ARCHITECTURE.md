@@ -112,8 +112,10 @@ Every certificate Sigyll signs for a profile goes through one class, `Certificat
 An end-entity certificate can be asked for in six ways: by an operator on the admin site, by a person's request in
 the portal, by ACME, by an API client's order, by an API client's renewal, and by a recipe. Each used to carry its
 own copy of the rules, written into a page, an endpoint or one route's service, and a rule added to one was simply
-absent from the others. They now pass one list, `IssuanceGate.Rules` (`Sigyll.Common/Services/Issuance`), run
-inside the core by both of its issuing methods before anything is signed.
+absent from the others. They now pass one list (`IssuanceGate`, `Sigyll.Common/Services/Issuance`), run inside
+the core by both of its issuing methods before anything is signed: the core rules, `IssuanceGate.Rules`, which
+hold in every trust domain, and then the rules of each framework the trust domain adopted (see
+[Trust frameworks](#trust-frameworks)).
 
 - **An order says what stands behind it.** `IssuanceEvidence` names the route, who asked, on whose word the names
   are the requester's to have (`NameAuthority`: the operator's decision, domain validation, a staff approval, the
@@ -121,7 +123,7 @@ inside the core by both of its issuing methods before anything is signed.
   (`PurposeAuthority`). Every member is required and none has a value that means "not checked", so code that
   reaches the core without saying does not compile. The endpoints of the RA API only translate what the portal
   sent into that evidence; they decide nothing.
-- **The rules, in order.**
+- **The core rules, in order.**
 
   | Rule | What it holds every route to |
   |---|---|
@@ -132,18 +134,82 @@ inside the core by both of its issuing methods before anything is signed.
   | `review-honoured` | A certificate is issued on domain validation alone only from a profile that allows it: one flagged to allow issuing without review, and not flagged as needing Registration Authority approval |
   | `names-validated` | Where names stand on domain validation, every name is a DNS name and was validated |
   | `subject-vouched-for` | The subject is the one staff were shown and approved or, on domain validation, empty or one common name that is a validated DNS name. Two subjects are compared part by part, not as text. A subject with two attributes in one part (`CN=a + O=b`) is approved as text and may not read back the same on every platform; it is then refused |
-  | `exchange-purposes` | A name carries an exchange purpose only in a trust domain that uses them, never two that conflict, and, where a subscriber is behind the order, only a code that subscriber is authorized for |
+  | `frameworks-understood` | Every framework the trust domain adopted is one this Sigyll knows, and its settings can be read. Otherwise nothing is issued there: a rule that cannot be run is not skipped |
 
-- **The trust domain says whether exchange purposes are used.** `TrustDomains.UsesExchangePurposes`
-  (`V35__trust_domain_exchange_purposes.sql`) is a setting only an Admin changes. Off, a name that carries a code
-  is refused on every route, an operator's included.
+- **Then the adopted frameworks' rules,** in the registry's order. `IssuanceGate.RulesFor(facts)` is the list one
+  order passes; `IssuanceGate.AllRules` is every rule there is, for anything that lists them.
+
+  | Framework | Rule | What it holds every route to, where the framework is adopted |
+  |---|---|---|
+  | `tefca` | `exchange-purposes` | A name never carries two exchange purposes that conflict and, where a subscriber is behind the order, only a code that subscriber is authorized for |
+
 - **A refusal is told apart from a fault.** A rule's refusal comes back with `Refused` set, and the RA API answers
   403 for it and 400 for a request it could not carry out.
-- **To add a rule,** add it to `IssuanceGate.Rules`. To add a route, add it to `IssuanceRoute` and say in
-  `evidence-fits-route` what may vouch for it; there is no other place to put either.
+- **To add a rule** every trust domain is held to, add it to `IssuanceGate.Rules`. A rule for only some trust
+  domains belongs to a framework. To add a route, add it to `IssuanceRoute` and say in `evidence-fits-route` what
+  may vouch for it; there is no other place to put either.
 
 What the gate does not hold yet: re-signing an existing certificate with its own key, and CA certificates, which
 only an operator makes.
+
+### Trust frameworks
+
+Some rules are for every trust domain and some only for the trust domains of one community: TEFCA's exchange
+purposes mean nothing in another PKI. A rule of the second kind is not a column on `TrustDomains` and not a row in
+a table of loose keys and values. It belongs to a **framework**: a class in the code with a permanent id, which a
+trust domain **adopts**.
+
+```
+TrustDomain 1 ──── * TrustDomainFramework            TrustFrameworks.All (in code)
+                       FrameworkId  "tefca"  ───────►  TefcaFramework : TrustFramework<TefcaFrameworkSettings>
+                       Settings     jsonb                Id, Name, Description, ConflictsWith
+                       AdoptedAt, AdoptedBy              Check(settings), Rules(settings)
+```
+
+- **A framework is code.** `TrustFramework` (`Sigyll.Common/Services/Frameworks`) has an id that never changes
+  (lowercase, such as `tefca`), a name and description for the editor, the ids of frameworks it cannot be adopted
+  with, its settings type and its issuance rules. `TrustFrameworks.All` is the list of them, and its order is the
+  order their rules run in.
+- **Adoption is a row.** `TrustDomainFrameworks` (`V37__trust_domain_frameworks.sql`) holds one row for each
+  framework a trust domain adopted, unique on the pair, with the framework's settings as JSON, when it was adopted
+  and by whom. The row holds the id, never the name. A trust domain may adopt several frameworks.
+  `TrustDomainService.SetFrameworksAsync` (Admin only) takes the whole list a trust domain is to follow. It checks
+  all of it first, refusing a pair where either framework names the other in `ConflictsWith`, and then stores the
+  frameworks and one audit entry for each that was adopted, changed or dropped in one transaction: all of it or
+  none. It is also told what the editor showed, and refuses when someone else changed the list since.
+- **Settings are typed.** A framework reads its own JSON into its own class and checks it. A setting it does not
+  know is an error, not something to drop: it may have been written by a newer Sigyll. TEFCA has one, the query
+  parameter that can also carry an exchange purpose (`TefcaFrameworkSettings`, in `Sigyll.Contracts` so the portal
+  reads the same class).
+- **How the gate picks rules.** The core loads the trust domain's rows into `AdoptedFrameworks`, a required member
+  of `IssuanceFacts`, so an order cannot reach the gate without saying which frameworks apply. The gate runs the
+  core rules and then each adopted framework's rules with that trust domain's settings. A framework's rules touch
+  only the trust domains that adopted it: where TEFCA is not adopted, a name that happens to hold a purpose code
+  is issued and nothing reads the code. An order that names a trust domain other than the one its issuing CA is in,
+  which only an operator can make, is held to the rules of both.
+- **A framework that is not known stops issuance.** A row whose id is not in the registry, or whose settings
+  cannot be read, fails the core rule `frameworks-understood`, and the trust domain issues nothing until an Admin
+  stops using the framework or corrects its settings in the editor. Skipping it would leave out a rule someone
+  chose.
+- **Everything else that reads a framework's rule asks the same way.** The conformance check and revocation by
+  exchange purpose take the TEFCA settings of the certificate's own trust domain, and leave a certificate alone
+  where TEFCA is not adopted. The portal gets each trust domain's `frameworks` in the catalogue
+  (`CatalogTrustDomain.Frameworks`, ids and settings) and checks a request's purposes only where `tefca` is
+  listed; the CA has the last word either way. A framework the portal does not know changes nothing there: the
+  portal neither fails nor guesses at its rules, and the CA applies them. The portal's Exchange Purposes page, its
+  menu item, and the exchange purposes shown on organizations and apps appear only while a trust domain in the
+  catalogue follows TEFCA; what was recorded stays stored either way.
+- **Every rule is tested on every route.** `IssuanceRuleByRouteTests` crosses `IssuanceGate.AllRules` with
+  `IssuanceRoute` and sends an order that breaks the rule through the services that issue. A new rule or route
+  fails there until it says how an order breaks it, or why the rule cannot apply.
+- **Export and import.** A trust domain export lists its frameworks with their settings. An import refuses a file
+  that names a framework this Sigyll does not know, settings it cannot read, or a pair that conflicts. A file
+  from before frameworks adopts `tefca` where it said the trust domain used exchange purposes, and nothing
+  otherwise.
+- **To add a framework:** write a settings class and a `TrustFramework<TSettings>` with a new id, add it to
+  `TrustFrameworks.All`, and name in `ConflictsWith` any it cannot live with. If it has settings an operator
+  edits, add their fields to `TrustDomainFrameworksSection.razor` (the "Frameworks" section of the trust domain
+  editor). No table changes. Never reuse or change an id: rows, exports and the portal's catalogue refer to it.
 
 ### Published addresses belong to the CA
 

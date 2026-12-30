@@ -21,6 +21,7 @@ using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Frameworks;
 using Sigyll.Common.Services.Jobs;
 using Sigyll.Common.Services.Signing;
 using Xunit;
@@ -31,7 +32,7 @@ public class RevokeByExchangePurposeTests
 {
     private readonly IDbContextFactory<SigyllDbContext> _dbFactory = new TestDbContextFactory();
 
-    private CertificateManagementService CreateService(IOperatorContext operatorContext, string? queryParameterName = null)
+    private CertificateManagementService CreateService(IOperatorContext operatorContext)
     {
         var httpFactory = Substitute.For<IHttpClientFactory>();
         httpFactory.CreateClient(Arg.Any<string>()).Returns(new HttpClient());
@@ -40,21 +41,20 @@ public class RevokeByExchangePurposeTests
         var crl = new CrlGenerationService(_dbFactory, operatorContext,
             NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider());
         return new CertificateManagementService(_dbFactory, operatorContext,
-            NullLogger<CertificateManagementService>.Instance, chain, crl,
-            exchangePurposeSan: Options.Create(new ExchangePurposeSanOptions { QueryParameterName = queryParameterName }));
+            NullLogger<CertificateManagementService>.Instance, chain, crl);
     }
 
     [Fact]
     public async Task RevokesOnlyCertificatesCarryingTheExchangePurpose_AndPublishesACrl()
     {
-        var caId = await SeedCaAsync();
+        var caId = await SeedCaAsync(queryParameter: "purpose-param");
         var treatment = await SeedIssuedAsync(caId, "urn:oid:2.16.840.1.113883.3.7204.1.5.2.1#T-TRTMNT");
         var queryForm = await SeedIssuedAsync(caId, "https://fhir.example.org/r4?purpose-param=T-TRTMNT");
         var payment = await SeedIssuedAsync(caId, "urn:oid:2.16.840.1.113883.3.7204.1.5.2.1#T-PYMNT");
         var ambiguous = await SeedIssuedAsync(caId, "https://fhir.example.org/T-PYMNT#T-TRTMNT");
 
         var ra = TestOperators.As(OperatorIdentity.System("ra-client", Permission.IssueFromRa, Permission.RevokeFromRa));
-        var result = await CreateService(ra, "purpose-param").RevokeByExchangePurposeAsync(
+        var result = await CreateService(ra).RevokeByExchangePurposeAsync(
             [treatment.ToLowerInvariant(), queryForm, payment, ambiguous, "DEADBEEF"], "T-TRTMNT", "Example Clinic (organization 7)", "ra@example.test");
 
         result.Success.ShouldBeTrue();
@@ -83,6 +83,50 @@ public class RevokeByExchangePurposeTests
         summary.Detail.ShouldContain("Example Clinic");
         summary.Detail.ShouldContain("ra@example.test");
         events.ShouldContain(e => e.Action == AuditActions.CrlGenerated);
+    }
+
+    [Fact]
+    public async Task ACertificateIsReadByItsOwnTrustDomainsSettings_AndNotAtAllWhereTefcaIsNotAdopted()
+    {
+        var named = await SeedCaAsync(queryParameter: "purpose-param", name: "Named");
+        var unnamed = await SeedCaAsync(name: "Unnamed");
+        var plain = await SeedCaAsync(tefca: false, name: "Plain");
+        const string queryForm = "https://fhir.example.org/r4?purpose-param=T-TRTMNT";
+        var inNamed = await SeedIssuedAsync(named, queryForm);
+        var inUnnamed = await SeedIssuedAsync(unnamed, queryForm);
+        var inPlainQuery = await SeedIssuedAsync(plain, queryForm);
+        var inPlainFragment = await SeedIssuedAsync(plain, "urn:oid:1.2.3#T-TRTMNT");
+
+        var result = await CreateService(TestOperators.Full).RevokeByExchangePurposeAsync(
+            [inNamed, inUnnamed, inPlainQuery, inPlainFragment], "T-TRTMNT", "org", "ra");
+
+        result.Revoked.ShouldBe([inNamed]);
+        result.Skipped[inUnnamed].ShouldBe("No SAN carries T-TRTMNT.");
+        const string notAdopted = "Its trust domain has not adopted the TEFCA framework, so its names carry no exchange purpose.";
+        result.Skipped[inPlainQuery].ShouldBe(notAdopted);
+        result.Skipped[inPlainFragment].ShouldBe(notAdopted);
+
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.IssuedCertificates.Where(c => c.IsRevoked).Select(c => c.SerialNumber).ToListAsync()).ShouldBe([inNamed]);
+        (await db.Crls.Select(c => c.CaCertificateId).ToListAsync()).ShouldBe([named]);
+    }
+
+    [Fact]
+    public async Task WhereTheTefcaSettingsCannotBeRead_TheCertificateIsSkipped_AndTheReasonSaysSo()
+    {
+        var caId = await SeedCaAsync(name: "Broken");
+        var serial = await SeedIssuedAsync(caId, "urn:oid:1.2.3#T-TRTMNT");
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.TrustDomainFrameworks.SingleAsync()).Settings = """{"aSettingFromANewerSigyll":true}""";
+            await db.SaveChangesAsync();
+        }
+
+        var result = await CreateService(TestOperators.Full).RevokeByExchangePurposeAsync([serial], "T-TRTMNT", "org", "ra");
+
+        result.Revoked.ShouldBeEmpty();
+        // Not "has not adopted TEFCA": the certificate may well carry the purpose, and someone has to act.
+        result.Skipped[serial].ShouldStartWith("Its names could not be read for an exchange purpose, so it is not revoked. The settings of the TEFCA framework cannot be read.");
     }
 
     [Fact]
@@ -119,7 +163,8 @@ public class RevokeByExchangePurposeTests
             () => CreateService(ra).RevokeAsync(caId, "CaCertificate", 1));
     }
 
-    private async Task<int> SeedCaAsync()
+    /// <summary>A CA in a trust domain of its own, which adopted TEFCA unless told otherwise.</summary>
+    private async Task<int> SeedCaAsync(bool tefca = true, string? queryParameter = null, string name = "XP")
     {
         using var rsa = RSA.Create(2048);
         var req = new CertificateRequest("CN=XP Test CA", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -130,7 +175,13 @@ public class RevokeByExchangePurposeTests
         using var cert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
 
         await using var db = _dbFactory.CreateDbContext();
-        var trustDomain = new TrustDomain { Name = "XP", Enabled = true };
+        var trustDomain = new TrustDomain { Name = name, Enabled = true };
+        if (tefca)
+            trustDomain.Frameworks.Add(new TrustDomainFramework
+            {
+                FrameworkId = TefcaFramework.FrameworkId, AdoptedBy = "test",
+                Settings = TefcaFramework.Write(new TefcaFrameworkSettings { ExchangePurposeQueryParameter = queryParameter }),
+            });
         db.TrustDomains.Add(trustDomain);
         await db.SaveChangesAsync();
 
