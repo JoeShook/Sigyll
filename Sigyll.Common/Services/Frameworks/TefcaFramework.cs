@@ -92,35 +92,22 @@ public sealed partial class TefcaFramework : TrustFramework<TefcaFrameworkSettin
             ?? ExchangePurposeRequired(all, type, settings);
     }
 
+    private static IEnumerable<string?> Uris(IEnumerable<SanEntry> names) =>
+        names.Where(s => s.Type == SanType.Uri).Select(s => (string?)s.Value);
+
     private static ExchangePurposeScan Scan(IEnumerable<SanEntry> names, TefcaFrameworkSettings settings) =>
-        ExchangePurposeSan.Scan(
-            names.Where(s => s.Type == SanType.Uri).Select(s => (string?)s.Value), settings.ExchangePurposeQueryParameter);
+        ExchangePurposeSan.Scan(Uris(names), settings.ExchangePurposeQueryParameter);
 
     /// <summary>The exchange-purpose-listed rule by itself: a code a name carries that TEFCA does not list refuses the order.</summary>
-    public static string? ExchangePurposeListed(IEnumerable<SanEntry> names, TefcaFrameworkSettings settings)
-    {
-        var unlisted = Scan(names, settings).Codes.Where(code => !ExchangePurposeSan.IsListed(code))
-            .Order(StringComparer.Ordinal).ToList();
-        return unlisted.Count == 0 ? null
-            : $"Not a TEFCA exchange purpose: {string.Join(", ", unlisted)}. A name may carry only a code on TEFCA's list.";
-    }
+    public static string? ExchangePurposeListed(IEnumerable<SanEntry> names, TefcaFrameworkSettings settings) =>
+        TefcaNames.Unlisted(Uris(names), settings);
 
     /// <summary>
     /// The exchange-purpose-required rule by itself: a client certificate with no exchange purpose in any URI
     /// name is refused. A server certificate's name is its address and is left alone.
     /// </summary>
-    public static string? ExchangePurposeRequired(IEnumerable<SanEntry> names, CertificateType type, TefcaFrameworkSettings settings)
-    {
-        if (type != CertificateType.EndEntityClient) return null;
-        var scan = Scan(names, settings);
-        return scan.Codes.Count > 0 || scan.AmbiguousSans.Count > 0 ? null
-            : "A client certificate in a trust domain that follows TEFCA carries an exchange purpose, and none of its URI names does. " +
-              $"Add a code such as T-TRTMNT as {Places(settings)} of a URI name.";
-    }
-
-    private static string Places(TefcaFrameworkSettings settings) => settings.ExchangePurposeQueryParameter is { } parameter
-        ? $"the fragment, the last path segment or the '{parameter}' query parameter"
-        : "the fragment or the last path segment";
+    public static string? ExchangePurposeRequired(IEnumerable<SanEntry> names, CertificateType type, TefcaFrameworkSettings settings) =>
+        type == CertificateType.EndEntityClient ? TefcaNames.Missing(Uris(names), settings) : null;
 
     /// <summary>
     /// The exchange-purposes rule by itself: why these names may not be issued in a trust domain with these

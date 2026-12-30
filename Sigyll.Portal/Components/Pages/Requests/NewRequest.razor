@@ -140,6 +140,10 @@ else
 
             <div>
                 <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: 6px;">Subject alternative names</FluentText>
+                @if (PurposeNote(chosen) is { } purposeNote)
+                {
+                    <p class="panel-empty" data-testid="purpose-note">@purposeNote</p>
+                }
                 @foreach (var san in _csr.Names)
                 {
                     <FluentStack HorizontalGap="8" Style="margin-bottom: 6px;" VerticalAlignment="VerticalAlignment.Center">
@@ -190,6 +194,16 @@ else
         (Id: "catalogue-servers", Title: "For a server", Items: _offerings!.Where(o => o.ForServer).ToList()),
         (Id: "catalogue-clients", Title: "For a client or an app", Items: _offerings!.Where(o => !o.ForServer).ToList()),
     }.Where(group => group.Items.Count > 0);
+
+    /// <summary>
+    /// What to say about exchange purposes before the names are typed: only for a client certificate in a trust
+    /// domain that follows TEFCA, where the CA refuses one without a purpose.
+    /// </summary>
+    private string? PurposeNote(Offering chosen) =>
+        !chosen.ForServer && chosen.TrustDomains.FirstOrDefault(t => t.Id == _trustDomain)?.TefcaSettings() is { } tefca
+            ? "This trust domain follows TEFCA. At least one URI name must carry an exchange purpose your organization " +
+              $"is authorized for, as {TefcaNames.Places(tefca)}: for example https://app.example.org/client/T-TRTMNT."
+            : null;
 
     private bool CanSubmit =>
         Chosen is not null
