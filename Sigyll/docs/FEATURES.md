@@ -84,7 +84,8 @@
 - Confirm import dialog with parsed cert preview
 - **Chain matching** via AKI/SKI, with DN + BouncyCastle signature verification fallback
 - **CA selection dialog** for unmatched/untrusted certs (for test harness scenarios)
-- Duplicate detection and merge (public-only → PFX upgrade)
+- Duplicate detection and merge (public-only → PFX upgrade; a certificate whose key is in Vault Transit, KMS or an HSM keeps only that key)
+- A CA's key in a file is refused where the trust domain requires CA keys held in an HSM; its certificate alone can come in
 
 ### CRL Handling
 - CRL import, only for the CA whose key signed the CRL: that CA's next CRL continues from its number and keeps its revocations. A CRL that merely names the CA is refused

@@ -112,8 +112,12 @@ public class CertificateImportService
         {
             if (parsed.HasPrivateKey && existingCa.EncryptedPfxBytes == null)
             {
+                if ((RefuseSecondKey(existingCa.Name, existingCa.StoreProviderHint)
+                     ?? await RefuseSoftwareCaKeyAsync(db, trustDomainId, existingCa.Name, ct)) is { } refusal)
+                    return SingleImportResult.Failed(refusal, await LocateAsync(db, thumbprint, ct));
                 existingCa.EncryptedPfxBytes = fileBytes;
                 existingCa.PfxPassword = password;
+                existingCa.CertSecurityLevel = CertSecurityLevel.Software;
                 await db.SaveChangesAsync(ct);
                 await _audit.RecordAsync(identity, AuditActions.CertificateImported, AuditTarget.Of(existingCa),
                     "Its private key was imported into the existing certificate.", ct: ct);
@@ -130,8 +134,11 @@ public class CertificateImportService
         {
             if (parsed.HasPrivateKey && existingIssued.EncryptedPfxBytes == null)
             {
+                if (RefuseSecondKey(existingIssued.Name, existingIssued.StoreProviderHint) is { } refusal)
+                    return SingleImportResult.Failed(refusal, await LocateAsync(db, thumbprint, ct));
                 existingIssued.EncryptedPfxBytes = fileBytes;
                 existingIssued.PfxPassword = password;
+                existingIssued.CertSecurityLevel = CertSecurityLevel.Software;
                 await db.SaveChangesAsync(ct);
                 await _audit.RecordAsync(identity, AuditActions.CertificateImported, AuditTarget.Of(existingIssued),
                     "Its private key was imported into the existing certificate.", ct: ct);
@@ -145,6 +152,10 @@ public class CertificateImportService
             return SingleImportResult.Failed(
                 $"'{certName.Trim()}' is already present as '{holder.Name}' in {holder.Describe()}. " +
                 "A certificate can be in only one trust domain; import it there or move it.", holder);
+
+        if (parsed is { HasPrivateKey: true, DetectedRole: DetectedCertRole.RootCa or DetectedCertRole.IntermediateCa }
+            && await RefuseSoftwareCaKeyAsync(db, trustDomainId, certName.Trim(), ct) is { } noSoftwareKey)
+            return SingleImportResult.Failed(noSoftwareKey);
 
         // --- Public-only import: pair with a stored private key if the public key is already known ---
         // This completes the CSR round trip: the operator generated a CSR with an existing key,
@@ -304,6 +315,22 @@ public class CertificateImportService
             $"Imported from {parsed.FileName}, {keyNote}.", ct: ct);
 
         return SingleImportResult.Imported(certName.Trim(), keyPairedFrom);
+    }
+
+    /// <summary>Why a file's key can't be added to a certificate whose key is held elsewhere; null when it can. Signing
+    /// goes to the key store the certificate names, so the copy would only be one more place the key could leak from.</summary>
+    private static string? RefuseSecondKey(string name, string? storeProviderHint) =>
+        string.IsNullOrEmpty(storeProviderHint) ? null
+            : $"'{name}' has its key in {storeProviderHint.Split(':')[0]}, so the file's key was not added to it.";
+
+    /// <summary>Why a CA's key in a file can't come into this trust domain; null when it can.</summary>
+    private static async Task<string?> RefuseSoftwareCaKeyAsync(SigyllDbContext db, int trustDomainId, string caName, CancellationToken ct)
+    {
+        var trustDomain = await db.TrustDomains.AsNoTracking().Where(t => t.Id == trustDomainId)
+            .Select(t => new { t.Name, t.RequireHardwareKeys }).FirstOrDefaultAsync(ct);
+        return trustDomain is { RequireHardwareKeys: true }
+            ? $"Trust domain '{trustDomain.Name}' requires CA keys held in an HSM, and the file holds the key of CA '{caName}'."
+            : null;
     }
 
     /// <summary>
