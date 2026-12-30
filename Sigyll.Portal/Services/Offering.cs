@@ -71,6 +71,9 @@ public sealed record Offering(CatalogProfile Profile)
         }
     }
 
+    /// <summary>The certificate policy OIDs the CA writes into a certificate of this kind; empty when the profile names none.</summary>
+    public IReadOnlyList<string> PolicyOids => Profile.PolicyOids ?? [];
+
     /// <summary>The kinds of name the request form knows.</summary>
     public static readonly IReadOnlyList<string> KnownSanTypes = ["Dns", "Uri", "Email", "IpAddress", "Npi"];
 

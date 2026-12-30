@@ -59,6 +59,7 @@ from these and no others.
       "keyAlgorithms": ["RSA-2048", "ECDSA-P256", "ECDSA-P384"],
       "allowedKeys": ["RSA-2048", "ECDSA-P256", "ECDSA-P384"],
       "defaultKey": "RSA-2048",
+      "policyOids": ["2.16.840.1.113883.3.7204.1.5.1"],
       "uriPrefixes": ["https://app.example.org/client/"]
     }
   ],
@@ -78,6 +79,7 @@ from these and no others.
 | `keyAlgorithms` | The keys the CA will make from this profile. Empty when `serverMadeKey` is false |
 | `allowedKeys` | Every key the profile allows, which is what a CSR may carry; the default first. Null when the CA is too old to say |
 | `defaultKey` | The profile's default key. Null as `allowedKeys` is |
+| `policyOids` | The certificate policy OIDs the CA writes into every certificate from this profile (the certificatePolicies extension), in the profile's order. Empty when the profile names none |
 | `uriPrefixes` | The app's [name rule](#names-an-app-may-ask-for), the same in every entry. Empty when it has none |
 | `limits` | The [limits](limits-and-idempotency.md) that hold for the app now. A number, or null for no limit |
 

@@ -232,6 +232,7 @@ public class ApiIssuanceService(
                 // Null when the CA is too old to say: any key is then put to the CA.
                 AllowedKeys = profile.AllowedKeys,
                 DefaultKey = profile.DefaultKey,
+                PolicyOids = profile.PolicyOids ?? [],
                 UriPrefixes = uriPrefixes,
             });
         }

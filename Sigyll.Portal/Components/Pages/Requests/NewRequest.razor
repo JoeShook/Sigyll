@@ -87,6 +87,17 @@ else
                 <p>@description</p>
             }
             <p class="panel-empty">@chosen.HowIssuedDetail @chosen.Facts</p>
+            @if (chosen.PolicyOids.Count > 0)
+            {
+                <p class="panel-empty request-policies" data-testid="request-policies">
+                    @(chosen.PolicyOids.Count == 1 ? "Certificate policy:" : "Certificate policies:")
+                    @foreach (var oid in chosen.PolicyOids)
+                    {
+                        @* Written out: Blazor drops the white space around a loop, and the OIDs would run together. *@
+                        @(" ")<code>@oid</code>
+                    }
+                </p>
+            }
         </div>
         <span class="state state-@(chosen.IssuedOnDomainProof ? RequestWording.Good : RequestWording.Quiet)">@chosen.HowIssued</span>
     </section>

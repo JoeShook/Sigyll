@@ -1043,6 +1043,7 @@ body[data-theme="dark"] .state {
 }
 .request-chosen p { margin: 0 0 0.3rem; }
 .request-chosen > div { flex: 1 1 20rem; min-width: 0; }
+.request-policies code { overflow-wrap: anywhere; }
 
 /* A button that copies a value (portal.js, data-copy). */
 .copy-button {
