@@ -99,7 +99,7 @@ public class CsrIssuanceTests
         using var subjectKey = RSA.Create(2048);
         var result = await CreateService().IssueCertificateFromCsrAsync(new CsrIssuanceRequest
         {
-            Evidence = TestEvidence.StaffApproved(),
+            Evidence = TestEvidence.StaffApprovedFor("CN=nope"),
             IssuingCaCertificateId = caId,
             ProfileId = caProfile.Id,
             TrustDomainId = trustDomainId,
@@ -119,7 +119,7 @@ public class CsrIssuanceTests
         using var subjectKey = RSA.Create(2048);
         var result = await CreateService().IssueCertificateFromCsrAsync(new CsrIssuanceRequest
         {
-            Evidence = TestEvidence.StaffApproved(),
+            Evidence = TestEvidence.StaffApprovedFor("CN=api.example.com"),
             IssuingCaCertificateId = caId,
             ProfileId = profileId,
             TrustDomainId = trustDomainId,
@@ -182,7 +182,7 @@ public class CsrIssuanceTests
         using var subjectKey = RSA.Create(2048);
         var result = await CreateService().IssueCertificateFromCsrAsync(new CsrIssuanceRequest
         {
-            Evidence = TestEvidence.StaffApproved(),
+            Evidence = TestEvidence.StaffApprovedFor("CN=api.example.com"),
             IssuingCaCertificateId = caId,
             ProfileId = profileId,
             TrustDomainId = trustDomainId,
@@ -202,7 +202,7 @@ public class CsrIssuanceTests
         using var subjectKey = RSA.Create(2048);
         var result = await CreateService().IssueCertificateFromCsrAsync(new CsrIssuanceRequest
         {
-            Evidence = TestEvidence.StaffApproved(),
+            Evidence = TestEvidence.StaffApprovedFor("CN=api.example.com"),
             IssuingCaCertificateId = caId,
             ProfileId = profileId,
             TrustDomainId = trustDomainId,
@@ -235,7 +235,7 @@ public class CsrIssuanceTests
         using var subjectKey = RSA.Create(2048);
         var result = await CreateService().IssueCertificateFromCsrAsync(new CsrIssuanceRequest
         {
-            Evidence = TestEvidence.StaffApproved(),
+            Evidence = TestEvidence.StaffApprovedFor("CN=api.example.com"),
             IssuingCaCertificateId = caId,
             ProfileId = profileId,
             TrustDomainId = trustDomainId,
@@ -284,7 +284,7 @@ public class CsrIssuanceTests
         using var firstKey = RSA.Create(2048);
         var first = await service.IssueCertificateFromCsrAsync(new CsrIssuanceRequest
         {
-            Evidence = TestEvidence.StaffApproved(),
+            Evidence = TestEvidence.StaffApprovedFor("CN=api.example.com"),
             IssuingCaCertificateId = caId,
             ProfileId = profileId,
             TrustDomainId = trustDomainId,
@@ -296,7 +296,7 @@ public class CsrIssuanceTests
         using var secondKey = RSA.Create(2048);
         var second = await service.IssueCertificateFromCsrAsync(new CsrIssuanceRequest
         {
-            Evidence = TestEvidence.StaffApproved(),
+            Evidence = TestEvidence.StaffApprovedFor("CN=api.example.com"),
             IssuingCaCertificateId = caId,
             ProfileId = profileId,
             TrustDomainId = trustDomainId,

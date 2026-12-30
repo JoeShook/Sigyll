@@ -77,7 +77,7 @@ public class IssuanceRulesPostgresTests(SigyllApp app)
         var reviewed = new IssuanceApiRequest
         {
             CsrPem = csr, ProfileId = clientProfilePublicId, TrustDomainId = trustDomainPublicId, Route = IssuanceApiRoutes.Request, RequesterRef = "tester",
-            RaApprovalRef = "approved in a test", AuthorizedExchangePurposes = [], RequestedSans = sans,
+            RaApprovalRef = "approved in a test", ApprovedSubject = "CN=rules.example.test", AuthorizedExchangePurposes = [], RequestedSans = sans,
         };
         var forClient = new ClientIssuanceApiRequest
         {

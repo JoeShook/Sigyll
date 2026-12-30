@@ -52,6 +52,12 @@ public class IssuanceRoutesTests
     /// <summary>The routes that reach the core as a CSR with evidence.</summary>
     public static TheoryData<IssuanceRoute> EveryPortalRoute => [.. Enum.GetValues<IssuanceRoute>().Where(r => r != IssuanceRoute.Operator)];
 
+    /// <summary>The routes whose names may be URIs: every one but ACME, which stands on domain validation.</summary>
+    public static TheoryData<IssuanceRoute> EveryRouteThatTakesUris => [.. Enum.GetValues<IssuanceRoute>().Where(r => r != IssuanceRoute.Acme)];
+
+    /// <summary>A name the route may ask for.</summary>
+    private static string NameFor(IssuanceRoute route) => route == IssuanceRoute.Acme ? TestEvidence.AcmeName : PlainName;
+
     private sealed record Outcome(bool Success, bool Refused, string? Error);
 
     // ---- every route ----
@@ -62,7 +68,7 @@ public class IssuanceRoutesTests
     {
         await SeedAsync();
 
-        (await AskAsync(route, PlainName)).ShouldBe(new Outcome(true, false, null));
+        (await AskAsync(route, NameFor(route))).ShouldBe(new Outcome(true, false, null));
 
         await using var db = _dbFactory.CreateDbContext();
         db.IssuedCertificates.Count().ShouldBe(1);
@@ -75,7 +81,7 @@ public class IssuanceRoutesTests
         await SeedAsync();
         await ChangeAsync(t => t.Enabled = false);
 
-        var outcome = await AskAsync(route, PlainName);
+        var outcome = await AskAsync(route, NameFor(route));
 
         outcome.Success.ShouldBeFalse();
         // The services for API clients look the trust domain up by its id among the enabled ones, so they never get as far as the gate.
@@ -87,7 +93,7 @@ public class IssuanceRoutesTests
     }
 
     [Theory]
-    [MemberData(nameof(EveryRoute))]
+    [MemberData(nameof(EveryRouteThatTakesUris))]
     public async Task ANameWithAnExchangePurpose_IsRefused_WhereTheTrustDomainUsesNone(IssuanceRoute route)
     {
         await SeedAsync();
@@ -98,7 +104,7 @@ public class IssuanceRoutesTests
     }
 
     [Theory]
-    [MemberData(nameof(EveryRoute))]
+    [MemberData(nameof(EveryRouteThatTakesUris))]
     public async Task ANameWithConflictingPurposes_IsRefused_EvenWhereTheTrustDomainUsesThem(IssuanceRoute route)
     {
         await SeedAsync(usesPurposes: true);
@@ -111,7 +117,6 @@ public class IssuanceRoutesTests
 
     [Theory]
     [InlineData(IssuanceRoute.PortalRequest)]
-    [InlineData(IssuanceRoute.Acme)]
     [InlineData(IssuanceRoute.ApiOrder)]
     [InlineData(IssuanceRoute.ApiRenewal)]
     [InlineData(IssuanceRoute.Recipe)]
@@ -227,11 +232,11 @@ public class IssuanceRoutesTests
         await SeedAsync();
         var start = DateTimeOffset.UtcNow;
 
-        var tooLong = CsrRequest(TestEvidence.For(route), PlainName);
+        var tooLong = CsrRequest(TestEvidence.For(route), NameFor(route));
         (tooLong.NotBefore, tooLong.NotAfter) = (start, start.AddDays(91));
         ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(tooLong)).ShouldBe(new Outcome(false, true, TooLong));
 
-        var asLongAsAllowed = CsrRequest(TestEvidence.For(route), PlainName);
+        var asLongAsAllowed = CsrRequest(TestEvidence.For(route), NameFor(route));
         (asLongAsAllowed.NotBefore, asLongAsAllowed.NotAfter) = (start, start.AddDays(90));
         ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(asLongAsAllowed)).ShouldBe(new Outcome(true, false, null));
     }
@@ -312,15 +317,124 @@ public class IssuanceRoutesTests
         await SeedAsync();
         IssuanceEvidence Evidence() => route == IssuanceRoute.Acme ? TestEvidence.Acme(["a.example.test"]) : TestEvidence.Validated("a.example.test");
 
-        var request = CsrRequest(Evidence(), PlainName);
+        var request = CsrRequest(Evidence(), "a.example.test");
         request.SubjectAltNames = [new SanEntry(SanType.Dns, "a.example.test"), new SanEntry(SanType.Dns, "b.example.test")];
         ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(request)).ShouldBe(new Outcome(false, true,
             "Identifiers are not domain-validated and no RA approval is present: b.example.test"));
         await NothingIsIssuedAsync();
 
-        request = CsrRequest(Evidence(), PlainName);
-        request.SubjectAltNames = [new SanEntry(SanType.Dns, "a.example.test")];
+        request = CsrRequest(Evidence(), "a.example.test");
         ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(request)).ShouldBe(new Outcome(true, false, null));
+    }
+
+    // ---- the profile's review ----
+
+    [Theory]
+    [InlineData(IssuanceRoute.PortalRequest, false, false)]
+    [InlineData(IssuanceRoute.PortalRequest, true, true)]
+    [InlineData(IssuanceRoute.Acme, false, false)]
+    [InlineData(IssuanceRoute.Acme, true, true)]
+    [InlineData(IssuanceRoute.Acme, false, true)]
+    public async Task DomainValidationAlone_DoesNotIssue_FromAProfileThatWantsMore(IssuanceRoute route, bool autoIssue, bool raApproval)
+    {
+        await SeedAsync();
+        await ChangeProfileAsync(p => (p.AllowAutoIssue, p.RequiresRaApproval) = (autoIssue, raApproval));
+
+        ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(CsrRequest(OnDomainValidation(route), "a.example.test"))).ShouldBe(new Outcome(false, true,
+            raApproval ? "Certificate Profile 'Client' requires Registration Authority approval, and none is present."
+                : "Certificate Profile 'Client' does not allow a certificate to be issued on domain validation alone."));
+        await NothingIsIssuedAsync();
+
+        await ChangeProfileAsync(p => (p.AllowAutoIssue, p.RequiresRaApproval) = (true, false));
+        ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(CsrRequest(OnDomainValidation(route), "a.example.test"))).ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryRouteThatTakesUris))]
+    public async Task EveryOtherRoute_IssuesFromAProfileThatWantsReview(IssuanceRoute route)
+    {
+        await SeedAsync();
+        await ChangeProfileAsync(p => (p.AllowAutoIssue, p.RequiresRaApproval) = (false, true));
+
+        (await AskAsync(route, PlainName)).ShouldBe(new Outcome(true, false, null));
+    }
+
+    // ---- the subject ----
+
+    [Theory]
+    [InlineData(IssuanceRoute.PortalRequest)]
+    [InlineData(IssuanceRoute.Acme)]
+    public async Task OnDomainValidation_TheCsrsSubjectSaysNoMoreThanWasValidated(IssuanceRoute route)
+    {
+        await SeedAsync();
+        foreach (var subject in new[] { "CN=a.example.test, O=Some Bank", "O=Some Bank", "CN=b.example.test", "CN=a.example.test, CN=b.example.test" })
+            ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(CsrRequest(OnDomainValidation(route), "a.example.test", subject))).ShouldBe(new Outcome(false, true,
+                $"The CSR's subject is '{subject}'. Without RA approval it may be empty or one common name that is a validated DNS name."));
+        await NothingIsIssuedAsync();
+
+        foreach (var subject in new[] { "", "CN=a.example.test", "CN=A.EXAMPLE.TEST" })
+        {
+            var issued = await Core(Portal).IssueCertificateFromCsrAsync(CsrRequest(OnDomainValidation(route), "a.example.test", subject));
+            issued.Success.ShouldBeTrue(issued.Error);
+            using var certificate = X509Certificate2.CreateFromPem(issued.CertificatePem!);
+            certificate.Subject.ShouldBe(subject);
+        }
+    }
+
+    [Fact]
+    public async Task AnApprovedRequest_IsIssuedOnlyWithTheSubjectStaffApproved()
+    {
+        await SeedAsync();
+        const string csrSubject = "CN=app, O=Some Bank";
+        Task<CsrIssuanceResult> AskAsync(string approved) =>
+            Core(Portal).IssueCertificateFromCsrAsync(CsrRequest(TestEvidence.StaffApprovedFor(approved), PlainName, csrSubject));
+
+        foreach (var approved in new[] { "CN=app, O=Clinic", "CN=app", "" })
+            ToOutcome(await AskAsync(approved)).ShouldBe(new Outcome(false, true, $"The CSR's subject is '{csrSubject}', and staff approved '{approved}'."));
+        ToOutcome(await AskAsync("not a name")).ShouldBe(new Outcome(false, true, "The subject staff approved could not be read as an X.500 name."));
+        await NothingIsIssuedAsync();
+
+        ToOutcome(await AskAsync("CN=\"app\",O=Some Bank")).ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Fact]
+    public async Task AnApiClientsCsr_KeepsItsOwnSubject()
+    {
+        await SeedAsync();
+        var order = Order(PlainName);
+        (order.KeyAlgorithm, order.P12Password) = (null, null);
+        order.CsrPem = CsrRequest(TestEvidence.StaffApproved(), PlainName, "CN=app, O=Clinic").CsrPem;
+
+        var issued = await Orders().IssueAsync(order);
+
+        issued.Success.ShouldBeTrue(issued.Error);
+        issued.Subject.ShouldBe("CN=app, O=Clinic");
+    }
+
+    [Theory]
+    [InlineData("CN=app, O=Clinic")]
+    [InlineData("emailAddress=pki@example.test, CN=app")]   // as openssl prints them
+    [InlineData("UID=app-1, CN=app")]
+    public async Task AnOperator_SaysTheSubject_AlsoTheWayOpensslPrintsIt(string subject)
+    {
+        await SeedAsync();
+        var request = OperatorRequest(PlainName);
+        request.SubjectDn = subject;
+
+        ToOutcome(await Core().IssueCertificateAsync(request)).ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Fact]
+    public async Task AnOperatorsSubjectThatIsNotAName_IsAMistake_NotARefusal()
+    {
+        await SeedAsync();
+        var request = OperatorRequest(PlainName);
+        request.SubjectDn = "not a name";
+
+        var outcome = ToOutcome(await Core().IssueCertificateAsync(request));
+
+        (outcome.Success, outcome.Refused).ShouldBe((false, false));
+        outcome.Error!.ShouldStartWith("The subject is not a valid X.500 name: ");
     }
 
     [Fact]
@@ -405,7 +519,7 @@ public class IssuanceRoutesTests
 
         async Task ShouldSayAsync(IssuanceRoute route, string expected, bool succeeded = true, params string[] codes)
         {
-            var name = codes.Length > 0 ? PurposeName : PlainName;
+            var name = codes.Length > 0 ? PurposeName : NameFor(route);
             (await AskAsync(route, name, codes)).Success.ShouldBe(succeeded);
             var entry = await db.AuditEvents.AsNoTracking().Where(e => e.Action == AuditActions.CertificateIssued).OrderByDescending(e => e.Id).FirstAsync();
             entry.Succeeded.ShouldBe(succeeded);
@@ -459,17 +573,25 @@ public class IssuanceRoutesTests
     private CertificateIssuanceRequest OperatorRequest(string uri) => new()
     {
         IssuingCaCertificateId = _caId, ProfileId = _profileId, TrustDomainId = _trustDomainId, SubjectDn = "CN=by an operator",
-        SubjectAltNames = [new SanEntry(SanType.Uri, uri)], PfxPassword = Password, SigningProviderOverride = "local",
+        SubjectAltNames = [San(uri)], PfxPassword = Password, SigningProviderOverride = "local",
     };
 
-    private CsrIssuanceRequest CsrRequest(IssuanceEvidence evidence, string uri)
+    private static SanEntry San(string name) => new(name.Contains("://") ? SanType.Uri : SanType.Dns, name);
+
+    /// <summary>An order by a route that may stand on domain validation, with a.example.test validated.</summary>
+    private static IssuanceEvidence OnDomainValidation(IssuanceRoute route) =>
+        route == IssuanceRoute.Acme ? TestEvidence.Acme(["a.example.test"]) : TestEvidence.Validated("a.example.test");
+
+    /// <summary>An order with a CSR. Unless said otherwise its subject is one the evidence allows for the name.</summary>
+    private CsrIssuanceRequest CsrRequest(IssuanceEvidence evidence, string name, string? subject = null)
     {
+        subject ??= evidence.Names is NameAuthority.DomainValidation && San(name).Type == SanType.Dns ? $"CN={name}" : TestEvidence.CsrSubject;
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         return new CsrIssuanceRequest
         {
             Evidence = evidence, IssuingCaCertificateId = _caId, ProfileId = _profileId, TrustDomainId = _trustDomainId,
-            CsrPem = new CertificateRequest("CN=from a csr", key, HashAlgorithmName.SHA256).CreateSigningRequestPem(),
-            SubjectAltNames = [new SanEntry(SanType.Uri, uri)],
+            CsrPem = new CertificateRequest(subject, key, HashAlgorithmName.SHA256).CreateSigningRequestPem(),
+            SubjectAltNames = [San(name)],
         };
     }
 
@@ -541,6 +663,13 @@ public class IssuanceRoutesTests
         await db.SaveChangesAsync();
     }
 
+    private async Task ChangeProfileAsync(Action<CertificateProfile> change)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        change(await db.CertificateProfiles.SingleAsync(p => p.Id == _profileId));
+        await db.SaveChangesAsync();
+    }
+
     private async Task SeedAsync(bool usesPurposes = false)
     {
         await using (var db = _dbFactory.CreateDbContext())
@@ -558,6 +687,7 @@ public class IssuanceRoutesTests
             {
                 PublicId = ProfileId, Name = "Client", CertificateType = CertificateType.EndEntityClient, KeyAlgorithm = "ECDSA", KeySize = 256,
                 EcdsaCurve = "nistP256", AllowedKeys = TestKeys.AnySigning, ValidityDays = 90, KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature,
+                AllowAutoIssue = true,
             };
             db.AddRange(trustDomain, root, client);
             await db.SaveChangesAsync();

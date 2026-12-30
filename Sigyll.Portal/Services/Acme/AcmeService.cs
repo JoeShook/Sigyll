@@ -236,7 +236,10 @@ public partial class AcmeService(
 
         var (trustDomain, profile) = await ResolveIssuanceAsync(settings, ct);
         var sans = names.Select(n => new ApiSanEntry { Type = "Dns", Value = n }).ToList();
-        var decision = policy.Evaluate(profile, sans, await IsAuthorizedForTrustDomainAsync(account, scope, trustDomain.Id!, ct));
+        // There is no CSR yet. CheckCsr takes one at finalize only when its subject is empty or is one of these names,
+        // so the subject never says more than the names do: as good as empty here.
+        var decision = policy.Evaluate(profile, sans, await IsAuthorizedForTrustDomainAsync(account, scope, trustDomain.Id!, ct),
+            subjectCommonNameOnly: null, subjectIsEmpty: true);
         if (decision.Kind != PolicyDecisionKind.AutoIssue || decision.ValidationMethod != Http01)
             throw new AcmeProblemException("rejectedIdentifier",
                 $"These names cannot be issued automatically: {decision.Reason}", StatusCodes.Status403Forbidden);

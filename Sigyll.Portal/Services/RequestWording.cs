@@ -23,6 +23,9 @@ public static class RequestWording
     public const string Bad = "bad";
     public const string Quiet = "quiet";
 
+    /// <summary>A subject as a page shows it: a certificate may have none, and says so instead of leaving a gap.</summary>
+    public static string Subject(string? subject) => string.IsNullOrWhiteSpace(subject) ? "(no subject)" : subject;
+
     public static string Label(RequestStatus status) => status switch
     {
         RequestStatus.Draft => "Draft",

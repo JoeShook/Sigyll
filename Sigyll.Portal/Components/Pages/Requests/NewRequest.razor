@@ -104,35 +104,43 @@ else
                               Label="Trust domain" Style="width: 100%;" />
             }
 
-            <FluentTextArea @bind-Value="_csrPem" Label="Certificate signing request (CSR, PKCS #10, PEM)"
+            <FluentTextArea @bind-Value="_csr.Pem" Label="Certificate signing request (CSR, PKCS #10, PEM)"
                             Height="11.5rem" Style="width: 100%; font-family: monospace; font-size: 12px;"
                             Placeholder="-----BEGIN CERTIFICATE REQUEST-----" />
             <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="opacity: 0.75; margin-top: -8px;">
                 Make the key and the CSR on the machine that will use the certificate. The private key never comes here.
+                @if (chosen.IssuedOnDomainProof)
+                {
+                    <span data-testid="subject-note">A request is issued without review only when the CSR's subject is empty or is just the DNS name; otherwise a person reviews it.</span>
+                }
             </FluentText>
             <FluentButton Appearance="ButtonAppearance.Outline" OnClick="ParseCsr"
-                          Disabled="@string.IsNullOrWhiteSpace(_csrPem)"
+                          Disabled="@string.IsNullOrWhiteSpace(_csr.Pem)"
                           IconStart="@(new Icons.Regular.Size20.DocumentSearch())">Read the names from the CSR</FluentButton>
 
-            @if (!string.IsNullOrEmpty(_subjectDn))
+            @if (_csr.MustReadAgain)
             {
-                <FluentTextInput Value="@_subjectDn" Label="Subject (from the CSR)" ReadOnly="true" Style="width: 100%;" />
+                <p role="status" class="panel-empty" data-testid="read-again">@CsrReading.ReadAgain</p>
+            }
+            @if (_csr.Subject is { } subject)
+            {
+                <FluentTextInput Value="@RequestWording.Subject(subject)" Label="Subject (from the CSR)" ReadOnly="true" Style="width: 100%;" />
             }
 
             <div>
                 <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject" Style="margin-bottom: 6px;">Subject alternative names</FluentText>
-                @foreach (var san in _sans)
+                @foreach (var san in _csr.Names)
                 {
                     <FluentStack HorizontalGap="8" Style="margin-bottom: 6px;" VerticalAlignment="VerticalAlignment.Center">
                         <FluentSelect TOption="string" TValue="string" Items="@Offering.KnownSanTypes" OptionText="@CsrParser.SanTypeDisplayName"
                                       @bind-Value="san.Type" Style="width: 160px;" />
                         <FluentTextInput @bind-Value="san.Value" Style="flex: 1;" />
-                        <FluentButton Appearance="ButtonAppearance.Subtle" OnClick="@(() => _sans.Remove(san))"
+                        <FluentButton Appearance="ButtonAppearance.Subtle" OnClick="@(() => _csr.Names.Remove(san))"
                                       IconStart="@(new Icons.Regular.Size20.Delete())" Title="Remove" />
                     </FluentStack>
                 }
                 <FluentButton Appearance="ButtonAppearance.Outline"
-                              OnClick="@(() => _sans.Add(new ApiSanEntry { Type = chosen.SanTypes.FirstOrDefault() ?? "Dns" }))"
+                              OnClick="@(() => _csr.Names.Add(new ApiSanEntry { Type = chosen.SanTypes.FirstOrDefault() ?? "Dns" }))"
                               IconStart="@(new Icons.Regular.Size20.Add())">Add a name</FluentButton>
             </div>
 
@@ -156,9 +164,7 @@ else
 
     /// <summary>The id of the trust domain asked for.</summary>
     private string? _trustDomain;
-    private string _csrPem = "";
-    private string _subjectDn = "";
-    private readonly List<ApiSanEntry> _sans = new();
+    private readonly CsrReading _csr = new();
     private string? _error;
     private bool _submitting;
 
@@ -177,7 +183,8 @@ else
     private bool CanSubmit =>
         Chosen is not null
         && !string.IsNullOrWhiteSpace(_trustDomain)
-        && !string.IsNullOrWhiteSpace(_csrPem);
+        && !string.IsNullOrWhiteSpace(_csr.Pem)
+        && !_csr.MustReadAgain;
 
     private static string Address(Offering offering) => $"requests/new?profile={Uri.EscapeDataString(offering.Id)}";
 
@@ -205,10 +212,7 @@ else
         _error = null;
         try
         {
-            var parsed = CsrParser.Parse(_csrPem);
-            _subjectDn = parsed.SubjectDn;
-            _sans.Clear();
-            _sans.AddRange(parsed.Sans);
+            _csr.Read();
         }
         catch (Exception ex)
         {
@@ -218,7 +222,8 @@ else
 
     private async Task Submit()
     {
-        if (Chosen is not { } chosen) return;
+        // The button may have been pressed straight from the CSR box, before the page could switch it off.
+        if (Chosen is not { } chosen || !CanSubmit) return;
         _error = null;
         _submitting = true;
         try
@@ -226,14 +231,10 @@ else
             var state = await AuthState.GetAuthenticationStateAsync();
             var userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
 
-            if (string.IsNullOrEmpty(_subjectDn))
-            {
-                try { _subjectDn = CsrParser.Parse(_csrPem).SubjectDn; } catch { /* surfaced below if invalid */ }
-            }
-
+            // The subject shown above is only what this page last read; the server reads it again from the CSR it stores.
             var request = await Workflow.SubmitAsync(
-                userId, organizationId: null, _trustDomain!, chosen.Id, _subjectDn,
-                _sans.Where(s => !string.IsNullOrWhiteSpace(s.Value)).ToList(), _csrPem);
+                userId, organizationId: null, _trustDomain!, chosen.Id,
+                _csr.Names.Where(s => !string.IsNullOrWhiteSpace(s.Value)).ToList(), _csr.Pem);
 
             Nav.NavigateTo($"/requests/{request.Id}");
         }

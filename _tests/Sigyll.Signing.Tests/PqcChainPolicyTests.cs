@@ -274,7 +274,7 @@ public class PqcChainPolicyTests
         using var rsa = RSA.Create(2048);
         var rsaCsr = new CertificateRequest("CN=rsa.example.com", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
             .CreateSigningRequestPem();
-        var classical = await _issuance.IssueCertificateFromCsrAsync(CsrRequest(seed, rsaRoot, rsaCsr));
+        var classical = await _issuance.IssueCertificateFromCsrAsync(CsrRequest(seed, rsaRoot, rsaCsr, "CN=rsa.example.com"));
         classical.Success.ShouldBeTrue(classical.Error);
         classical.Warnings.ShouldBeEmpty();
     }
@@ -516,9 +516,9 @@ public class PqcChainPolicyTests
         return new CertificateRequest("CN=pqc.example.com", key).CreateSigningRequestPem();
     }
 
-    private static CsrIssuanceRequest CsrRequest(Seed seed, int issuerId, string csrPem) => new()
+    private static CsrIssuanceRequest CsrRequest(Seed seed, int issuerId, string csrPem, string subject = "CN=pqc.example.com") => new()
     {
-        Evidence = TestEvidence.StaffApproved(),
+        Evidence = TestEvidence.StaffApprovedFor(subject),
         IssuingCaCertificateId = issuerId,
         ProfileId = seed.CsrLeafProfileId,
         TrustDomainId = seed.TrustDomainId,

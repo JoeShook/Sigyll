@@ -7,6 +7,8 @@
 // */
 #endregion
 
+using System.Formats.Asn1;
+using System.Security.Cryptography.X509Certificates;
 using Shouldly;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Services.Issuance;
@@ -27,7 +29,7 @@ public class IssuanceGateTests
     // Every authority there is, one of each kind. TheListsOfAuthorities_AreComplete keeps them so.
     private static readonly NameAuthority[] NameAuthorities =
     [
-        new NameAuthority.Operator(), new NameAuthority.DomainValidation([]), new NameAuthority.StaffApproval("approval-1"),
+        new NameAuthority.Operator(), new NameAuthority.DomainValidation([]), new NameAuthority.StaffApproval("approval-1", ""),
         new NameAuthority.StaffGrant("client-1"),
     ];
 
@@ -61,12 +63,18 @@ public class IssuanceGateTests
 
     private static IssuanceFacts Facts(
         IssuanceEvidence evidence, IReadOnlyList<SanEntry>? names = null, bool enabled = true, bool usesPurposes = false,
-        DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null, string? queryParameter = null) => new()
+        DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null, string? queryParameter = null,
+        X500DistinguishedName? subject = null, bool autoIssue = true, bool raApproval = false) => new()
     {
         Evidence = evidence,
         TrustDomain = new TrustDomain { Name = "Labs", Enabled = enabled, UsesExchangePurposes = usesPurposes },
-        Profile = new CertificateProfile { Name = "Client", CertificateType = CertificateType.EndEntityClient, ValidityDays = 90 },
+        Profile = new CertificateProfile
+        {
+            Name = "Client", CertificateType = CertificateType.EndEntityClient, ValidityDays = 90,
+            AllowAutoIssue = autoIssue, RequiresRaApproval = raApproval,
+        },
         SubjectAltNames = names ?? [],
+        Subject = subject ?? new X500DistinguishedName(""),
         NotBefore = notBefore ?? Now,
         NotAfter = notAfter ?? Now.AddDays(90),
         ExchangePurposeQueryParameter = queryParameter,
@@ -88,7 +96,7 @@ public class IssuanceGateTests
         IssuanceGate.Rules.Select(r => r.Id).ShouldBe(
         [
             "evidence-fits-route", "requester-named", "trust-domain-enabled", "validity-within-profile",
-            "dns-names-validated", "exchange-purposes",
+            "review-honoured", "names-validated", "subject-vouched-for", "exchange-purposes",
         ]);
         IssuanceGate.Rules.ShouldAllBe(r => r.Says.Length > 0);
     }
@@ -195,7 +203,28 @@ public class IssuanceGateTests
             ShouldBeRefusedBy(Facts(joe, notAfter: end), "validity-within-profile", "The certificate would end before it starts.");
     }
 
-    // ---- dns-names-validated ----
+    // ---- review-honoured ----
+
+    [Theory]
+    [InlineData(true, false, null)]
+    [InlineData(false, false, "Certificate Profile 'Client' does not allow a certificate to be issued on domain validation alone.")]
+    [InlineData(false, true, "Certificate Profile 'Client' requires Registration Authority approval, and none is present.")]
+    [InlineData(true, true, "Certificate Profile 'Client' requires Registration Authority approval, and none is present.")]
+    public void DomainValidationAlone_IsEnoughOnlyForAProfileThatAllowsIt(bool autoIssue, bool raApproval, string? why)
+    {
+        foreach (var route in ByDomainValidation)
+        {
+            var facts = Facts(Validated(route, "a.example.test"), [Dns("a.example.test")], autoIssue: autoIssue, raApproval: raApproval);
+            if (why is null) IssuanceGate.Refusal(facts).ShouldBeNull();
+            else ShouldBeRefusedBy(facts, "review-honoured", why);
+        }
+
+        // Where a person decided, now or when the client was given the profile, the flags say nothing.
+        foreach (var evidence in OnePerRoute().Where(e => e.Names is not NameAuthority.DomainValidation))
+            IssuanceGate.Refusal(Facts(evidence, [Dns("a.example.test")], autoIssue: autoIssue, raApproval: raApproval)).ShouldBeNull(evidence.Describe());
+    }
+
+    // ---- names-validated ----
 
     [Fact]
     public void WhereNamesStandOnDomainValidation_EveryDnsNameWasValidated()
@@ -205,8 +234,20 @@ public class IssuanceGateTests
             var validated = Evidence(route, new NameAuthority.DomainValidation(["a.example.test"]), new PurposeAuthority.Subscriber([]));
             IssuanceGate.Refusal(Facts(validated, [Dns("a.example.test")])).ShouldBeNull();
             IssuanceGate.Refusal(Facts(validated, [Dns("A.Example.TEST")])).ShouldBeNull();   // DNS names have no case
-            ShouldBeRefusedBy(Facts(validated, [Dns("a.example.test"), Dns("b.example.test"), Dns("*.example.test")]), "dns-names-validated",
+            ShouldBeRefusedBy(Facts(validated, [Dns("a.example.test"), Dns("b.example.test"), Dns("*.example.test")]), "names-validated",
                 "Identifiers are not domain-validated and no RA approval is present: b.example.test, *.example.test");
+        }
+    }
+
+    [Fact]
+    public void WhereNamesStandOnDomainValidation_ThereAreOnlyDnsNames()
+    {
+        foreach (var route in ByDomainValidation)
+        {
+            // Not even when the portal says it validated just that value.
+            var validated = Validated(route, "a.example.test", "https://a.example.test/r4", "192.0.2.1");
+            ShouldBeRefusedBy(Facts(validated, [Dns("a.example.test"), Uri("https://a.example.test/r4"), new(SanType.IpAddress, "192.0.2.1")]),
+                "names-validated", "Only a DNS name can be domain-validated, and no RA approval is present: Uri:https://a.example.test/r4, IpAddress:192.0.2.1");
         }
     }
 
@@ -216,7 +257,7 @@ public class IssuanceGateTests
         IssuanceEvidence[] others =
         [
             IssuanceEvidence.ByOperator("joe"),
-            Evidence(IssuanceRoute.PortalRequest, new NameAuthority.StaffApproval("approval-1"), new PurposeAuthority.Subscriber([])),
+            Evidence(IssuanceRoute.PortalRequest, new NameAuthority.StaffApproval("approval-1", ""), new PurposeAuthority.Subscriber([])),
             Evidence(IssuanceRoute.ApiOrder, new NameAuthority.StaffGrant("client-1"), new PurposeAuthority.Subscriber([])),
             Evidence(IssuanceRoute.Recipe, new NameAuthority.StaffGrant("client-1"), new PurposeAuthority.Subscriber([])),
         ];
@@ -224,12 +265,134 @@ public class IssuanceGateTests
             IssuanceGate.Refusal(Facts(evidence, [Dns("b.example.test")])).ShouldBeNull(evidence.Describe());
     }
 
+    // ---- subject-vouched-for: domain validation ----
+
+    public static TheoryData<string, X500DistinguishedName, bool> SubjectsOnDomainValidation() => new()
+    {
+        { "none", Name(), true },
+        { "a validated name", Name([Cn("a.example.test")]), true },
+        { "the other validated name", Name([Cn("b.example.test")]), true },
+        { "a validated name in another case", Name([Cn("A.Example.TEST")]), true },
+        { "a name not validated", Name([Cn("c.example.test")]), false },
+        { "a validated name and more", Name([Cn("a.example.test.evil.test")]), false },
+        { "a validated name, a NUL and more", Name([Cn("a.example.test\0.evil.test")]), false },
+        { "an empty common name", Name([Cn("")]), false },
+        { "a common name and an organization", Name([O("Some Bank")], [Cn("a.example.test")]), false },
+        { "an organization", Name([O("Some Bank")]), false },
+        { "a validated name as an organization", Name([O("a.example.test")]), false },
+        { "two common names, both validated", Name([Cn("a.example.test")], [Cn("b.example.test")]), false },
+        { "a common name and an organization in one part", Name([Cn("a.example.test"), O("Some Bank")]), false },
+    };
+
+    [Theory]
+    [MemberData(nameof(SubjectsOnDomainValidation))]
+    public void OnDomainValidation_TheSubjectSaysNothing_OrOneValidatedName(string what, X500DistinguishedName subject, bool issued)
+    {
+        foreach (var route in ByDomainValidation)
+        {
+            var facts = Facts(Validated(route, "a.example.test", "b.example.test"), [Dns("a.example.test"), Dns("b.example.test")], subject: subject);
+            if (issued) IssuanceGate.Refusal(facts).ShouldBeNull(what);
+            else ShouldBeRefusedBy(facts, "subject-vouched-for",
+                $"The CSR's subject is '{subject.Name}'. Without RA approval it may be empty or one common name that is a validated DNS name.");
+        }
+    }
+
+    [Fact]
+    public void ASubjectThatCannotBeRead_NeedsStaff()
+    {
+        // A common name that is a number, not text.
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        using (writer.PushSequence())
+        using (writer.PushSetOf())
+        using (writer.PushSequence())
+        {
+            writer.WriteObjectIdentifier("2.5.4.3");
+            writer.WriteOctetString([1, 2, 3]);
+        }
+        var refusal = IssuanceGate.Refusal(Facts(Validated(IssuanceRoute.Acme, "a.example.test"), [Dns("a.example.test")],
+            subject: new X500DistinguishedName(writer.Encode()))).ShouldNotBeNull();
+        refusal.Rule.Id.ShouldBe("subject-vouched-for");
+    }
+
+    // ---- subject-vouched-for: staff approval ----
+
+    public static TheoryData<string, X500DistinguishedName, string, bool> SubjectsStaffApproved() => new()
+    {
+        { "none, and none approved", Name(), "", true },
+        { "none, and one approved", Name(), "CN=app", false },
+        { "one, and none approved", Name([Cn("app")]), "", false },
+        { "the same", Name([O("Clinic")], [Cn("app")]), "CN=app, O=Clinic", true },
+        { "the same, spaced otherwise", Name([O("Clinic")], [Cn("app")]), "CN=app,O=Clinic", true },
+        { "the same, with quotes", Name([O("Clinic")], [Cn("app")]), "CN=\"app\",   O=\"Clinic\"", true },
+        { "the same, as printable strings", Name([O("Clinic", UniversalTagNumber.PrintableString)], [Cn("app", UniversalTagNumber.PrintableString)]), "CN=app, O=Clinic", true },
+        { "the same, as BMP strings", Name([O("Clinic", UniversalTagNumber.BMPString)], [Cn("app")]), "CN=app, O=Clinic", true },
+        { "the same, by OID", Name([O("Clinic")], [Cn("app")]), "OID.2.5.4.3=app, OID.2.5.4.10=Clinic", true },
+        { "the parts in another order", Name([O("Clinic")], [Cn("app")]), "O=Clinic, CN=app", false },
+        { "another value", Name([O("Clinic")], [Cn("app")]), "CN=app, O=Some Bank", false },
+        { "a value in another case", Name([O("Clinic")], [Cn("app")]), "CN=app, O=CLINIC", false },
+        { "a part fewer than approved", Name([Cn("app")]), "CN=app, O=Clinic", false },
+        { "a part more than approved", Name([O("Some Bank")], [Cn("app")]), "CN=app", false },
+        { "a value that reads like two parts", Name([Cn("app, O=Clinic")]), "CN=app, O=Clinic", false },
+        // Read back as one part only where the platform reads "+" in a written name that way (Windows does, Linux does
+        // not); elsewhere such a subject is refused, which errs on the side of not issuing.
+        { "two attributes in one part", Name([Cn("app"), O("Clinic")]), "CN=app + O=Clinic", ReadsPlusAsOnePart },
+        { "two attributes in one part, approved as two", Name([Cn("app"), O("Clinic")]), "CN=app, O=Clinic", false },
+        { "two attributes in one part, one of them another", Name([Cn("app"), O("Some Bank")]), "CN=app + O=Clinic", false },
+    };
+
+    private static bool ReadsPlusAsOnePart =>
+        new X500DistinguishedName("CN=app + O=Clinic").EnumerateRelativeDistinguishedNames().First().HasMultipleElements;
+
+    [Theory]
+    [MemberData(nameof(SubjectsStaffApproved))]
+    public void OnStaffApproval_TheSubjectIsTheOneApproved(string what, X500DistinguishedName subject, string approved, bool issued)
+    {
+        // The names do not matter: staff may approve any.
+        var facts = Facts(Approved(approved), [Dns("no-one-validated.example.test")], subject: subject);
+        if (issued) IssuanceGate.Refusal(facts).ShouldBeNull(what);
+        else ShouldBeRefusedBy(facts, "subject-vouched-for",
+            $"The CSR's subject is '{subject.Name}', and staff approved '{new X500DistinguishedName(approved).Name}'.");
+    }
+
+    /// <summary>The portal sends the subject as .NET prints it, so what it prints must read back as the same subject.</summary>
+    [Fact]
+    public void ASubject_ReadsBackTheSame_FromTheTextThePortalSends()
+    {
+        string[] awkward = ["Acme, Inc.", "Acme \"X\" Inc", "A+B", "a=b", "#1 Clinic", "a;b", "a\\b", " lead", "trail ", "O'Brien <x>",
+            "Cl\u00ednica \u00d1and\u00fa", "x, O=Good", "Two  spaces"];
+        X500DistinguishedName[] subjects =
+        [
+            .. awkward.Select(value => Name([O(value)], [Cn("app")])),
+            // Email address, serial number, user id, domain component, organization identifier, state.
+            .. new[] { "1.2.840.113549.1.9.1", "2.5.4.5", "0.9.2342.19200300.100.1.1", "0.9.2342.19200300.100.1.25", "2.5.4.97", "2.5.4.8" }
+                .Select(oid => Name([(oid, "value", UniversalTagNumber.UTF8String)], [Cn("app")])),
+        ];
+        foreach (var subject in subjects)
+            IssuanceGate.Refusal(Facts(Approved(subject.Name), subject: subject)).ShouldBeNull(subject.Name);
+    }
+
+    [Fact]
+    public void AnApprovedSubjectThatCannotBeRead_ApprovesNothing()
+    {
+        foreach (var unreadable in new[] { "not a name", "CN=app, nonsense" })
+            foreach (var subject in new[] { Name(), Name([Cn("app")]) })
+                ShouldBeRefusedBy(Facts(Approved(unreadable), subject: subject), "subject-vouched-for",
+                    "The subject staff approved could not be read as an X.500 name.");
+    }
+
+    [Fact]
+    public void TheSubject_IsAnOperatorsOrAnApiClientsOwn()
+    {
+        foreach (var evidence in OnePerRoute().Where(e => e.Names is NameAuthority.Operator or NameAuthority.StaffGrant))
+            IssuanceGate.Refusal(Facts(evidence, subject: Name([O("Clinic")], [Cn("app")]))).ShouldBeNull(evidence.Describe());
+    }
+
     // ---- exchange-purposes ----
 
     [Fact]
     public void WhereTheTrustDomainUsesNoExchangePurposes_NoOneGetsANameWithOne()
     {
-        foreach (var evidence in OnePerRoute(Purpose))
+        foreach (var evidence in WithAnyName(Purpose))
         {
             ShouldBeRefusedBy(Facts(evidence, [Uri(PurposeUri)], usesPurposes: false), "exchange-purposes",
                 "Trust Domain 'Labs' does not use exchange purposes, so a name may not carry one: T-TRTMNT.");
@@ -240,10 +403,10 @@ public class IssuanceGateTests
     [Fact]
     public void WhereItDoes_ASubscriberGetsOnlyTheCodesItIsAuthorizedFor()
     {
-        foreach (var evidence in OnePerRoute(Purpose))
+        foreach (var evidence in WithAnyName(Purpose))
             IssuanceGate.Refusal(Facts(evidence, [Uri(PurposeUri)], usesPurposes: true)).ShouldBeNull(evidence.Describe());
 
-        foreach (var evidence in OnePerRoute("T-PYMNT", "not a code").Where(e => e.Purposes is PurposeAuthority.Subscriber))
+        foreach (var evidence in WithAnyName("T-PYMNT", "not a code").Where(e => e.Purposes is PurposeAuthority.Subscriber))
             ShouldBeRefusedBy(Facts(evidence, [Uri("urn:oid:1.2.3#T-PYMNT"), Uri(PurposeUri), Uri("urn:oid:1.2.3#T-IAS")], usesPurposes: true),
                 "exchange-purposes", "The subscriber is not authorized for exchange purpose(s): T-IAS, T-TRTMNT");
     }
@@ -253,7 +416,7 @@ public class IssuanceGateTests
     {
         const string conflicting = "https://fhir.example.test/T-PYMNT#T-TRTMNT";
         foreach (var used in new[] { true, false })
-            foreach (var evidence in OnePerRoute(Purpose, "T-PYMNT"))
+            foreach (var evidence in WithAnyName(Purpose, "T-PYMNT"))
                 ShouldBeRefusedBy(Facts(evidence, [Uri(conflicting)], usesPurposes: used), "exchange-purposes",
                     $"SAN(s) carry conflicting exchange purposes: {conflicting}");
     }
@@ -273,7 +436,7 @@ public class IssuanceGateTests
     [Fact]
     public void TheEvidence_IsDescribedInOneLine_WithRouteRequesterAndBothAuthorities()
     {
-        Evidence(IssuanceRoute.PortalRequest, new NameAuthority.StaffApproval("ra:7"), new PurposeAuthority.Subscriber(["T-TRTMNT", "T-IAS"])).Describe()
+        Evidence(IssuanceRoute.PortalRequest, new NameAuthority.StaffApproval("ra:7", "CN=app"), new PurposeAuthority.Subscriber(["T-TRTMNT", "T-IAS"])).Describe()
             .ShouldBe("route portal-request; asked by someone; names by staff approval ra:7; exchange purposes authorized for T-IAS, T-TRTMNT");
         // What is not a code gives nothing, and does not go into the audit trail.
         Evidence(IssuanceRoute.Recipe, new NameAuthority.StaffGrant("client-1"), new PurposeAuthority.Subscriber(["T-TRTMNT", "nonsense; route operator", null!])).Describe()
@@ -283,6 +446,43 @@ public class IssuanceGateTests
         IssuanceEvidence.ByOperator("joe").Describe()
             .ShouldBe("route operator; asked by joe; names by the operator's decision; exchange purposes by the operator's decision");
     }
+
+    /// <summary>The routes that may stand on domain validation.</summary>
+    private static readonly IssuanceRoute[] ByDomainValidation =
+        [.. Allowed.Where(a => a.Names == typeof(NameAuthority.DomainValidation)).Select(a => a.Route)];
+
+    private static IssuanceEvidence Validated(IssuanceRoute route, params string[] dnsNames) =>
+        Evidence(route, new NameAuthority.DomainValidation(dnsNames), new PurposeAuthority.Subscriber([]));
+
+    private static IssuanceEvidence Approved(string subject) =>
+        Evidence(IssuanceRoute.PortalRequest, new NameAuthority.StaffApproval("approval-1", subject), new PurposeAuthority.Subscriber([]));
+
+    private static (string Oid, string Value, UniversalTagNumber Type) Cn(string value, UniversalTagNumber type = UniversalTagNumber.UTF8String) => ("2.5.4.3", value, type);
+    private static (string Oid, string Value, UniversalTagNumber Type) O(string value, UniversalTagNumber type = UniversalTagNumber.UTF8String) => ("2.5.4.10", value, type);
+
+    /// <summary>A subject as a CSR carries it: its parts in the order they are encoded, which .NET prints last first.</summary>
+    private static X500DistinguishedName Name(params (string Oid, string Value, UniversalTagNumber Type)[][] parts)
+    {
+        var writer = new AsnWriter(AsnEncodingRules.DER);
+        using (writer.PushSequence())
+            foreach (var part in parts)
+                using (writer.PushSetOf())
+                    foreach (var (oid, value, type) in part)
+                        using (writer.PushSequence())
+                        {
+                            writer.WriteObjectIdentifier(oid);
+                            writer.WriteCharacterString(type, value);
+                        }
+        return new X500DistinguishedName(writer.Encode());
+    }
+
+    /// <summary>
+    /// One accepted order per route whose names may be of any type, which leaves out the ones on domain validation;
+    /// where a subscriber is behind it, authorized for <paramref name="codes"/>.
+    /// </summary>
+    private static IEnumerable<IssuanceEvidence> WithAnyName(params string[] codes) =>
+        OnePerRoute(codes).Where(e => e.Names is not NameAuthority.DomainValidation)
+            .Append(Evidence(IssuanceRoute.PortalRequest, new NameAuthority.StaffApproval("approval-1", ""), new PurposeAuthority.Subscriber(codes)));
 
     /// <summary>One accepted order per route; where a subscriber is behind it, authorized for <paramref name="codes"/>.</summary>
     private static IEnumerable<IssuanceEvidence> OnePerRoute(params string[] codes) =>

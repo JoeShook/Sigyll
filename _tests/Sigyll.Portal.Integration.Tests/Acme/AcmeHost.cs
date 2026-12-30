@@ -134,8 +134,9 @@ public sealed class AcmeHostFixture(PortalApp app) : IAsyncLifetime
 /// <summary>
 /// Stands in for the CA's RA API: a catalog with one trust domain, a server profile that auto-issues and a client
 /// profile that needs RA approval; and issuance from a CSR under a root and an intermediate made for the test run.
-/// Like the CA, it refuses a DNS name that is not among the validated identifiers, and an order that does not say
-/// how it was asked for, who asked, and which exchange purposes the subscriber is authorized for. It goes by the ids it is sent: a
+/// Like the CA, it refuses an order that does not say how it was asked for, who asked, and which exchange purposes
+/// the subscriber is authorized for, or that carries an approval and not the subject approved; and it holds the
+/// profile's flags, the names and the CSR's subject to <see cref="FakeNameRule"/>. It goes by the ids it is sent: a
 /// request without them, or for a pair its catalog does not offer, is refused, whatever names it carries.
 /// </summary>
 public sealed class FakeCa : HttpMessageHandler
@@ -199,25 +200,26 @@ public sealed class FakeCa : HttpMessageHandler
                 Requests.Enqueue(issue);
                 if (RefuseWith is not null)
                     return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure(RefuseWith));
-                if (Catalog.FindById(issue.TrustDomainId, issue.ProfileId) is null)
+                if (Catalog.FindById(issue.TrustDomainId, issue.ProfileId) is not var (_, profile))
                     return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure(NotOffered));
                 if (issue.Route is not (IssuanceApiRoutes.Request or IssuanceApiRoutes.Acme))
                     return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure("The request does not say how the certificate was asked for."));
                 if (issue.AuthorizedExchangePurposes is null)
                     return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure("The request does not say which exchange purposes the subscriber is authorized for."));
+                if (!string.IsNullOrWhiteSpace(issue.RaApprovalRef) && issue.ApprovedSubject is null)
+                    return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure("The request carries an RA approval and does not say which subject was approved."));
                 if (issue.Route == IssuanceApiRoutes.Acme && !string.IsNullOrWhiteSpace(issue.RaApprovalRef))
                     return Json(HttpStatusCode.Forbidden, IssuanceApiResult.Failure("An ACME order's names are not staff's to approve."));
                 if (string.IsNullOrWhiteSpace(issue.RequesterRef))
                     return Json(HttpStatusCode.Forbidden, IssuanceApiResult.Failure("The order does not say who asked for the certificate."));
+                var csr = CertificateRequest.LoadSigningRequestPem(issue.CsrPem, HashAlgorithmName.SHA256,
+                    CertificateRequestLoadOptions.UnsafeLoadCertificateExtensions);
+                if (FakeNameRule.Refusal(profile, issue, csr.SubjectName) is { } names)
+                    return Json(HttpStatusCode.Forbidden, IssuanceApiResult.Failure(names));
                 if (FakePurposeRule.Refusal(Catalog.TrustDomains.First(t => t.Id == issue.TrustDomainId), issue.RequestedSans, issue.AuthorizedExchangePurposes) is { } purpose)
                     return Json(HttpStatusCode.Forbidden, IssuanceApiResult.Failure(purpose));
 
                 var dnsNames = issue.RequestedSans.Where(s => s.Type == "Dns").Select(s => s.Value).ToList();
-                if (issue.RaApprovalRef is null && dnsNames.Except(issue.ValidatedIdentifiers).Any())
-                    return Json(HttpStatusCode.Forbidden, IssuanceApiResult.Failure("Identifiers are not domain-validated."));
-
-                var csr = CertificateRequest.LoadSigningRequestPem(issue.CsrPem, HashAlgorithmName.SHA256,
-                    CertificateRequestLoadOptions.UnsafeLoadCertificateExtensions);
                 var leafRequest = new CertificateRequest(csr.SubjectName, csr.PublicKey, HashAlgorithmName.SHA256);
                 var san = new SubjectAlternativeNameBuilder();
                 dnsNames.ForEach(san.AddDnsName);
@@ -241,6 +243,40 @@ public sealed class FakeCa : HttpMessageHandler
     }
 
     private static HttpResponseMessage Json<T>(HttpStatusCode status, T body) => new(status) { Content = JsonContent.Create(body) };
+}
+
+/// <summary>
+/// The CA's rules about the profile's flags, which names were validated, and the subject, in its order and its words,
+/// for the stand-ins.
+/// </summary>
+internal static class FakeNameRule
+{
+    public static string? Refusal(CatalogProfile profile, IssuanceApiRequest order, X500DistinguishedName subject)
+    {
+        var approved = !string.IsNullOrWhiteSpace(order.RaApprovalRef);
+        if (!approved && profile.RequiresRaApproval) return NeedsApproval(profile.Name);
+        if (!approved && !profile.AllowAutoIssue)
+            return $"Certificate Profile '{profile.Name}' does not allow a certificate to be issued on domain validation alone.";
+        if (approved)
+            return Parts(subject).SequenceEqual(Parts(new X500DistinguishedName(order.ApprovedSubject!))) ? null
+                : OtherSubject(subject.Name, order.ApprovedSubject!);
+
+        if (order.RequestedSans.Any(s => !string.Equals(s.Type, "Dns", StringComparison.OrdinalIgnoreCase)))
+            return "Only a DNS name can be domain-validated, and no RA approval is present.";
+        var validated = order.ValidatedIdentifiers.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (order.RequestedSans.Any(s => !validated.Contains(s.Value)))
+            return "Identifiers are not domain-validated and no RA approval is present.";
+        return Parts(subject) is [] or [("2.5.4.3", _)] && Parts(subject).All(p => validated.Contains(p.Value)) ? null
+            : $"The CSR's subject is '{subject.Name}'. Without RA approval it may be empty or one common name that is a validated DNS name.";
+    }
+
+    public static string NeedsApproval(string profile) =>
+        $"Certificate Profile '{profile}' requires Registration Authority approval, and none is present.";
+
+    public static string OtherSubject(string subject, string approved) => $"The CSR's subject is '{subject}', and staff approved '{approved}'.";
+
+    private static List<(string Oid, string Value)> Parts(X500DistinguishedName name) =>
+        [.. name.EnumerateRelativeDistinguishedNames().Select(p => (p.GetSingleElementType().Value!, p.GetSingleElementValue()!))];
 }
 
 /// <summary>The CA's rule about exchange purposes in names, in its words, for the stand-ins.</summary>

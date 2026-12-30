@@ -95,8 +95,11 @@ public abstract record NameAuthority
         public override string Describe() => "by domain validation";
     }
 
-    /// <summary>Registration Authority staff approved the request that carries them.</summary>
-    public sealed record StaffApproval(string Reference) : NameAuthority
+    /// <summary>
+    /// Registration Authority staff approved the request that carries them, with the subject they were shown
+    /// (an X.500 name; empty for none). The certificate's subject must be that one.
+    /// </summary>
+    public sealed record StaffApproval(string Reference, string ApprovedSubject) : NameAuthority
     {
         public override string Describe() => $"by staff approval {Reference.Trim()}";
     }

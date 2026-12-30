@@ -10,12 +10,14 @@
 
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Sigyll.Contracts;
 using Sigyll.Portal.Data;
+using Sigyll.Portal.Integration.Tests.Acme;
 using Sigyll.Portal.Services;
 using Sigyll.Tests;
 
@@ -230,6 +232,8 @@ public class RequestCatalogueTests(PortalApp app)
         none.Html.ShouldNotContain("BEGIN CERTIFICATE REQUEST");
     }
 
+    private static string AppCsr => PemEncoding.WriteString("CERTIFICATE REQUEST", TestAcmeClient.Csr(["app.example.test"], "CN=app"));
+
     [Fact]
     public async Task ARequest_ForAKindItsTrustDomainDoesNotOffer_IsNotTaken()
     {
@@ -255,13 +259,13 @@ public class RequestCatalogueTests(PortalApp app)
         })
         {
             var refused = await Should.ThrowAsync<InvalidOperationException>(() => workflow.SubmitAsync(
-                userId, null, trustDomain, profile, "CN=app", sans, "-----BEGIN CERTIFICATE REQUEST-----"), $"{trustDomain} and {profile}");
+                userId, null, trustDomain, profile, sans, AppCsr), $"{trustDomain} and {profile}");
             refused.Message.ShouldBe("That kind of certificate is not offered in that trust domain.");
         }
         (await db.CertificateRequests.AnyAsync(r => r.RequesterId == userId)).ShouldBeFalse();
 
         var taken = await workflow.SubmitAsync(
-            userId, null, CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId, "CN=app", sans, "-----BEGIN CERTIFICATE REQUEST-----");
+            userId, null, CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId, sans, AppCsr);
         var stored = await db.CertificateRequests.AsNoTracking().SingleAsync(r => r.Id == taken.Id);
         (stored.TrustDomainId, stored.ProfileId).ShouldBe((CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId));
         (stored.TrustDomainName, stored.ProfileName).ShouldBe((CatalogueCa.TrustDomain, CatalogueCa.UdapClient));
@@ -282,8 +286,8 @@ public class RequestCatalogueTests(PortalApp app)
 
         // White space around a name is not part of it: with it left on, a purpose code at the end would go unread.
         var taken = await workflow.SubmitAsync(
-            userId, null, CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId, "CN=app",
-            [new() { Type = "Uri", Value = " https://fhir.example.test/r4/T-TRTMNT \t" }], "-----BEGIN CERTIFICATE REQUEST-----");
+            userId, null, CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId,
+            [new() { Type = "Uri", Value = " https://fhir.example.test/r4/T-TRTMNT \t" }], AppCsr);
 
         taken.RequestedSansJson.ShouldContain("\"https://fhir.example.test/r4/T-TRTMNT\"");
         taken.PolicyReason!.ShouldContain("T-TRTMNT");

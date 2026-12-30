@@ -10,6 +10,7 @@
 
 using System.Formats.Asn1;
 using System.Net;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Sigyll.Contracts;
 
@@ -25,7 +26,11 @@ public static class CsrParser
     /// <summary>otherName type-id for a National Provider Identifier (DirectTrust certificate profiles).</summary>
     public const string NpiOtherNameOid = "2.16.840.1.113883.4.6";
 
-    public record ParsedCsr(string SubjectDn, List<ApiSanEntry> Sans);
+    /// <param name="SubjectDn">The CSR's subject as text; empty when it has none.</param>
+    /// <param name="Sans">The names in the CSR's subjectAltName extension.</param>
+    /// <param name="SubjectIsEmpty">The CSR has no subject.</param>
+    /// <param name="SubjectCommonNameOnly">The common name, when the subject is one common name and nothing else.</param>
+    public record ParsedCsr(string SubjectDn, List<ApiSanEntry> Sans, bool SubjectIsEmpty = false, string? SubjectCommonNameOnly = null);
 
     /// <summary>Label shown for a SAN type token in the request form.</summary>
     public static string SanTypeDisplayName(string type) => type switch
@@ -38,18 +43,44 @@ public static class CsrParser
         _ => type
     };
 
+    /// <summary>
+    /// Reads a CSR and checks its signature. A CSR whose algorithm this system cannot check (ML-DSA with an OpenSSL
+    /// older than 3.5) is read all the same; one that is malformed, or whose signature is wrong, throws.
+    /// </summary>
     public static ParsedCsr Parse(string csrPem)
     {
-        var req = CertificateRequest.LoadSigningRequestPem(
-            csrPem,
-            System.Security.Cryptography.HashAlgorithmName.SHA256,
-            CertificateRequestLoadOptions.UnsafeLoadCertificateExtensions);
+        CertificateRequest req;
+        try
+        {
+            req = Load(csrPem, checkSignature: true);
+        }
+        catch (PlatformNotSupportedException)
+        {
+            // The algorithm is a known one this system lacks. Reading the subject and the names does not need it, and
+            // proof of possession is left to the CA, which checks the signature before it issues.
+            req = Load(csrPem, checkSignature: false);
+        }
+        return Read(req);
+    }
 
+    private static CertificateRequest Load(string csrPem, bool checkSignature) => CertificateRequest.LoadSigningRequestPem(
+        csrPem, HashAlgorithmName.SHA256,
+        CertificateRequestLoadOptions.UnsafeLoadCertificateExtensions
+        | (checkSignature ? CertificateRequestLoadOptions.Default : CertificateRequestLoadOptions.SkipSignatureValidation));
+
+    private static ParsedCsr Read(CertificateRequest req)
+    {
         var sans = new List<ApiSanEntry>();
         foreach (var ext in req.CertificateExtensions.OfType<X509SubjectAlternativeNameExtension>())
             sans.AddRange(ReadSubjectAltNames(ext.RawData));
 
-        return new ParsedCsr(req.SubjectName.Name, sans);
+        // Throws for a subject that is not a name, which the CA would refuse as well.
+        var parts = req.SubjectName.EnumerateRelativeDistinguishedNames().ToList();
+        var commonNameOnly = parts is [{ HasMultipleElements: false } only] && only.GetSingleElementType().Value == "2.5.4.3"
+            ? only.GetSingleElementValue()
+            : null;
+
+        return new ParsedCsr(req.SubjectName.Name, sans, parts.Count == 0, commonNameOnly);
     }
 
     /// <summary>

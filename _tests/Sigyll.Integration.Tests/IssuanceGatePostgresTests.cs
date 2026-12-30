@@ -55,6 +55,11 @@ public class IssuanceGatePostgresTests(SigyllApp app)
         (await AskAsync(ra, Issue, lab.Reviewed().Without("authorizedExchangePurposes"))).ShouldBe((HttpStatusCode.BadRequest, noPurposes));
         (await AskAsync(ra, Issue, lab.Reviewed().With("authorizedExchangePurposes", null))).ShouldBe((HttpStatusCode.BadRequest, noPurposes));
 
+        // An approval is of one subject, which may be none: that is said, not left out.
+        const string noSubject = "The request carries an RA approval and does not say which subject was approved (approvedSubject; empty for none).";
+        (await AskAsync(ra, Issue, lab.Reviewed().Without("approvedSubject"))).ShouldBe((HttpStatusCode.BadRequest, noSubject));
+        (await AskAsync(ra, Issue, lab.Reviewed().With("approvedSubject", null))).ShouldBe((HttpStatusCode.BadRequest, noSubject));
+
         // A kind of name the CA does not know is not taken for a DNS name.
         foreach (var type in new[] { "upn", "", "dirname" })
             (await AskAsync(ra, Issue, lab.Reviewed(name: "a.example.test", type: type))).ShouldBe((HttpStatusCode.BadRequest,
@@ -99,8 +104,88 @@ public class IssuanceGatePostgresTests(SigyllApp app)
             .ShouldContain(d => d.Contains("(route acme; asked by tester; names by staff approval approved in a test; exchange purposes none authorized)")));
 
         var validated = await AskAsync(ra, Issue, lab.Reviewed(route: IssuanceApiRoutes.Acme, name: "a.example.test", type: "Dns").Without("raApprovalRef")
-            .With("validatedIdentifiers", new JsonArray("a.example.test")));
+            .With("validatedIdentifiers", new JsonArray("a.example.test")).With("csrPem", Lab.Csr("CN=a.example.test")));
         validated.Status.ShouldBe(HttpStatusCode.OK, validated.Error);
+    }
+
+    [Fact]
+    public async Task AnApprovedOrder_IsIssuedOnlyWithTheSubjectApproved()
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+        JsonObject Asking(string subject, string approved) => lab.Reviewed().With("csrPem", Lab.Csr(subject)).With("approvedSubject", approved);
+
+        foreach (var (subject, approved) in new[]
+        {
+            ("CN=app, O=Some Bank", "CN=app, O=Clinic"), ("CN=app, O=Some Bank", "CN=app"), ("CN=app", ""), ("", "CN=app"), ("CN=APP", "CN=app"),
+        })
+            (await AskAsync(ra, Issue, Asking(subject, approved))).ShouldBe((HttpStatusCode.Forbidden,
+                $"The CSR's subject is '{subject}', and staff approved '{approved}'."));
+        (await AskAsync(ra, Issue, Asking("CN=app", "not a name"))).ShouldBe((HttpStatusCode.Forbidden,
+            "The subject staff approved could not be read as an X.500 name."));
+        (await lab.IssuedAsync()).ShouldBe(0);
+
+        foreach (var (subject, approved) in new[] { ("CN=app, O=Clinic", "CN=\"app\",O=Clinic"), ("", "") })
+        {
+            var issued = await AskAsync(ra, Issue, Asking(subject, approved));
+            issued.Status.ShouldBe(HttpStatusCode.OK, issued.Error);
+        }
+    }
+
+    [Theory]
+    [InlineData(IssuanceApiRoutes.Request)]
+    [InlineData(IssuanceApiRoutes.Acme)]
+    public async Task AnOrderNoOneReviewed_IsHeldToTheProfile_ItsNames_AndItsSubject(string route)
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+        const string name = "a.example.test";
+        var order = lab.Reviewed(route: route, name: name, type: "Dns").Without("raApprovalRef").Without("approvedSubject")
+            .With("validatedIdentifiers", new JsonArray(name)).With("csrPem", Lab.Csr($"CN={name}"));
+
+        // The profile.
+        foreach (var (autoIssue, raApproval, why) in new[]
+        {
+            (false, false, "does not allow a certificate to be issued on domain validation alone."),
+            (true, true, "requires Registration Authority approval, and none is present."),
+        })
+        {
+            await lab.ChangeProfileAsync(p => (p.AllowAutoIssue, p.RequiresRaApproval) = (autoIssue, raApproval));
+            (await AskAsync(ra, Issue, order)).ShouldBe((HttpStatusCode.Forbidden, $"Certificate Profile '{lab.ProfileName}' {why}"));
+        }
+        await lab.ChangeProfileAsync(p => (p.AllowAutoIssue, p.RequiresRaApproval) = (true, false));
+
+        // The names: also one the portal says it validated.
+        var withUri = order.With("requestedSans", new JsonArray(
+                new JsonObject { ["type"] = "Dns", ["value"] = name }, new JsonObject { ["type"] = "Uri", ["value"] = PlainName }))
+            .With("validatedIdentifiers", new JsonArray(name, PlainName));
+        (await AskAsync(ra, Issue, withUri)).ShouldBe((HttpStatusCode.Forbidden,
+            $"Only a DNS name can be domain-validated, and no RA approval is present: Uri:{PlainName}"));
+
+        // The subject. An approved subject without an approval stands for nothing.
+        foreach (var subject in new[] { $"CN={name}, O=Some Bank", "CN=b.example.test" })
+            (await AskAsync(ra, Issue, order.With("csrPem", Lab.Csr(subject)).With("approvedSubject", subject))).ShouldBe((HttpStatusCode.Forbidden,
+                $"The CSR's subject is '{subject}'. Without RA approval it may be empty or one common name that is a validated DNS name."));
+        (await lab.IssuedAsync()).ShouldBe(0);
+
+        foreach (var subject in new[] { $"CN={name}", "" })
+        {
+            var issued = await AskAsync(ra, Issue, order.With("csrPem", Lab.Csr(subject)));
+            issued.Status.ShouldBe(HttpStatusCode.OK, issued.Error);
+        }
+    }
+
+    /// <summary>The kinds of certificate a new Sigyll offers without review are ones domain validation can carry.</summary>
+    [Fact]
+    public async Task ThePresetsIssuedWithoutReview_AreForServers_WithDnsNamesOnly()
+    {
+        var lab = await Lab.CreateAsync(app);
+        await lab.WithDbAsync(async db =>
+        {
+            var automatic = await db.CertificateProfiles.Where(p => p.IsPreset && p.AllowAutoIssue).ToListAsync();
+            automatic.ShouldNotBeEmpty();
+            automatic.ShouldAllBe(p => !p.RequiresRaApproval && p.CertificateType == CertificateType.EndEntityServer && p.SubjectAltNameTypes == "DNS");
+        });
     }
 
     [Fact]
@@ -222,6 +307,9 @@ public class IssuanceGatePostgresTests(SigyllApp app)
     /// <summary>A trust domain of its own with a root CA and one end-entity profile of 90 days.</summary>
     private sealed class Lab
     {
+        /// <summary>The subject of every CSR that does not say otherwise.</summary>
+        public const string Subject = "CN=gate.example.test";
+
         private SigyllApp _app = null!;
         private readonly string _tag = Guid.NewGuid().ToString("N")[..8];
         private string _profileId = "";
@@ -235,7 +323,7 @@ public class IssuanceGatePostgresTests(SigyllApp app)
         public JsonObject Reviewed(string? route = IssuanceApiRoutes.Request, string name = PlainName, string type = "Uri") => new()
         {
             ["csrPem"] = Csr(), ["trustDomainId"] = TrustDomainPublicId, ["profileId"] = _profileId, ["route"] = route, ["requesterRef"] = "tester",
-            ["raApprovalRef"] = "approved in a test", ["authorizedExchangePurposes"] = new JsonArray(), ["requestedSans"] = Names(name, type),
+            ["raApprovalRef"] = "approved in a test", ["approvedSubject"] = Subject, ["authorizedExchangePurposes"] = new JsonArray(), ["requestedSans"] = Names(name, type),
         };
 
         /// <summary>An API client's order, as the portal sends it.</summary>
@@ -247,10 +335,10 @@ public class IssuanceGatePostgresTests(SigyllApp app)
 
         private static JsonArray Names(string name, string type) => [new JsonObject { ["type"] = type, ["value"] = name }];
 
-        private static string Csr()
+        public static string Csr(string subject = Subject)
         {
             using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            return new CertificateRequest("CN=gate.example.test", key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
+            return new CertificateRequest(subject, key, HashAlgorithmName.SHA256).CreateSigningRequestPem();
         }
 
         public static async Task<Lab> CreateAsync(SigyllApp app)
@@ -267,6 +355,7 @@ public class IssuanceGatePostgresTests(SigyllApp app)
                 {
                     Name = $"Gate Client {lab._tag}", CertificateType = CertificateType.EndEntityClient, KeyAlgorithm = "ECDSA", KeySize = 256,
                     EcdsaCurve = "nistP256", ValidityDays = 90, KeyUsageFlags = (int)X509KeyUsageFlags.DigitalSignature,
+                    AllowAutoIssue = true,
                 };
                 var trustDomain = new TrustDomain { Name = lab.TrustDomainName };
                 await using (var db = await dbFactory.CreateDbContextAsync())
@@ -284,6 +373,14 @@ public class IssuanceGatePostgresTests(SigyllApp app)
             });
             return lab;
         }
+
+        public string ProfileName => $"Gate Client {_tag}";
+
+        public Task ChangeProfileAsync(Action<CertificateProfile> change) => WithDbAsync(async db =>
+        {
+            change(await db.CertificateProfiles.SingleAsync(p => p.PublicId == _profileId));
+            await db.SaveChangesAsync();
+        });
 
         public async Task<int> IssuedAsync()
         {
