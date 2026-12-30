@@ -13,6 +13,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using Shouldly;
 using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
@@ -39,8 +40,135 @@ public class TreeExportImportTests
     private TreeExportService Exporter(IOperatorContext? op = null) =>
         new(_source, op ?? TestOperators.Full, NullLogger<TreeExportService>.Instance);
 
-    private TreeImportService Importer(IOperatorContext? op = null, IDbContextFactory<SigyllDbContext>? db = null) =>
-        new(db ?? _destination, op ?? TestOperators.Full, NullLogger<TreeImportService>.Instance);
+    private TreeImportService Importer(
+        IOperatorContext? op = null, IDbContextFactory<SigyllDbContext>? db = null, ISigningProvider? keys = null) =>
+        new(db ?? _destination, op ?? TestOperators.Full, NullLogger<TreeImportService>.Instance, signingProvider: keys);
+
+    /// <summary>A key store called "the-store" that answers for the key "ca-key" with this certificate's public key.</summary>
+    private static ISigningProvider KeyStoreHolding(string certificatePem)
+    {
+        var store = Substitute.For<ISigningProvider>();
+        store.ProviderName.Returns("the-store");
+        store.GetPublicKeyAsync(Arg.Any<SigningKeyReference>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            if (call.Arg<SigningKeyReference>().KeyIdentifier != "ca-key") throw new InvalidOperationException("no such key");
+            using var certificate = X509Certificate2.CreateFromPem(certificatePem);
+            return Task.FromResult<AsymmetricAlgorithm>(certificate.GetECDsaPublicKey()!);
+        });
+        return store;
+    }
+
+    /// <summary>The Lab export without keys, its intermediate CA said to have its key at <paramref name="hint"/>, in an HSM.</summary>
+    private async Task<(byte[] File, string RootPem, string IntermediatePem)> FileNamingAKeyAsync(string hint)
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        var (manifest, files) = TreeArchive.Read(file.Bytes);
+        var ca = manifest.Cas.Single(c => c.Name == "Intermediate");
+        ca.StoreProviderHint = hint;
+        ca.CertSecurityLevel = CertSecurityLevel.CloudHsm;
+        await using var db = _source.CreateDbContext();
+        return (TreeArchive.Write(manifest, files.Where(f => f.Key != TreeArchive.ManifestName)),
+            (await db.CaCertificates.SingleAsync(c => c.Name == "Root")).X509CertificatePem,
+            (await db.CaCertificates.SingleAsync(c => c.Name == "Intermediate")).X509CertificatePem);
+    }
+
+    [Fact]
+    public async Task A_key_the_file_names_in_the_key_store_is_used_once_the_store_says_it_is_the_certificates()
+    {
+        var (file, _, intermediatePem) = await FileNamingAKeyAsync("the-store:ca-key");
+
+        await Importer(keys: KeyStoreHolding(intermediatePem)).ImportAsync(file, null, null);
+
+        await using var db = _destination.CreateDbContext();
+        var ca = await db.CaCertificates.SingleAsync(c => c.Name == "Intermediate");
+        ca.StoreProviderHint.ShouldBe("the-store:ca-key");
+        // The file says HSM; the store says nothing about protection, so neither does Sigyll.
+        ca.CertSecurityLevel.ShouldBe(CertSecurityLevel.CloudKms);
+    }
+
+    [Theory]
+    [InlineData("the-store:ca-key", "is not the key of 'Intermediate'")]
+    [InlineData("the-store:missing", "could not be looked up")]
+    [InlineData("the-store:../ca-key", "has a name that can't be one")]
+    public async Task A_key_the_file_names_that_is_not_the_certificates_stops_the_import(string hint, string reason)
+    {
+        var (file, rootPem, _) = await FileNamingAKeyAsync(hint);
+
+        var refused = await Should.ThrowAsync<TreeImportRefusedException>(() =>
+            Importer(keys: KeyStoreHolding(rootPem)).ImportAsync(file, null, null));
+
+        refused.Problems.ShouldContain(p => p.Contains(reason));
+        await using var db = _destination.CreateDbContext();
+        (await db.CaCertificates.AnyAsync()).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task A_key_in_a_store_this_Sigyll_does_not_sign_with_is_left_out()
+    {
+        var (file, _, intermediatePem) = await FileNamingAKeyAsync("another-store:ca-key");
+        var importer = Importer(keys: KeyStoreHolding(intermediatePem));
+
+        (await importer.InspectAsync(file, null)).KeysLeftOut.ShouldBe(["Intermediate"]);
+        var result = await importer.ImportAsync(file, null, null);
+
+        result.Warnings.ShouldContain(w => w.Contains("without a key") && w.Contains("Intermediate"));
+        await using var db = _destination.CreateDbContext();
+        var ca = await db.CaCertificates.SingleAsync(c => c.Name == "Intermediate");
+        ca.StoreProviderHint.ShouldBeNull();
+        ca.CertSecurityLevel.ShouldBe(CertSecurityLevel.Software);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task A_ca_export_with_a_new_profile_or_a_key_in_the_key_store_needs_an_administrator(bool newProfile, bool namesAKey)
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter().ExportAsync(
+            new TreeExportScope(seeded.TrustDomainId, seeded.IntermediateId), includeKeys: false, null);
+        var (manifest, files) = TreeArchive.Read(file.Bytes);
+        var ca = manifest.Cas.Single(c => c.Name == "Intermediate");
+        if (namesAKey) ca.StoreProviderHint = "the-store:ca-key";
+        var zip = TreeArchive.Write(manifest, files.Where(f => f.Key != TreeArchive.ManifestName));
+        int targetId;
+        string pem;
+        await using (var source = _source.CreateDbContext())
+            pem = (await source.CaCertificates.SingleAsync(c => c.Name == "Intermediate")).X509CertificatePem;
+        await using (var db = _destination.CreateDbContext())
+        {
+            var target = new TrustDomain { Name = "Somewhere else" };
+            db.TrustDomains.Add(target);
+            if (!newProfile)
+                db.CertificateProfiles.Add(new CertificateProfile { Name = "Lab client", CertificateType = CertificateType.EndEntityClient });
+            await db.SaveChangesAsync();
+            targetId = target.Id;
+        }
+
+        var store = KeyStoreHolding(pem);
+        var preview = await Importer(TestOperators.With(Permission.Operate), keys: store).InspectAsync(zip, targetId);
+        preview.NeedsAdministratorBecause.Count.ShouldBe(1);
+        await Should.ThrowAsync<OperatorAccessDeniedException>(() =>
+            Importer(TestOperators.With(Permission.Operate), keys: store).ImportAsync(zip, null, targetId));
+        // Nobody but an administrator has keys looked up.
+        await store.DidNotReceiveWithAnyArgs().GetPublicKeyAsync(default!, default);
+
+        (await Importer(keys: store).ImportAsync(zip, null, targetId)).CaCount.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task A_profile_the_editor_would_not_store_stops_the_import()
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        var (manifest, files) = TreeArchive.Read(file.Bytes);
+        manifest.Profiles.Single().AllowedKeys = "a key nobody has";
+
+        var preview = await Importer().InspectAsync(
+            TreeArchive.Write(manifest, files.Where(f => f.Key != TreeArchive.ManifestName)), null);
+
+        preview.Problems.ShouldContain(p => p.Contains("Lab client") && p.Contains("a key nobody has"));
+    }
 
     [Fact]
     public async Task A_trust_domain_arrives_with_its_shape_keys_revocations_and_crl_number()
@@ -286,6 +414,7 @@ public class TreeExportImportTests
         {
             var target = new TrustDomain { Name = "Somewhere else" };
             db.TrustDomains.Add(target);
+            db.CertificateProfiles.Add(new CertificateProfile { Name = "Lab client", CertificateType = CertificateType.EndEntityClient });
             await db.SaveChangesAsync();
             targetId = target.Id;
         }
@@ -295,7 +424,7 @@ public class TreeExportImportTests
         preview.CanImport.ShouldBeTrue(string.Join(" ", preview.Problems));
         (preview.IsTrustDomain, preview.CaName, preview.CaCount, preview.IssuerCount, preview.KeyCount).ShouldBe((false, "Intermediate", 1, 1, 3));
 
-        // A CA export goes into an existing trust domain, which an operator may do without being an administrator.
+        // A CA export that brings no new profile goes into an existing trust domain, which an operator may do without being an administrator.
         await Importer(TestOperators.With(Permission.Operate)).ImportAsync(file.Bytes, ExportPassword, targetId);
 
         await using var after = _destination.CreateDbContext();

@@ -325,7 +325,13 @@ public class CertificateManagementService
         await db.SaveChangesAsync(ct);
 
         var keyDetail = hadKey ? "Its private key, held by Sigyll, was deleted." : null;
-        if (_remoteKeys != null && !string.IsNullOrEmpty(remoteKeyHint))
+        if (_remoteKeys != null && !string.IsNullOrEmpty(remoteKeyHint)
+            && (await db.CaCertificates.AnyAsync(c => c.StoreProviderHint == remoteKeyHint, ct)
+                || await db.IssuedCertificates.AnyAsync(c => c.StoreProviderHint == remoteKeyHint, ct)))
+        {
+            keyDetail = $"Its remote key {remoteKeyHint} was kept: another certificate uses it.";
+        }
+        else if (_remoteKeys != null && !string.IsNullOrEmpty(remoteKeyHint))
         {
             try
             {

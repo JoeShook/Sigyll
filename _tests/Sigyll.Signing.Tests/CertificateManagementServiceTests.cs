@@ -164,6 +164,27 @@ public class CertificateManagementServiceTests
     }
 
     [Fact]
+    public async Task DeleteAsync_ARemoteKeyAnotherCertificateUses_IsKeptUntilTheLastOneGoes()
+    {
+        var firstId = await SeedCaCertificateAsync("First");
+        var secondId = await SeedCaCertificateAsync("Second");
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            foreach (var ca in db.CaCertificates) ca.StoreProviderHint = "vault-transit:shared";
+            await db.SaveChangesAsync();
+        }
+        var keys = Substitute.For<IRemoteKeyStore>();
+        var service = new CertificateManagementService(_dbFactory, TestOperators.Full,
+            NullLogger<CertificateManagementService>.Instance, _chainValidator, _crlGenService, remoteKeys: keys);
+
+        (await service.DeleteAsync(firstId, "CaCertificate")).Success.ShouldBeTrue();
+        await keys.DidNotReceiveWithAnyArgs().DestroyKeyAsync(default);
+
+        (await service.DeleteAsync(secondId, "CaCertificate")).Success.ShouldBeTrue();
+        await keys.Received(1).DestroyKeyAsync("vault-transit:shared", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task DeleteAsync_IssuedCertificate_Succeeds()
     {
         var (_, issuedId) = await SeedCaAndIssuedAsync();

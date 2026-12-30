@@ -580,11 +580,17 @@ included. Some can be wrong on purpose, to show software that should refuse them
   recent passkey or authenticator confirmation. Each key file is encrypted with AES-256-GCM under a key derived
   from a password the operator types (PBKDF2-HMAC-SHA256, 600,000 iterations; the dialog warns under 12 characters) and is bound
   to its certificate's thumbprint. Sigyll does not keep the password; the manifest and certificates stay readable
-- Keys held in Vault Transit, KMS or an HSM can't be exported. The manifest records which store and key each uses,
-  so the other Sigyll can use them only if it reaches the same store
+- Keys held in Vault Transit, KMS or an HSM can't be exported. The manifest records which store and key each uses.
+  The other Sigyll uses such a key only when it signs with that kind of store, finds the key there and the key is the
+  certificate's; how well the key is protected comes from the store, not from the file. A key that isn't the
+  certificate's stops the import. A certificate whose key is in a store the other Sigyll does not sign with comes
+  without a key, and the import says so
+- Deleting a certificate leaves its key in the key store while another certificate uses the same key
 - A **trust domain** export is imported as a new trust domain (Admin role) and refused when one of that name exists.
   A **CA** export is added to a trust domain the operator picks; the CAs above it come as certificates only, and
-  one that is already in that trust domain is used as it is
+  one that is already in that trust domain is used as it is. An operator may do that, but a file that creates
+  certificate profiles or names keys in the key store needs the Admin role. A profile the profile editor would not
+  accept stops the import
 - An imported trust domain offers the certificate profiles its file names. A name with no profile here is left out
   and the import says so, without stopping. A file from before trust domains had their own lists names none, and
   the trust domain then offers every profile, like a new one

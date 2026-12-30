@@ -27,7 +27,7 @@ namespace Sigyll.Common.Services.Transfer;
 /// <param name="IsTrustDomain">A whole trust domain; otherwise one CA and what is under it.</param>
 /// <param name="CaName">The exported CA, for a CA export.</param>
 /// <param name="IssuerCount">CAs above the exported CA that come as certificates only.</param>
-/// <param name="KeysHeldElsewhere">Certificates whose key is in a store outside Sigyll that this instance must reach to use them.</param>
+/// <param name="KeysHeldElsewhere">Certificates whose key is in the key store this Sigyll signs with, and is used there.</param>
 /// <param name="Problems">Why the file can't be imported. Empty when it can.</param>
 public sealed record TreeImportPreview(
     bool IsTrustDomain,
@@ -46,6 +46,12 @@ public sealed record TreeImportPreview(
 {
     public bool HasKeys => KeyCount > 0;
     public bool CanImport => Problems.Count == 0;
+
+    /// <summary>Certificates whose key is in a key store this Sigyll does not sign with: they come without a key.</summary>
+    public IReadOnlyList<string> KeysLeftOut { get; init; } = [];
+
+    /// <summary>What in the file only an Admin may bring in, as "it ..." phrases. Empty when an operator may import it.</summary>
+    public IReadOnlyList<string> NeedsAdministratorBecause { get; init; } = [];
 }
 
 public sealed record TreeImportResult(
@@ -74,13 +80,18 @@ public class TreeImportService
     private readonly IOperatorContext _operator;
     private readonly ILogger<TreeImportService> _logger;
     private readonly AuditTrail _audit;
+    private readonly ISigningProvider? _signingProvider;
 
+    /// <param name="signingProvider">The provider this Sigyll signs with; a key the file says is held elsewhere is
+    /// looked up there. Null when it has none.</param>
     public TreeImportService(
         IDbContextFactory<SigyllDbContext> dbFactory,
         IOperatorContext operatorContext,
         ILogger<TreeImportService> logger,
-        AuditTrail? audit = null)
+        AuditTrail? audit = null,
+        ISigningProvider? signingProvider = null)
     {
+        _signingProvider = signingProvider;
         _dbFactory = dbFactory;
         _operator = operatorContext;
         _logger = logger;
@@ -92,10 +103,10 @@ public class TreeImportService
     /// <exception cref="InvalidDataException">The file is not a Sigyll export.</exception>
     public async Task<TreeImportPreview> InspectAsync(byte[] zip, int? targetTrustDomainId, CancellationToken ct = default)
     {
-        await _operator.DemandAsync(Permission.Operate);
+        var identity = await _operator.DemandAsync(Permission.Operate);
         var (manifest, files) = TreeArchive.Read(zip);
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        return (await CheckAsync(db, manifest, files, targetTrustDomainId, ct)).Preview;
+        return (await CheckAsync(db, manifest, files, targetTrustDomainId, identity, ct)).Preview;
     }
 
     /// <summary>Imports an export file. <paramref name="password"/> is the one typed at export, needed when the file holds keys.</summary>
@@ -107,12 +118,13 @@ public class TreeImportService
         var identity = await _operator.DemandAsync(Permission.Operate);
         var (manifest, files) = TreeArchive.Read(zip);
         var isTrustDomain = manifest.Scope == TreeArchive.TrustDomainScope;
-        // Creating a trust domain is a configuration change.
-        if (isTrustDomain)
-            await _operator.DemandAsync(Permission.Administer);
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var check = await CheckAsync(db, manifest, files, targetTrustDomainId, ct);
+        var check = await CheckAsync(db, manifest, files, targetTrustDomainId, identity, ct);
+        // Creating a trust domain or a certificate profile is a configuration change, and naming a key in the key
+        // store gives the use of it.
+        if (check.Preview.NeedsAdministratorBecause.Count > 0)
+            await _operator.DemandAsync(Permission.Administer);
         if (!check.Preview.CanImport)
             throw new TreeImportRefusedException(check.Preview.Problems);
 
@@ -168,6 +180,9 @@ public class TreeImportService
 
         // The file's own list of the profiles the trust domain offers; a file without one gets every profile.
         var warnings = new List<string>();
+        if (check.Preview.KeysLeftOut.Count > 0)
+            warnings.Add("These came without a key, because theirs is in a key store this Sigyll does not sign with: " +
+                         $"{string.Join(", ", check.Preview.KeysLeftOut)}.");
         // A file that says nothing either way is from before a trust domain said whether it uses exchange purposes.
         if (isTrustDomain && manifest.TrustDomain.Frameworks is null && manifest.TrustDomain.UsesExchangePurposes is null)
             warnings.Add($"The file is from before trust frameworks, so trust domain '{trustDomain!.Name}' follows none. " +
@@ -231,8 +246,8 @@ public class TreeImportService
                 NotAfter = certificate.NotAfter,
                 CrlDistributionPoint = entry.CrlDistributionPoint,
                 AuthorityInfoAccessUri = entry.AuthorityInfoAccessUri,
-                CertSecurityLevel = entry.CertSecurityLevel,
-                StoreProviderHint = entry.StoreProviderHint,
+                CertSecurityLevel = check.RemoteKeys.GetValueOrDefault(entry.Thumbprint)?.Level ?? CertSecurityLevel.Software,
+                StoreProviderHint = check.RemoteKeys.GetValueOrDefault(entry.Thumbprint)?.Hint,
                 IsRevoked = entry.IsRevoked,
                 RevokedAt = Utc(entry.RevokedAt),
                 RevocationReason = entry.RevocationReason,
@@ -301,8 +316,8 @@ public class TreeImportService
                 RevokedAt = Utc(entry.RevokedAt),
                 RevocationReason = entry.RevocationReason,
                 Version = entry.Version,
-                CertSecurityLevel = entry.CertSecurityLevel,
-                StoreProviderHint = entry.StoreProviderHint,
+                CertSecurityLevel = check.RemoteKeys.GetValueOrDefault(entry.Thumbprint)?.Level ?? CertSecurityLevel.Software,
+                StoreProviderHint = check.RemoteKeys.GetValueOrDefault(entry.Thumbprint)?.Hint,
                 Enabled = entry.Enabled,
                 AutoRenew = entry.AutoRenew,
                 IsArchived = entry.IsArchived,
@@ -369,7 +384,81 @@ public class TreeImportService
         Dictionary<string, CaCertificate> ExistingIssuers,
         Dictionary<string, CertificateProfile> ExistingProfiles,
         Dictionary<string, ParsedCertificate> Certificates,
-        IReadOnlyList<(TrustFramework Framework, string Settings)> Frameworks);
+        IReadOnlyList<(TrustFramework Framework, string Settings)> Frameworks,
+        Dictionary<string, RemoteKey> RemoteKeys);
+
+    /// <summary>A certificate's key in the key store this Sigyll signs with.</summary>
+    private sealed record RemoteKey(string Hint, CertSecurityLevel Level);
+
+    /// <summary>
+    /// The keys the file says are in a key store, by thumbprint, each looked up there: the file's word for it would
+    /// let a certificate claim any key this Sigyll can sign with, and any protection. A key in a store this Sigyll
+    /// does not sign with is left out and named in <paramref name="leftOut"/>.
+    /// </summary>
+    private async Task<Dictionary<string, RemoteKey>> RemoteKeysAsync(
+        TreeManifest manifest, Dictionary<string, ParsedCertificate> certificates, TrustDomain? target, bool mayLookUp,
+        List<string> heldElsewhere, List<string> leftOut, List<string> problems, CancellationToken ct)
+    {
+        var found = new Dictionary<string, RemoteKey>(StringComparer.OrdinalIgnoreCase);
+        var entries = manifest.Cas.Where(c => !c.HasKey).Select(c => (c.Thumbprint, c.Name, c.StoreProviderHint, IsCa: true))
+            .Concat(manifest.Certificates.Where(c => !c.HasKey).Select(c => (c.Thumbprint, c.Name, c.StoreProviderHint, IsCa: false)));
+        foreach (var (thumbprint, name, hint, isCa) in entries)
+        {
+            if (string.IsNullOrEmpty(hint) || !certificates.TryGetValue(thumbprint, out var certificate)) continue;
+
+            var parts = hint.Split(':', 2);
+            if (_signingProvider == null || parts.Length != 2 || parts[0] != _signingProvider.ProviderName)
+            {
+                leftOut.Add(name);
+                continue;
+            }
+
+            heldElsewhere.Add(name);
+            // The name goes into the key store's own addresses.
+            if (parts[1].Length == 0 || parts[1].Contains("..") || parts[1].Any(c => char.IsControl(c) || "/\\?#%".Contains(c)))
+            {
+                problems.Add($"The key of '{name}' has a name that can't be one in {parts[0]}.");
+                continue;
+            }
+            if (!mayLookUp) continue;
+
+            using var parsed = X509Certificate2.CreateFromPem(certificate.Pem);
+            using var ecdsa = parsed.GetECDsaPublicKey();
+            using var rsa = parsed.GetRSAPublicKey();
+            AsymmetricAlgorithm? own = ecdsa;
+            own ??= rsa;
+            if (own == null)
+            {
+                problems.Add($"The key of '{name}' is in {parts[0]}, and is not an RSA or ECDSA key, which Sigyll can use there.");
+                continue;
+            }
+
+            var reference = new SigningKeyReference(parts[0], parts[1], ecdsa != null ? "ECDSA" : "RSA", own.KeySize);
+            try
+            {
+                using var stored = await _signingProvider.GetPublicKeyAsync(reference, ct);
+                if (!stored.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(own.ExportSubjectPublicKeyInfo()))
+                {
+                    problems.Add($"The key '{parts[1]}' in {parts[0]} is not the key of '{name}'.");
+                    continue;
+                }
+                var level = _signingProvider is IKeyProtectionReporter reporter
+                    ? await reporter.GetSecurityLevelAsync(reference, ct)
+                    : CertSecurityLevel.CloudKms;
+                if (isCa && target is { RequireHardwareKeys: true } && !level.IsHardware())
+                    problems.Add($"Trust domain '{target.Name}' requires CA keys held in an HSM, and the key of CA '{name}' in {parts[0]} is not.");
+                found[thumbprint] = new RemoteKey(hint, level);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "Could not look up the key of '{Name}' ({Hint}) for an import", name, hint);
+                problems.Add($"The key of '{name}' could not be looked up in {parts[0]}: {ex.Message}");
+                // A key store that doesn't answer won't for the rest either.
+                if (ex is HttpRequestException { StatusCode: null } or OperationCanceledException) break;
+            }
+        }
+        return found;
+    }
 
     /// <summary>
     /// The frameworks a file's trust domain followed, with their settings as each framework reads them. A file
@@ -413,9 +502,9 @@ public class TreeImportService
     }
 
     /// <summary>Everything that decides whether the file can be imported, read from the file and the database.</summary>
-    private static async Task<CheckResult> CheckAsync(
+    private async Task<CheckResult> CheckAsync(
         SigyllDbContext db, TreeManifest manifest, IReadOnlyDictionary<string, byte[]> files, int? targetTrustDomainId,
-        CancellationToken ct)
+        OperatorIdentity identity, CancellationToken ct)
     {
         var problems = new List<string>();
         var isTrustDomain = manifest.Scope == TreeArchive.TrustDomainScope;
@@ -508,7 +597,6 @@ public class TreeImportService
         }
         if (manifest.Profiles.Any(p => string.IsNullOrWhiteSpace(p.Name)))
             problems.Add("A certificate profile in the file has no name.");
-        problems.AddRange(manifest.Profiles.Select(ProfileAuthority.Problem).OfType<string>());
 
         // What is already stored. Thumbprints are unique across all trust domains.
         var thumbprints = certificates.Keys.ToList();
@@ -565,6 +653,26 @@ public class TreeImportService
             }
         }
 
+        // A profile the file brings is held to what the profile editor accepts.
+        var newProfiles = manifest.Profiles.Where(p => !existingProfiles.ContainsKey(p.Name)).ToList();
+        foreach (var profile in newProfiles)
+        {
+            if (CertificateProfileService.Settle(profile) is { } problem)
+                problems.Add($"Certificate profile '{profile.Name}' can't be created: {problem}");
+        }
+
+        List<string> heldElsewhere = [], leftOut = [];
+        var remoteKeys = await RemoteKeysAsync(
+            manifest, certificates, target, identity.Has(Permission.Administer), heldElsewhere, leftOut, problems, ct);
+
+        var needsAdministrator = new List<string>();
+        if (isTrustDomain)
+            needsAdministrator.Add("it creates a trust domain");
+        if (newProfiles.Count > 0)
+            needsAdministrator.Add("it creates certificate profiles");
+        if (heldElsewhere.Count > 0)
+            needsAdministrator.Add("it names keys in the key store Sigyll signs with");
+
         var exportedCaName = manifest.ExportedCaThumbprint != null
             ? manifest.Cas.FirstOrDefault(c => string.Equals(c.Thumbprint, manifest.ExportedCaThumbprint, StringComparison.OrdinalIgnoreCase))?.Name
             : null;
@@ -579,11 +687,14 @@ public class TreeImportService
             manifest.Crls.Count,
             entries.Count(e => e.HasKey),
             manifest.TrustDomain.BaseUrls,
-            manifest.Profiles.Where(p => !existingProfiles.ContainsKey(p.Name)).Select(p => p.Name).ToList(),
-            manifest.Cas.Where(c => !c.HasKey && !string.IsNullOrEmpty(c.StoreProviderHint)).Select(c => c.Name)
-                .Concat(manifest.Certificates.Where(c => !c.HasKey && !string.IsNullOrEmpty(c.StoreProviderHint)).Select(c => c.Name)).ToList(),
-            problems);
-        return new CheckResult(preview, target, existingIssuers, existingProfiles, certificates, frameworks);
+            newProfiles.Select(p => p.Name).ToList(),
+            heldElsewhere,
+            problems)
+        {
+            KeysLeftOut = leftOut,
+            NeedsAdministratorBecause = needsAdministrator,
+        };
+        return new CheckResult(preview, target, existingIssuers, existingProfiles, certificates, frameworks, remoteKeys);
     }
 
     private static bool HasParentCycle(List<ManifestCa> cas)
