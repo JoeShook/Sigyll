@@ -33,6 +33,23 @@ public class RequestWorkflowService(
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    /// <summary>
+    /// What the CA will refuse about these names whoever approves the request, or null: in a trust domain that
+    /// follows TEFCA, a code TEFCA does not list, or a client certificate with no exchange purpose. The CA decides
+    /// by the same words (<see cref="TefcaNames"/>) and has the last word. A purpose the organization is not yet
+    /// authorized for is not this: staff can authorize it, so that request is taken and flagged.
+    /// </summary>
+    public static string? WhatTefcaRefuses(CatalogTrustDomain trustDomain, CatalogProfile profile, IEnumerable<ApiSanEntry> sans)
+    {
+        if (trustDomain.TefcaSettings() is not { } tefca) return null;
+        var uris = sans.Where(s => string.Equals(s.Type, "Uri", StringComparison.OrdinalIgnoreCase))
+            .Select(s => s.Value?.Trim()).ToList();
+        return TefcaNames.Unlisted(uris, tefca)
+            ?? (string.Equals(profile.CertificateType, "EndEntityClient", StringComparison.OrdinalIgnoreCase)
+                ? TefcaNames.Missing(uris, tefca)
+                : null);
+    }
+
     /// <summary>Submits a new request, runs policy, and routes it to validation or the RA queue.</summary>
     public async Task<CertificateRequest> SubmitAsync(
         string requesterId,
@@ -68,6 +85,10 @@ public class RequestWorkflowService(
 
         // Kept as the certificate will carry them, so every check and the RA read the same names.
         sans = [.. sans.Select(s => new ApiSanEntry { Type = s.Type, Value = s.Value?.Trim() ?? string.Empty })];
+
+        // Said now, to the person who can put it right, and not after a reviewer approved a request the CA refuses.
+        if (WhatTefcaRefuses(trustDomain, profile, sans) is { } refused)
+            throw new InvalidOperationException(refused);
 
         var request = new CertificateRequest
         {

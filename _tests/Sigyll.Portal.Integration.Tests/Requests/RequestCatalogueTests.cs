@@ -345,6 +345,61 @@ public class RequestCatalogueTests(PortalApp app)
     }
 
     [Fact]
+    public async Task WhereTefcaIsFollowed_ARequestTheCaWouldRefuseForItsNames_IsRefusedWhenItIsSent()
+    {
+        var catalog = CatalogueCa.CatalogWithLists;
+        catalog.TrustDomains.Single(t => t.Id == CatalogueCa.TrustDomainId).AdoptTefca();
+        await using var portal = Portal(catalog);
+        var email = $"user-{Guid.NewGuid():N}@example.test";
+        await app.CreateUserAsync(email);
+        var userId = (await app.FindUserAsync(email))!.Id;
+        using var scope = portal.Services.CreateScope();
+        var workflow = scope.ServiceProvider.GetRequiredService<RequestWorkflowService>();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        Task<Sigyll.Portal.Data.Entities.CertificateRequest> Ask(string profile, string type, string name) => workflow.SubmitAsync(
+            userId, null, CatalogueCa.TrustDomainId, profile, [new() { Type = type, Value = name }], AppCsr);
+
+        // A client's certificate with no purpose, and a code TEFCA does not list: no reviewer could make either issue.
+        (await Should.ThrowAsync<InvalidOperationException>(() => Ask(CatalogueCa.UdapClientId, "Uri", "https://fhir.example.test/r4")))
+            .Message.ShouldBe("A client certificate in a trust domain that follows TEFCA carries an exchange purpose, and none of its URI names does. " +
+                "Add a code such as T-TRTMNT as the fragment or the last path segment of a URI name.");
+        (await Should.ThrowAsync<InvalidOperationException>(() => Ask(CatalogueCa.UdapClientId, "Uri", "https://fhir.example.test/r4/T-NOTONE")))
+            .Message.ShouldBe("Not a TEFCA exchange purpose: T-NOTONE. A name may carry only a code on TEFCA's list.");
+        (await db.CertificateRequests.CountAsync(r => r.RequesterId == userId)).ShouldBe(0);
+
+        // A purpose the organization is not authorized for yet is taken and flagged: staff can authorize it.
+        var flagged = await Ask(CatalogueCa.UdapClientId, "Uri", "https://fhir.example.test/r4/T-TRTMNT");
+        flagged.PolicyReason!.ShouldContain("not authorized for exchange purpose(s): T-TRTMNT");
+        // A server's name is its address and needs no purpose.
+        await Ask(CatalogueCa.ReviewedServerId, "Dns", "fhir.example.test");
+
+        await db.CertificateRequests.Where(r => r.RequesterId == userId).ExecuteDeleteAsync();
+    }
+
+    [Fact]
+    public async Task TheRequestPage_SaysAPurposeIsNeeded_OnlyForAClientCertificateWhereTefcaIsFollowed()
+    {
+        const string note = "data-testid=\"purpose-note\"";
+        var tefca = CatalogueCa.CatalogWithLists;
+        tefca.TrustDomains.Single(t => t.Id == CatalogueCa.TrustDomainId).AdoptTefca();
+
+        await using (var portal = Portal(tefca))
+        {
+            using var browser = await SignedInAsync(portal);
+            var client = (await Browser.GetAsync(browser, "/requests/new?profile=" + CatalogueCa.UdapClientId)).Html;
+            client.ShouldContain(note);
+            client.ShouldContain("At least one URI name must carry an exchange purpose your organization is authorized for, as the fragment or the last path segment");
+            (await Browser.GetAsync(browser, "/requests/new?profile=" + CatalogueCa.ReviewedServerId)).Html.ShouldNotContain(note);
+        }
+
+        await using (var portal = Portal(CatalogueCa.CatalogWithLists))
+        {
+            using var browser = await SignedInAsync(portal);
+            (await Browser.GetAsync(browser, "/requests/new?profile=" + CatalogueCa.UdapClientId)).Html.ShouldNotContain(note);
+        }
+    }
+
+    [Fact]
     public void ATrustDomain_OffersOnlyTheProfilesItListsById()
     {
         // As a CA from before ids sends it: what a trust domain offers is said by name, which is not read.

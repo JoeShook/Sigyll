@@ -417,6 +417,12 @@ included. Some can be wrong on purpose, to show software that should refuse them
   again in the editor if one was configured. The catalogue lists each trust domain's `frameworks` with their
   settings, and a trust domain export carries them. A trust domain that adopted a framework this Sigyll does not
   know, or whose settings it cannot read, issues nothing until an Admin puts it right
+- **A requester is told about exchange purposes before a request is sent**: for a client certificate in a trust
+  domain that follows TEFCA, the request page says that a URI name must carry an exchange purpose and where in
+  the name it goes. A request the CA would refuse for its names whoever approved it (no purpose on a client
+  certificate, or a code TEFCA does not list) is refused when it is sent, with the CA's own words
+  (`TefcaNames`, shared by the CA and the portal), and nothing is stored. A purpose the organization is not yet
+  authorized for is still taken and flagged, since staff can authorize it
 - **The portal shows exchange purposes only where they are used**: the Exchange Purposes page, its menu item, the
   exchange purposes of an organization and the organization an app acts for are shown while at least one enabled
   trust domain follows TEFCA. Otherwise the page says that none does. What staff recorded is kept and counts again

@@ -342,6 +342,7 @@ classDiagram
 | `TrustFrameworks` | `Sigyll.Common/Services/Frameworks/TrustFrameworks.cs` | The registry: every framework there is, in the order their rules run |
 | `TefcaFramework` | `Sigyll.Common/Services/Frameworks/TefcaFramework.cs` | The first framework, and its rules |
 | `TefcaFrameworkSettings` | `Sigyll.Contracts/TrustFrameworks.cs` | TEFCA's settings, in the contracts so the portal reads the same class |
+| `TefcaNames`, `ExchangePurposeSan` | `Sigyll.Contracts` | What TEFCA asks of a certificate's names and how a purpose is read from one. `TefcaFramework`'s rules are these, and the portal tells a requester by the same ones before a request is sent |
 | `AdoptedFrameworks`, `AdoptedFramework` | `Sigyll.Common/Services/Frameworks/AdoptedFrameworks.cs` | What one trust domain adopted, as the gate is told it |
 | `TrustDomainFramework` | `Sigyll.Common/Data/Entities` (table `TrustDomainFrameworks`) | One row for each framework a trust domain adopted, with its settings |
 | `TrustDomainService.SetFrameworksAsync` | `Sigyll.Common/Services/TrustDomainService.cs` | The only writer of those rows; the editor's section is `TrustDomainFrameworksSection.razor` |
