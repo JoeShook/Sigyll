@@ -11,6 +11,7 @@ using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Sigyll.Common.Data.Entities;
+using Sigyll.Common.Services.Frameworks;
 using Sigyll.Common.ViewModels;
 using Sigyll.Contracts;
 
@@ -29,8 +30,12 @@ public sealed class IssuanceFacts
     public required DateTimeOffset NotBefore { get; init; }
     public required DateTimeOffset NotAfter { get; init; }
 
-    /// <summary>The query parameter that carries an exchange purpose in a URI name, when one is configured.</summary>
-    public string? ExchangePurposeQueryParameter { get; init; }
+    /// <summary>
+    /// The frameworks the trust domain adopted, with their settings there (<see cref="AdoptedFrameworks.LoadAsync"/>;
+    /// <see cref="AdoptedFrameworks.None"/> for none). Required, so an order cannot reach the gate without saying,
+    /// and run with no framework's rules by leaving it out.
+    /// </summary>
+    public required AdoptedFrameworks Frameworks { get; init; }
 }
 
 /// <summary>One rule of the gate: null when the order passes it, otherwise why it is refused.</summary>
@@ -41,9 +46,14 @@ public sealed record IssuanceRule(string Id, string Says, Func<IssuanceFacts, st
 /// operator's order and every route from the portal are checked by this one list, in this order, inside the
 /// issuance core. A rule that belongs to issuing goes here, not into a page, an endpoint or one route's service,
 /// so it cannot hold on one route and be missing on another.
+/// <para>
+/// <see cref="Rules"/> hold in every trust domain. A rule that fits only some trust domains belongs to a
+/// <see cref="TrustFramework"/>, and runs, after these, only where the trust domain adopted that framework.
+/// </para>
 /// </summary>
 public static class IssuanceGate
 {
+    /// <summary>The rules every trust domain's orders pass, in order.</summary>
     public static IReadOnlyList<IssuanceRule> Rules { get; } =
     [
         new("evidence-fits-route",
@@ -67,15 +77,33 @@ public static class IssuanceGate
         new("subject-vouched-for",
             "The subject is the one staff approved or, on domain validation, empty or one validated name.",
             SubjectVouchedFor),
-        new("exchange-purposes",
-            "A name carries an exchange purpose only where the trust domain uses them, and only one the subscriber is authorized for.",
-            ExchangePurposes),
+        new("frameworks-understood",
+            "Every framework the trust domain adopted is one this Sigyll knows, with settings it can read.",
+            f => f.Frameworks.Refusal(f.TrustDomain)),
     ];
+
+    /// <summary>
+    /// Every rule there is, for the docs and for tests: <see cref="Rules"/>, then the rules of each framework in
+    /// <see cref="TrustFrameworks.All"/> as it adds them with no settings changed.
+    /// </summary>
+    public static IReadOnlyList<IssuanceRule> AllRules { get; } =
+    [
+        .. Rules,
+        .. TrustFrameworks.All.SelectMany(framework => framework.Rules(framework.ReadSettings(null).Settings!)),
+    ];
+
+    /// <summary>
+    /// The rules one order passes, in order: <see cref="Rules"/>, then the rules of each framework its trust domain
+    /// adopted, in the order of <see cref="TrustFrameworks.All"/>. A framework the trust domain has not adopted
+    /// adds nothing.
+    /// </summary>
+    public static IEnumerable<IssuanceRule> RulesFor(IssuanceFacts facts) =>
+        Rules.Concat(facts.Frameworks.Known.SelectMany(adopted => adopted.Rules));
 
     /// <summary>The first rule the order fails, with why; null when it passes them all.</summary>
     public static (IssuanceRule Rule, string Why)? Refusal(IssuanceFacts facts)
     {
-        foreach (var rule in Rules)
+        foreach (var rule in RulesFor(facts))
             if (rule.Refusal(facts) is { } why)
                 return (rule, why);
         return null;
@@ -197,30 +225,5 @@ public static class IssuanceGate
         }
         attributes.Sort();
         return (string.Join("+", attributes.Select(a => a.Oid)), string.Concat(attributes.Select(a => $"{a.Value.Length}:{a.Value}")));
-    }
-
-    private static string? ExchangePurposes(IssuanceFacts facts) =>
-        ExchangePurposes(facts.TrustDomain, facts.SubjectAltNames, facts.Evidence.Purposes, facts.ExchangePurposeQueryParameter);
-
-    /// <summary>The exchange-purposes rule by itself, for a recipe run to ask about its names before it makes anything.</summary>
-    internal static string? ExchangePurposes(
-        TrustDomain trustDomain, IEnumerable<SanEntry> names, PurposeAuthority purposes, string? queryParameter)
-    {
-        var scan = ExchangePurposeSan.Scan(
-            names.Where(s => s.Type == SanType.Uri).Select(s => (string?)s.Value), queryParameter);
-        if (scan.AmbiguousSans.Count > 0)
-            return $"SAN(s) carry conflicting exchange purposes: {string.Join(", ", scan.AmbiguousSans)}";
-        if (scan.Codes.Count == 0) return null;
-
-        if (!trustDomain.UsesExchangePurposes)
-            return $"Trust Domain '{trustDomain.Name}' does not use exchange purposes, so a name may not carry one: " +
-                   $"{string.Join(", ", scan.Codes.Order(StringComparer.Ordinal))}.";
-
-        if (purposes is not PurposeAuthority.Subscriber subscriber) return null;
-        var authorized = subscriber.AuthorizedCodes
-            .Select(ExchangePurposeSan.Normalize).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        var unauthorized = scan.Codes.Where(code => !authorized.Contains(code)).Order(StringComparer.Ordinal).ToList();
-        return unauthorized.Count == 0 ? null
-            : $"The subscriber is not authorized for exchange purpose(s): {string.Join(", ", unauthorized)}";
     }
 }

@@ -194,47 +194,4 @@ public class TrustDomainServiceTests
         all[1].Name.ShouldBe("Middle");
         all[2].Name.ShouldBe("Zebra");
     }
-
-    [Fact]
-    public async Task WhetherNamesMayCarryAnExchangePurpose_StartsOff_AndEveryChangeIsAudited()
-    {
-        var service = CreateService();
-        var id = (await service.CreateAsync("Labs", null, [])).Id;
-        async Task<bool> UsedAsync() => (await service.GetAllAsync()).Single().UsesExchangePurposes;
-        async Task<List<AuditEvent>> EntriesAsync()
-        {
-            await using var db = await _dbFactory.CreateDbContextAsync();
-            return await db.AuditEvents.Where(e => e.Action == AuditActions.TrustDomainExchangePurposesChanged).OrderBy(e => e.Id).ToListAsync();
-        }
-
-        (await UsedAsync()).ShouldBeFalse();
-        await service.SetUsesExchangePurposesAsync(id, false);
-        (await EntriesAsync()).ShouldBeEmpty();   // nothing changed
-
-        await service.SetUsesExchangePurposesAsync(id, true);
-        (await UsedAsync()).ShouldBeTrue();
-        await service.SetUsesExchangePurposesAsync(id, true);
-        var on = (await EntriesAsync()).ShouldHaveSingleItem();
-        (on.Actor, on.Succeeded, on.EntityType, on.EntityId, on.EntityName).ShouldBe(("test", true, "TrustDomain", id, "Labs"));
-        on.Detail.ShouldBe("Names in its certificates may now carry an exchange purpose the requester is authorized for.");
-
-        await service.SetUsesExchangePurposesAsync(id, false);
-        (await UsedAsync()).ShouldBeFalse();
-        (await EntriesAsync())[1].Detail.ShouldBe("Names in its certificates may no longer carry an exchange purpose.");
-        AuditActions.All.ShouldContain(AuditActions.TrustDomainExchangePurposesChanged);
-
-        await Should.ThrowAsync<ArgumentException>(() => service.SetUsesExchangePurposesAsync(99999, true));
-    }
-
-    [Fact]
-    public async Task OnlyAnAdmin_SaysWhetherNamesMayCarryAnExchangePurpose()
-    {
-        var id = (await CreateService().CreateAsync("Labs", null, [])).Id;
-        var allButAdmin = TestOperators.With([.. Enum.GetValues<Permission>().Where(p => p != Permission.Administer)]);
-
-        await Should.ThrowAsync<OperatorAccessDeniedException>(() =>
-            new TrustDomainService(_dbFactory, allButAdmin, NullLogger<TrustDomainService>.Instance).SetUsesExchangePurposesAsync(id, true));
-
-        (await CreateService().GetAllAsync()).Single().UsesExchangePurposes.ShouldBeFalse();
-    }
 }

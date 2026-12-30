@@ -114,8 +114,6 @@ try
     builder.Services.AddSingleton<Sigyll.Common.Services.Downloads.SafeDownloader>();
     builder.Services.AddScoped<Sigyll.Common.Services.Downloads.SafeDownloadService>();
     builder.Services.AddSingleton<Sigyll.Common.Services.Tefca.IUrlReachabilityProbe, Sigyll.Common.Services.Tefca.HttpUrlReachabilityProbe>();
-    builder.Services.Configure<Sigyll.Common.Services.Tefca.TefcaConformanceSettings>(
-        builder.Configuration.GetSection(Sigyll.Common.Services.Tefca.TefcaConformanceSettings.SectionName));
     builder.Services.AddScoped<Sigyll.Common.Services.Tefca.TefcaConformanceService>();
     builder.Services.AddScoped<ProfileConformanceReportService>();
     builder.Services.AddScoped<CaAddressService>();
@@ -172,9 +170,6 @@ try
         builder.Configuration.GetSection("GcpKms"));
     builder.Services.Configure<Sigyll.Pkcs11.Pkcs11Options>(
         builder.Configuration.GetSection("Pkcs11"));
-    // How SAN URIs carry an exchange purpose; must match the RA portal's setting. No query parameter name by default.
-    builder.Services.Configure<ExchangePurposeSanOptions>(
-        builder.Configuration.GetSection(ExchangePurposeSanOptions.Section));
     builder.Services.AddHttpClient("VaultTransit");
     builder.Services.AddSingleton<VaultTokenSource>();
     builder.Services.AddSingleton<VaultKeyProtectionLoader>();
@@ -550,6 +545,20 @@ try
                 .Select(o => new { o.TrustDomainId, o.CertificateRecipeId })
                 .ToListAsync())
             .ToLookup(o => o.TrustDomainId, o => o.CertificateRecipeId);
+        // The frameworks each trust domain adopted, with their settings as each framework writes them. One the CA
+        // does not know is still listed, by its id, so the portal is not told the trust domain follows none.
+        var adoptedFrameworks = (await db.TrustDomainFrameworks.AsNoTracking()
+                .Where(f => trustDomainIds.Contains(f.TrustDomainId))
+                .OrderBy(f => f.AdoptedAt).ThenBy(f => f.Id)
+                .Select(f => new { f.TrustDomainId, f.FrameworkId, f.Settings })
+                .ToListAsync())
+            .ToLookup(f => f.TrustDomainId, f => new CatalogFramework
+            {
+                Id = f.FrameworkId,
+                Settings = System.Text.Json.JsonDocument.Parse(
+                    Sigyll.Common.Services.Frameworks.TrustFrameworks.Find(f.FrameworkId)?.ReadSettings(f.Settings).Json
+                    ?? Sigyll.Common.Services.Frameworks.TrustFramework.NoSettings).RootElement.Clone(),
+            });
         var recipeIds = offeredRecipes.SelectMany(g => g).Distinct().ToList();
         var recipes = recipeIds.Count == 0
             ? []
@@ -577,7 +586,7 @@ try
                 Enabled = t.Enabled,
                 ApiSoftwareP12 = t.ApiSoftwareP12,
                 ApiP12IncludesRoot = t.ApiP12IncludesRoot,
-                UsesExchangePurposes = t.UsesExchangePurposes,
+                Frameworks = adoptedFrameworks[t.Id].ToList(),
                 IssuerThumbprint = issuers[t.Id],
             }).ToList(),
             Recipes = recipes.Select(r => new CatalogRecipe

@@ -11,101 +11,128 @@
 @using Sigyll.Portal.Services
 @inject PortalDbContext Db
 @inject ExchangePurposeService ExchangePurposeService
+@inject CatalogService Catalog
 @inject AuthenticationStateProvider AuthState
 
 <PageTitle>Exchange Purposes</PageTitle>
 <FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: .5rem;">Exchange Purposes by Subscriber</FluentText>
-<FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8;">
-    A subscriber's certificates may only carry SANs for the exchange purposes recorded here; requests for any other
-    are flagged and cannot be approved. Withdrawing an exchange purpose lets you revoke every certificate of the
-    subscriber that carries it (reason privilegeWithdrawn); the CA publishes a new CRL.
-</FluentText>
-
-@if (_message is not null)
-{
-    <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);">@_message</FluentCard>
-}
-
-@if (_orgs is null)
+@if (_catalog is null)
 {
     <FluentSpinner />
 }
-else if (_orgs.Count == 0)
+else if (_catalog.IsEmpty)
 {
-    <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body">No subscriber organizations exist yet.</FluentText>
+    <section class="panel" data-testid="exchange-purposes-no-catalog">
+        <p class="panel-empty">The portal could not read what the CA offers, so it cannot tell whether a trust domain follows TEFCA. Try again in a moment.</p>
+    </section>
+}
+else if (!_catalog.AnyFollowsTefca)
+{
+    <section class="panel" data-testid="exchange-purposes-no-tefca">
+        <p class="panel-empty">
+            No trust domain follows TEFCA, so exchange purposes are not used. Exchange purposes already recorded for
+            an organization are kept, and count again when an Admin of the CA has a trust domain adopt TEFCA.
+        </p>
+    </section>
 }
 else
 {
-    @foreach (var org in _orgs)
+    <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8;">
+        Exchange purposes belong to TEFCA, and count only in a trust domain that follows it. There, a subscriber's
+        certificates may only carry SANs for the exchange purposes recorded here; requests for any other are flagged
+        and cannot be approved. Withdrawing an exchange purpose lets you revoke every certificate of the subscriber
+        that carries it (reason privilegeWithdrawn); the CA publishes a new CRL. In a trust domain that does not
+        follow TEFCA a name is not read for an exchange purpose at all.
+    </FluentText>
+
+    @if (_message is not null)
     {
-        <FluentCard Style="margin-bottom: 1rem;">
-            <FluentText As="TextTag.H5" Block="true" Class="sg-typo-h5">@org.Name @(org.Enabled ? "" : "(disabled)")</FluentText>
+        <FluentCard Style="margin-bottom: 1rem; border-left: 4px solid var(--colorBrandBackground);">@_message</FluentCard>
+    }
 
-            @if (org.ExchangePurposes.Count == 0)
-            {
-                <p style="opacity: .8;">No exchange purposes authorized.</p>
-            }
-            else
-            {
-                <table style="width: 100%; margin: .5rem 0;">
-                    <thead><tr><th style="text-align: left;">Code</th><th style="text-align: left;">Approved by</th><th style="text-align: left;">Approved (UTC)</th><th></th></tr></thead>
-                    <tbody>
-                        @foreach (var xp in org.ExchangePurposes.OrderBy(x => x.Code))
-                        {
-                            <tr>
-                                <td><code>@xp.Code</code></td>
-                                <td>@xp.ApprovedBy</td>
-                                <td>@xp.ApprovedAt.ToString("u")</td>
-                                <td style="text-align: right;">
-                                    <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy"
-                                                  OnClick="@(() => Withdraw(org.Id, xp.Code))">Withdraw</FluentButton>
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            }
+    @if (_orgs is null)
+    {
+        <FluentSpinner />
+    }
+    else if (_orgs.Count == 0)
+    {
+        <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body">No subscriber organizations exist yet.</FluentText>
+    }
+    else
+    {
+        @foreach (var org in _orgs)
+        {
+            <FluentCard Style="margin-bottom: 1rem;">
+                <FluentText As="TextTag.H5" Block="true" Class="sg-typo-h5">@org.Name @(org.Enabled ? "" : "(disabled)")</FluentText>
 
-            <FluentStack HorizontalGap="6" VerticalAlignment="VerticalAlignment.Bottom" Style="margin-top: .5rem;">
-                @* Value and ValueChanged, not @bind-Value: the first draw can't name a field held in a dictionary. *@
-                <FluentTextInput Value="@_newCode.GetValueOrDefault(org.Id)" ValueChanged="@((string? code) => _newCode[org.Id] = code ?? "")"
-                                 Label="Authorize exchange purpose" Placeholder="T-TRTMNT" />
-                <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="@(() => Authorize(org.Id))">Authorize</FluentButton>
-            </FluentStack>
-
-            <FluentStack HorizontalGap="6" VerticalAlignment="VerticalAlignment.Bottom" Style="margin-top: .75rem;">
-                <FluentTextInput Value="@_revokeCode.GetValueOrDefault(org.Id)" ValueChanged="@((string? code) => _revokeCode[org.Id] = code ?? "")"
-                                 Label="Revoke certificates carrying" Placeholder="T-TRTMNT" />
-                <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => Find(org.Id))">Find certificates</FluentButton>
-            </FluentStack>
-
-            @if (_found.TryGetValue(org.Id, out var found))
-            {
-                @if (found.Requests.Count == 0)
+                @if (org.ExchangePurposes.Count == 0)
                 {
-                    <p style="opacity: .8;">No issued certificates of @org.Name carry @found.Code.</p>
+                    <p style="opacity: .8;">No exchange purposes authorized.</p>
                 }
                 else
                 {
-                    <ul>
-                        @foreach (var r in found.Requests)
-                        {
-                            <li><a href="@($"requests/{r.Id}")">#@r.Id</a> @RequestWording.Subject(r.SubjectDn), serial <code>@r.SerialNumber</code></li>
-                        }
-                    </ul>
-                    @if (AuthorizedCodes(org).Contains(found.Code))
-                    {
-                        <p style="color: #ff9800;">@org.Name is still authorized for @found.Code; withdraw it first unless these certificates must go regardless.</p>
-                    }
-                    <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy"
-                                  OnClick="@(() => Revoke(org.Id, found.Code))">Revoke @found.Requests.Count certificate(s)</FluentButton>
+                    <table style="width: 100%; margin: .5rem 0;">
+                        <thead><tr><th style="text-align: left;">Code</th><th style="text-align: left;">Approved by</th><th style="text-align: left;">Approved (UTC)</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var xp in org.ExchangePurposes.OrderBy(x => x.Code))
+                            {
+                                <tr>
+                                    <td><code>@xp.Code</code></td>
+                                    <td>@xp.ApprovedBy</td>
+                                    <td>@xp.ApprovedAt.ToString("u")</td>
+                                    <td style="text-align: right;">
+                                        <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy"
+                                                      OnClick="@(() => Withdraw(org.Id, xp.Code))">Withdraw</FluentButton>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
                 }
-            }
-        </FluentCard>
+
+                <FluentStack HorizontalGap="6" VerticalAlignment="VerticalAlignment.Bottom" Style="margin-top: .5rem;">
+                    @* Value and ValueChanged, not @bind-Value: the first draw can't name a field held in a dictionary. *@
+                    <FluentTextInput Value="@_newCode.GetValueOrDefault(org.Id)" ValueChanged="@((string? code) => _newCode[org.Id] = code ?? "")"
+                                     Label="Authorize exchange purpose" Placeholder="T-TRTMNT" />
+                    <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="@(() => Authorize(org.Id))">Authorize</FluentButton>
+                </FluentStack>
+
+                <FluentStack HorizontalGap="6" VerticalAlignment="VerticalAlignment.Bottom" Style="margin-top: .75rem;">
+                    <FluentTextInput Value="@_revokeCode.GetValueOrDefault(org.Id)" ValueChanged="@((string? code) => _revokeCode[org.Id] = code ?? "")"
+                                     Label="Revoke certificates carrying" Placeholder="T-TRTMNT" />
+                    <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => Find(org.Id))">Find certificates</FluentButton>
+                </FluentStack>
+
+                @if (_found.TryGetValue(org.Id, out var found))
+                {
+                    @if (found.Requests.Count == 0)
+                    {
+                        <p style="opacity: .8;">No issued certificates of @org.Name carry @found.Code.</p>
+                    }
+                    else
+                    {
+                        <ul>
+                            @foreach (var r in found.Requests)
+                            {
+                                <li><a href="@($"requests/{r.Id}")">#@r.Id</a> @RequestWording.Subject(r.SubjectDn), serial <code>@r.SerialNumber</code></li>
+                            }
+                        </ul>
+                        @if (AuthorizedCodes(org).Contains(found.Code))
+                        {
+                            <p style="color: #ff9800;">@org.Name is still authorized for @found.Code; withdraw it first unless these certificates must go regardless.</p>
+                        }
+                        <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy"
+                                      OnClick="@(() => Revoke(org.Id, found.Code))">Revoke @found.Requests.Count certificate(s)</FluentButton>
+                    }
+                }
+            </FluentCard>
+        }
     }
 }
 
 @code {
+    /// <summary>What the CA offers; null until it is read.</summary>
+    private CatalogResponse? _catalog;
     private List<Organization>? _orgs;
     private readonly Dictionary<int, string> _newCode = new();
     private readonly Dictionary<int, string> _revokeCode = new();
@@ -113,7 +140,11 @@ else
     private bool _busy;
     private string? _message;
 
-    protected override async Task OnInitializedAsync() => await Load();
+    protected override async Task OnInitializedAsync()
+    {
+        _catalog = await Catalog.GetCatalogAsync();
+        await Load();
+    }
 
     private async Task Load()
     {

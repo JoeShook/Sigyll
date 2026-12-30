@@ -20,6 +20,8 @@ namespace Sigyll.Portal.Services;
 public class CatalogService(CaApiClient ca, IMemoryCache cache, ILogger<CatalogService> logger)
 {
     private const string CacheKey = "ra-catalog";
+    private const string FollowsTefcaKey = "ra-catalog-follows-tefca";
+    private const string NoAnswerKey = "ra-catalog-no-answer";
     private static readonly TimeSpan Ttl = TimeSpan.FromMinutes(2);
 
     public async Task<CatalogResponse> GetCatalogAsync(CancellationToken ct = default)
@@ -31,6 +33,7 @@ public class CatalogService(CaApiClient ca, IMemoryCache cache, ILogger<CatalogS
         {
             var catalog = await ca.GetCatalogAsync(ct) ?? new CatalogResponse();
             cache.Set(CacheKey, catalog, Ttl);
+            cache.Set(FollowsTefcaKey, catalog.AnyFollowsTefca);
             return catalog;
         }
         catch (Exception ex)
@@ -41,5 +44,29 @@ public class CatalogService(CaApiClient ca, IMemoryCache cache, ILogger<CatalogS
         }
     }
 
-    public void Invalidate() => cache.Remove(CacheKey);
+    /// <summary>
+    /// Whether a trust domain follows TEFCA (<see cref="CatalogResponse.AnyFollowsTefca"/>), for the menu, which is
+    /// drawn with every page: a CA that does not answer holds a page up for two seconds at most and is not asked
+    /// again for the menu for half a minute. Meanwhile, and with no catalog to go by, the answer is what the CA last said.
+    /// </summary>
+    public async Task<bool> MenuShowsExchangePurposesAsync()
+    {
+        if (cache.TryGetValue(CacheKey, out CatalogResponse? cached) && cached is not null)
+            return cached.AnyFollowsTefca;
+
+        if (!cache.TryGetValue(NoAnswerKey, out _))
+        {
+            using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            var catalog = await GetCatalogAsync(patience.Token);
+            if (!catalog.IsEmpty) return catalog.AnyFollowsTefca;
+            cache.Set(NoAnswerKey, true, TimeSpan.FromSeconds(30));
+        }
+        return cache.TryGetValue(FollowsTefcaKey, out bool last) && last;
+    }
+
+    public void Invalidate()
+    {
+        cache.Remove(CacheKey);
+        cache.Remove(NoAnswerKey);
+    }
 }

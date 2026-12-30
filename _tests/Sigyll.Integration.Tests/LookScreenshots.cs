@@ -348,6 +348,22 @@ public class LookScreenshots
                         await page.EvaluateAsync("() => document.getElementById('trust-domain-profiles').scrollIntoView({ block: 'start' })");
                         await page.WaitForTimeoutAsync(500);
                         await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-profiles.png") });
+                        // Below those: the frameworks it adopted. The seeded trust domain follows TEFCA, with a query parameter named.
+                        await page.Locator("#trust-domain-frameworks .adopted-framework").First.WaitForAsync();
+                        await page.EvaluateAsync("() => document.getElementById('trust-domain-frameworks').scrollIntoView({ block: 'start' })");
+                        await page.WaitForTimeoutAsync(500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-frameworks.png") });
+                        // Asked to stop using it: the question comes up in the block, and nothing changes until Save.
+                        await page.Locator("#trust-domain-frameworks fluent-button", new() { HasText = "Stop using" }).First.ClickAsync();
+                        await page.Locator("#framework-stop-confirm").WaitForAsync();
+                        await page.WaitForTimeoutAsync(300);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-frameworks-stop.png") });
+                        // Stopped: the short empty state, and the control to add a framework.
+                        await page.Locator("#framework-stop-yes").ClickAsync();
+                        await page.Locator("#no-frameworks").WaitForAsync();
+                        await page.EvaluateAsync("() => document.getElementById('trust-domain-frameworks').scrollIntoView({ block: 'start' })");
+                        await page.WaitForTimeoutAsync(300);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-frameworks-none.png") });
                         // And below those: the recipes it offers. The seeded one is ticked.
                         await page.Locator("#trust-domain-recipes").WaitForAsync();
                         await page.EvaluateAsync("() => document.getElementById('trust-domain-recipes').scrollIntoView({ block: 'start' })");
@@ -597,7 +613,16 @@ public class LookScreenshots
         var lakeside = new TrustDomain
         {
             Name = "Lakeside Health",
-            BaseUrls = [new TrustDomainBaseUrl { Url = "http://crl.lakeside.test", SortOrder = 0 }]
+            BaseUrls = [new TrustDomainBaseUrl { Url = "http://crl.lakeside.test", SortOrder = 0 }],
+            // It follows TEFCA, so the editor's Frameworks section has a block with a setting to show.
+            Frameworks =
+            [
+                new TrustDomainFramework
+                {
+                    FrameworkId = "tefca", Settings = """{"exchangePurposeQueryParameter":"purpose"}""",
+                    AdoptedAt = now.UtcDateTime.AddDays(-40), AdoptedBy = "admin@lakeside.test",
+                },
+            ],
         };
         var root = Ca(lakeside, null, "Lakeside Health Root CA", rootCert, withKey: true);
         var intermediate = Ca(lakeside, root, "Lakeside Health Issuing CA 1", intCert, withKey: true);

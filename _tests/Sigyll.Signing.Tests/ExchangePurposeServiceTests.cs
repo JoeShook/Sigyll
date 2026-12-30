@@ -39,9 +39,23 @@ public class ExchangePurposeServiceTests
         var db = new PortalDbContext(_options);
         var client = new CaApiClient(new HttpClient(_ca) { BaseAddress = new Uri("https://ca.test") },
             Options.Create(new PortalOptions()));
+        var catalog = new CatalogService(client, new Microsoft.Extensions.Caching.Memory.MemoryCache(
+            new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()), NullLogger<CatalogService>.Instance);
         return (new ExchangePurposeService(db, client, new PortalAuditTrail(_options),
-            Options.Create(new ExchangePurposeSanOptions()), NullLogger<ExchangePurposeService>.Instance), db);
+            catalog, NullLogger<ExchangePurposeService>.Instance), db);
     }
+
+    /// <summary>A trust domain that adopted TEFCA, and one that adopted nothing.</summary>
+    private const string TefcaDomain = "td_tefca";
+    private const string PlainDomain = "td_plain";
+    private static readonly TefcaFrameworkSettings Tefca = new();
+
+    private static CatalogFramework TefcaWith(string? queryParameter) => new()
+    {
+        Id = TefcaFrameworkSettings.FrameworkId,
+        Settings = JsonSerializer.SerializeToElement(
+            new TefcaFrameworkSettings { ExchangePurposeQueryParameter = queryParameter }, TefcaFrameworkSettings.Json),
+    };
 
     private async Task<int> SeedOrgAsync(string name = "Example Clinic")
     {
@@ -101,15 +115,13 @@ public class ExchangePurposeServiceTests
             new() { Type = "Uri", Value = "urn:oid:1.2.3#T-PYMNT" },
             new() { Type = "Uri", Value = "https://fhir.example.org/r4" },
         };
-        var (service, _) = Create();
-
-        var check = service.Check(sans, new HashSet<string> { "T-TRTMNT" });
+        var check = ExchangePurposeService.Check(sans, new HashSet<string> { "T-TRTMNT" }, Tefca);
         check.Unauthorized.ShouldBe(["T-PYMNT"]);
         check.Passes.ShouldBeFalse();
 
-        var ambiguous = service.Check(
+        var ambiguous = ExchangePurposeService.Check(
             [new ApiSanEntry { Type = "Uri", Value = "https://fhir.example.org/T-PYMNT#T-TRTMNT" }],
-            new HashSet<string> { "T-TRTMNT", "T-PYMNT" });
+            new HashSet<string> { "T-TRTMNT", "T-PYMNT" }, Tefca);
         ambiguous.Unauthorized.ShouldBeEmpty();
         ambiguous.AmbiguousSans.ShouldBe(["https://fhir.example.org/T-PYMNT#T-TRTMNT"]);
         ambiguous.Passes.ShouldBeFalse();
@@ -119,14 +131,65 @@ public class ExchangePurposeServiceTests
     [Fact]
     public void Check_ReadsASanAsTheCertificateWillCarryIt()
     {
-        var (service, _) = Create();
-
-        var check = service.Check(
+        var check = ExchangePurposeService.Check(
             [new ApiSanEntry { Type = "Uri", Value = "https://fhir.example.org/r4/T-PYMNT " }],
-            new HashSet<string> { "T-TRTMNT" });
+            new HashSet<string> { "T-TRTMNT" }, Tefca);
 
         check.Passes.ShouldBeFalse();
         check.Unauthorized.ShouldBe(["T-PYMNT"]);
+    }
+
+    [Fact]
+    public void Check_ChecksNothing_WhereTheTrustDomainHasNotAdoptedTefca()
+    {
+        var check = ExchangePurposeService.Check(
+            [
+                new ApiSanEntry { Type = "Uri", Value = "urn:oid:1.2.3#T-PYMNT" },
+                new ApiSanEntry { Type = "Uri", Value = "https://fhir.example.org/T-PYMNT#T-TRTMNT" },
+            ],
+            new HashSet<string>(), tefca: null);
+
+        check.Passes.ShouldBeTrue();
+        check.Describe().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task CheckAsync_ReadsTheQueryParameter_OnlyWhereTheTrustDomainsSettingsNameIt()
+    {
+        var orgId = await SeedOrgAsync();
+        _ca.Catalog.TrustDomains.Add(new CatalogTrustDomain { Id = "td_query", Name = "Query", Enabled = true, Frameworks = [TefcaWith("purpose")] });
+        var (service, _) = Create();
+        List<ApiSanEntry> sans = [new() { Type = "Uri", Value = "https://fhir.example.org/r4?purpose=T-PYMNT" }];
+
+        (await service.CheckAsync(sans, orgId, "td_query")).Unauthorized.ShouldBe(["T-PYMNT"]);
+        (await service.CheckAsync(sans, orgId, TefcaDomain)).Passes.ShouldBeTrue();
+        (await service.CheckAsync(sans, orgId, PlainDomain)).Passes.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task CheckAsync_ChecksNothing_InATrustDomainThatHasNotAdoptedTefca()
+    {
+        var orgId = await SeedOrgAsync();
+        var (service, _) = Create();
+        List<ApiSanEntry> sans = [new() { Type = "Uri", Value = "urn:oid:1.2.3#T-PYMNT" }];
+
+        (await service.CheckAsync(sans, orgId, TefcaDomain)).Unauthorized.ShouldBe(["T-PYMNT"]);
+        (await service.CheckAsync(sans, orgId, PlainDomain)).Passes.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task FindIssuedCarrying_LeavesOutACertificateFromATrustDomainThatHasNotAdoptedTefca()
+    {
+        var orgId = await SeedOrgAsync();
+        var inTefca = await SeedIssuedAsync(orgId, "urn:oid:1.2.3#T-TRTMNT");
+        await SeedIssuedAsync(orgId, "urn:oid:1.2.3#T-TRTMNT", PlainDomain);
+        // One whose trust domain the catalogue no longer lists is still found; the CA has the last word on it.
+        var unlisted = await SeedIssuedAsync(orgId, "urn:oid:1.2.3#T-TRTMNT", "td_gone");
+
+        var (service, _) = Create();
+        var found = await service.FindIssuedCarryingAsync(orgId, "T-TRTMNT");
+
+        found.Select(r => r.Id).ShouldBe([inTefca.Id, unlisted.Id]);
     }
 
     [Fact]
@@ -175,7 +238,7 @@ public class ExchangePurposeServiceTests
         (await check.AuditEvents.SingleAsync()).Succeeded.ShouldBeFalse();
     }
 
-    private async Task<(int Id, string Serial)> SeedIssuedAsync(int orgId, string sanUri)
+    private async Task<(int Id, string Serial)> SeedIssuedAsync(int orgId, string sanUri, string trustDomainId = TefcaDomain)
     {
         using var rsa = RSA.Create(2048);
         var req = new System.Security.Cryptography.X509Certificates.CertificateRequest(
@@ -190,6 +253,7 @@ public class ExchangePurposeServiceTests
         {
             RequesterId = "user",
             OrganizationId = orgId,
+            TrustDomainId = trustDomainId,
             TrustDomainName = "TEFCA",
             ProfileName = "Client",
             SubjectDn = "CN=client",
@@ -210,8 +274,20 @@ public class ExchangePurposeServiceTests
 
         public RevocationApiRequest? Received { get; private set; }
 
+        /// <summary>What the CA's catalogue says: one trust domain that adopted TEFCA with no settings, and one that adopted nothing.</summary>
+        public CatalogResponse Catalog { get; } = new()
+        {
+            TrustDomains =
+            [
+                new CatalogTrustDomain { Id = TefcaDomain, Name = "TEFCA", Enabled = true, Frameworks = [TefcaWith(null)] },
+                new CatalogTrustDomain { Id = PlainDomain, Name = "Plain", Enabled = true },
+            ],
+        };
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (request.Method == HttpMethod.Get)
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(Catalog) };
             Received = await request.Content!.ReadFromJsonAsync<RevocationApiRequest>(ct);
             var result = Respond(Received!);
             return new HttpResponseMessage(result.Success ? HttpStatusCode.OK : HttpStatusCode.BadRequest)

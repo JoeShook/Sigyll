@@ -1,0 +1,272 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+   See LICENSE in the project root for license information. *@
+
+@* The trust frameworks a trust domain adopted, each as its own block with its settings and a way to stop using it,
+   and a control to add one of the others. It sits in the Edit dialog of TrustDomainEditor, which asks Problem before
+   it saves anything and calls SaveAsync when the operator saves. It starts from the trust domain's own list each
+   time the dialog opens, so changes that were not saved are gone the next time.
+
+   A framework's settings are drawn here, by its settings type: a new framework with settings adds its fields to the
+   switch in the block below. One with no settings needs nothing here. *@
+
+@using Sigyll.Common.Services.Frameworks
+@using Sigyll.Contracts
+@inject TrustDomainService TrustDomains
+@inject OperatorAccess Access
+
+<div id="trust-domain-frameworks" style="margin-top: 0.75rem;">
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Frameworks</FluentText>
+    <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">
+        A framework is the set of rules of one community, such as TEFCA. Its rules hold only in the trust domains
+        that adopt it.
+    </div>
+    @if (rows.Count == 0)
+    {
+        <div id="no-frameworks" style="font-size: 0.85rem; opacity: 0.7; margin-top: 0.5rem;">
+            This trust domain follows no framework. Only the rules every trust domain has apply.
+        </div>
+    }
+    @foreach (var row in rows)
+    {
+        var adopted = row;
+        <div class="adopted-framework" id="@($"framework-{adopted.FrameworkId}")" data-framework="@adopted.FrameworkId"
+             style="margin-top: 0.5rem; padding: 0.5rem; border: 1px solid var(--colorNeutralStroke1); border-radius: 4px;">
+            @* The name and when it was adopted wrap between themselves on a phone; the button stays on the first line.
+               Its baseline is its lower edge, so the text is put level with the button's by the space above it. *@
+            <div style="display: flex; align-items: flex-start; gap: 0.5rem;">
+                <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; margin-right: auto; min-width: 0; padding-top: 6px; overflow-wrap: anywhere;">
+                    <strong>@(adopted.Framework?.Name ?? adopted.FrameworkId)</strong>
+                    <span style="font-size: 0.8rem; opacity: 0.7;">@AdoptedLine(adopted)</span>
+                </div>
+                @if (Access.CanAdminister && confirmStop != adopted)
+                {
+                    <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small" Style="flex-shrink: 0;"
+                                  Title="@($"Stop using {adopted.Framework?.Name ?? adopted.FrameworkId} in this trust domain")"
+                                  OnClick="@(() => AskToStop(adopted))">Stop using</FluentButton>
+                }
+            </div>
+            @if (adopted.Framework is null)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">
+                    This Sigyll does not know this framework; a newer Sigyll may have set it. Nothing is issued in
+                    this trust domain while it is adopted.
+                </FluentMessageBar>
+            }
+            else
+            {
+                <div style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;">@adopted.Framework.Description</div>
+                @if (adopted.Settings is TefcaFrameworkSettings tefca)
+                {
+                    <FluentTextInput Id="tefca-query-parameter" Value="@tefca.ExchangePurposeQueryParameter"
+                                     ValueChanged="@((string? value) => tefca.ExchangePurposeQueryParameter = value)"
+                                     Label="Query parameter that can carry an exchange purpose" Placeholder="Not set"
+                                     MaxLength="@TefcaFramework.MaxQueryParameterLength" ReadOnly="@(!Access.CanAdminister)"
+                                     Style="width: 100%; margin-top: 0.5rem;" />
+                    <div id="tefca-query-parameter-example" style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem; overflow-wrap: anywhere;">
+                        @if (string.IsNullOrWhiteSpace(tefca.ExchangePurposeQueryParameter))
+                        {
+                            <text>
+                                Optional. Not set, a purpose is read from the end of a name's path
+                                (<code>https://example.org/fhir/T-TRTMNT</code>) or its fragment
+                                (<code>https://example.org/fhir#T-TRTMNT</code>) only.
+                            </text>
+                        }
+                        else
+                        {
+                            <text>
+                                A purpose is then also read from that parameter, with the name spelled exactly so:
+                                <code>https://example.org/fhir?@(tefca.ExchangePurposeQueryParameter.Trim())=T-TRTMNT</code>
+                            </text>
+                        }
+                    </div>
+                }
+                @if (adopted.Unreadable is not null)
+                {
+                    <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.5rem;">
+                        @adopted.Unreadable Nothing is issued in this trust domain until they are put right: the
+                        settings shown are new ones, and saving replaces the ones that cannot be read.
+                    </FluentMessageBar>
+                }
+                @if (SettingsProblem(adopted) is { } wrong)
+                {
+                    <FluentMessageBar Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">@wrong</FluentMessageBar>
+                }
+            }
+            @if (confirmStop == adopted)
+            {
+                <FluentMessageBar Id="framework-stop-confirm" Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.5rem;">
+                    Stop using @(adopted.Framework?.Name ?? adopted.FrameworkId) here? Its rules will no longer hold for
+                    certificates issued in this trust domain, and its settings here are thrown away. Nothing changes
+                    until you save.
+                    @* The two answers on a line of their own, so they stay together at any width. *@
+                    <div style="display: flex; gap: 0.5rem; margin-top: 0.4rem;">
+                        <FluentButton Id="framework-stop-yes" Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
+                                      OnClick="@(() => Stop(adopted))">Stop using it</FluentButton>
+                        <FluentButton Appearance="ButtonAppearance.Subtle" Size="ButtonSize.Small"
+                                      OnClick="@(() => confirmStop = null)">Keep it</FluentButton>
+                    </div>
+                </FluentMessageBar>
+            }
+        </div>
+    }
+    @if (Access.CanAdminister && NotAdopted is { Count: > 0 } choices)
+    {
+        <FluentStack Orientation="Orientation.Horizontal" Style="gap: 0.5rem; align-items: end; margin-top: 0.5rem;">
+            <FluentSelect Id="framework-to-add" TOption="TrustFramework" TValue="TrustFramework" Items="@choices"
+                          Label="Add a framework" OptionText="@(f => f.Name)" Value="@(ToAdd(choices))"
+                          ValueChanged="@((TrustFramework? value) => toAdd = value)" Style="flex: 1; min-width: 0;" />
+            <FluentButton Id="framework-add" Appearance="ButtonAppearance.Outline"
+                          IconStart="@(new Icons.Regular.Size16.Add())"
+                          OnClick="@(() => Add(ToAdd(choices)))">Add</FluentButton>
+        </FluentStack>
+    }
+    @if (error != null)
+    {
+        <FluentMessageBar Id="framework-error" Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">@error</FluentMessageBar>
+    }
+</div>
+
+@code {
+    /// <summary>The trust domain whose frameworks are shown.</summary>
+    [Parameter] public int TrustDomainId { get; set; }
+
+    /// <summary>Whether the dialog this sits in is open. The list starts again from <see cref="Adopted"/> each time it opens.</summary>
+    [Parameter] public bool Open { get; set; }
+
+    /// <summary>The frameworks the trust domain adopted, as it was read for the dialog.</summary>
+    [Parameter] public IReadOnlyList<AdoptedFrameworkViewModel> Adopted { get; set; } = [];
+
+    private sealed class Row
+    {
+        public required string FrameworkId { get; init; }
+
+        /// <summary>Null for a framework this Sigyll does not know.</summary>
+        public TrustFramework? Framework { get; init; }
+
+        /// <summary>Null for one added in the dialog and not saved yet.</summary>
+        public AdoptedFrameworkViewModel? Saved { get; init; }
+
+        /// <summary>The settings as edited; null where the framework is not known.</summary>
+        public object? Settings { get; init; }
+
+        /// <summary>Why the saved settings could not be read; <see cref="Settings"/> are then new ones.</summary>
+        public string? Unreadable { get; init; }
+    }
+
+    private List<Row> rows = [];
+
+    /// <summary>What the trust domain has, as last read or saved.</summary>
+    private IReadOnlyList<AdoptedFrameworkViewModel> held = [];
+    private Row? confirmStop;
+    private TrustFramework? toAdd;
+    private string? error;
+    private int? shownFor;
+
+    protected override void OnParametersSet()
+    {
+        if (!Open)
+        {
+            shownFor = null;
+            return;
+        }
+        if (shownFor == TrustDomainId) return;
+
+        shownFor = TrustDomainId;
+        Show(Adopted);
+    }
+
+    /// <summary>Starts from what the trust domain has.</summary>
+    private void Show(IReadOnlyList<AdoptedFrameworkViewModel> adopted)
+    {
+        held = adopted;
+        confirmStop = null;
+        toAdd = null;
+        error = null;
+        rows = adopted.Select(saved =>
+        {
+            var framework = TrustFrameworks.Find(saved.FrameworkId);
+            var read = framework?.ReadSettings(saved.Settings);
+            return new Row
+            {
+                FrameworkId = saved.FrameworkId, Framework = framework, Saved = saved,
+                Settings = read?.Settings ?? framework?.ReadSettings(null).Settings, Unreadable = read?.Error,
+            };
+        }).ToList();
+    }
+
+    /// <summary>The frameworks this trust domain could still adopt, in the registry's order.</summary>
+    private List<TrustFramework> NotAdopted =>
+        TrustFrameworks.All.Where(f => rows.All(r => r.FrameworkId != f.Id)).ToList();
+
+    private TrustFramework ToAdd(List<TrustFramework> choices) =>
+        toAdd is not null && choices.Contains(toAdd) ? toAdd : choices[0];
+
+    private static string AdoptedLine(Row row) => row.Saved is { } saved
+        ? $"Adopted {saved.AdoptedAt:yyyy-MM-dd} by {saved.AdoptedBy}"
+        : "Adopted when you save";
+
+    /// <summary>The settings as the framework would keep them, or what is wrong with them.</summary>
+    private static FrameworkSettingsReading? Read(Row row) =>
+        row is { Framework: { } framework, Settings: { } settings } ? framework.CheckSettings(settings) : null;
+
+    private static string? SettingsProblem(Row row) => Read(row)?.Error;
+
+    private void Add(TrustFramework framework)
+    {
+        error = null;
+        var followed = rows.Select(r => r.Framework).OfType<TrustFramework>();
+        if (TrustFrameworks.Conflict(framework, followed) is { } other)
+        {
+            error = TrustFrameworks.ConflictMessage(framework, other);
+            return;
+        }
+        rows.Add(new Row { FrameworkId = framework.Id, Framework = framework, Settings = framework.ReadSettings(null).Settings });
+        toAdd = null;
+    }
+
+    private void AskToStop(Row row)
+    {
+        // One that was only added in this dialog has nothing to lose.
+        if (row.Saved is null) Stop(row);
+        else confirmStop = row;
+    }
+
+    private void Stop(Row row)
+    {
+        rows.Remove(row);
+        confirmStop = null;
+        error = null;
+    }
+
+    /// <summary>What stops the frameworks from being saved as they are shown, or null. Shown in the section too.</summary>
+    public string? Problem() => rows.Select(SettingsProblem).FirstOrDefault(p => p is not null);
+
+    /// <summary>
+    /// Saves the frameworks as they are shown, all of it or none. False when the CA refused; why is then shown in
+    /// the section. Nothing is asked of the CA when nothing was changed here.
+    /// </summary>
+    public async Task<bool> SaveAsync()
+    {
+        error = null;
+        if (!Changed) return true;
+        try
+        {
+            // One that is not known has no settings here to send; the CA leaves it as it is.
+            Show(await TrustDomains.SetFrameworksAsync(TrustDomainId,
+                rows.Select(r => new WantedFramework(r.FrameworkId, Read(r)?.Json)).ToList(), seen: held));
+            return true;
+        }
+        catch (InvalidOperationException ex)
+        {
+            error = ex.Message;
+            StateHasChanged();
+            return false;
+        }
+    }
+
+    /// <summary>Whether what is shown differs from what the trust domain has. Settings that could not be read are replaced, which is a change.</summary>
+    private bool Changed => rows.Count != held.Count || rows.Any(r =>
+        r.Saved is null || r.Unreadable is not null
+        || r.Framework is { } framework && framework.ReadSettings(r.Saved.Settings).Json != Read(r)!.Json);
+}

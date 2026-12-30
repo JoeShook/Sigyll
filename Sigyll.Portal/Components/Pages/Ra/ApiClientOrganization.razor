@@ -23,7 +23,8 @@
         else
         {
             <p class="panel-empty" data-testid="api-client-organization-none">
-                None. A name that carries an exchange purpose (such as T-TRTMNT) is refused for this app.
+                None. In a trust domain that follows TEFCA, a name that carries an exchange purpose (such as
+                T-TRTMNT) is refused for this app.
             </p>
         }
         <FluentButton Appearance="ButtonAppearance.Subtle" OnClick="@Open" data-testid="api-client-organization-edit"
@@ -33,7 +34,7 @@
     {
         <p class="key-dates" style="margin: 0 0 .5rem;">
             The app may then ask for names that carry the exchange purposes the organization is authorized for, in a
-            trust domain that uses them. Organizations and their exchange purposes are set on their own pages.
+            trust domain that follows TEFCA. Organizations and their exchange purposes are set on their own pages.
         </p>
         @if (_organizations is null)
         {

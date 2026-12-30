@@ -155,27 +155,12 @@ public class StaffTests(PortalApp app)
                 .CertificateRequests.Where(r => r.Id == requestId).ExecuteDeleteAsync();
         }
 
-        // Exchange Purposes opens too when there is an organization to list, with a box for it.
-        var organization = new Organization { Name = $"Clinic {Guid.NewGuid():N}" };
-        using (var scope = app.Factory.Services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
-            db.Organizations.Add(organization);
-            await db.SaveChangesAsync();
-        }
-        try
-        {
-            var purposes = await Browser.GetAsync(browser, "/ra/exchange-purposes");
-            purposes.Status.ShouldBe(HttpStatusCode.OK);
-            purposes.Html.ShouldContain(organization.Name);
-            purposes.Html.ShouldContain("Authorize exchange purpose");
-        }
-        finally
-        {
-            using var scope = app.Factory.Services.CreateScope();
-            await scope.ServiceProvider.GetRequiredService<PortalDbContext>()
-                .Organizations.Where(o => o.Id == organization.Id).ExecuteDeleteAsync();
-        }
+        // Exchange Purposes opens too. No CA answers this portal, so it can't say whether TEFCA is followed.
+        // What it shows with a CA is in OrganizationTests.
+        var purposes = await Browser.GetAsync(browser, "/ra/exchange-purposes");
+        purposes.Status.ShouldBe(HttpStatusCode.OK);
+        purposes.Html.ShouldContain("data-testid=\"exchange-purposes-no-catalog\"");
+        purposes.Html.ShouldNotContain("No trust domain follows TEFCA");
 
         var staff = await Browser.GetAsync(browser, "/ra/staff");
         staff.Url.AbsolutePath.ShouldNotBe("/ra/staff");

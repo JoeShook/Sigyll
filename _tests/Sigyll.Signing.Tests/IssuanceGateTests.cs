@@ -11,6 +11,7 @@ using System.Formats.Asn1;
 using System.Security.Cryptography.X509Certificates;
 using Shouldly;
 using Sigyll.Common.Data.Entities;
+using Sigyll.Common.Services.Frameworks;
 using Sigyll.Common.Services.Issuance;
 using Sigyll.Common.ViewModels;
 
@@ -62,12 +63,14 @@ public class IssuanceGateTests
         new() { Route = route, Requester = "someone", Names = names, Purposes = purposes };
 
     private static IssuanceFacts Facts(
-        IssuanceEvidence evidence, IReadOnlyList<SanEntry>? names = null, bool enabled = true, bool usesPurposes = false,
+        IssuanceEvidence evidence, IReadOnlyList<SanEntry>? names = null, bool enabled = true, bool tefca = false,
         DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null, string? queryParameter = null,
-        X500DistinguishedName? subject = null, bool autoIssue = true, bool raApproval = false) => new()
+        X500DistinguishedName? subject = null, bool autoIssue = true, bool raApproval = false,
+        AdoptedFrameworks? frameworks = null) => new()
     {
         Evidence = evidence,
-        TrustDomain = new TrustDomain { Name = "Labs", Enabled = enabled, UsesExchangePurposes = usesPurposes },
+        TrustDomain = new TrustDomain { Name = "Labs", Enabled = enabled },
+        Frameworks = frameworks ?? (tefca ? Tefca(queryParameter) : AdoptedFrameworks.None),
         Profile = new CertificateProfile
         {
             Name = "Client", CertificateType = CertificateType.EndEntityClient, ValidityDays = 90,
@@ -77,8 +80,14 @@ public class IssuanceGateTests
         Subject = subject ?? new X500DistinguishedName(""),
         NotBefore = notBefore ?? Now,
         NotAfter = notAfter ?? Now.AddDays(90),
-        ExchangePurposeQueryParameter = queryParameter,
     };
+
+    /// <summary>What a trust domain that adopted TEFCA, with this query parameter set, tells the gate.</summary>
+    private static AdoptedFrameworks Tefca(string? queryParameter = null) => AdoptedFrameworks.From(
+    [
+        (TefcaFramework.FrameworkId,
+            TefcaFramework.Write(new Sigyll.Contracts.TefcaFrameworkSettings { ExchangePurposeQueryParameter = queryParameter })),
+    ]);
 
     private static void ShouldBeRefusedBy(IssuanceFacts facts, string ruleId, string why)
     {
@@ -96,9 +105,27 @@ public class IssuanceGateTests
         IssuanceGate.Rules.Select(r => r.Id).ShouldBe(
         [
             "evidence-fits-route", "requester-named", "trust-domain-enabled", "validity-within-profile",
-            "review-honoured", "names-validated", "subject-vouched-for", "exchange-purposes",
+            "review-honoured", "names-validated", "subject-vouched-for", "frameworks-understood",
         ]);
         IssuanceGate.Rules.ShouldAllBe(r => r.Says.Length > 0);
+    }
+
+    [Fact]
+    public void EveryRuleThereIs_IsTheGatesOwn_ThenEachFrameworks()
+    {
+        IssuanceGate.AllRules.Select(r => r.Id).ShouldBe([.. IssuanceGate.Rules.Select(r => r.Id), "exchange-purposes"]);
+        IssuanceGate.AllRules.Select(r => r.Id).ShouldBeUnique();
+        IssuanceGate.AllRules.ShouldAllBe(r => r.Says.Length > 0);
+    }
+
+    [Fact]
+    public void AnOrderPassesTheGatesOwnRules_ThenTheRulesOfTheFrameworksItsTrustDomainAdopted_AndNoOthers()
+    {
+        var joe = IssuanceEvidence.ByOperator("joe");
+
+        IssuanceGate.RulesFor(Facts(joe)).Select(r => r.Id).ShouldBe(IssuanceGate.Rules.Select(r => r.Id));
+        IssuanceGate.RulesFor(Facts(joe, tefca: true)).Select(r => r.Id)
+            .ShouldBe([.. IssuanceGate.Rules.Select(r => r.Id), "exchange-purposes"]);
     }
 
     [Fact]
@@ -390,45 +417,75 @@ public class IssuanceGateTests
     // ---- exchange-purposes ----
 
     [Fact]
-    public void WhereTheTrustDomainUsesNoExchangePurposes_NoOneGetsANameWithOne()
-    {
-        foreach (var evidence in WithAnyName(Purpose))
-        {
-            ShouldBeRefusedBy(Facts(evidence, [Uri(PurposeUri)], usesPurposes: false), "exchange-purposes",
-                "Trust Domain 'Labs' does not use exchange purposes, so a name may not carry one: T-TRTMNT.");
-            IssuanceGate.Refusal(Facts(evidence, [Uri("https://fhir.example.test/r4")], usesPurposes: false)).ShouldBeNull(evidence.Describe());
-        }
-    }
-
-    [Fact]
-    public void WhereItDoes_ASubscriberGetsOnlyTheCodesItIsAuthorizedFor()
-    {
-        foreach (var evidence in WithAnyName(Purpose))
-            IssuanceGate.Refusal(Facts(evidence, [Uri(PurposeUri)], usesPurposes: true)).ShouldBeNull(evidence.Describe());
-
-        foreach (var evidence in WithAnyName("T-PYMNT", "not a code").Where(e => e.Purposes is PurposeAuthority.Subscriber))
-            ShouldBeRefusedBy(Facts(evidence, [Uri("urn:oid:1.2.3#T-PYMNT"), Uri(PurposeUri), Uri("urn:oid:1.2.3#T-IAS")], usesPurposes: true),
-                "exchange-purposes", "The subscriber is not authorized for exchange purpose(s): T-IAS, T-TRTMNT");
-    }
-
-    [Fact]
-    public void ANameWithConflictingPurposes_IsRefused_WhoeverAsks_AndWhateverTheTrustDomainUses()
+    public void WhereTheTrustDomainHasNotAdoptedTefca_ANameIsNotReadForAnExchangePurpose()
     {
         const string conflicting = "https://fhir.example.test/T-PYMNT#T-TRTMNT";
-        foreach (var used in new[] { true, false })
-            foreach (var evidence in WithAnyName(Purpose, "T-PYMNT"))
-                ShouldBeRefusedBy(Facts(evidence, [Uri(conflicting)], usesPurposes: used), "exchange-purposes",
-                    $"SAN(s) carry conflicting exchange purposes: {conflicting}");
+        // Nobody here is authorized for anything, and the names carry a purpose, two that conflict, and none.
+        foreach (var evidence in WithAnyName())
+            foreach (var name in new[] { PurposeUri, conflicting, "https://fhir.example.test/r4" })
+                IssuanceGate.Refusal(Facts(evidence, [Uri(name)])).ShouldBeNull($"{evidence.Describe()}; {name}");
     }
 
     [Fact]
-    public void ThePurposeInAQueryParameter_IsReadOnlyWhenTheParameterIsConfigured()
+    public void WhereItHas_ASubscriberGetsOnlyTheCodesItIsAuthorizedFor()
     {
-        var joe = IssuanceEvidence.ByOperator("joe");
+        foreach (var evidence in WithAnyName(Purpose))
+            IssuanceGate.Refusal(Facts(evidence, [Uri(PurposeUri)], tefca: true)).ShouldBeNull(evidence.Describe());
+
+        foreach (var evidence in WithAnyName("T-PYMNT", "not a code").Where(e => e.Purposes is PurposeAuthority.Subscriber))
+            ShouldBeRefusedBy(Facts(evidence, [Uri("urn:oid:1.2.3#T-PYMNT"), Uri(PurposeUri), Uri("urn:oid:1.2.3#T-IAS")], tefca: true),
+                "exchange-purposes", "The subscriber is not authorized for exchange purpose(s): T-IAS, T-TRTMNT");
+
+        // An operator's own order is the operator's decision.
+        IssuanceGate.Refusal(Facts(IssuanceEvidence.ByOperator("joe"), [Uri(PurposeUri)], tefca: true)).ShouldBeNull();
+    }
+
+    [Fact]
+    public void WhereItHas_ANameWithConflictingPurposes_IsRefused_WhoeverAsks()
+    {
+        const string conflicting = "https://fhir.example.test/T-PYMNT#T-TRTMNT";
+        foreach (var evidence in WithAnyName(Purpose, "T-PYMNT"))
+            ShouldBeRefusedBy(Facts(evidence, [Uri(conflicting)], tefca: true), "exchange-purposes",
+                $"SAN(s) carry conflicting exchange purposes: {conflicting}");
+    }
+
+    [Fact]
+    public void ThePurposeInAQueryParameter_IsReadOnlyWhenTheTrustDomainsTefcaSettingsNameTheParameter()
+    {
+        var client = Evidence(IssuanceRoute.ApiOrder, new NameAuthority.StaffGrant("client-1"), new PurposeAuthority.Subscriber([]));
         SanEntry[] names = [Uri("https://fhir.example.test/r4?xp=T-TRTMNT")];
-        IssuanceGate.Refusal(Facts(joe, names)).ShouldBeNull();
-        IssuanceGate.Refusal(Facts(joe, names, queryParameter: "other")).ShouldBeNull();
-        IssuanceGate.Refusal(Facts(joe, names, queryParameter: "xp")).ShouldNotBeNull().Rule.Id.ShouldBe("exchange-purposes");
+        IssuanceGate.Refusal(Facts(client, names)).ShouldBeNull();
+        IssuanceGate.Refusal(Facts(client, names, tefca: true)).ShouldBeNull();
+        IssuanceGate.Refusal(Facts(client, names, tefca: true, queryParameter: "other")).ShouldBeNull();
+        ShouldBeRefusedBy(Facts(client, names, tefca: true, queryParameter: "xp"), "exchange-purposes",
+            "The subscriber is not authorized for exchange purpose(s): T-TRTMNT");
+    }
+
+    // ---- frameworks-understood ----
+
+    [Fact]
+    public void AnAdoptedFrameworkThisSigyllDoesNotKnow_RefusesEveryOrder_NotJustTheOnesItsRulesWouldTouch()
+    {
+        var adopted = AdoptedFrameworks.From([(TefcaFramework.FrameworkId, "{}"), ("from-a-newer-sigyll", "{}")]);
+        adopted.Known.Select(a => a.Framework.Id).ShouldBe(["tefca"]);
+
+        foreach (var evidence in WithAnyName(Purpose))
+            ShouldBeRefusedBy(Facts(evidence, [Uri("https://fhir.example.test/r4")], frameworks: adopted), "frameworks-understood",
+                "Trust Domain 'Labs' cannot issue: It adopted a framework this Sigyll does not know ('from-a-newer-sigyll'); " +
+                "a newer Sigyll may have set it. An Admin can put it right under Frameworks in the trust domain's editor.");
+    }
+
+    [Theory]
+    [InlineData("""{"exchangePurposeQueryParameter":"a b"}""")]
+    [InlineData("""{"aSettingFromANewerSigyll":true}""")]
+    [InlineData("not json")]
+    public void AnAdoptedFrameworkWhoseSettingsCannotBeRead_RefusesEveryOrder(string settings)
+    {
+        var adopted = AdoptedFrameworks.From([(TefcaFramework.FrameworkId, settings)]);
+        adopted.Known.ShouldBeEmpty();
+
+        IssuanceGate.Refusal(Facts(IssuanceEvidence.ByOperator("joe"), [Uri("https://fhir.example.test/r4")], frameworks: adopted))
+            .ShouldNotBeNull().Rule.Id.ShouldBe("frameworks-understood");
     }
 
     // ---- the audit line ----

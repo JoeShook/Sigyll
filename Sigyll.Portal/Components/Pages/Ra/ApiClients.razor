@@ -162,7 +162,12 @@ else
 
             <ApiClientNameRule @key="client.Id" Client="client" Saved="NameRuleSaved" />
 
-            <ApiClientOrganization @key="@($"organization-{client.Id}")" Client="client" Saved="NameRuleSaved" />
+            @* The organization decides only which exchange purposes the app is authorized for, so it is asked for
+               only while a trust domain follows TEFCA. What was chosen before stays. *@
+            @if (_catalog.AnyFollowsTefca)
+            {
+                <ApiClientOrganization @key="@($"organization-{client.Id}")" Client="client" Saved="NameRuleSaved" />
+            }
 
             <ApiClientLimits @key="@($"limits-{client.Id}")" Client="client" Saved="NameRuleSaved" />
         </section>

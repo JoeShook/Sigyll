@@ -19,6 +19,7 @@ using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Frameworks;
 using Sigyll.Common.Services.Publishing;
 using Sigyll.Common.Services.Transfer;
 
@@ -554,35 +555,101 @@ public class TreeExportImportTests
         TrustDomainProfiles.OfferedIn(db, trustDomainId).OrderBy(p => p.Name).Select(p => p.Name).ToListAsync();
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_trust_domain_takes_along_whether_its_names_may_carry_an_exchange_purpose(bool used)
+    [InlineData(null)]
+    [InlineData("purpose")]
+    public async Task A_trust_domain_takes_along_the_frameworks_it_adopted_with_their_settings(string? queryParameter)
     {
-        var seeded = await SeedAsync(usesExchangePurposes: used);
+        var seeded = await SeedAsync(tefca: true, queryParameter);
         var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
-        TreeArchive.Read(file.Bytes).Manifest.TrustDomain.UsesExchangePurposes.ShouldBe(used);
+        var written = TreeArchive.Read(file.Bytes).Manifest.TrustDomain;
+        written.Frameworks.ShouldNotBeNull().ShouldHaveSingleItem().Id.ShouldBe("tefca");
+        written.UsesExchangePurposes.ShouldBeNull();
 
-        await Importer().ImportAsync(file.Bytes, null, null);
+        var result = await Importer().ImportAsync(file.Bytes, null, null);
 
+        result.Warnings.ShouldBeEmpty();
         await using var db = _destination.CreateDbContext();
-        (await db.TrustDomains.SingleAsync()).UsesExchangePurposes.ShouldBe(used);
+        var adopted = await db.TrustDomainFrameworks.SingleAsync();
+        (adopted.FrameworkId, adopted.AdoptedBy).ShouldBe(("tefca", "test"));
+        (await AdoptedFrameworks.TefcaOfTrustDomainAsync(db, adopted.TrustDomainId))
+            .ShouldNotBeNull().ExchangePurposeQueryParameter.ShouldBe(queryParameter);
     }
 
     [Fact]
-    public async Task A_file_from_before_the_exchange_purpose_setting_imports_with_it_on()
+    public async Task A_trust_domain_that_adopted_no_framework_imports_with_none()
+    {
+        var seeded = await SeedAsync();
+        var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
+        TreeArchive.Read(file.Bytes).Manifest.TrustDomain.Frameworks.ShouldNotBeNull().ShouldBeEmpty();
+
+        var result = await Importer().ImportAsync(file.Bytes, null, null);
+
+        result.Warnings.ShouldBeEmpty();
+        await using var db = _destination.CreateDbContext();
+        (await db.TrustDomainFrameworks.AnyAsync()).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(null, false)]
+    public async Task A_file_from_before_trust_frameworks_adopts_TEFCA_only_when_it_says_names_may_carry_an_exchange_purpose(
+        bool? usesExchangePurposes, bool adoptsTefca)
+    {
+        var older = await OlderFileAsync(trustDomain =>
+        {
+            trustDomain.Frameworks = null;
+            trustDomain.UsesExchangePurposes = usesExchangePurposes;
+        });
+
+        var result = await Importer().ImportAsync(older, null, null);
+
+        await using var db = _destination.CreateDbContext();
+        (await db.TrustDomainFrameworks.Select(f => f.FrameworkId).ToListAsync()).ShouldBe(adoptsTefca ? ["tefca"] : []);
+        // A file that says nothing either way cannot be told from one whose trust domain used exchange purposes, so the operator is told.
+        if (usesExchangePurposes is null)
+            result.Warnings.ShouldHaveSingleItem().ShouldContain("follows none");
+        else
+            result.Warnings.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task A_file_that_names_a_framework_this_Sigyll_does_not_know_is_refused()
+    {
+        var newer = await OlderFileAsync(trustDomain => trustDomain.Frameworks!.Add(new ManifestFramework { Id = "from-a-newer-sigyll" }));
+
+        (await Importer().InspectAsync(newer, null)).Problems.ShouldHaveSingleItem()
+            .ShouldStartWith("The file's trust domain follows a framework this Sigyll does not know ('from-a-newer-sigyll')");
+        await Should.ThrowAsync<TreeImportRefusedException>(() => Importer().ImportAsync(newer, null, null));
+
+        await using var db = _destination.CreateDbContext();
+        (await db.TrustDomains.AnyAsync()).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task A_file_with_framework_settings_the_framework_does_not_accept_is_refused()
+    {
+        var wrong = await OlderFileAsync(trustDomain => trustDomain.Frameworks =
+        [
+            new ManifestFramework
+            {
+                Id = "tefca",
+                Settings = System.Text.Json.JsonDocument.Parse("""{"exchangePurposeQueryParameter":"a b"}""").RootElement.Clone(),
+            },
+        ]);
+
+        (await Importer().InspectAsync(wrong, null)).Problems.ShouldHaveSingleItem()
+            .ShouldStartWith("The file's settings for the TEFCA framework can't be used:");
+    }
+
+    /// <summary>An export of the seeded trust domain, with its manifest's trust domain changed as a file of another version would have it.</summary>
+    private async Task<byte[]> OlderFileAsync(Action<ManifestTrustDomain> change)
     {
         var seeded = await SeedAsync();
         var file = await Exporter().ExportAsync(new TreeExportScope(seeded.TrustDomainId), includeKeys: false, null);
         var (manifest, files) = TreeArchive.Read(file.Bytes);
-        manifest.TrustDomain.UsesExchangePurposes = null;
-        var older = TreeArchive.Write(manifest, files.Where(f => f.Key != TreeArchive.ManifestName));
-        System.Text.Encoding.UTF8.GetString(TreeArchive.Read(older).Files[TreeArchive.ManifestName]).ShouldNotContain("usesExchangePurposes");
-
-        await Importer().ImportAsync(older, null, null);
-
-        // Nothing refused such a name when the file was made, so its certificates can still be renewed.
-        await using var db = _destination.CreateDbContext();
-        (await db.TrustDomains.SingleAsync()).UsesExchangePurposes.ShouldBeTrue();
+        change(manifest.TrustDomain);
+        return TreeArchive.Write(manifest, files.Where(f => f.Key != TreeArchive.ManifestName));
     }
 
     private static List<string> EntryNames(byte[] zip)
@@ -594,7 +661,7 @@ public class TreeExportImportTests
     private sealed record Seeded(int TrustDomainId, int IntermediateId, string RootThumbprint, string RevokedSerial);
 
     /// <summary>Lab: Root → Intermediate → two leaves (one revoked), a CRL on the intermediate, all with keys.</summary>
-    private async Task<Seeded> SeedAsync(bool usesExchangePurposes = false)
+    private async Task<Seeded> SeedAsync(bool tefca = false, string? queryParameter = null)
     {
         using var rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var rootCert = Ca("CN=Root", rootKey, null, null);
@@ -609,7 +676,16 @@ public class TreeExportImportTests
             CrlValidityDays = 3,
             ApiSoftwareP12 = true,
             ApiP12IncludesRoot = false,
-            UsesExchangePurposes = usesExchangePurposes,
+            Frameworks = tefca
+                ?
+                [
+                    new TrustDomainFramework
+                    {
+                        FrameworkId = TefcaFramework.FrameworkId, AdoptedBy = "an operator there",
+                        Settings = TefcaFramework.Write(new Sigyll.Contracts.TefcaFrameworkSettings { ExchangePurposeQueryParameter = queryParameter }),
+                    },
+                ]
+                : [],
             BaseUrls = [new TrustDomainBaseUrl { Url = "http://crl.example.test", SortOrder = 0, PublishingBasePath = "C:/publish/here" }]
         };
         var profile = new CertificateProfile { Name = "Lab client", CertificateType = CertificateType.EndEntityClient, ValidityDays = 90 };

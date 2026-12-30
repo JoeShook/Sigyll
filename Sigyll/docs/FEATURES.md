@@ -396,10 +396,28 @@ included. Some can be wrong on purpose, to show software that should refuse them
   request, ACME, an API order, an API renewal and a recipe pass the same ordered rules before an end-entity
   certificate is signed. `Sigyll/docs/ARCHITECTURE.md` lists them. What changed for operators: the admin site now
   holds an end-entity certificate to the profile's validity days and refuses to issue in a disabled trust domain
-- **"Names may carry an exchange purpose"** on a trust domain (Admin only, audited as
-  `trust-domain.exchange-purposes-changed`): off, a URI name that carries a TEFCA exchange purpose code is refused
-  on every route. Trust domains that existed before the setting have it on; a new one starts with it off. The
-  catalogue carries it as `usesExchangePurposes`, and a trust domain export carries it
+- **Frameworks on a trust domain** (the "Frameworks" section of the trust domain editor; Admin only): a framework
+  is the set of rules of one community, and its rules hold only in the trust domains that adopt it. A trust domain
+  may adopt several; two that say they conflict cannot be adopted together. Saving the editor stores every change
+  to the frameworks or, when one is refused, none. Adopting one, changing its settings and stopping are each
+  audited (`trust-domain.framework-adopted`, `trust-domain.framework-settings-changed`,
+  `trust-domain.framework-dropped`). The first framework is **TEFCA** (id `tefca`): where it is adopted, a URI
+  name that carries an exchange purpose code is checked (never two that conflict; a subscriber only the codes its
+  organization is authorized for). Where it is not, such a name is issued as written and nothing reads the code.
+  Its one setting is the query parameter that can also carry a purpose, kept per trust domain; the configuration
+  sections `ExchangePurposeSan` and `TefcaConformance` are gone and are ignored if still present. A trust domain
+  that had "Names may carry an exchange purpose" on adopted TEFCA on upgrade, with no query parameter: set it
+  again in the editor if one was configured. The catalogue lists each trust domain's `frameworks` with their
+  settings, and a trust domain export carries them. A trust domain that adopted a framework this Sigyll does not
+  know, or whose settings it cannot read, issues nothing until an Admin puts it right
+- **The portal shows exchange purposes only where they are used**: the Exchange Purposes page, its menu item, the
+  exchange purposes of an organization and the organization an app acts for are shown while at least one enabled
+  trust domain follows TEFCA. Otherwise the page says that none does. What staff recorded is kept and counts again
+  once a trust domain adopts TEFCA
+- **Upgrading to frameworks: the CA first, then the portal.** An older portal in front of the new CA checks more
+  than it has to and the CA decides. A newer portal in front of an older CA is told of no framework: it hides
+  exchange purposes, and withdrawing one finds no certificate to revoke. The database change drops a column the
+  older CA reads, so the older CA stops working once it has run, and going back needs that column put back
 - **The RA API says what stands behind an order**: `POST /api/ra/issue` requires `route` (`request` or `acme`),
   `requesterRef` and `authorizedExchangePurposes` (an empty list for none), and `POST /api/ra/issue-for-client`
   requires `clientRef` and `authorizedExchangePurposes`; a request without them is refused. A Subject Alternative
@@ -409,8 +427,8 @@ included. Some can be wrong on purpose, to show software that should refuse them
 - **An app acts for an organization** (portal, API clients page, "Organization it acts for"; staff only, audited
   as `api-client.organization-changed`; `ApiClients.OrganizationId`, `V23__api_client_organization.sql`). On an
   order, a renewal and a recipe run the portal tells the CA the exchange purposes that organization is authorized
-  for, while it is enabled. An app that acts for none is authorized for none, so a name of its that carries an
-  exchange purpose is refused (`issuance-refused`, with the CA's reason). Until now nothing checked an app's names
+  for, while it is enabled. An app that acts for none is authorized for none, so in a trust domain that follows
+  TEFCA a name of its that carries an exchange purpose is refused (`issuance-refused`, with the CA's reason). Until now nothing checked an app's names
   for exchange purposes at all
 - **The subject of a requested certificate is vouched for** (1.77.0). The portal reads the subject from the CSR
   it stores, never from the request page, so what a reviewer is shown is what the CSR says. A request is issued

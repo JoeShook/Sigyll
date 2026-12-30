@@ -38,7 +38,7 @@ public class ApiClientOrganizationTests(PortalApp app) : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _host = new ApiIssuanceHost(app);
-        _host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).UsesExchangePurposes = true;
+        _host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).AdoptTefca();
         await _host.CaOffersRecipesAsync(SoftwareId, TestSetId);
     }
 
@@ -273,6 +273,14 @@ public class ApiClientOrganizationTests(PortalApp app) : IAsyncLifetime
         Section(clients[2]).ShouldContain("It is authorized for no exchange purpose, so neither is the app.");
         Section(clients[3]).ShouldContain("While it is disabled the app is authorized for no exchange purpose.");
         Section(clients[3]).ShouldNotContain(Purpose);
+
+        // An organization gives an app its exchange purposes and nothing else, so without TEFCA there is nothing to choose.
+        _host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).StopUsingTefca();
+        await _host.CatalogChangedAsync();
+        var without = (await Browser.GetAsync(browser, "/ra/api-clients")).Html;
+        without.ShouldContain(clients[1].Client.ClientId);
+        without.ShouldNotContain("data-testid=\"api-client-organization\"");
+        (await StoredAsync(clients[1])).OrganizationId.ShouldBe(authorized.Id);
 
         string Section(TestApiClient client)
         {

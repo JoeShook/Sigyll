@@ -12,12 +12,12 @@ using System.Linq.Expressions;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Sigyll.Contracts;
 using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Frameworks;
 using Sigyll.Common.Services.Jobs;
 using Sigyll.Common.Services.Pqc;
 using Sigyll.Common.Services.Signing;
@@ -64,7 +64,6 @@ public class CertificateManagementService
     private readonly IssuanceValidator _validator;
     private readonly IRemoteKeyStore? _remoteKeys;
     private readonly AuditTrail _audit;
-    private readonly ExchangePurposeSanOptions _exchangePurposeSan;
 
     public CertificateManagementService(
         IDbContextFactory<SigyllDbContext> dbFactory,
@@ -74,10 +73,8 @@ public class CertificateManagementService
         CrlGenerationService crlGenService,
         IssuanceValidator? validator = null,
         IRemoteKeyStore? remoteKeys = null,
-        AuditTrail? audit = null,
-        IOptions<ExchangePurposeSanOptions>? exchangePurposeSan = null)
+        AuditTrail? audit = null)
     {
-        _exchangePurposeSan = exchangePurposeSan?.Value ?? new ExchangePurposeSanOptions();
         _dbFactory = dbFactory;
         _operator = operatorContext;
         _logger = logger;
@@ -479,6 +476,9 @@ public class CertificateManagementService
     /// <paramref name="exchangePurpose"/> (read by <see cref="ExchangePurposeSan"/>), records each revocation and one
     /// summary event in the audit trail, then generates and publishes a new CRL for every issuing CA involved.
     /// Certificates that are unknown, already revoked or carry no such SAN are left alone and reported as skipped.
+    /// An exchange purpose is read from a name only where the certificate's trust domain (the one its issuing CA
+    /// is in) adopted the TEFCA framework, with that trust domain's settings; a certificate anywhere else carries
+    /// none as far as this goes, and is skipped. Where the settings cannot be read, the reason given says so.
     /// </summary>
     public async Task<RevocationApiResult> RevokeByExchangePurposeAsync(
         IReadOnlyCollection<string> serialNumbers, string exchangePurpose, string subscriberRef, string requestedBy,
@@ -504,6 +504,11 @@ public class CertificateManagementService
             .Where(c => wanted.Contains(c.SerialNumber.ToUpper()))
             .ToListAsync(ct);
 
+        // Each certificate is read by the TEFCA settings of its own trust domain.
+        var frameworksOf = new Dictionary<int, AdoptedFrameworks>();
+        foreach (var trustDomainId in candidates.Select(c => c.IssuingCaCertificate.TrustDomainId).Distinct())
+            frameworksOf[trustDomainId] = await AdoptedFrameworks.LoadAsync(db, trustDomainId, ct);
+
         var now = DateTime.UtcNow;
         var revoked = new List<IssuedCertificate>();
         foreach (var serial in wanted)
@@ -511,12 +516,21 @@ public class CertificateManagementService
             var issued = candidates.FirstOrDefault(c => string.Equals(c.SerialNumber, serial, StringComparison.OrdinalIgnoreCase));
             if (issued is null) { result.Skipped[serial] = "No certificate with this serial number."; continue; }
             if (issued.IsRevoked) { result.Skipped[serial] = "Already revoked."; continue; }
+            var frameworks = frameworksOf[issued.IssuingCaCertificate.TrustDomainId];
+            if (frameworks.SettingsOf<TefcaFrameworkSettings>(TefcaFramework.FrameworkId) is not { } tefca)
+            {
+                result.Skipped[serial] = frameworks.ProblemWith(TefcaFramework.FrameworkId) is { } unreadable
+                    ? $"Its names could not be read for an exchange purpose, so it is not revoked. {unreadable} " +
+                      "An Admin can put it right under Frameworks in the trust domain's editor."
+                    : "Its trust domain has not adopted the TEFCA framework, so its names carry no exchange purpose.";
+                continue;
+            }
 
             ExchangePurposeScan scan;
             try
             {
                 using var cert = X509Certificate2.CreateFromPem(issued.X509CertificatePem);
-                scan = ExchangePurposeSan.Scan(cert, _exchangePurposeSan.QueryParameterName);
+                scan = ExchangePurposeSan.Scan(cert, tefca.ExchangePurposeQueryParameter);
             }
             catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or ArgumentException)
             {

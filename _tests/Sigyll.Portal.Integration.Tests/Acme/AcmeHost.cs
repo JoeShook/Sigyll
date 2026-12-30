@@ -279,22 +279,36 @@ internal static class FakeNameRule
         [.. name.EnumerateRelativeDistinguishedNames().Select(p => (p.GetSingleElementType().Value!, p.GetSingleElementValue()!))];
 }
 
-/// <summary>The CA's rule about exchange purposes in names, in its words, for the stand-ins.</summary>
+/// <summary>
+/// The CA's rule about exchange purposes in names, in its words, for the stand-ins: the TEFCA framework's, so it
+/// holds only in a trust domain that adopted TEFCA, and a name anywhere else is not read for a purpose.
+/// </summary>
 internal static class FakePurposeRule
 {
     public static string? Refusal(CatalogTrustDomain trustDomain, IEnumerable<ApiSanEntry> names, IReadOnlyCollection<string> authorized)
     {
-        var codes = ExchangePurposeSan.Scan(names, queryParameterName: null).Codes;
-        if (codes.Count == 0) return null;
-        if (!trustDomain.UsesExchangePurposes) return NotUsed(trustDomain.Name, string.Join(", ", codes.Order(StringComparer.Ordinal)));
+        if (trustDomain.TefcaSettings() is not { } tefca) return null;
+        var codes = ExchangePurposeSan.Scan(names, tefca.ExchangePurposeQueryParameter).Codes;
         var unauthorized = codes.Except(authorized).Order(StringComparer.Ordinal).ToList();
         return unauthorized.Count == 0 ? null : NotAuthorized(string.Join(", ", unauthorized));
     }
 
-    public static string NotUsed(string trustDomain, string codes) =>
-        $"Trust Domain '{trustDomain}' does not use exchange purposes, so a name may not carry one: {codes}.";
-
     public static string NotAuthorized(string codes) => $"The subscriber is not authorized for exchange purpose(s): {codes}";
+
+    /// <summary>Has the stand-in CA's trust domain adopt TEFCA, as an Admin of the CA would, with this query parameter set.</summary>
+    public static void AdoptTefca(this CatalogTrustDomain trustDomain, string? queryParameter = null)
+    {
+        trustDomain.StopUsingTefca();
+        trustDomain.Frameworks.Add(new CatalogFramework
+        {
+            Id = TefcaFrameworkSettings.FrameworkId,
+            Settings = System.Text.Json.JsonSerializer.SerializeToElement(
+                new TefcaFrameworkSettings { ExchangePurposeQueryParameter = queryParameter }, TefcaFrameworkSettings.Json),
+        });
+    }
+
+    public static void StopUsingTefca(this CatalogTrustDomain trustDomain) =>
+        trustDomain.Frameworks.RemoveAll(f => f.Id == TefcaFrameworkSettings.FrameworkId);
 }
 
 /// <summary>

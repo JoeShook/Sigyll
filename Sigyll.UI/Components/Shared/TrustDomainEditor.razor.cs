@@ -64,8 +64,7 @@ public partial class TrustDomainEditor
     private PqcChainPolicy editOriginalPqcChainPolicy;
     private bool editApiSoftwareP12;
     private bool editApiP12IncludesRoot = true;
-    private bool editUsesExchangePurposes;
-    private bool editOriginalUsesExchangePurposes;
+    private IReadOnlyList<AdoptedFrameworkViewModel> editFrameworks = [];
 
     /// <summary>Stands for "no CA chosen" in the list; a real CA never has id 0.</summary>
     private static readonly OrderIssuerChoice NoOrderIssuer = new() { Name = "Not chosen" };
@@ -88,6 +87,7 @@ public partial class TrustDomainEditor
     }
     private TrustDomainProfilesSection offeredProfiles = null!;
     private TrustDomainRecipesSection offeredRecipes = null!;
+    private TrustDomainFrameworksSection frameworks = null!;
 
     private static readonly PqcChainPolicy[] PqcChainPolicies = [PqcChainPolicy.Off, PqcChainPolicy.Warn, PqcChainPolicy.Require];
 
@@ -169,7 +169,7 @@ public partial class TrustDomainEditor
         editPqcChainPolicy = editOriginalPqcChainPolicy = trustDomain.PqcChainPolicy;
         editApiSoftwareP12 = trustDomain.ApiSoftwareP12;
         editApiP12IncludesRoot = trustDomain.ApiP12IncludesRoot;
-        editUsesExchangePurposes = editOriginalUsesExchangePurposes = trustDomain.UsesExchangePurposes;
+        editFrameworks = trustDomain.Frameworks;
         // A chosen CA that can no longer sign is not in the list, so the list falls back to "Not chosen".
         orderIssuerChoices = [NoOrderIssuer, .. trustDomain.OrderIssuers];
         editOriginalOrderIssuerId = trustDomain.OrderIssuingCaId;
@@ -184,12 +184,17 @@ public partial class TrustDomainEditor
     {
         if (string.IsNullOrWhiteSpace(editTrustDomainName)) return;
         if (!await PublishingPathsAreUsableAsync(editTrustDomainBaseUrls)) return;
+        // A framework's settings that it would refuse are shown where they are typed; nothing is saved until they are right.
+        if (Access.CanAdminister && frameworks.Problem() is not null) return;
 
         var baseUrls = editTrustDomainBaseUrls
             .Where(e => !string.IsNullOrWhiteSpace(e.Value))
             .Select(e => (e.Value, (string?)e.PublishingBasePath))
             .ToList();
 
+        // First, because it can be refused (a conflict, say): the dialog then stays open with the reason under
+        // Frameworks, and nothing else was saved either.
+        if (Access.CanAdminister && !await frameworks.SaveAsync()) return;
         await TrustDomainService.UpdateAsync(editTrustDomainId, editTrustDomainName, editTrustDomainDescription, baseUrls, editTrustDomainExpiry);
         if (PqcHardwareConflict) return;
 
@@ -204,8 +209,6 @@ public partial class TrustDomainEditor
         if (Access.CanAdminister)
             await TrustDomainService.SetApiSoftwareP12Async(
                 editTrustDomainId, editApiSoftwareP12, editApiP12IncludesRoot);
-        if (Access.CanAdminister && editUsesExchangePurposes != editOriginalUsesExchangePurposes)
-            await TrustDomainService.SetUsesExchangePurposesAsync(editTrustDomainId, editUsesExchangePurposes);
         var orderIssuerId = editOrderIssuer == NoOrderIssuer ? (int?)null : editOrderIssuer.Id;
         if (Access.CanAdminister && orderIssuerId != editOriginalOrderIssuerId)
             await TrustDomainService.SetOrderIssuingCaAsync(editTrustDomainId, orderIssuerId);

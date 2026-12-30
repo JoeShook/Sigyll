@@ -171,7 +171,7 @@ public sealed class RecipeRunService(
 
                 // Asked of the names as the client sent them. A faulted entry's own name has its label added, which
                 // hides the exchange purpose, so asked entry by entry the faulted ones would be made and the rest not.
-                if (clientIssuance.NamesRefusal(trustDomain, own, request.AuthorizedExchangePurposes) is { } namesRefused)
+                if (await ClientIssuanceService.NamesRefusalAsync(db, trustDomain, own, request.AuthorizedExchangePurposes, ct) is { } namesRefused)
                 {
                     await _audit.RecordAsync(identity, AuditActions.RecipeRun,
                         CertificateRecipeService.Target(recipe) with { TrustDomainId = trustDomain.Id },

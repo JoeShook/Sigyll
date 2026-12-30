@@ -31,8 +31,8 @@ public class TrustDomainViewModel
     public bool ApiSoftwareP12 { get; set; }
     public bool ApiP12IncludesRoot { get; set; } = true;
 
-    /// <summary>Whether names in this trust domain's certificates may carry an exchange purpose.</summary>
-    public bool UsesExchangePurposes { get; set; }
+    /// <summary>The trust frameworks this trust domain adopted, in the order they were adopted.</summary>
+    public List<AdoptedFrameworkViewModel> Frameworks { get; set; } = [];
 
     /// <summary>The CA chosen to sign orders from the portal and its API, if one is.</summary>
     public int? OrderIssuingCaId { get; set; }
@@ -60,6 +60,18 @@ public class TrustDomainViewModel
     /// <summary>CAs in this trust domain that hold a private key outside an HSM.</summary>
     public int NonHardwareCaKeyCount { get; set; }
 }
+
+/// <summary>A trust framework a trust domain adopted: its id in code, and its settings there as JSON.</summary>
+public sealed class AdoptedFrameworkViewModel
+{
+    public string FrameworkId { get; set; } = string.Empty;
+    public string Settings { get; set; } = "{}";
+    public DateTime AdoptedAt { get; set; }
+    public string AdoptedBy { get; set; } = string.Empty;
+}
+
+/// <summary>A trust framework a trust domain is to follow, with its settings there as JSON (null for none).</summary>
+public sealed record WantedFramework(string FrameworkId, string? Settings = null);
 
 /// <summary>A CA that can sign, as offered when choosing which signs a trust domain's orders.</summary>
 public sealed class OrderIssuerChoice

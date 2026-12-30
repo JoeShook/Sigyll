@@ -173,7 +173,7 @@ public sealed class RequestReferenceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ANameWithAnExchangePurpose_IsIssuedForAnAuthorizedOrganization_OnlyWhereTheTrustDomainUsesThem()
+    public async Task ANameWithAnExchangePurpose_IsIssuedUnread_WhereTheTrustDomainHasNotAdoptedTefca_AndForAnAuthorizedOrganizationWhereItHas()
     {
         var (requesterId, _) = await RequesterAsync();
         var organization = new Organization { Name = $"Clinic {Guid.NewGuid():N}" };
@@ -190,16 +190,39 @@ public sealed class RequestReferenceTests : IAsyncLifetime
             return await WithAsync<RequestWorkflowService, CertificateRequest>(w => w.ApproveAsync(request.Id, "ra-user", "Looks right."));
         }
 
-        // Staff may approve it, and the CA still says no.
-        var refused = await ApprovedAsync();
-        refused.Status.ShouldBe(RequestStatus.Failed);
-        refused.FailureReason.ShouldBe(FakePurposeRule.NotUsed(CatalogueCa.TrustDomain, "T-TRTMNT"));
-        refused.SerialNumber.ShouldBeNull();
+        // Not adopted: the name is not read for a purpose, here or at the CA.
+        var unread = await ApprovedAsync();
+        unread.Status.ShouldBe(RequestStatus.Issued, unread.FailureReason);
 
-        await CaChangesAsync(catalog => catalog.TrustDomains.Single(t => t.Id == CatalogueCa.TrustDomainId).UsesExchangePurposes = true);
+        await CaChangesAsync(catalog => catalog.TrustDomains.Single(t => t.Id == CatalogueCa.TrustDomainId).AdoptTefca());
         var issued = await ApprovedAsync();
         issued.Status.ShouldBe(RequestStatus.Issued, issued.FailureReason);
         _ca.Requests.ShouldAllBe(r => r.AuthorizedExchangePurposes!.Single() == "T-TRTMNT");
+    }
+
+    [Fact]
+    public async Task ANameWithAnExchangePurposeTheRequesterIsNotAuthorizedFor_IsFlaggedAndHeldBack_OnlyWhereTheTrustDomainAdoptedTefca()
+    {
+        var (requesterId, _) = await RequesterAsync();
+        Task<CertificateRequest> SubmittedAsync() => WithAsync<RequestWorkflowService, CertificateRequest>(workflow => workflow.SubmitAsync(
+            requesterId, null, CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId,
+            [new ApiSanEntry { Type = "Uri", Value = "https://fhir.example.test/r4/T-TRTMNT" }],
+            PemEncoding.WriteString("CERTIFICATE REQUEST", TestAcmeClient.Csr(["app.example.test"], "CN=app.example.test"))));
+        Task<CertificateRequest> ApprovedAsync(int id) =>
+            WithAsync<RequestWorkflowService, CertificateRequest>(w => w.ApproveAsync(id, "ra-user", "Looks right."));
+        const string flag = "Subscriber is not authorized for exchange purpose(s): T-TRTMNT.";
+
+        // Not adopted: nothing is said about exchange purposes, and staff approval issues it.
+        var plain = await SubmittedAsync();
+        plain.PolicyReason!.ShouldNotContain("exchange purpose");
+        (await ApprovedAsync(plain.Id)).Status.ShouldBe(RequestStatus.Issued);
+
+        await CaChangesAsync(catalog => catalog.TrustDomains.Single(t => t.Id == CatalogueCa.TrustDomainId).AdoptTefca());
+        var flagged = await SubmittedAsync();
+        flagged.PolicyReason!.ShouldEndWith(flag);
+        var held = await ApprovedAsync(flagged.Id);
+        held.Status.ShouldBe(RequestStatus.PendingRaApproval);
+        (await WithAsync<ExchangePurposeService, SanAuthorizationCheck>(purposes => purposes.CheckRequestAsync(held))).Describe().ShouldBe(flag);
     }
 
     [Fact]

@@ -670,21 +670,23 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
             new { trustDomainId = SoftwareId, profileId = ClientProfileId, subjectAltNames = names, keyAlgorithm = "ECDSA-P256", p12Password = Password },
         ];
 
-        foreach (var order in orders)
-            ShouldSay(await client.OrderAsync(order), FakePurposeRule.NotUsed(Software, "T-TRTMNT"));
-
-        // Where the trust domain does use exchange purposes: the app acts for no organization, so it is authorized for none.
-        host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).UsesExchangePurposes = true;
+        // Where the trust domain adopted TEFCA: the app acts for no organization, so it is authorized for no purpose.
+        host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).AdoptTefca();
         foreach (var order in orders)
             ShouldSay(await client.OrderAsync(order), FakePurposeRule.NotAuthorized("T-TRTMNT"));
 
-        host.Ca.Requests.Count.ShouldBe(4);
+        host.Ca.Requests.Count.ShouldBe(2);
         host.Ca.Requests.ShouldAllBe(r => r.AuthorizedExchangePurposes != null && r.AuthorizedExchangePurposes.Count == 0 && !r.Renewal);
         (await client.GetAsync("/api/v1/certificates")).Json.GetProperty("certificates").GetArrayLength().ShouldBe(0);
         var seen = await host.WithAsync<ApiIssuanceService, List<ApiCertificateListing>>(s => s.ListForStaffAsync(ApiIssuanceHost.Staff, client.Client.ClientId));
-        seen.Count.ShouldBe(4);
+        seen.Count.ShouldBe(2);
         seen.ShouldAllBe(l => l.Certificate.Status == ApiCertificateStatus.Failed && l.Certificate.SerialNumber == null);
         (await app.AuditEventsAsync(client.OwnerEmail)).ShouldNotContain(e => e.Action == PortalAuditActions.ApiCertificateIssued);
+
+        // Where it has not, the name is not read for a purpose, and the same orders are issued.
+        host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).StopUsingTefca();
+        foreach (var order in orders)
+            (await client.OrderAsync(order)).Status.ShouldBe(HttpStatusCode.Created);
 
         static void ShouldSay(ApiReply reply, string reason)
         {
