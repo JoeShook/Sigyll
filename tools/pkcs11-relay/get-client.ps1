@@ -9,7 +9,7 @@
 
     The download is refused unless its SHA-256 matches the one GitHub records for the release file. When the
     GitHub CLI (gh) is installed, the file's build attestation is checked too: that it was built by this
-    repository's workflow.
+    repository's pkcs11-relay-release workflow, from its main branch.
 
 .PARAMETER Repository
     The GitHub repository to download from, as owner/name.
@@ -63,7 +63,9 @@ if ($actual -ne $expected) {
 }
 
 if (Get-Command gh -ErrorAction SilentlyContinue) {
-    gh attestation verify $download --repo $Repository | Out-Null
+    gh attestation verify $download --repo $Repository `
+        --signer-workflow "$Repository/.github/workflows/pkcs11-relay-release.yml" `
+        --source-ref refs/heads/main | Out-Null
     if ($LASTEXITCODE -ne 0) {
         Remove-Item $download
         throw "Could not confirm the build attestation of $asset from $Repository. If gh is not signed in, run 'gh auth login' and try again."
