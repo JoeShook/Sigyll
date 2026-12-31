@@ -9,6 +9,20 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.86.0
+
+- The CA and the portal can be upgraded in either order; the database does not change
+- **Export to Vault is https only.** An address that starts with `http://` can no longer be saved, and one saved
+  before is refused when someone exports, with a message naming it. An Admin corrects it in Settings → Export to
+  Vault
+- **Only an Admin chooses a trust domain's Vault namespace**, the first one included. A trust domain that has none
+  yet cannot be exported by anyone else until an Admin sets it in Settings or makes its first export
+- **The Vault the AppHost runs answers over TLS only** (TLS 1.3, with the development certificate). On the first
+  start the `vault-vault` container is made again; its data, unseal state and keys stay on the volume. Its address
+  is now `https://localhost:8200` on this machine (the Vault UI too) and `https://vault.dev.internal:8200` from
+  another container of the AppHost, which is what to enter as the export address when Sigyll runs in its
+  container. Anything else on the machine that reads this Vault needs the https address
+
 ## 1.85.1
 
 - The CA and the portal can be upgraded in either order; the database does not change

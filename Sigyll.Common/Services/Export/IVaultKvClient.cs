@@ -37,6 +37,17 @@ public interface IVaultKvClient
         IReadOnlyDictionary<string, string> fields, IReadOnlyCollection<string>? remove = null, CancellationToken ct = default);
 }
 
+/// <summary>
+/// The rule for the address certificates are exported to: https only, on this machine as anywhere else. An
+/// operator's Vault token goes there with every call, and private keys with a P12.
+/// </summary>
+public static class VaultExportAddress
+{
+    public const string HttpsOnly = "Sigyll exports to Vault over https only.";
+
+    public static bool IsHttps(Uri address) => address.IsAbsoluteUri && address.Scheme == Uri.UriSchemeHttps;
+}
+
 /// <summary>Vault refused the token: it expired, or its policies don't cover the path.</summary>
 public class VaultTokenRefusedException(string path, int statusCode)
     : Exception($"Vault refused the token for {path} (HTTP {statusCode}): it expired, or its policies don't allow this path.")

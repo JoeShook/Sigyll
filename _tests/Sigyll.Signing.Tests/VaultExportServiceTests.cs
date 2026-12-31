@@ -104,7 +104,7 @@ public class VaultExportServiceTests
     }
 
     [Fact]
-    public async Task FirstExportSetsTheNamespace_ThenOnlyAnAdminChangesIt()
+    public async Task OnlyAnAdminSetsTheNamespace_OnTheFirstExportOrLater()
     {
         await EnableAsync();
         var td = await AddTrustDomainAsync("Lab", ns: null);
@@ -112,9 +112,16 @@ public class VaultExportServiceTests
         var target = new VaultExportTarget("CaCertificate", root, VaultExportArtifact.Cer);
 
         (await Service(CaOperator).PlanAsync(target)).Namespace.ShouldBeNull();
-        await Should.ThrowAsync<ArgumentException>(() => Service(CaOperator).ExportAsync(target, Token));
+        await Should.ThrowAsync<ArgumentException>(() => Service(Admin).ExportAsync(target, Token));
 
-        await Service(CaOperator).ExportAsync(target, Token, firstNamespace: "/team-b/");
+        // Someone who is not an Admin cannot choose where a trust domain's keys go, not even the first time.
+        await Should.ThrowAsync<OperatorAccessDeniedException>(
+            () => Service(CaOperator).ExportAsync(target, Token, firstNamespace: "team-b"));
+        await Should.ThrowAsync<OperatorAccessDeniedException>(() => Service(CaOperator).ExportAsync(target, Token));
+        _writes.ShouldBeEmpty();
+        (await Service(CaOperator).PlanAsync(target)).Namespace.ShouldBeNull();
+
+        await Service(Admin).ExportAsync(target, Token, firstNamespace: "/team-b/");
         _writes.Single().Path.ShouldBe("team-b/lab/root");
         (await Service(CaOperator).PlanAsync(target)).Namespace.ShouldBe("team-b");
 
@@ -138,7 +145,7 @@ public class VaultExportServiceTests
         _vault.MergeAsync(default!, default!, default!, default!, default!, default, default)
             .ReturnsForAnyArgs<int>(_ => throw new VaultTokenRefusedException("team-b/lab/root", 403));
 
-        await Should.ThrowAsync<VaultTokenRefusedException>(() => Service(CaOperator)
+        await Should.ThrowAsync<VaultTokenRefusedException>(() => Service(Admin)
             .ExportAsync(new("CaCertificate", root, VaultExportArtifact.Cer), Token, firstNamespace: "team-b"));
 
         (await Service(CaOperator).GetTrustDomainVaultSettingsAsync()).Single().Namespace.ShouldBeNull();
@@ -253,6 +260,10 @@ public class VaultExportServiceTests
             () => Service(KeyCustodian).SaveSettingsAsync(true, VaultAddress.ToString(), "secret"));
         await Should.ThrowAsync<ArgumentException>(() => Service(Admin).SaveSettingsAsync(true, null, "secret"));
         await Should.ThrowAsync<ArgumentException>(() => Service(Admin).SaveSettingsAsync(true, "ftp://vault", "secret"));
+        // A token and private keys travel to this address, so it is https and nothing else.
+        (await Should.ThrowAsync<ArgumentException>(
+            () => Service(Admin).SaveSettingsAsync(true, "http://vault.example.org:8200", "secret"))).Message.ShouldContain("https");
+        await Should.ThrowAsync<ArgumentException>(() => Service(Admin).SaveSettingsAsync(false, "http://localhost:8200", "secret"));
         await Should.ThrowAsync<ArgumentException>(() => Service(Admin).SaveSettingsAsync(true, VaultAddress.ToString(), "../x"));
 
         var saved = await Service(Admin).SaveSettingsAsync(true, "https://vault.example.org:8200/", "/kv/");
@@ -270,7 +281,7 @@ public class VaultExportServiceTests
         await Service(Admin).SaveSettingsAsync(true, "https://other.example.org", "kv");
         var td = await AddTrustDomainAsync("Lab", ns: null);
         var root = await AddCaAsync(td, "Root");
-        await Service(CaOperator).ExportAsync(new("CaCertificate", root, VaultExportArtifact.Cer), Token, firstNamespace: "team-a");
+        await Service(Admin).ExportAsync(new("CaCertificate", root, VaultExportArtifact.Cer), Token, firstNamespace: "team-a");
         await Service(Admin).SetTrustDomainNamespaceAsync(td, "team-b");
         await Service(Admin).SetTrustDomainNamespaceAsync(td, "team-b");
         await Service(Admin).SetTrustDomainBackupAsync(td, true);
@@ -574,8 +585,11 @@ public class VaultExportServiceTests
                 return 1;
             });
 
-        await Should.ThrowAsync<ArgumentException>(() => Service(CaOperator).BackupAsync(td, Token, new()));
-        var result = await Service(CaOperator).BackupAsync(td, Token, new(), firstNamespace: "team-b");
+        await Should.ThrowAsync<ArgumentException>(() => Service(Admin).BackupAsync(td, Token, new()));
+        await Should.ThrowAsync<OperatorAccessDeniedException>(
+            () => Service(CaOperator).BackupAsync(td, Token, new(), firstNamespace: "team-b"));
+        _writes.ShouldBeEmpty();
+        var result = await Service(Admin).BackupAsync(td, Token, new(), firstNamespace: "team-b");
 
         result.SecretsWritten.ShouldBe(2);
         result.Failures.Single().ShouldStartWith("team-b/lab/root/a:");
@@ -591,7 +605,7 @@ public class VaultExportServiceTests
         _vault.MergeAsync(default!, default!, default!, default!, default!, default, default)
             .ReturnsForAnyArgs<int>(_ => throw new VaultTokenRefusedException("team-b/lab/root", 403));
 
-        await Should.ThrowAsync<VaultTokenRefusedException>(() => Service(CaOperator).BackupAsync(td, Token, new(), "team-b"));
+        await Should.ThrowAsync<VaultTokenRefusedException>(() => Service(Admin).BackupAsync(td, Token, new(), "team-b"));
 
         var saved = (await Service(Auditor).GetTrustDomainVaultSettingsAsync()).Single();
         saved.Namespace.ShouldBeNull();
@@ -726,6 +740,25 @@ public class VaultExportServiceTests
     [InlineData("///", "unnamed")]
     public void SlugMakesNamesPathSafe(string name, string expected) =>
         VaultExportService.Slug(name).ShouldBe(expected);
+
+    [Fact]
+    public async Task AnAddressSavedBeforeHttpsWasRequired_IsRefusedWhenUsed()
+    {
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.VaultExportSettings.Add(new VaultExportSettings { Enabled = true, Address = "http://vault.example.org:8200", Mount = "secret" });
+            await db.SaveChangesAsync();
+        }
+        var td = await AddTrustDomainAsync("Lab", ns: "team-a");
+        var root = await AddCaAsync(td, "Root");
+        var target = new VaultExportTarget("CaCertificate", root, VaultExportArtifact.Cer);
+
+        (await Should.ThrowAsync<InvalidOperationException>(() => Service(CaOperator).ExportAsync(target, Token)))
+            .Message.ShouldContain("https");
+        await Should.ThrowAsync<InvalidOperationException>(() => Service(CaOperator).PlanAsync(target));
+        await Should.ThrowAsync<InvalidOperationException>(() => Service(CaOperator).ListNamespacesAsync(Token));
+        _vault.ReceivedCalls().ShouldBeEmpty();
+    }
 
     private VaultExportService Service(IOperatorContext op) =>
         new(_dbFactory, op, new CertificateExportService(_dbFactory, op, NullLogger<CertificateExportService>.Instance),

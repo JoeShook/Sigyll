@@ -9,6 +9,7 @@
 @using Sigyll.Common.Services.Export
 @inject VaultExportService VaultExport
 @inject VaultTokenCache TokenCache
+@inject Sigyll.UI.Security.OperatorAccess Access
 @inject IToastService ToastService
 
 <SgDialog Id="@TrustDomainDialogs.VaultExport" @bind-Hidden="@hidden" Style="min-width: 560px;" Resizable="true">
@@ -51,7 +52,14 @@
                                 Label="Include certificate chain (issuing CA public certs)" />
             }
 
-            @if (plan.Namespace == null)
+            @if (plan.Namespace == null && !Access.CanAdminister)
+            {
+                <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.75rem;" data-testid="vault-namespace-needs-admin">
+                    Trust domain @plan.TrustDomainName has no Vault namespace yet. An Admin chooses it, in
+                    Settings → Export to Vault or by making the first export; after that you can export here.
+                </FluentMessageBar>
+            }
+            else if (plan.Namespace == null)
             {
                 <div style="margin-top: 0.75rem;">
                     <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body sg-typo-bold">Namespace for trust domain @plan.TrustDomainName</FluentText>
@@ -156,6 +164,7 @@
         error = null;
         hidden = false;
         StateHasChanged();
+        await Access.LoadAsync();
         await LoadPlanAsync();
     }
 

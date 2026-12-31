@@ -11,6 +11,9 @@ the CA (Settings says so too).
 
 - An Admin turns it on in **Settings** → Export to Vault (`/admin/settings/vault`): Vault address and KV v2 mount
   (default `secret`)
+- The address is https, always, the Vault on a developer's machine included: a token goes there with every call,
+  and private keys with a P12. The Vault the AppHost runs is `https://vault.dev.internal:8200` from Sigyll's
+  container and `https://localhost:8200` from Sigyll run directly on the machine
 - Once on, the certificate, P12 and CRL download buttons open a menu: **Download file** or **Export to Vault**
 - The operator pastes their own Vault token (Vault UI → user menu → Copy token), so Vault's policies decide what
   they can write. Sigyll keeps it in memory for the browser session only and asks again when Vault refuses it
@@ -18,9 +21,9 @@ the CA (Settings says so too).
 
 ## Where a secret goes
 
-- Each trust domain exports under its own folder of the mount, its *namespace* (e.g. `team-a`). The first export
-  asks for it (listing the folders the operator's token can see); after that only an Admin can change it in
-  Settings
+- Each trust domain exports under its own folder of the mount, its *namespace* (e.g. `team-a`). Only an Admin
+  chooses it: in Settings, or when making the trust domain's first export (which lists the folders the Admin's
+  token can see). Until then, nobody else can export that trust domain
 - The secret path mirrors the hierarchy, one secret per certificate:
   `<mount>/<namespace>/<trust domain>/<root CA>/…/<certificate>`. Names are made path-safe; an unrelated sibling
   with the same name gets the end of its serial number; a renewal keeps its predecessor's path

@@ -173,8 +173,8 @@ public partial class VaultExportService
         var identity = await _operator.DemandAsync(Permission.Administer);
 
         address = string.IsNullOrWhiteSpace(address) ? null : address.Trim().TrimEnd('/');
-        if (address != null && !(Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http"))
-            throw new ArgumentException("The Vault address must be an http(s) URL, e.g. https://vault.example.org:8200.");
+        if (address != null && !(Uri.TryCreate(address, UriKind.Absolute, out var uri) && VaultExportAddress.IsHttps(uri)))
+            throw new ArgumentException($"{VaultExportAddress.HttpsOnly} For example https://vault.example.org:8200.");
         if (enabled && address == null)
             throw new ArgumentException("Set the Vault address before enabling export to Vault.");
         var normalizedMount = NormalizeFolder(mount)
@@ -289,7 +289,7 @@ public partial class VaultExportService
 
     /// <summary>
     /// Writes <paramref name="target"/> to Vault with the operator's <paramref name="token"/>. When the trust domain
-    /// has no namespace yet, <paramref name="firstNamespace"/> sets it; after that, only an Admin can change it.
+    /// has no namespace yet, an Admin's <paramref name="firstNamespace"/> sets it; nobody else chooses or changes it.
     /// </summary>
     public async Task<VaultExportResult> ExportAsync(
         VaultExportTarget target, string token, string? firstNamespace = null, CancellationToken ct = default)
@@ -308,7 +308,7 @@ public partial class VaultExportService
         var settings = await RequireEnabledAsync(db, ct);
         var plan = await BuildPlanAsync(db, settings, target, ct);
 
-        var (ns, settingNamespace) = ResolveNamespace(plan.TrustDomainName, plan.Namespace, firstNamespace);
+        var (ns, settingNamespace) = await ResolveNamespaceAsync(plan.TrustDomainName, plan.Namespace, firstNamespace);
 
         var fields = await BuildFieldsAsync(db, target, ct);
         var path = plan.PathFor(ns);
@@ -365,7 +365,7 @@ public partial class VaultExportService
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var settings = await RequireEnabledAsync(db, ct);
         var plan = await BuildBackupPlanAsync(db, settings, trustDomainId, options, ct);
-        var (ns, settingNamespace) = ResolveNamespace(plan.TrustDomainName, plan.Namespace, firstNamespace);
+        var (ns, settingNamespace) = await ResolveNamespaceAsync(plan.TrustDomainName, plan.Namespace, firstNamespace);
 
         var address = new Uri(settings.Address!);
         token = token.Trim();
@@ -879,13 +879,17 @@ public partial class VaultExportService
 
     /// <summary>
     /// The namespace an export writes to: the trust domain's, or <paramref name="firstNamespace"/> when it has none
-    /// yet (then <c>Setting</c> is true). Naming a different one for a mapped trust domain is refused.
+    /// yet (then <c>Setting</c> is true). The namespace decides where a trust domain's keys go, so choosing the
+    /// first one takes an Admin, as changing it does. Naming a different one for a mapped trust domain is refused.
     /// </summary>
-    private static (string Namespace, bool Setting) ResolveNamespace(string trustDomainName, string? current, string? firstNamespace)
+    private async Task<(string Namespace, bool Setting)> ResolveNamespaceAsync(string trustDomainName, string? current, string? firstNamespace)
     {
         if (current == null)
+        {
+            await _operator.DemandAsync(Permission.Administer);
             return (NormalizeFolder(firstNamespace)
                 ?? throw new ArgumentException($"Choose the Vault namespace for trust domain {trustDomainName}. {InvalidNamespaceMessage}"), true);
+        }
         if (!string.IsNullOrWhiteSpace(firstNamespace) && NormalizeFolder(firstNamespace) != current)
             throw new InvalidOperationException(
                 $"Trust domain {trustDomainName} already exports to namespace {current}; only an Admin can change it.");
@@ -914,6 +918,10 @@ public partial class VaultExportService
         var settings = await db.VaultExportSettings.AsNoTracking().SingleOrDefaultAsync(ct);
         if (settings is not { Enabled: true, Address: not null })
             throw new InvalidOperationException("Export to Vault is turned off. An Admin can turn it on in Settings.");
+        // An address saved before https was required stays in the settings until an Admin corrects it.
+        if (!(Uri.TryCreate(settings.Address, UriKind.Absolute, out var address) && VaultExportAddress.IsHttps(address)))
+            throw new InvalidOperationException(
+                $"Export to Vault is set to {settings.Address}. {VaultExportAddress.HttpsOnly} An Admin can correct the address in Settings.");
         return settings;
     }
 

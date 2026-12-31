@@ -56,7 +56,7 @@
         <h4 class="vault-settings-heading">Vault server</h4>
         <FluentStack Orientation="Orientation.Vertical" Style="gap: 0.75rem;">
             <FluentSwitch @bind-Value="enabled" Label="Offer Vault on the export buttons" />
-            <FluentTextInput @bind-Value="address" Label="Vault address" Placeholder="https://vault.example.org:8200"
+            <FluentTextInput @bind-Value="address" Label="Vault address (https)" Placeholder="https://vault.example.org:8200"
                              Style="width: 100%;" />
             <FluentTextInput @bind-Value="mount" Label="KV v2 mount" Placeholder="secret" Style="width: 240px;" />
             @if (settingsError != null)
@@ -74,8 +74,8 @@
 
         <h4 class="vault-settings-heading">Trust domains</h4>
         <p class="vault-settings-note">
-            <b>Namespace</b> is the folder under the mount each trust domain exports to. The first export to Vault sets
-            it; only an Admin can change it here. Clear it to have the next export ask again.
+            <b>Namespace</b> is the folder under the mount each trust domain exports to. Only an Admin
+            chooses it: here, or when making the first export. Clear it to have an Admin's next export ask again.
             <b>Full backup</b> adds a <i>Back up to Vault</i> button to the trust domain on the Trust Domains page,
             which writes every certificate and, when asked, each CA's latest CRL and (for a KeyCustodian) the P12 files.
         </p>
