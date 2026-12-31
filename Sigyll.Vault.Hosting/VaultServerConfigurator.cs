@@ -16,20 +16,35 @@ using Microsoft.Extensions.Logging;
 namespace Sigyll.Vault.Hosting;
 
 /// <summary>
-/// For persistent-mode Vault: handles init, unseal, and well-known root token aliasing
+/// For persistent-mode Vault: handles init, unseal, and which root token to configure Vault with,
 /// after the container starts. Polls Vault HTTP directly (not via Aspire health) because
 /// Vault starts sealed and the health check would never go green without our intervention.
 /// </summary>
 internal static class VaultServerConfigurator
 {
-    public static async Task EnsureVaultUsableAsync(
+    /// <summary>
+    /// Initializes and unseals Vault as needed and returns the root token to configure it with. The token is never
+    /// logged: what goes wrong is logged with the path of the init state file that holds it.
+    /// </summary>
+    public static async Task<string> EnsureVaultUsableAsync(
         string vaultAddress,
         string initStatePath,
-        string knownRootToken,
+        string formerRootTokenAlias,
         ILogger logger,
         CancellationToken ct)
     {
         using var client = new HttpClient { BaseAddress = new Uri(vaultAddress) };
+        return await EnsureVaultUsableAsync(client, initStatePath, formerRootTokenAlias, logger, ct);
+    }
+
+    internal static async Task<string> EnsureVaultUsableAsync(
+        HttpClient client,
+        string initStatePath,
+        string formerRootTokenAlias,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        var vaultAddress = client.BaseAddress;
 
         // 1. Wait for Vault to respond at all (container booting)
         await WaitForVaultReachableAsync(client, logger, ct);
@@ -53,23 +68,23 @@ internal static class VaultServerConfigurator
                     "Vault at {Address} is already initialized but the init state file is missing at {Path}. " +
                     "Unseal keys are unrecoverable. Delete the Docker volume 'vault-*-data' and restart to start fresh.",
                     vaultAddress, initStatePath);
-                return;
+                // A Vault that is still unsealed from before may hold the token earlier versions made.
+                return formerRootTokenAlias;
             }
         }
 
         // 3. Unseal if sealed
         await UnsealIfSealedAsync(client, state, logger, ct);
 
-        // 4. Ensure the well-known root token alias exists (lets Sigyll keep using "root-token")
-        if (!string.Equals(state.RootToken, knownRootToken, StringComparison.Ordinal))
-        {
-            await EnsureRootTokenAliasAsync(client, state.RootToken, knownRootToken, logger, ct);
-        }
+        // 4. The root token from the init state file; a fixed one from an earlier version is revoked
+        var rootToken = await ChooseRootTokenAsync(client, state.RootToken, initStatePath, formerRootTokenAlias, logger, ct);
+        client.DefaultRequestHeaders.Add("X-Vault-Token", rootToken);
 
         // 5. Mount the default KV v2 secrets engine at secret/ to match Vault dev mode behavior.
         // Server mode doesn't auto-mount this; dev mode does. Restoring parity so the Vault UI
         // looks the same in either mode.
         await EnsureKvSecretsMountedAsync(client, logger, ct);
+        return rootToken;
     }
 
     private static async Task EnsureKvSecretsMountedAsync(HttpClient client, ILogger logger, CancellationToken ct)
@@ -185,46 +200,82 @@ internal static class VaultServerConfigurator
             ?? throw new InvalidOperationException("Vault returned an empty seal-status response");
     }
 
-    private static async Task EnsureRootTokenAliasAsync(
-        HttpClient client, string actualRootToken, string knownAlias,
-        ILogger logger, CancellationToken ct)
+    /// <summary>
+    /// The root token to configure Vault with: the one in the init state file. Earlier versions also made a second
+    /// root token with a fixed, guessable name and used that; where one is left it is revoked. Only when Vault no
+    /// longer takes the token in the file is the old one used, and then it stays.
+    /// </summary>
+    private static async Task<string> ChooseRootTokenAsync(
+        HttpClient client, string rootToken, string initStatePath, string formerAlias, ILogger logger, CancellationToken ct)
     {
-        // First check whether the alias already exists by trying to look it up
-        client.DefaultRequestHeaders.Remove("X-Vault-Token");
-        client.DefaultRequestHeaders.Add("X-Vault-Token", actualRootToken);
-
-        using (var lookupResponse = await client.PostAsJsonAsync(
-            "/v1/auth/token/lookup",
-            new { token = knownAlias },
-            ct))
+        if (string.Equals(rootToken, formerAlias, StringComparison.Ordinal))
         {
-            if (lookupResponse.IsSuccessStatusCode)
+            return rootToken;
+        }
+
+        if (!await IsAcceptedAsync(client, rootToken, ct))
+        {
+            if (!await IsAcceptedAsync(client, formerAlias, ct))
             {
-                logger.LogDebug("Vault root token alias '{Alias}' already exists", knownAlias);
-                return;
+                throw new InvalidOperationException(
+                    $"Vault does not take the root token in the init state file at {initStatePath}, so it can't be configured.");
+            }
+
+            logger.LogWarning(
+                "Vault does not take the root token in the init state file at {Path}; using the fixed one an earlier version made",
+                initStatePath);
+            return formerAlias;
+        }
+
+        if (await IsAcceptedAsync(client, formerAlias, ct))
+        {
+            using var request = WithToken(HttpMethod.Post, "/v1/auth/token/revoke", rootToken);
+            request.Content = JsonContent.Create(new { token = formerAlias });
+            using var response = await client.SendAsync(request, ct);
+            if (response.IsSuccessStatusCode)
+            {
+                logger.LogInformation(
+                    "Revoked the fixed root token an earlier version made in Vault. To sign in to Vault yourself, use the one in {Path}",
+                    initStatePath);
+            }
+            else
+            {
+                // Vault's answer is left out: it is about a token.
+                logger.LogWarning("Could not revoke the fixed root token an earlier version made in Vault ({Status})",
+                    (int)response.StatusCode);
             }
         }
 
-        // Create the alias
-        var createRequest = new
+        return rootToken;
+    }
+
+    /// <summary>Whether Vault takes this token. Waits while Vault, just unsealed, is not answering yet.</summary>
+    private static async Task<bool> IsAcceptedAsync(HttpClient client, string token, CancellationToken ct)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+        while (true)
         {
-            id = knownAlias,
-            policies = new[] { "root" },
-            no_parent = true,
-            ttl = "0",
-            display_name = "sigil-known-root"
-        };
-        using var createResponse = await client.PostAsJsonAsync("/v1/auth/token/create", createRequest, ct);
-        if (!createResponse.IsSuccessStatusCode)
-        {
-            var body = await createResponse.Content.ReadAsStringAsync(ct);
-            logger.LogWarning(
-                "Failed to create root token alias '{Alias}' ({Status}): {Body}. " +
-                "Sigyll will need to use the actual root token, which is in the init state file",
-                knownAlias, (int)createResponse.StatusCode, body);
-            return;
+            using var request = WithToken(HttpMethod.Get, "/v1/auth/token/lookup-self", token);
+            using var response = await client.SendAsync(request, ct);
+            if ((int)response.StatusCode < 500)
+            {
+                return response.IsSuccessStatusCode;
+            }
+
+            if (DateTimeOffset.UtcNow > deadline)
+            {
+                throw new InvalidOperationException($"Vault is not ready to check a token ({(int)response.StatusCode}).");
+            }
+
+            await Task.Delay(500, ct);
         }
-        logger.LogInformation("Created Vault root token alias '{Alias}'", knownAlias);
+    }
+
+    private static HttpRequestMessage WithToken(HttpMethod method, string path, string token)
+    {
+        var request = new HttpRequestMessage(method, path);
+        request.Headers.Add("X-Vault-Token", token);
+        return request;
     }
 
     private sealed record InitStatusResponse(

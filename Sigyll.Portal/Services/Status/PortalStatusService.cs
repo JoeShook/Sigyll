@@ -21,6 +21,7 @@ using Sigyll.Portal.Data.Entities;
 using Sigyll.Portal.Services.ApiAccess;
 using Sigyll.Portal.Services.Email;
 using Sigyll.Portal.Services.SignIn;
+using Sigyll.Portal.Services.Staff;
 
 namespace Sigyll.Portal.Services.Status;
 
@@ -231,11 +232,10 @@ public class PortalStatusService(
                 settings.EmergencyAdminSignIn, settings.AllowNewAccounts));
     }
 
-    private static void DemandAdmin(ClaimsPrincipal admin)
-    {
-        if (admin.Identity?.IsAuthenticated != true || !admin.IsInRole("PortalAdmin"))
-            throw new UnauthorizedAccessException("Only portal admins see the system status.");
-    }
+    private const string OnlyAdmin = "Only portal admins see the system status.";
+
+    /// <summary>Before showing something: the session decides.</summary>
+    private static void DemandAdmin(ClaimsPrincipal admin) => StaffAuthority.DemandAdminSession(admin, OnlyAdmin);
 
     private static string Count(int n, string what) => n == 1 ? $"1 {what}" : $"{n} {what}s";
 

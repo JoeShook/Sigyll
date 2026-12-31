@@ -121,7 +121,7 @@
                 ? $"'{Client.Name}' no longer acts for an organization."
                 : $"'{Client.Name}' now acts for '{name}'.");
         }
-        catch (ApiClientException ex)
+        catch (Exception ex) when (ex is ApiClientException or UnauthorizedAccessException)
         {
             _error = ex.Message;
         }

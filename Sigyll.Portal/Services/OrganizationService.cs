@@ -31,7 +31,7 @@ public sealed class OrganizationException(string message) : Exception(message);
 /// which trust domains each may request from. A trust domain is held by its id, so the authorization stays with
 /// the trust domain whatever it is called later. Every change is in the audit trail.
 /// </summary>
-public class OrganizationService(IServiceScopeFactory scopes)
+public class OrganizationService(IServiceScopeFactory scopes, StaffAuthority authority)
 {
     public const int MaxNameLength = 200;
 
@@ -58,7 +58,7 @@ public class OrganizationService(IServiceScopeFactory scopes)
     /// <summary>Adds an organization called <paramref name="name"/>. It starts enabled, with nobody in it and no trust domains.</summary>
     public async Task<Organization> CreateAsync(ClaimsPrincipal staff, string? name)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
         name = name?.Trim();
         if (string.IsNullOrEmpty(name))
             throw new OrganizationException("Give the organization a name.");
@@ -81,7 +81,7 @@ public class OrganizationService(IServiceScopeFactory scopes)
     /// <summary>Enables or disables an organization. A disabled one authorizes nobody.</summary>
     public async Task SetEnabledAsync(ClaimsPrincipal staff, int organizationId, bool enabled)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         var organization = await FindAsync(db, organizationId);
@@ -101,7 +101,7 @@ public class OrganizationService(IServiceScopeFactory scopes)
     /// </summary>
     public async Task<OrganizationTrustDomain> AuthorizeTrustDomainAsync(ClaimsPrincipal staff, int organizationId, string? trustDomainId)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         var organization = await FindAsync(db, organizationId);
@@ -140,7 +140,7 @@ public class OrganizationService(IServiceScopeFactory scopes)
     /// <summary>Takes a trust domain from the organization, by the row that gives it.</summary>
     public async Task WithdrawTrustDomainAsync(ClaimsPrincipal staff, int organizationId, int organizationTrustDomainId)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         var organization = await FindAsync(db, organizationId);
@@ -157,7 +157,7 @@ public class OrganizationService(IServiceScopeFactory scopes)
     /// <summary>Puts the account registered as <paramref name="email"/> in the organization.</summary>
     public async Task<OrganizationMember> AddMemberAsync(ClaimsPrincipal staff, int organizationId, string? email)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
         email = email?.Trim();
         if (string.IsNullOrEmpty(email))
             throw new OrganizationException("Enter the email address of the account.");
@@ -189,7 +189,7 @@ public class OrganizationService(IServiceScopeFactory scopes)
     /// <summary>Takes a person out of the organization, by their membership.</summary>
     public async Task RemoveMemberAsync(ClaimsPrincipal staff, int organizationId, int membershipId)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
         var organization = await FindAsync(db, organizationId);
@@ -213,10 +213,11 @@ public class OrganizationService(IServiceScopeFactory scopes)
     /// <summary>The organization as the audit trail names it: what it is called now, and the id that says which it is.</summary>
     private static string Describe(Organization organization) => $"{organization.Name} (organization {organization.Id})";
 
-    private static string DemandStaff(ClaimsPrincipal actor)
-    {
-        if (actor.Identity?.IsAuthenticated != true || !(actor.IsInRole(StaffService.Ra) || actor.IsInRole(StaffService.PortalAdmin)))
-            throw new UnauthorizedAccessException("Only portal staff manage organizations.");
-        return actor.Identity.Name ?? actor.FindFirstValue(ClaimTypes.NameIdentifier) ?? "(unknown account)";
-    }
+    private const string OnlyStaff = "Only portal staff manage organizations.";
+
+    /// <summary>Before a change: the role is read from the database now (<see cref="StaffAuthority"/>).</summary>
+    private async Task<string> DemandStaffAsync(ClaimsPrincipal actor) => (await authority.DemandStaffAsync(actor, OnlyStaff)).Name;
+
+    /// <summary>Before showing something: the session decides.</summary>
+    private static void DemandStaff(ClaimsPrincipal actor) => StaffAuthority.DemandStaffSession(actor, OnlyStaff);
 }

@@ -4,6 +4,16 @@ Changes to the API that an app can see, newest first. The number is the portal's
 page. Within `/api/v1` changes are additive, with the one exception marked **Breaking** below: see
 [Versioning](README.md#versioning).
 
+## 1.87.6
+
+- **Changed:** when the portal's staff withdraw an exchange purpose from an organization and revoke its certificates,
+  the ones its apps were given by an [order](certificates.md#ask-for-a-certificate), a
+  [renewal](certificates.md#renew-a-certificate) or a [recipe](recipes.md) are revoked as well. Before this version
+  only the ones people had asked for on the web pages were. They read `"status": "revoked"` with
+  `"revocationReason": "privilegeWithdrawn"`. The app is not notified.
+- **What to change in an app:** nothing in the requests. An app that keeps certificates should read a certificate's
+  `status` (`GET /api/v1/certificates/{serialNumber}`) when one stops being accepted.
+
 ## 1.87.2
 
 - **Changed:** a certificate carries only the types of name its profile lists in `sanTypes`. An

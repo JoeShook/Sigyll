@@ -82,12 +82,13 @@ public sealed class SigyllApp : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await _postgres.StartAsync();
+        var appDatabase = await FlywaySchema.CreateAppRoleAsync(_postgres.GetConnectionString(), "sigil");
         await FlywaySchema.ApplyAsync(_postgres.GetConnectionString(), "sigil");
 
         // Program reads its configuration while registering services, before a test host could add any, so the
         // settings go in as environment variables, as a deployment's would.
         Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Production");
-        Environment.SetEnvironmentVariable("ConnectionStrings__SigyllDb", _postgres.GetConnectionString());
+        Environment.SetEnvironmentVariable("ConnectionStrings__SigyllDb", appDatabase);
         Environment.SetEnvironmentVariable("KeyProtection__MasterKey", Convert.ToBase64String(new byte[32]));
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", SetupAccount);
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Password", Password);
@@ -155,6 +156,9 @@ public sealed class SigyllApp : IAsyncLifetime
         var users = scope.ServiceProvider.GetRequiredService<UserManager<SigyllUser>>();
         return [.. (await users.GenerateNewTwoFactorRecoveryCodesAsync((await users.FindByEmailAsync(email))!, 10))!];
     }
+
+    /// <summary>The database as the role that owns the schema, as Flyway sees it; the app signs in as another role.</summary>
+    public string OwnerConnectionString => _postgres.GetConnectionString();
 
     /// <summary>Runs SQL against the database directly, as someone with database access could.</summary>
     public Task ExecuteSqlAsync(string sql) => FlywaySchema.ExecuteAsync(_postgres.GetConnectionString(), sql);

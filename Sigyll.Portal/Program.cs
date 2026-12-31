@@ -117,6 +117,7 @@ builder.Services.AddIdentityCore<PortalUser>(options =>
     // In place of Identity's own, which takes the same code again while its time lasts.
     .AddTokenProvider<PortalAuthenticatorTokenProvider>(TokenOptions.DefaultAuthenticatorProvider);
 builder.Services.AddScoped<PortalAuditTrail>();
+builder.Services.AddScoped<Sigyll.Portal.Services.Staff.StaffAuthority>();
 builder.Services.AddScoped<Sigyll.Portal.Services.Staff.StaffService>();
 builder.Services.AddScoped<Sigyll.Portal.Services.Status.PortalStatusService>();
 // How long anyone stays signed in: Auth:Session. After the identity cookies, whose events it adds to.
@@ -238,6 +239,9 @@ if (app.Services.GetRequiredService<Sigyll.Portal.Services.CaCall.CaCallSigner>(
 // Seed data. The schema is Flyway's (dist/AlloyDB/portal), applied before the portal starts.
 using (var scope = app.Services.CreateScope())
 {
+    // Before anything is written: the role the portal signs in as must not be able to undo the audit trail.
+    await AuditTrailOwnership.EnforceAsync(scope.ServiceProvider.GetRequiredService<PortalDbContext>().Database.GetDbConnection(),
+        "portal", app.Environment.IsDevelopment(), app.Logger);
 
     // Seed roles and, in Development, demo accounts. Requesters only need to be authenticated (no role);
     // RA/PortalAdmin gate the RA queue. Passkeys can be enrolled after first sign-in under Account → Manage.

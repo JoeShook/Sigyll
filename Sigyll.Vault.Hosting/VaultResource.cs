@@ -29,9 +29,15 @@ public sealed class VaultResource(string name) : ContainerResource(name), IResou
         _primaryEndpointReference ??= new EndpointReference(this, HttpsEndpointName);
 
     /// <summary>
-    /// The root token used for authentication in dev mode.
+    /// The root token Vault is configured with: the fixed one in dev mode, the one from the init state file in
+    /// persistent mode (once Vault has been configured).
     /// </summary>
     public string RootToken { get; set; } = "root-token";
+
+    /// <summary>
+    /// The fixed root token earlier versions made in a persistent Vault; revoked where it is still there.
+    /// </summary>
+    internal string FormerRootTokenAlias { get; set; } = "root-token";
 
     /// <summary>
     /// Transit key specs to be created after Vault starts.

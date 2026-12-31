@@ -71,6 +71,7 @@ public class SigyllDbContext : DbContext
         modelBuilder.Entity<AuditEvent>(entity =>
         {
             entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).UseIdentityAlwaysColumn();
             entity.HasIndex(e => e.OccurredAt);
             entity.HasIndex(e => new { e.EntityType, e.EntityId });
             entity.HasIndex(e => e.Actor);
@@ -332,6 +333,7 @@ public class SigyllDbContext : DbContext
             entity.Property(e => e.KeyAlgorithm).HasMaxLength(64);
             entity.Property(e => e.StoreProviderHint).HasMaxLength(200);
             entity.Property(e => e.ApiClientId).HasMaxLength(64);
+            entity.Property(e => e.RaOrganizationId).HasMaxLength(PublicIds.MaxLength);
 
             entity.HasOne(e => e.IssuingCaCertificate)
                 .WithMany(ca => ca.IssuedCertificates)

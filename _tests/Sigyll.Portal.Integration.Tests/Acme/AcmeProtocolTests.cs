@@ -296,6 +296,22 @@ public class AcmeProtocolTests(PortalApp app, AcmeHostFixture fixture) : IClassF
         (await second.NewAccountAsync(second.ExternalAccountBinding(shortLived.KeyId, shortLived.MacKey))).Problem.ShouldBe("unauthorized");
     }
 
+    /// <summary>A credential the portal can no longer read is refused like one it does not have.</summary>
+    [Fact]
+    public async Task ACredentialThatCannotBeRead_IsRefusedLikeOneThatDoesNotExist()
+    {
+        var credential = await _host.CreateCredentialAsync(await NewUserAsync());
+        await _host.WithDbAsync(db => db.AcmeExternalAccountKeys.Where(k => k.KeyId == credential.KeyId)
+            .ExecuteUpdateAsync(set => set.SetProperty(k => k.ProtectedMacKey, Convert.ToBase64String(new byte[64]))));
+        using var client = await _host.ClientAsync();
+
+        var unreadable = await client.NewAccountAsync(client.ExternalAccountBinding(credential.KeyId, credential.MacKey));
+        var unknown = await client.NewAccountAsync(client.ExternalAccountBinding("no-such-key", credential.MacKey));
+
+        unreadable.Problem.ShouldBe("unauthorized", unreadable.Body);
+        (unreadable.Status, unreadable.Body).ShouldBe((unknown.Status, unknown.Body));
+    }
+
     [Fact]
     public async Task ACredential_IsCreatedByStaffOnly_AndItsMacKeyIsNotStoredInTheClear()
     {
@@ -325,7 +341,7 @@ public class AcmeProtocolTests(PortalApp app, AcmeHostFixture fixture) : IClassF
             await Should.ThrowAsync<UnauthorizedAccessException>(() => service.CreateAsync(AcmeHost.Principal(email, "Requester"), userId));
             await Should.ThrowAsync<UnauthorizedAccessException>(() => service.CreateAsync(new System.Security.Claims.ClaimsPrincipal(), userId));
             await Should.ThrowAsync<UnauthorizedAccessException>(() => service.RevokeAsync(AcmeHost.Principal(email), credential.KeyId));
-            await Should.ThrowAsync<InvalidOperationException>(() => service.CreateAsync(AcmeHost.Principal("ra@example.test", "RA"), "no-such-user"));
+            await Should.ThrowAsync<InvalidOperationException>(() => service.CreateAsync(ApiAccess.ApiIssuanceHost.Staff, "no-such-user"));
             return 0;
         });
     }

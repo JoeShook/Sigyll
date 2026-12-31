@@ -8,6 +8,8 @@
 // */
 #endregion
 
+using Sigyll.Contracts;
+
 namespace Sigyll.Common.ViewModels;
 
 /// <summary>
@@ -46,6 +48,9 @@ public class CsrIssuanceRequest
 
     /// <summary>The client id of the portal's API client the certificate is for; null when it is not for one.</summary>
     public string? ApiClientId { get; set; }
+
+    /// <summary>The portal's permanent id of the organization the certificate is for; null when it is for none.</summary>
+    public string? RaOrganizationId { get; set; }
 
     /// <summary>Friendly display name; defaults to the CSR subject CN when empty.</summary>
     public string CertificateName { get; set; } = string.Empty;
@@ -89,10 +94,21 @@ public class CsrIssuanceResult : CertificateIssuanceResult
     public static new CsrIssuanceResult Failure(string error) =>
         new() { Success = false, Error = error };
 
+    /// <summary>A failure whoever asked can do something about, of one of the kinds in <see cref="IssuanceRefusals"/>.</summary>
+    public static CsrIssuanceResult Failure(string error, string refusalKind) =>
+        new() { Success = false, Error = error, RefusalKind = refusalKind };
+
+    /// <summary>One of <see cref="IssuanceRefusals"/>; null when the reason is Sigyll's own.</summary>
+    public string? RefusalKind { get; set; }
+
     /// <summary>The id of the issuance gate's rule that refused the order; null when none did.</summary>
     public string? RefusedByRule { get; set; }
 
     /// <summary>The order was understood and is not allowed: a rule of the issuance gate refused it.</summary>
     public static CsrIssuanceResult Refusal(string error, string ruleId) =>
-        new() { Success = false, Error = error, Refused = true, RefusedByRule = ruleId };
+        new()
+        {
+            Success = false, Error = error, Refused = true, RefusedByRule = ruleId,
+            RefusalKind = Services.Issuance.IssuanceGate.RefusalKind(ruleId),
+        };
 }

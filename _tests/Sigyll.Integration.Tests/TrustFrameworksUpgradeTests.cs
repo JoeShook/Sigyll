@@ -30,11 +30,7 @@ public class TrustFrameworksUpgradeTests(SigyllApp app)
     public async Task TrustDomainsWithTheExchangePurposesSwitchOn_AdoptTefca_AndTheOthersAndANewOneAdoptNothing()
     {
         // A database of its own beside the shared one, which has every upgrade already.
-        var shared = await app.WithServicesAsync(async services =>
-        {
-            await using var db = await services.GetRequiredService<IDbContextFactory<SigyllDbContext>>().CreateDbContextAsync();
-            return db.Database.GetConnectionString()!;
-        });
+        var shared = app.OwnerConnectionString;
         var name = $"upgrade_{Guid.NewGuid():N}";
         await FlywaySchema.ExecuteAsync(shared, $"CREATE DATABASE {name}");
         var before = new NpgsqlConnectionStringBuilder(shared) { Database = name, Pooling = false }.ConnectionString;

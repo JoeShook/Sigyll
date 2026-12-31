@@ -32,6 +32,8 @@ public static class PortalAuditActions
     public const string AcmeAccountCreated = "acme.account-created";
     public const string AcmeAccountDeactivated = "acme.account-deactivated";
     public const string AcmeCertificateIssued = "acme.certificate-issued";
+    /// <summary>An order that was not taken, or was finalized and not issued, with the reason the client is not told.</summary>
+    public const string AcmeCertificateRefused = "acme.certificate-refused";
     public const string ApiClientRegistered = "api-client.registered";
     public const string ApiClientKeyAdded = "api-client.key-added";
     public const string ApiClientKeyRemoved = "api-client.key-removed";

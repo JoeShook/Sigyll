@@ -91,6 +91,12 @@ var postgres = builder.AddPostgres("postgres")
 var sigilDb = postgres.AddDatabase("sigil-db", databaseName: "sigil");
 var portalDb = postgres.AddDatabase("portal-db", databaseName: "portal");
 
+// Flyway signs in as postgres and owns the tables; each app signs in as a role of its own that owns nothing, so it
+// can't switch off what keeps its audit trail append-only (AppDatabaseRole.cs). WithReference(db) would hand an app
+// the postgres password, so the apps get only their own connection string.
+var sigilAppDb = AppDatabaseRole.Add(builder, sigilDb, "sigyll_app");
+var portalAppDb = AppDatabaseRole.Add(builder, portalDb, "sigyll_portal_app");
+
 // ── Schemas (Flyway) ────────────────────────────────────────────────────────
 // dist/AlloyDB/<db>/<schema>. Each runs once per AppHost start, before its app; after adding a V file,
 // restart the flyway resource, then rebuild the app (a rebuild alone does not run new migrations).
@@ -174,7 +180,8 @@ switch (hostMode)
             // as Production: the passkey site name is not the dev hostname, and the portal's development key is refused.
             .WithEnvironment("ASPNETCORE_ENVIRONMENT", builder.Environment.EnvironmentName)
             .WithEnvironment("DOTNET_ENVIRONMENT", builder.Environment.EnvironmentName)
-            .WithReference(sigilDb, connectionName: "SigyllDb");
+            .WithEnvironment("ConnectionStrings__SigyllDb", sigilAppDb)
+            .WithReferenceRelationship(sigilDb);
         WithSigyllVault(dockerResource, signingProvider);
         WithPortalCallKey(dockerResource);
         ContainerDevSettings.Apply(dockerResource, builder.Configuration,
@@ -205,7 +212,8 @@ switch (hostMode)
 
     case "project":
         var projectResource = builder.AddDotnetProject("Sigyll", "../Sigyll/Sigyll.csproj")
-            .WithReference(sigilDb, connectionName: "SigyllDb");
+            .WithEnvironment("ConnectionStrings__SigyllDb", sigilAppDb)
+            .WithReferenceRelationship(sigilDb);
         WithSigyllVault(projectResource, signingProvider);
         WithPortalCallKey(projectResource);
         if (ContainerDevSettings.ImportFolder(builder.Configuration) is { } importFolder)
@@ -239,7 +247,8 @@ switch (hostMode)
 // reaches the CA only via the internal RA API. CaBaseUrl is wired to the running CA endpoint;
 // each call is signed with the key made above. The portal uses its own 'portal' database.
 var portal = builder.AddDotnetProject("Sigyll-Portal", "../Sigyll.Portal/Sigyll.Portal.csproj")
-    .WithReference(portalDb, connectionName: "PortalDb")
+    .WithEnvironment("ConnectionStrings__PortalDb", portalAppDb)
+    .WithReferenceRelationship(portalDb)
     .WithEnvironment("Portal__CaBaseUrl", sigil.GetEndpoint("https"))
     .WithEnvironment("Portal__UseMtls", "false")
     .WithEnvironment("Portal__CaCall__PrivateKey", portalCallPrivateKey)

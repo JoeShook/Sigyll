@@ -53,11 +53,12 @@ public class TreeTransferUiTests
 
         await using var postgres = new PostgreSqlBuilder("postgres:18.7").WithDatabase("sigil").Build();
         await postgres.StartAsync();
+        var appDatabase = await FlywaySchema.CreateAppRoleAsync(postgres.GetConnectionString(), "sigil");
         await FlywaySchema.ApplyAsync(postgres.GetConnectionString(), "sigil");
 
         var port = FreePort();
         Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Production");
-        Environment.SetEnvironmentVariable("ConnectionStrings__SigyllDb", postgres.GetConnectionString());
+        Environment.SetEnvironmentVariable("ConnectionStrings__SigyllDb", appDatabase);
         Environment.SetEnvironmentVariable("KeyProtection__MasterKey", Convert.ToBase64String(new byte[32]));
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", "bootstrap@sigyll.test");
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Password", Password);

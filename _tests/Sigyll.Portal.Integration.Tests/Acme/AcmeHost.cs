@@ -107,7 +107,7 @@ public sealed class AcmeHost : IAsyncDisposable
     {
         var userId = services.GetRequiredService<PortalDbContext>().Users.Single(u => u.Email == email).Id;
         return await services.GetRequiredService<AcmeExternalAccountService>()
-            .CreateAsync(Principal("ra@example.test", "RA"), userId, organizationId, lifetime);
+            .CreateAsync(ApiAccess.ApiIssuanceHost.Staff, userId, organizationId, lifetime);
     });
 
     /// <summary>An organization with <paramref name="email"/> as a member.</summary>
@@ -188,6 +188,12 @@ public sealed class FakeCa : HttpMessageHandler
     /// <summary>When set, issuance is refused with this reason.</summary>
     public string? RefuseWith { get; set; }
 
+    /// <summary>With <see cref="RefuseWith"/>: the kind of refusal the CA says it is.</summary>
+    public string? RefusalKind { get; set; }
+
+    /// <summary>When set, the CA cannot be reached for an issuance.</summary>
+    public bool Unreachable { get; set; }
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         switch (request.RequestUri!.AbsolutePath)
@@ -198,8 +204,10 @@ public sealed class FakeCa : HttpMessageHandler
             case "/api/ra/issue":
                 var issue = (await request.Content!.ReadFromJsonAsync<IssuanceApiRequest>(ct))!;
                 Requests.Enqueue(issue);
+                if (Unreachable)
+                    throw new HttpRequestException("No route to ca.internal.example:8443");
                 if (RefuseWith is not null)
-                    return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure(RefuseWith));
+                    return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure(RefuseWith, RefusalKind));
                 if (Catalog.FindById(issue.TrustDomainId, issue.ProfileId) is not var (_, profile))
                     return Json(HttpStatusCode.BadRequest, IssuanceApiResult.Failure(NotOffered));
                 if (issue.Route is not (IssuanceApiRoutes.Request or IssuanceApiRoutes.Acme))

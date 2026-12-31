@@ -8,6 +8,7 @@
 // */
 #endregion
 
+using System.Security.Claims;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -51,12 +52,13 @@ public sealed class PortalApp : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await _postgres.StartAsync();
+        var appDatabase = await FlywaySchema.CreateAppRoleAsync(_postgres.GetConnectionString(), "portal");
         await FlywaySchema.ApplyAsync(_postgres.GetConnectionString(), "portal");
 
         // Program reads its configuration while registering services, so the settings go in as environment
         // variables, as a deployment's would.
         Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Production");
-        Environment.SetEnvironmentVariable("ConnectionStrings__PortalDb", _postgres.GetConnectionString());
+        Environment.SetEnvironmentVariable("ConnectionStrings__PortalDb", appDatabase);
         Environment.SetEnvironmentVariable("KeyProtection__MasterKey", MasterKey);
         Environment.SetEnvironmentVariable("Portal__PublicUrl", "https://localhost");
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", BootstrapAdmin);
@@ -66,6 +68,32 @@ public sealed class PortalApp : IAsyncLifetime
         Environment.SetEnvironmentVariable("Auth__Provider__RefreshSeconds", "0");
         _factory = new WebApplicationFactory<Program>();
         _ = _factory.Server;   // start it now, not in the first test's time
+
+        // The staff most tests act as.
+        await StaffAsync("staff-id", "ra@example.test", "RA");
+        await StaffAsync("admin-id", "admin@example.test", "PortalAdmin");
+    }
+
+    /// <summary>
+    /// Someone signed in who holds <paramref name="role"/>, in the session and in the database. The account of this id
+    /// is made the first time it is asked for.
+    /// </summary>
+    public async Task<ClaimsPrincipal> StaffAsync(string userId, string? name = null, string role = "RA")
+    {
+        name ??= $"{userId}@example.test";
+        using var scope = _factory.Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<PortalUser>>();
+        var user = await users.FindByIdAsync(userId);
+        if (user is null)
+        {
+            user = new PortalUser { Id = userId, UserName = name, Email = name, EmailConfirmed = true };
+            (await users.CreateAsync(user)).Succeeded.ShouldBeTrue();
+        }
+        if (!await users.IsInRoleAsync(user, role))
+            (await users.AddToRoleAsync(user, role)).Succeeded.ShouldBeTrue();
+        return new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, userId), new Claim(ClaimTypes.Name, name), new Claim(ClaimTypes.Role, role)],
+            "test", ClaimTypes.Name, ClaimTypes.Role));
     }
 
     public async Task DisposeAsync()
@@ -137,6 +165,9 @@ public sealed class PortalApp : IAsyncLifetime
         using var scope = _factory.Services.CreateScope();
         return await scope.ServiceProvider.GetRequiredService<UserManager<PortalUser>>().FindByEmailAsync(email);
     }
+
+    /// <summary>The database as the role that owns the schema, as Flyway sees it; the app signs in as another role.</summary>
+    public string OwnerConnectionString => _postgres.GetConnectionString();
 
     /// <summary>Runs SQL against the database directly, as someone with database access could.</summary>
     public Task ExecuteSqlAsync(string sql) => FlywaySchema.ExecuteAsync(_postgres.GetConnectionString(), sql);

@@ -812,8 +812,10 @@ public class PortalLookScreenshots(PortalApp app)
     /// <summary>A key for the portal's calls to the CA, waiting, so the CA Connection page is drawn with its public half to copy.</summary>
     private async Task MakeCaCallKeyAsync(string email)
     {
+        var user = (await app.FindUserAsync(email))!;
         var me = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
             [
+                new(System.Security.Claims.ClaimTypes.NameIdentifier, user.Id),
                 new(System.Security.Claims.ClaimTypes.Name, email),
                 new(System.Security.Claims.ClaimTypes.Role, "PortalAdmin"),
             ],

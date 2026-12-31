@@ -116,9 +116,7 @@ public class EmailProofTests(PortalApp app)
         var email = NewEmail();
         await app.CreateUserAsync(email);
         await UnconfirmAsync(email);
-        var admin = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, PortalApp.BootstrapAdmin), new Claim(ClaimTypes.Role, StaffService.PortalAdmin)],
-            "test", ClaimTypes.Name, ClaimTypes.Role));
+        var admin = ApiAccess.ApiIssuanceHost.Admin;
         await using var scope = app.Factory.Services.CreateAsyncScope();
         var staff = scope.ServiceProvider.GetRequiredService<StaffService>();
 

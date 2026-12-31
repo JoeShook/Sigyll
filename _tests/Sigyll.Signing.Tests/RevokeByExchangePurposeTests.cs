@@ -30,6 +30,8 @@ namespace Sigyll.Signing.Tests;
 
 public class RevokeByExchangePurposeTests
 {
+    private const string Org = "org_clinic";
+
     private readonly IDbContextFactory<SigyllDbContext> _dbFactory = new TestDbContextFactory();
 
     private CertificateManagementService CreateService(IOperatorContext operatorContext)
@@ -55,7 +57,7 @@ public class RevokeByExchangePurposeTests
 
         var ra = TestOperators.As(OperatorIdentity.System("ra-client", Permission.IssueFromRa, Permission.RevokeFromRa));
         var result = await CreateService(ra).RevokeByExchangePurposeAsync(
-            [treatment.ToLowerInvariant(), queryForm, payment, ambiguous, "DEADBEEF"], "T-TRTMNT", "Example Clinic (organization 7)", "ra@example.test");
+            [treatment.ToLowerInvariant(), queryForm, payment, ambiguous, "DEADBEEF"], "T-TRTMNT", Org, "Example Clinic (organization 7)", "ra@example.test");
 
         result.Success.ShouldBeTrue();
         result.Revoked.Order().ShouldBe(new[] { treatment, queryForm }.Order());
@@ -98,7 +100,7 @@ public class RevokeByExchangePurposeTests
         var inPlainFragment = await SeedIssuedAsync(plain, "urn:oid:1.2.3#T-TRTMNT");
 
         var result = await CreateService(TestOperators.Full).RevokeByExchangePurposeAsync(
-            [inNamed, inUnnamed, inPlainQuery, inPlainFragment], "T-TRTMNT", "org", "ra");
+            [inNamed, inUnnamed, inPlainQuery, inPlainFragment], "T-TRTMNT", Org, "org", "ra");
 
         result.Revoked.ShouldBe([inNamed]);
         result.Skipped[inUnnamed].ShouldBe("No SAN carries T-TRTMNT.");
@@ -122,7 +124,7 @@ public class RevokeByExchangePurposeTests
             await db.SaveChangesAsync();
         }
 
-        var result = await CreateService(TestOperators.Full).RevokeByExchangePurposeAsync([serial], "T-TRTMNT", "org", "ra");
+        var result = await CreateService(TestOperators.Full).RevokeByExchangePurposeAsync([serial], "T-TRTMNT", Org, "org", "ra");
 
         result.Revoked.ShouldBeEmpty();
         // Not "has not adopted TEFCA": the certificate may well carry the purpose, and someone has to act.
@@ -136,7 +138,7 @@ public class RevokeByExchangePurposeTests
         var serial = await SeedIssuedAsync(caId, "urn:oid:1.2.3#T-TRTMNT", revoked: true);
 
         var result = await CreateService(TestOperators.Full).RevokeByExchangePurposeAsync(
-            [serial], "T-TRTMNT", "org", "ra");
+            [serial], "T-TRTMNT", Org, "org", "ra");
 
         result.Revoked.ShouldBeEmpty();
         result.Skipped[serial].ShouldBe("Already revoked.");
@@ -151,17 +153,67 @@ public class RevokeByExchangePurposeTests
         var serial = await SeedIssuedAsync(caId, "urn:oid:1.2.3#T-TRTMNT", throughRa: false);
 
         var ra = TestOperators.As(OperatorIdentity.System("ra-client", Permission.IssueFromRa, Permission.RevokeFromRa));
-        var result = await CreateService(ra).RevokeByExchangePurposeAsync([serial], "T-TRTMNT", "org", "ra");
+        var result = await CreateService(ra).RevokeByExchangePurposeAsync([serial], "T-TRTMNT", Org, "org", "ra");
 
         result.Revoked.ShouldBeEmpty();
         result.Skipped[serial].ShouldBe("It was not issued through the portal; an operator can revoke it.");
     }
 
     [Fact]
+    public async Task ACertificateOfAnotherOrganization_IsLeftAlone_WhoeverSaysItIsThisOnes()
+    {
+        var caId = await SeedCaAsync();
+        var own = await SeedIssuedAsync(caId, "urn:oid:1.2.3#T-TRTMNT");
+        var others = await SeedIssuedAsync(caId, "urn:oid:1.2.3#T-TRTMNT", organization: "org_other");
+
+        var result = await CreateService(TestOperators.Full).RevokeByExchangePurposeAsync([own, others], "T-TRTMNT", Org, "org", "ra");
+
+        result.Revoked.ShouldBe([own]);
+        result.RevokedWithoutOrganization.ShouldBeEmpty();
+        result.Skipped.ShouldHaveSingleItem().ShouldBe(new(others, "It was issued for another organization."));
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.IssuedCertificates.Where(c => c.IsRevoked).Select(c => c.SerialNumber).ToListAsync()).ShouldBe([own]);
+        (await db.AuditEvents.SingleAsync(e => e.Action == AuditActions.CertificatesRevokedByExchangePurpose))
+            .Detail!.ShouldContain(Org);
+    }
+
+    [Fact]
+    public async Task ACertificateFromBeforeTheOrganizationWasKept_IsRevokedOnThePortalsWord_AndSaidToBe()
+    {
+        var caId = await SeedCaAsync();
+        var own = await SeedIssuedAsync(caId, "urn:oid:1.2.3#T-TRTMNT");
+        var older = await SeedIssuedAsync(caId, "urn:oid:1.2.3#T-TRTMNT", organization: null);
+
+        var result = await CreateService(TestOperators.Full).RevokeByExchangePurposeAsync([own, older], "T-TRTMNT", Org, "org", "ra");
+
+        result.Revoked.Order().ShouldBe(new[] { own, older }.Order());
+        result.RevokedWithoutOrganization.ShouldBe([older]);
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.AuditEvents.SingleAsync(e => e.Action == AuditActions.CertificatesRevokedByExchangePurpose))
+            .Detail!.ShouldContain($"1 of them with no organization on record, so on the portal's word that they are its: {older}.");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public async Task ARevocationThatDoesNotSayWhichOrganization_IsRefused(string? organization)
+    {
+        var caId = await SeedCaAsync();
+        var serial = await SeedIssuedAsync(caId, "urn:oid:1.2.3#T-TRTMNT", organization: null);
+
+        var result = await CreateService(TestOperators.Full).RevokeByExchangePurposeAsync([serial], "T-TRTMNT", organization, "org", "ra");
+
+        result.Success.ShouldBeFalse();
+        result.Error!.ShouldContain("organizationId");
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.IssuedCertificates.SingleAsync()).IsRevoked.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task RejectsSomethingThatIsNotAnExchangePurpose()
     {
         var result = await CreateService(TestOperators.Full).RevokeByExchangePurposeAsync(
-            ["01"], "treatment", "org", "ra");
+            ["01"], "treatment", Org, "org", "ra");
 
         result.Success.ShouldBeFalse();
     }
@@ -216,7 +268,7 @@ public class RevokeByExchangePurposeTests
         return ca.Id;
     }
 
-    private async Task<string> SeedIssuedAsync(int caId, string sanUri, bool revoked = false, bool throughRa = true)
+    private async Task<string> SeedIssuedAsync(int caId, string sanUri, bool revoked = false, bool throughRa = true, string? organization = Org)
     {
         using var rsa = RSA.Create(2048);
         var req = new CertificateRequest("CN=client", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -241,6 +293,7 @@ public class RevokeByExchangePurposeTests
             RevokedAt = revoked ? DateTime.UtcNow : null,
             RevocationReason = revoked ? 1 : 0,
             IssuedThroughRa = throughRa,
+            RaOrganizationId = organization,
         });
         await db.SaveChangesAsync();
         return cert.SerialNumber;

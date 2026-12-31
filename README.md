@@ -89,18 +89,28 @@ use a PostgreSQL container you already run for other projects, see
 
 ```sql
 CREATE USER sigil WITH PASSWORD '<your password>';
-CREATE DATABASE sigil OWNER sigil;
-CREATE DATABASE portal OWNER sigil;
+CREATE DATABASE sigil;
+CREATE DATABASE portal;
+```
+
+Run this as a superuser such as `postgres`, which keeps the databases. `sigil` is the role the apps sign in as; it
+gets to read and write rows, and owns nothing, so an app can't switch off its own audit trail
+([The app's database role](dist/AlloyDB/README.md#the-apps-database-role)):
+
+```bash
+psql -h localhost -U postgres -d sigil -v ON_ERROR_STOP=1 -c "SET sigyll.app_role = 'sigil'" -f dist/AlloyDB/app_role.sql
+psql -h localhost -U postgres -d portal -v ON_ERROR_STOP=1 -c "SET sigyll.app_role = 'sigil'" -f dist/AlloyDB/app_role.sql
 ```
 
 ### 2. Apply the Schema (Flyway)
 
 The schemas live in [`dist/AlloyDB`](dist/AlloyDB) as Flyway migrations; the apps never create tables.
-The Aspire AppHost runs them automatically before the apps start. Without it:
+The Aspire AppHost runs them automatically before the apps start. Without it, run them as the owner, not as `sigil`:
 
 ```bash
-docker run --rm -v "$PWD/dist/AlloyDB/sigil/sigil:/flyway/sql:ro" flyway/flyway:10 \
-  -url=jdbc:postgresql://host.docker.internal:5432/sigil -user=sigil -password='<your password>' \
+read -rsp "postgres password: " FLYWAY_PASSWORD && export FLYWAY_PASSWORD
+docker run --rm -e FLYWAY_PASSWORD -v "$PWD/dist/AlloyDB/sigil/sigil:/flyway/sql:ro" flyway/flyway:10 \
+  -url=jdbc:postgresql://host.docker.internal:5432/sigil -user=postgres \
   -schemas=sigil -defaultSchema=sigil -locations=filesystem:/flyway/sql migrate
 ```
 
@@ -135,7 +145,8 @@ dotnet run --project Sigyll.AppHost
 ```
 
 This starts:
-- **Vault** in dev mode (Docker container) with Transit engine and pre-configured signing keys
+- **Vault** (a persistent Docker container, for a development machine only) with the Transit engine; its unseal key and
+  root token are in a plain file on your machine ([where, and what that means](Sigyll/docs/guide/signing-keys.md#the-vault-the-apphost-runs))
 - **Sigyll** in a Linux container, with `Signing.Provider=vault-transit` and Vault connection injected via environment variables
 
 The Aspire dashboard provides observability for both services.
@@ -251,6 +262,20 @@ GitHub release, each with a signed statement of the workflow and commit that bui
 gh attestation verify oci://ghcr.io/joeshook/sigyll:<tag> --repo JoeShook/Sigyll
 gh attestation verify Sigyll.cdx.json --repo JoeShook/Sigyll
 ```
+
+## Making a release
+
+Pushing a `v*` tag starts [`release.yml`](.github/workflows/release.yml), and a tag alone publishes nothing:
+
+1. The image is built once, checked and scanned, and the BOMs and notices are written. These jobs can't publish.
+2. The **Publish** job waits for a reviewer of the GitHub environment named `release`. Look at the run, then approve or
+   reject it there. A run nobody approves within 30 days fails.
+3. Once approved, the image that passed is pushed (compared by SHA-256, never rebuilt), attested by its digest, and the
+   GitHub release is made.
+
+**Set up once, by the repository's owner:** in *Settings > Environments*, add an environment named `release`, add at
+least one *required reviewer*, and under *Deployment branches and tags* allow only tags matching `v*`. Until it has a
+reviewer, every release run stops at its first job.
 
 ## License
 

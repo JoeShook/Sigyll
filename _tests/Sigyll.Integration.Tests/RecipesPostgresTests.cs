@@ -246,7 +246,7 @@ public class RecipesPostgresTests(SigyllApp app)
             ["trustDomainId"] = lab.TrustDomainPublicId, ["recipeId"] = lab.RecipeId, ["clientId"] = "client-1", ["clientRef"] = "client-1", ["p12Password"] = Password,
             ["authorizedExchangePurposes"] = new System.Text.Json.Nodes.JsonArray([.. codes.Select(c => System.Text.Json.Nodes.JsonValue.Create(c))]),
             ["requestedSans"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["type"] = "uri", ["value"] = name }),
-            ["onlyEntryId"] = onlyEntry is null ? null : entryIds[onlyEntry],
+            ["onlyEntryId"] = onlyEntry is null ? null : entryIds[onlyEntry], ["organizationId"] = "org_clinic",
         };
         async Task<(HttpStatusCode Status, RecipeRunApiResult Result)> AskAsync(System.Text.Json.Nodes.JsonObject run)
         {

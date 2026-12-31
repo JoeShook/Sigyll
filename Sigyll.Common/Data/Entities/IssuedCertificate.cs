@@ -68,4 +68,11 @@ public class IssuedCertificate
     /// Only a revocation for that client is carried out.
     /// </summary>
     public string? ApiClientId { get; set; }
+
+    /// <summary>
+    /// The portal's permanent id (<c>org_...</c>) of the organization the certificate was issued for; null when it was
+    /// for none, and on a certificate from before this was kept. The portal withdraws an exchange purpose from one
+    /// organization, and no other organization's certificate is revoked for it.
+    /// </summary>
+    public string? RaOrganizationId { get; set; }
 }

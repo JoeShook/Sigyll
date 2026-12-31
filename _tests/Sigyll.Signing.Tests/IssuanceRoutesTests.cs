@@ -565,7 +565,41 @@ public partial class IssuanceRoutesTests
             nameof(ClientIssuanceApiRequest.RequesterRef), nameof(ClientIssuanceApiRequest.CsrPem), nameof(ClientIssuanceApiRequest.KeyAlgorithm),
             nameof(ClientIssuanceApiRequest.P12Password), nameof(ClientIssuanceApiRequest.Subject), nameof(ClientIssuanceApiRequest.RequestedSans),
             nameof(ClientIssuanceApiRequest.ValidityDays), nameof(ClientIssuanceApiRequest.Renewal), nameof(ClientIssuanceApiRequest.AuthorizedExchangePurposes),
+            nameof(ClientIssuanceApiRequest.OrganizationId),
         ], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task WhatAnAppIsIssued_SaysWhichOrganizationItIsFor()
+    {
+        await SeedAsync();
+        var ordered = Order(PurposeName);
+        (ordered.AuthorizedExchangePurposes, ordered.OrganizationId) = (["T-TRTMNT"], " org_clinic ");
+        (await Orders().IssueAsync(ordered)).Success.ShouldBeTrue();
+        (await Orders().IssueAsync(Order(PlainName))).Success.ShouldBeTrue();   // for an app that acts for none
+        await SaveRecipeAsync();
+        (await RunRecipeAsync(PurposeName, onlyEntry: null, "T-TRTMNT")).Success.ShouldBeTrue();
+
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.IssuedCertificates.OrderBy(c => c.Id).Select(c => c.RaOrganizationId).ToListAsync()).ShouldBe(["org_clinic", null, "org_clinic"]);
+    }
+
+    [Fact]
+    public async Task ExchangePurposesWithoutTheOrganizationTheyAreOf_AreRefused_AndSoIsAnIdThatDoesNotFit()
+    {
+        await SeedAsync(tefca: true);
+        await SaveRecipeAsync();
+        foreach (var (organization, wrong) in new[] { ((string?)null, "organizationId"), (" ", "organizationId"), (new string('o', 65), "longer than 64 characters") })
+        {
+            var order = Order(PurposeName);
+            (order.AuthorizedExchangePurposes, order.OrganizationId) = (["T-TRTMNT"], organization);
+            var refused = await Orders().IssueAsync(order);
+            (refused.Success, refused.Error!.Contains(wrong)).ShouldBe((false, true), refused.Error);
+
+            var run = await RunRecipeAsync(PurposeName, r => (r.AuthorizedExchangePurposes, r.OrganizationId) = (["T-TRTMNT"], organization));
+            (run.Success, run.Error!.Contains(wrong)).ShouldBe((false, true), run.Error);
+        }
+        await NothingIsIssuedAsync();
     }
 
     [Fact]
@@ -674,7 +708,7 @@ public partial class IssuanceRoutesTests
                 return ToOutcome(await Core(Portal).IssueCertificateFromCsrAsync(CsrRequest(TestEvidence.For(route, authorizedCodes), uri)));
             case IssuanceRoute.ApiOrder or IssuanceRoute.ApiRenewal:
                 var order = Order(uri, renewal: route == IssuanceRoute.ApiRenewal);
-                order.AuthorizedExchangePurposes = [.. authorizedCodes];
+                (order.AuthorizedExchangePurposes, order.OrganizationId) = ([.. authorizedCodes], "org_clinic");
                 return ToOutcome(await Orders().IssueAsync(order));
             case IssuanceRoute.Recipe:
                 await SaveRecipeAsync();
@@ -758,7 +792,7 @@ public partial class IssuanceRoutesTests
             await using var db = _dbFactory.CreateDbContext();
             entryId = (await db.CertificateRecipeEntries.SingleAsync(e => e.Label == onlyEntry)).PublicId;
         }
-        return await RunRecipeAsync(uri, r => (r.OnlyEntryId, r.AuthorizedExchangePurposes) = (entryId, [.. authorizedCodes]));
+        return await RunRecipeAsync(uri, r => (r.OnlyEntryId, r.AuthorizedExchangePurposes, r.OrganizationId) = (entryId, [.. authorizedCodes], "org_clinic"));
     }
 
     private async Task<RecipeRunApiResult> RunRecipeAsync(string uri, Action<RecipeRunApiRequest> change)

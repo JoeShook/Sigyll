@@ -51,7 +51,8 @@ public sealed class ProviderAddressTests(PortalApp app)
         check.Ok.ShouldBeFalse();
         check.Text.ShouldContain(" localhost ");
         check.Text.ShouldContain(Setting);
-        var refusal = await Should.ThrowAsync<SignInProviderException>(() => setup.SaveAsync(Admin, Form(provider.Issuer)));
+        var admin = await StaffAdminAsync();
+        var refusal = await Should.ThrowAsync<SignInProviderException>(() => setup.SaveAsync(admin, Form(provider.Issuer)));
         refusal.Message.ShouldContain(Setting);
         provider.Requests.ShouldBe(0);
     }
@@ -169,6 +170,16 @@ public sealed class ProviderAddressTests(PortalApp app)
     private static ClaimsPrincipal Admin { get; } = new(new ClaimsIdentity(
         [new Claim(ClaimTypes.NameIdentifier, "address-admin"), new Claim(ClaimTypes.Name, "address-admin@example.test"), new Claim(ClaimTypes.Role, "PortalAdmin")],
         "test", ClaimTypes.Name, ClaimTypes.Role));
+
+    /// <summary>Saving takes an account that holds the role in the database, not only in its session.</summary>
+    private async Task<ClaimsPrincipal> StaffAdminAsync()
+    {
+        var email = $"address-{Guid.NewGuid():N}@example.test";
+        await app.CreateUserAsync(email, roles: "PortalAdmin");
+        return new(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, (await app.FindUserAsync(email))!.Id), new Claim(ClaimTypes.Name, email), new Claim(ClaimTypes.Role, "PortalAdmin")],
+            "test", ClaimTypes.Name, ClaimTypes.Role));
+    }
 
     private static SignInProviderForm Form(string issuer) => new()
     {

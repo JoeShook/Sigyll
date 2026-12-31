@@ -40,9 +40,10 @@ public class PostQuantumOnlyContainerTests
     {
         await using var postgres = new PostgreSqlBuilder("postgres:18.7").WithDatabase("sigil").Build();
         await postgres.StartAsync();
+        var appDatabase = await FlywaySchema.CreateAppRoleAsync(postgres.GetConnectionString(), "sigil");
         await FlywaySchema.ApplyAsync(postgres.GetConnectionString(), "sigil");
         var contexts = new Contexts(postgres.GetConnectionString());
-        await using var sigyll = LinuxContainer.Create(LinuxContainer.OpenSsl35, "Sigyll.dll", "SigyllDb", postgres.GetConnectionString(),
+        await using var sigyll = LinuxContainer.Create(LinuxContainer.OpenSsl35, "Sigyll.dll", "SigyllDb", appDatabase,
             ("KeyProtection__MasterKey", Convert.ToBase64String(new byte[32])),
             ("Tls__PostQuantumOnly", "true"));
 

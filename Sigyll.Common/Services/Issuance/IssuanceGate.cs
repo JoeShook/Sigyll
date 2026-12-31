@@ -57,6 +57,9 @@ public static class IssuanceGate
     /// <summary>The id of the rule that a name is of a type the profile lists.</summary>
     public const string NameTypesListedRule = "name-types-listed";
 
+    private const string NamesValidatedRule = "names-validated";
+    private const string SubjectVouchedForRule = "subject-vouched-for";
+
     /// <summary>The rules every trust domain's orders pass, in order.</summary>
     public static IReadOnlyList<IssuanceRule> Rules { get; } =
     [
@@ -78,10 +81,10 @@ public static class IssuanceGate
         new("review-honoured",
             "A certificate is issued on domain validation alone only from a profile that allows it.",
             ReviewHonoured),
-        new("names-validated",
+        new(NamesValidatedRule,
             "Where names stand on domain validation, every name is a DNS name that was validated.",
             NamesValidated),
-        new("subject-vouched-for",
+        new(SubjectVouchedForRule,
             "The subject is the one staff approved or, on domain validation, empty or one validated name.",
             SubjectVouchedFor),
         new("frameworks-understood",
@@ -106,6 +109,18 @@ public static class IssuanceGate
     /// </summary>
     public static IEnumerable<IssuanceRule> RulesFor(IssuanceFacts facts) =>
         Rules.Concat(facts.Frameworks.Known.SelectMany(adopted => adopted.Rules));
+
+    /// <summary>
+    /// What kind of refusal the rule with this id gives, one of <see cref="IssuanceRefusals"/>. The rules of
+    /// frameworks are all about names; a rule not known here is <see cref="IssuanceRefusals.Policy"/>.
+    /// </summary>
+    public static string RefusalKind(string ruleId) => ruleId switch
+    {
+        SubjectVouchedForRule => IssuanceRefusals.Csr,
+        NameTypesListedRule or NamesValidatedRule => IssuanceRefusals.Names,
+        _ when Rules.All(rule => rule.Id != ruleId) && AllRules.Any(rule => rule.Id == ruleId) => IssuanceRefusals.Names,
+        _ => IssuanceRefusals.Policy,
+    };
 
     /// <summary>The first rule the order fails, with why; null when it passes them all.</summary>
     public static (IssuanceRule Rule, string Why)? Refusal(IssuanceFacts facts)

@@ -151,7 +151,7 @@
             var message = await work((await AuthState.GetAuthenticationStateAsync()).User);
             await Changed.InvokeAsync(message);
         }
-        catch (ApiClientException ex)
+        catch (Exception ex) when (ex is ApiClientException or UnauthorizedAccessException)
         {
             _error = ex.Message;
         }

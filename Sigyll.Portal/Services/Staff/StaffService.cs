@@ -27,7 +27,7 @@ public sealed class StaffException(string message) : Exception(message);
 /// they can do anything (<see cref="StaffMfa"/>). An admin can't take their own admin role, and the last admin
 /// can't be removed, so the portal is never left with nobody to manage it.
 /// </summary>
-public class StaffService(IServiceScopeFactory scopes)
+public class StaffService(IServiceScopeFactory scopes, StaffAuthority authority)
 {
     public const string Ra = "RA";
     public const string PortalAdmin = "PortalAdmin";
@@ -56,7 +56,7 @@ public class StaffService(IServiceScopeFactory scopes)
     /// <summary>Gives <paramref name="role"/> to the account registered as <paramref name="email"/>.</summary>
     public async Task<StaffMember> GrantAsync(ClaimsPrincipal admin, string? email, string role)
     {
-        var actor = DemandAdmin(admin);
+        var actor = await DemandAdminAsync(admin);
         DemandStaffRole(role);
         email = email?.Trim();
         if (string.IsNullOrEmpty(email))
@@ -90,7 +90,7 @@ public class StaffService(IServiceScopeFactory scopes)
     /// <summary>Takes <paramref name="role"/> from the account <paramref name="userId"/>.</summary>
     public async Task RemoveAsync(ClaimsPrincipal admin, string userId, string role)
     {
-        var actor = DemandAdmin(admin);
+        var actor = await DemandAdminAsync(admin);
         DemandStaffRole(role);
 
         await using var scope = scopes.CreateAsyncScope();
@@ -130,10 +130,11 @@ public class StaffService(IServiceScopeFactory scopes)
             throw new StaffException($"'{role}' is not a staff role.");
     }
 
-    private static string DemandAdmin(ClaimsPrincipal actor)
-    {
-        if (actor.Identity?.IsAuthenticated != true || !actor.IsInRole(PortalAdmin))
-            throw new UnauthorizedAccessException("Only portal admins decide who is staff.");
-        return actor.Identity.Name ?? actor.FindFirstValue(ClaimTypes.NameIdentifier) ?? "(unknown account)";
-    }
+    private const string OnlyAdmin = "Only portal admins decide who is staff.";
+
+    /// <summary>Before a change: the role is read from the database now (<see cref="StaffAuthority"/>).</summary>
+    private async Task<string> DemandAdminAsync(ClaimsPrincipal actor) => (await authority.DemandAdminAsync(actor, OnlyAdmin)).Name;
+
+    /// <summary>Before showing something: the session decides.</summary>
+    private static void DemandAdmin(ClaimsPrincipal actor) => StaffAuthority.DemandAdminSession(actor, OnlyAdmin);
 }

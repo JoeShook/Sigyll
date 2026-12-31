@@ -49,7 +49,9 @@ For the same parts drawn as a running service, with the people and programs that
 **CA and RA are separate applications.** The RA vets requesters and requests; only the CA signs. The RA reaches
 the CA through the endpoints under `/api/ra`, and acts as a system identity that holds two permissions.
 `IssueFromRa` lets it ask for end-entity certificates. `RevokeFromRa` lets it revoke end-entity certificates that were
-issued through it, and for an API client only the ones issued to that client. It can do nothing else.
+issued through it: for an API client only the ones issued to that client, and for an exchange purpose withdrawn from
+an organization only the ones the CA has on record for that organization. A certificate from before the CA kept the
+organization is revoked for a withdrawn purpose on the RA's word, and the audit trail says so. It can do nothing else.
 
 **The RA signs every call it makes to the CA.** The portal holds a key pair of its own, EC P-256 (ES256) or
 ML-DSA; the CA holds only the public half. A key is of one algorithm, kept with it when it is registered, and the
@@ -164,7 +166,9 @@ accounts.
   `Auth:BootstrapAdmin:Email`/`Password`, like an HSM's default credential. It holds no roles and can reach one page,
   `/Account/Setup`, where it creates the first operator (Admin and KeyCustodian: nobody grants roles to themselves, and KeyCustodian takes a second Admin).
   The setup account is then retired for good: its password no longer signs in, whatever its lockout, so it can stay
-  in the deployment's secrets. Both steps are in the audit trail (`BootstrapSetup.cs`). Installs whose first admin
+  in the deployment's secrets. Retiring it is one conditional update, made before the operator is and undone with it if
+  the operator is refused, so of two setup forms sent at the same moment one creates an operator and the other is told
+  setup is complete. Both steps are in the audit trail (`BootstrapSetup.cs`). Installs whose first admin
   was created before this keep that account as it is.
 - **A second factor is required.** Until an operator has an authenticator app or a passkey, every page sends them
   to set one up, and API calls are refused; they can't remove their last one (`OperatorMfa.cs`). Outside
@@ -207,6 +211,13 @@ accounts.
   checked as it opens and then as often (at least once a minute), its roles as well as its security stamp
   (`IdentityRevalidatingAuthenticationStateProvider.cs`). While a second factor is required, a request whose account
   is gone is signed out at once (`OperatorMfa.cs`).
+- **What portal staff change goes by the role they have now, not the one their page was opened with.** Every change
+  (a decision on a request, a revocation, a grant, an organization, an exchange purpose, an ACME binding credential,
+  a staff role, a key or setting) reads the account's roles from the database by its id when it is asked for, in the
+  service and not the page, and is refused when the role is gone. Approving and rejecting a request also name the
+  role in the statement that claims the request, so one taken away a moment before still counts. The session must
+  carry the role as well, which it does only with a second factor. Lists and settings are shown by the session's
+  roles, so an open page can show them for up to a minute more (`StaffAuthority.cs`).
 - **A code by email is a requester's factor only.** On the portal's own sign-in, a code is mailed at sign-in, and
   accepted, only for an account that turned codes by email on and is not staff. The sign-in manager holds the rule,
   whichever page asks (`EmailCodes.MaySignInAsync`, `PortalSignInManager.cs`).
@@ -244,9 +255,19 @@ Vault writes, request lifecycle, trust-domain deletion, and operator creation, r
 deletion. Each record holds the actor, whether it was a person or a scheduled job, the target (type, id, name,
 subject, thumbprint, trust domain) and a detail line.
 
-The table is **append-only in the database**, not just in the application: a trigger stamps the time from the
-database clock and rejects every UPDATE, DELETE and TRUNCATE, and where the deployment has a separate write role,
-that role has those privileges revoked (`dist/AlloyDB/sigil/sigil/tables/V8__audit_trail.sql`). The table has no foreign keys, so records outlive the certificates they describe. Auditors
+The table is **append-only in the database**, not just in the application: the database numbers each row, a trigger
+stamps the time from the database clock and rejects every UPDATE, DELETE and TRUNCATE, and the application's write
+role has those privileges revoked (`V8__audit_trail.sql` and `V42__audit_trail_identity.sql` in
+`dist/AlloyDB/sigil/sigil/tables`; `V3` and `V27` for the portal's own trail).
+
+The table's owner, or a superuser, could disable those triggers. So the schema belongs to the role that runs the
+migrations, and the CA and the portal sign in as roles that own nothing. Each checks its role when it starts
+(`Sigyll.ServiceDefaults/AuditTrailOwnership.cs`) and, outside Development, refuses to run as a superuser or as an
+owner of the audit table, its schema or its trigger function. What this does not cover is a database administrator:
+whoever holds the owner's or a superuser's account can change the record, and access to those is the deployment's to
+control.
+
+The table has no foreign keys, so records outlive the certificates they describe. Auditors
 read them on the Audit Trail page, filtered by action, actor or certificate.
 
 ## Files on the server
@@ -389,6 +410,10 @@ Every push and pull request runs ([`.github/workflows`](../../.github/workflows)
 | SBOM | A CycloneDX software bill of materials for each deployable application |
 | Licences | Fails on a package without a permissive licence, and writes `THIRD-PARTY-NOTICES.txt` (each shipped package's licence, copyright and notice files) from what the applications publish; fails if a licence text can't be found. The image must contain it |
 | SQL style | Every schema migration follows the Flyway style rules |
+
+A release needs a person as well as a tag: the job that publishes runs in the GitHub environment `release`, which must
+have a required reviewer, and pushes the very image the checks and the scan passed, attested by its digest
+(`release.yml`; [Making a release](../../README.md#making-a-release)).
 
 Every GitHub Action is pinned to a commit, workflow tokens are read-only except where CodeQL uploads results, and
 Dependabot proposes

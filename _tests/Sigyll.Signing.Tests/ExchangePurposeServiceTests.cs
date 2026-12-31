@@ -10,9 +10,11 @@
 
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -21,6 +23,7 @@ using Sigyll.Contracts;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
 using Sigyll.Portal.Services;
+using Sigyll.Portal.Services.Staff;
 using Xunit;
 using CertificateRequest = Sigyll.Portal.Data.Entities.CertificateRequest;
 
@@ -42,7 +45,23 @@ public class ExchangePurposeServiceTests
         var catalog = new CatalogService(client, new Microsoft.Extensions.Caching.Memory.MemoryCache(
             new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()), NullLogger<CatalogService>.Instance);
         return (new ExchangePurposeService(db, client, new PortalAuditTrail(_options),
-            catalog, NullLogger<ExchangePurposeService>.Instance), db);
+            catalog, new StaffAuthority(_options), NullLogger<ExchangePurposeService>.Instance), db);
+    }
+
+    /// <summary>Someone called <paramref name="name"/> with the RA role, in the session and in the database.</summary>
+    private ClaimsPrincipal Staff(string name)
+    {
+        using var db = new PortalDbContext(_options);
+        if (!db.Roles.Any())
+            db.Roles.Add(new IdentityRole("RA") { Id = "ra-role" });
+        if (!db.Users.Any(u => u.Id == name))
+        {
+            db.Users.Add(new PortalUser { Id = name, UserName = name });
+            db.UserRoles.Add(new IdentityUserRole<string> { UserId = name, RoleId = "ra-role" });
+        }
+        db.SaveChanges();
+        return new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, name), new Claim(ClaimTypes.Name, name), new Claim(ClaimTypes.Role, "RA")], "test"));
     }
 
     /// <summary>A trust domain that adopted TEFCA, and one that adopted nothing.</summary>
@@ -72,8 +91,8 @@ public class ExchangePurposeServiceTests
         var orgId = await SeedOrgAsync();
         var (service, db) = Create();
 
-        var row = await service.AuthorizeAsync(orgId, " T-TRTMNT ", "ra@example.test");
-        await service.AuthorizeAsync(orgId, "T-TRTMNT", "someone-else@example.test");
+        var row = await service.AuthorizeAsync(Staff("ra@example.test"), orgId, " T-TRTMNT ");
+        await service.AuthorizeAsync(Staff("someone-else@example.test"), orgId, "T-TRTMNT");
 
         row.Code.ShouldBe("T-TRTMNT");
         row.ApprovedBy.ShouldBe("ra@example.test");
@@ -88,10 +107,10 @@ public class ExchangePurposeServiceTests
         var orgId = await SeedOrgAsync();
         var (service, _) = Create();
 
-        await Should.ThrowAsync<ArgumentException>(() => service.AuthorizeAsync(orgId, "treatment", "ra"));
-        await Should.ThrowAsync<ArgumentException>(() => service.AuthorizeAsync(orgId, "t-trtmnt", "ra"));
+        await Should.ThrowAsync<ArgumentException>(() => service.AuthorizeAsync(Staff("ra"), orgId, "treatment"));
+        await Should.ThrowAsync<ArgumentException>(() => service.AuthorizeAsync(Staff("ra"), orgId, "t-trtmnt"));
         // Shaped like a code, and not one TEFCA lists: the CA would never issue for it.
-        (await Should.ThrowAsync<ArgumentException>(() => service.AuthorizeAsync(orgId, "T-NOTONE", "ra"))).Message.ShouldStartWith("'T-NOTONE' is not one of TEFCA's exchange purposes.");
+        (await Should.ThrowAsync<ArgumentException>(() => service.AuthorizeAsync(Staff("ra"), orgId, "T-NOTONE"))).Message.ShouldStartWith("'T-NOTONE' is not one of TEFCA's exchange purposes.");
     }
 
     [Fact]
@@ -99,10 +118,10 @@ public class ExchangePurposeServiceTests
     {
         var orgId = await SeedOrgAsync();
         var (service, db) = Create();
-        await service.AuthorizeAsync(orgId, "T-TRTMNT", "ra");
+        await service.AuthorizeAsync(Staff("ra"), orgId, "T-TRTMNT");
 
-        (await service.WithdrawAsync(orgId, "T-TRTMNT", "ra2")).ShouldBeTrue();
-        (await service.WithdrawAsync(orgId, "T-TRTMNT", "ra2")).ShouldBeFalse();
+        (await service.WithdrawAsync(Staff("ra2"), orgId, "T-TRTMNT")).ShouldBeTrue();
+        (await service.WithdrawAsync(Staff("ra2"), orgId, "T-TRTMNT")).ShouldBeFalse();
 
         (await service.AuthorizedCodesAsync(orgId)).ShouldBeEmpty();
         (await db.AuditEvents.CountAsync(e => e.Action == PortalAuditActions.ExchangePurposeWithdrawn)).ShouldBe(1);
@@ -191,7 +210,7 @@ public class ExchangePurposeServiceTests
         var (service, _) = Create();
         var found = await service.FindIssuedCarryingAsync(orgId, "T-TRTMNT");
 
-        found.Select(r => r.Id).ShouldBe([inTefca.Id, unlisted.Id]);
+        found.Select(c => c.Request!.Id).ShouldBe([inTefca.Id, unlisted.Id]);
     }
 
     [Fact]
@@ -205,11 +224,13 @@ public class ExchangePurposeServiceTests
         _ca.Respond = req => new RevocationApiResult { Success = true, Revoked = [.. req.SerialNumbers] };
 
         var (service, db) = Create();
-        var outcome = await service.RevokeByExchangePurposeAsync(orgId, "T-TRTMNT", "ra@example.test");
+        var outcome = await service.RevokeByExchangePurposeAsync(Staff("ra@example.test"), orgId, "T-TRTMNT");
 
         outcome.Success.ShouldBeTrue();
         _ca.Received!.SerialNumbers.ShouldBe([treatment.Serial]);
         _ca.Received.ExchangePurpose.ShouldBe("T-TRTMNT");
+        await using (var stored = new PortalDbContext(_options))
+            _ca.Received.OrganizationId.ShouldBe((await stored.Organizations.SingleAsync(o => o.Id == orgId)).PublicId);
         _ca.Received.RequestedBy.ShouldBe("ra@example.test");
         _ca.Received.SubscriberRef.ShouldContain("Example Clinic");
 
@@ -232,7 +253,7 @@ public class ExchangePurposeServiceTests
         _ca.Respond = _ => RevocationApiResult.Failure("boom");
 
         var (service, _) = Create();
-        var outcome = await service.RevokeByExchangePurposeAsync(orgId, "T-TRTMNT", "ra");
+        var outcome = await service.RevokeByExchangePurposeAsync(Staff("ra"), orgId, "T-TRTMNT");
 
         outcome.Success.ShouldBeFalse();
         await using var check = new PortalDbContext(_options);
