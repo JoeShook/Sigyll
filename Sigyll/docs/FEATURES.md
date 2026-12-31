@@ -424,6 +424,10 @@ included. Some can be wrong on purpose, to show software that should refuse them
   certificate, or a code TEFCA does not list) is refused when it is sent, with the CA's own words
   (`TefcaNames`, shared by the CA and the portal), and nothing is stored. A purpose the organization is not yet
   authorized for is still taken and flagged, since staff can authorize it
+- **Staff authorize only the exchange purposes TEFCA lists**: on the Exchange Purposes page the code is chosen
+  from TEFCA's list, less the ones the organization already has, and the service refuses any other. The CA
+  issues for no other code, so such an authorization could never be used. A code recorded before can still be
+  withdrawn
 - **The portal shows exchange purposes only where they are used**: the Exchange Purposes page, its menu item, the
   exchange purposes of an organization and the organization an app acts for are shown while at least one enabled
   trust domain follows TEFCA. Otherwise the page says that none does. What staff recorded is kept and counts again
