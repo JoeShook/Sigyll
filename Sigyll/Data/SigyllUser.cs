@@ -21,4 +21,8 @@ public class SigyllUser : IdentityUser
 {
     [PersonalData]
     public string? DisplayName { get; set; }
+
+    /// <summary>The 30-second step of the last authenticator code accepted, so that no code is accepted twice.
+    /// Written only by <c>OperatorAuthenticatorTokenProvider</c>.</summary>
+    public long? LastAuthenticatorStep { get; private set; }
 }

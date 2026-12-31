@@ -138,6 +138,10 @@ accounts.
 - **A passkey must be unlocked to count.** User verification is required: the authenticator has to check the
   operator (PIN, password manager unlock, fingerprint) each time it signs, and a passkey used without that check is
   refused, both when it is added and at sign-in (`OperatorIdentityServices.cs`).
+- **An authenticator code is accepted once.** The account keeps the time step of the last code accepted for it, and a
+  code from that step or an earlier one is refused like a wrong code, at sign-in, when setting up the app and when
+  confirming it's you. Of several requests with the same code at the same moment, one is accepted. The portal does
+  the same for its own accounts (`SingleUseAuthenticatorTokenProvider.cs`).
 - **Confirm before a key leaves or is destroyed.** Exporting a private key (P12 or PEM download, a Vault export or
   backup that includes keys, refreshing P12 files in Vault) and deleting anything that destroys one (a certificate
   holding its key, a key held remotely, an external request, a trust domain with certificates) need the operator to

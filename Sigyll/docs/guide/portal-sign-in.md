@@ -168,6 +168,12 @@ no session and are not affected.
 
 Write times as `hh:mm:ss`: a bare number is read as days. The portal does not start with limits that make no sense.
 
+## Authenticator app codes
+
+For the portal's own sign-in, an authenticator app's code is accepted once. A code already used, to sign in or to set
+up the app, is refused like a wrong one, and so is any code from before it: wait for the app to show the next. A
+refused code counts towards the account's lockout, and at sign-in it goes to the audit trail as a wrong code.
+
 ## A sign-in code by email
 
 With a mail server configured (see [Account mail](portal-staff.md#account-mail)), a requester may have a code

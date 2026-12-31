@@ -11,6 +11,7 @@
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace Sigyll.Data;
 
@@ -34,6 +35,11 @@ public class SigyllAuthDbContext(DbContextOptions<SigyllAuthDbContext> options)
     {
         builder.HasDefaultSchema(Schema);
         base.OnModelCreating(builder);
+
+        // Identity saves the whole account, as it was read, on every change to it. That must not put back an earlier
+        // step and make a used code usable again.
+        builder.Entity<SigyllUser>().Property(u => u.LastAuthenticatorStep)
+            .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
 
         // Sign-in for apps: the four OpenIddict tables, in this schema (V15__app_sign_in.sql).
         builder.UseOpenIddict();

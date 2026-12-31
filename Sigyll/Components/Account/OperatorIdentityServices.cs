@@ -44,7 +44,9 @@ public static class OperatorIdentityServices
             // Operators' own changes to their sign-in security go to the audit trail.
             .AddUserManager<OperatorUserManager>()
             .AddSignInManager<OperatorSignInManager>()
-            .AddDefaultTokenProviders();
+            .AddDefaultTokenProviders()
+            // In place of Identity's own, which takes the same code again while its time lasts.
+            .AddTokenProvider<OperatorAuthenticatorTokenProvider>(TokenOptions.DefaultAuthenticatorProvider);
 
         // Pin the passkey Relying Party ID explicitly. A CA must not infer the RP ID from the
         // host header (credential-scoping risk).

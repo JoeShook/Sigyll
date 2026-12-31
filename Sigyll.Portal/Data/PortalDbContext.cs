@@ -11,6 +11,7 @@
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Sigyll.Portal.Data.Entities;
 
 namespace Sigyll.Portal.Data;
@@ -67,6 +68,11 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
     {
         builder.HasDefaultSchema(Schema);
         base.OnModelCreating(builder);
+
+        // Identity saves the whole account, as it was read, on every change to it. That must not put back an earlier
+        // step and make a used code usable again.
+        builder.Entity<PortalUser>().Property(u => u.LastAuthenticatorStep)
+            .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
 
         builder.Entity<OrganizationExchangePurpose>(e =>
         {
