@@ -17,16 +17,16 @@ namespace Sigyll.Vault.Hosting;
 /// </summary>
 public sealed class VaultResource(string name) : ContainerResource(name), IResourceWithConnectionString
 {
-    internal const string HttpEndpointName = "http";
+    internal const string HttpsEndpointName = "https";
     internal const int DefaultPort = 8200;
 
     private EndpointReference? _primaryEndpointReference;
 
     /// <summary>
-    /// The primary HTTP endpoint for the Vault API.
+    /// The HTTPS endpoint of the Vault API.
     /// </summary>
     public EndpointReference PrimaryEndpoint =>
-        _primaryEndpointReference ??= new EndpointReference(this, HttpEndpointName);
+        _primaryEndpointReference ??= new EndpointReference(this, HttpsEndpointName);
 
     /// <summary>
     /// The root token used for authentication in dev mode.
@@ -89,7 +89,7 @@ public sealed class VaultResource(string name) : ContainerResource(name), IResou
     internal string? HostInitStatePath { get; set; }
 
     /// <summary>
-    /// Connection string expression returning the Vault HTTP address.
+    /// Connection string expression returning the Vault address (https).
     /// </summary>
     public ReferenceExpression ConnectionStringExpression =>
         ReferenceExpression.Create(

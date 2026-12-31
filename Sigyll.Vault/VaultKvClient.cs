@@ -17,7 +17,7 @@ using Sigyll.Common.Services.Export;
 namespace Sigyll.Vault;
 
 /// <summary>
-/// Vault KV v2 over HTTP for exporting certificates, with the operator's token. A merge reads the secret, adds the
+/// Vault KV v2 over HTTPS for exporting certificates, with the operator's token. A merge reads the secret, adds the
 /// new fields and writes it back with check-and-set, so a concurrent write is retried rather than lost.
 /// </summary>
 public sealed class VaultKvClient : IVaultKvClient
@@ -128,6 +128,10 @@ public sealed class VaultKvClient : IVaultKvClient
 
     private static HttpRequestMessage Request(HttpMethod method, Uri address, string token, string relativePath)
     {
+        // The token, and with an export the private keys, go to this address.
+        if (!VaultExportAddress.IsHttps(address))
+            throw new InvalidOperationException(VaultExportAddress.HttpsOnly);
+
         // Keep any path in the address (Vault behind a reverse proxy at /vault).
         var baseAddress = new Uri(address.AbsoluteUri.TrimEnd('/') + "/");
         var request = new HttpRequestMessage(method, new Uri(baseAddress, $"v1/{relativePath}"));
