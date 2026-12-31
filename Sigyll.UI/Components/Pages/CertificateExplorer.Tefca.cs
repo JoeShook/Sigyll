@@ -15,7 +15,10 @@ using Sigyll.UI.Services;
 
 namespace Sigyll.UI.Components.Pages;
 
-/// <summary>TEFCA conformance check of the selected end-entity certificate, on demand.</summary>
+/// <summary>
+/// TEFCA conformance check of the selected end-entity certificate, on demand, offered where the certificate's
+/// trust domain follows TEFCA.
+/// </summary>
 public partial class CertificateExplorer
 {
     [Inject] private TefcaConformanceService TefcaConformance { get; set; } = null!;
@@ -25,6 +28,11 @@ public partial class CertificateExplorer
     private bool isCheckingTefca;
 
     private bool SelectedIsEndEntity => selectedNode?.EntityType == "IssuedCertificate";
+
+    /// <summary>Whether the selected certificate's trust domain follows TEFCA; read when it is selected.</summary>
+    private bool selectedFollowsTefca;
+
+    private bool OffersTefcaCheck => SelectedIsEndEntity && selectedFollowsTefca;
 
     private async Task RunTefcaCheckAsync(bool online)
     {

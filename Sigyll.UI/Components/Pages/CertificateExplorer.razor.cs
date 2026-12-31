@@ -1050,6 +1050,7 @@ public partial class CertificateExplorer : IDisposable
         selectedNodeRenewalOfName = null;
         chainValidation = null;
         tefcaResults = null;
+        selectedFollowsTefca = false;
         asn1Root = null;
         subjectAltNames.Clear();
         CloseIssuerDetails();
@@ -1107,6 +1108,7 @@ public partial class CertificateExplorer : IDisposable
             selectedNodeBackupExcluded = await VaultExport.IsBackupExcludedAsync(node.EntityType, node.Id);
         selectedNodeVersion = details.Version;
         selectedNodeRenewalOfName = details.RenewalOfName;
+        selectedFollowsTefca = node.EntityType == "IssuedCertificate" && await TefcaConformance.IsFollowedForAsync(node.Id);
 
         if (!string.IsNullOrEmpty(details.Pem))
         {

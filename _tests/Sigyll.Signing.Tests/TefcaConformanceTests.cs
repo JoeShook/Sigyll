@@ -487,6 +487,34 @@ public class TefcaConformanceTests
     }
 
     [Fact]
+    public async Task Service_SaysTheCheckIsFollowed_OnlyWhereTheCertificatesTrustDomainFollowsTefca()
+    {
+        var factory = new TestDbContextFactory();
+        var seed = await SeedAsync(factory, "UDAP Client", followsTefca: false);
+        var issued = await IssueAsync(factory, seed, "https://client.example.org/fhir");
+        var service = new TefcaConformanceService(factory, TestOperators.Full);
+
+        (await service.IsFollowedForAsync(issued.EntityId!.Value)).ShouldBeFalse();
+        (await service.IsFollowedForAsync(int.MaxValue)).ShouldBeFalse();
+
+        await using (var db = factory.CreateDbContext())
+        {
+            db.TrustDomainFrameworks.Add(new TrustDomainFramework
+                { TrustDomainId = seed.TrustDomainId, FrameworkId = TefcaFramework.FrameworkId, AdoptedBy = "test" });
+            await db.SaveChangesAsync();
+        }
+        (await service.IsFollowedForAsync(issued.EntityId!.Value)).ShouldBeTrue();
+
+        // Taking the framework away again takes the check away with it.
+        await using (var db = factory.CreateDbContext())
+        {
+            db.TrustDomainFrameworks.Remove(await db.TrustDomainFrameworks.SingleAsync());
+            await db.SaveChangesAsync();
+        }
+        (await service.IsFollowedForAsync(issued.EntityId!.Value)).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task Service_TakesTheQueryParameter_FromTheTefcaSettingsOfTheCertificatesTrustDomain()
     {
         var factory = new TestDbContextFactory();
