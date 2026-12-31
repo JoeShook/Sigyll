@@ -160,7 +160,7 @@ public partial class Credentials : IDisposable
     private async Task RevokeAsync(IssuedCredentialViewModel c)
     {
         var result = await DialogService.ShowConfirmationAsync(
-            $"Revoke credential {c.CredentialId}? Verifiers checking status will reject it.",
+            $"Revoke credential {c.CredentialId}? Sigyll reports it as revoked from then on. The credential carries no status address, so a verifier elsewhere cannot tell.",
             "Confirm Revoke", "Revoke", "Cancel");
 
         if (!result.Cancelled)
