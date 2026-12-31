@@ -244,8 +244,9 @@ audit trail (`safe-download-url.added`, `safe-download-url.removed`).
 **Connection policy (CA and portal).** Under that, every such request goes through one policy
 (`Sigyll.ServiceDefaults/OutboundFetch.cs`), checked when each connection is made, after DNS resolution and on every
 redirect: link-local (cloud metadata), multicast and unspecified addresses are always refused; private, loopback and
-carrier-grade NAT addresses are refused unless the host is listed in `OutboundFetch:AllowedHosts`; responses are
-capped in size and redirects in number. A safe download URL does not lift this: a listed host that resolves to a
+carrier-grade NAT addresses, and ranges kept for documentation and other special purposes, are refused unless the
+host is listed in `OutboundFetch:AllowedHosts`; an IPv6 address that stands for an IPv4 one (NAT64, 6to4) is judged
+by that IPv4 address; responses are capped in size and redirects in number. A safe download URL does not lift this: a listed host that resolves to a
 private address is still refused unless it is also an allowed host.
 
 **Post-quantum key exchange on outbound connections (CA and portal).** With `Tls:PostQuantumOnly` set to true,

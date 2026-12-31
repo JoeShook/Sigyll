@@ -42,6 +42,12 @@ on [its own page](portal-sign-in.md).
   must therefore be)
 - **A CSR for a key the portal's own system cannot check is still taken**, such as ML-DSA where the system's
   OpenSSL is older than 3.5: the portal reads its subject and names, and the CA checks its signature when it issues
+- A DNS name must be a bare host name (a leading `*.` is allowed). One with a scheme, a port or a path is refused
+  when the request is sent
+- A passed domain check stands for 7 days. If the certificate has not been issued by then, the name is checked again
+  first, so the file must still be served
+- A request is decided and issued once. When two people, or two open pages, act on the same request, the first one
+  counts; the reviewer who comes second is told that it was already decided, and nothing changes
 
 ## Exchange purposes on a request
 

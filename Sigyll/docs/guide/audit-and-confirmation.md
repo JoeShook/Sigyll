@@ -8,13 +8,15 @@ are described in [SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md#operator
 
 - Every issuance (including re-sign and issuance from a CSR), import, revocation, archive, move and deletion of a
   certificate or CRL, every CRL generated or imported, every private-key export, every Vault export, backup, update
-  and secret removal, external CA request creation, fulfilment and deletion, trust domain deletion, a change to
+  and secret removal, a change to where Vault exports go, external CA request creation, fulfilment and deletion, trust domain deletion, a change to
   the certificate profiles a trust domain offers, and every operator account change (created, deleted, roles
   changed, password set) adds a row to the audit trail: who (operator or system job), what, which record (name,
   subject and thumbprint as they were), whether it worked, and details such as the revocation reason, export format
   or roles granted
-- Append-only: the database stamps each row's time and refuses updates, deletes and truncation for any user;
-  hosted databases also revoke UPDATE/DELETE/TRUNCATE from the write role. The record outlives what it describes
+- Append-only: the database stamps each row's time and refuses updates, deletes and truncation, whoever is
+  connected; hosted databases also revoke UPDATE/DELETE/TRUNCATE from the write role. The database role that owns the
+  table could still switch that protection off, so where the record must stand up to that, let Sigyll connect with a
+  role that does not own its tables. The record outlives what it describes
 - A private key is never handed over unrecorded: exports write their audit row first and fail if they can't
 - **Audit Trail** page (`/audit`), readable by every role: filter by action, actor and certificate name, subject,
   thumbprint or detail; certificates still on the Trust Domains page link to it
