@@ -321,7 +321,7 @@ before. It signs nobody in.
 ## Outbound requests
 
 The CA downloads AIA certificates and CRLs from URLs written in certificates, including imported ones, and the RA
-portal fetches http-01 challenges from requesters' hosts.
+portal fetches http-01 challenges from requesters' hosts and talks to the sign-in provider a portal admin enters.
 
 **Safe download URLs (CA).** The CA downloads a CRL or a CA certificate only from an address that lies under a safe
 download URL an Admin has listed (Safe download URLs in the menu, table `SafeDownloadUrls`). The list is empty
@@ -343,6 +343,14 @@ carrier-grade NAT addresses, and ranges kept for documentation and other special
 host is listed in `OutboundFetch:AllowedHosts`; an IPv6 address that stands for an IPv4 one (NAT64, 6to4) is judged
 by that IPv4 address; responses are capped in size and redirects in number. A safe download URL does not lift this: a listed host that resolves to a
 private address is still refused unless it is also an allowed host.
+
+**The sign-in provider (portal).** Everything the portal asks an OpenID Connect provider for goes through the
+connection policy: its discovery document, the keys and token address that document names, and any redirect, both when
+an admin verifies an address and at each sign-in. The OpenID Connect handler's own back channel is built on the policy's
+handler (`ProviderSignIn.AddProviderSignIn`), and the check on the Sign-in provider page and in System Status uses
+the same one. A provider inside the network is reached only with its host in `OutboundFetch:AllowedHosts`, a
+deployment setting no portal admin can change; the refusal names the host and the setting. The limits on response
+size here are the OpenID Connect handler's own (10 MB), not `OutboundFetch:MaxResponseBytes`.
 
 **Post-quantum key exchange on outbound connections (CA and portal).** With `Tls:PostQuantumOnly` set to true,
 every TLS connection the process opens uses TLS 1.3 with a hybrid ML-KEM key exchange (X25519MLKEM768,

@@ -122,11 +122,18 @@ internal static class LocalAccounts
     /// </summary>
     private static IResourceBuilder<TPortal> PointPortalAt<TPortal>(
         IResourceBuilder<TPortal> portal, IConfigurationSection settings, string origin)
-        where TPortal : IResourceWithEnvironment, IResourceWithWaitSupport =>
-        portal
+        where TPortal : IResourceWithEnvironment, IResourceWithWaitSupport
+    {
+        var issuer = settings["Issuer"] ?? origin.TrimEnd('/') + "/";
+        // The accounts server is on this machine, and the portal connects to no such address unless its host is
+        // listed. The names after AllowedHosts are words, not numbers, so these are added to whatever the portal's
+        // own settings list and take the place of none.
+        portal.WithEnvironment("OutboundFetch__AllowedHosts__LocalAccounts", new Uri(issuer).IdnHost)
+            .WithEnvironment("OutboundFetch__AllowedHosts__LocalAccountsOrigin", new Uri(origin).IdnHost);
+        return portal
             // The issuer exactly as the accounts server names itself in its tokens: its origin and a slash. The
             // portal takes a sign-in from that issuer and no other spelling of it.
-            .WithEnvironment("Auth__Provider__Issuer", settings["Issuer"] ?? origin.TrimEnd('/') + "/")
+            .WithEnvironment("Auth__Provider__Issuer", issuer)
             .WithEnvironment("Auth__Provider__ClientId", settings["ClientId"] ?? "sigyll-portal-local")
             .WithEnvironment("Auth__Provider__PublicClient", "true")
             .WithEnvironment("Auth__Provider__CallbackPath", settings["CallbackPath"] ?? "/signin-oidc")
@@ -136,6 +143,7 @@ internal static class LocalAccounts
             .WithEnvironment("Auth__Provider__SecondFactor__Acr__0", SecondStepAcr)
             .WithEnvironment("Auth__Provider__EmergencyAdminSignIn",
                 string.Equals(settings["EmergencyAdminSignIn"], "false", StringComparison.OrdinalIgnoreCase) ? "false" : "true");
+    }
 
     /// <summary>
     /// Whether the accounts server started here keeps its limits per address: only when <c>RateLimits</c> is "on".

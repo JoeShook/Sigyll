@@ -37,6 +37,12 @@ A portal admin sets the provider up on the **Sign-in Provider** page; no deploym
   account, the emergency sign-in, and an on/off switch
 - A provider is switched on only when it answers under the issuer entered, exactly. The emergency sign-in closes
   only for an admin whose own account is already connected to the provider (Account, External logins)
+- **Where the provider may be**: the portal connects to a provider at a public address. One at a private, loopback or
+  other special address is refused, when it is verified and at every sign-in, until its host is listed in the
+  portal's `OutboundFetch:AllowedHosts` (`OutboundFetch__AllowedHosts__0`, `__1` and so on) and the portal is
+  restarted. The refusal names the host to list. The same goes for a host the provider leads on to, by a redirect or
+  as the address of its keys or tokens. Link-local addresses, where cloud metadata services are, are always refused.
+  These connections are made directly, not through a proxy
 - A saved change is in force on that instance at once, and on other instances within
   `Auth:Provider:RefreshSeconds` (30 unless set; 0 never looks again). Every change is in the audit trail
 - A provider named in the deployment's settings (below) wins, and the page then shows it and changes nothing.
@@ -45,7 +51,7 @@ A portal admin sets the provider up on the **Sign-in Provider** page; no deploym
   `OtherAddresses` and `ClientAssertionAudience` are deployment settings in both cases
 
 **System Status** shows the provider in force in its Sign-in card, without any secret, and whether it answers under
-the issuer that was set.
+the issuer that was set, or which host the portal would not connect to.
 
 ### Settings (`Auth:Provider`)
 
@@ -71,7 +77,8 @@ for a provider that already has the portal registered at others.
 
 Under the AppHost, when an accounts server is on the developer's machine the portal signs in through it
 (`LocalAccounts` in `Sigyll.AppHost/appsettings.json`): the one already answering on its port, or else one the
-AppHost runs from source, with the administrators' emergency sign-in open until it is switched off there.
+AppHost runs from source, with the administrators' emergency sign-in open until it is switched off there. The
+AppHost lists that server's host in the portal's `OutboundFetch:AllowedHosts` itself.
 An accounts server the AppHost starts has its limits per address (sign-in, sign-up, password reset, tokens)
 switched off, since on a developer's machine everything comes from one address; `LocalAccounts:RateLimits` set
 to `on` keeps them, for a run that proves them. The lock after wrong passwords is on either way.
