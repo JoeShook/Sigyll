@@ -1,0 +1,84 @@
+@page "/Account/AllowApp"
+
+@using Microsoft.AspNetCore.Authorization
+@using OpenIddict.Abstractions
+@using Sigyll.ServiceDefaults
+@using Sigyll.Services
+
+@attribute [Authorize]
+
+@inject IOpenIddictApplicationManager Applications
+
+@* Asked each time an app wants to be signed in (AppSignIn). The answer is posted to the sign-in endpoint with the
+   app's own request, which the endpoint checks again in full. *@
+
+<PageTitle>Allow an app</PageTitle>
+
+@if (receiver is null)
+{
+    <h1>This is not a sign-in request</h1>
+    <p>An app opens this page when it wants to be signed in. Start again from the app.</p>
+    <p><a href="/">Back to Sigyll</a></p>
+}
+else
+{
+    <h1>Allow an app to read Sigyll's status?</h1>
+    <hr />
+    <div class="row">
+        <div class="col-lg-6">
+            <p>An app calling itself <strong>@appName</strong> asks to be signed in as <strong>@HttpContext.User.Identity?.Name</strong>.</p>
+            <h3>What is asking</h3>
+            <p>
+                @(receiver.IsLoopback ? "A program on this computer, which gets the answer at" : "An app on this device, which gets the answer at")
+                <br /><strong>@receiver.OriginalString</strong>
+            </p>
+            <h3>What it gets</h3>
+            <p>
+                Read the status report, and nothing else: it can't issue, change, export or delete anything. It stays signed
+                in until you sign it out or it has not been used for two weeks.
+            </p>
+            <div class="alert alert-warning">
+                Allow it only if you just pressed <strong>Sign in</strong> in the app yourself.
+            </div>
+            <form action="@AppSignIn.AuthorizePath" method="post">
+                <AntiforgeryToken />
+                @foreach (var (name, value) in request)
+                {
+                    <input type="hidden" name="@name" value="@value" />
+                }
+                <div class="d-flex gap-2">
+                    <button type="submit" name="@AppSignIn.AnswerField" value="@AppSignIn.Allow" class="btn btn-lg btn-primary">Allow</button>
+                    <button type="submit" name="@AppSignIn.AnswerField" value="@AppSignIn.Deny" class="btn btn-lg btn-outline-secondary">Don't allow</button>
+                </div>
+            </form>
+        </div>
+    </div>
+}
+
+@code {
+    private Uri? receiver;
+    private string? appName;
+    private List<KeyValuePair<string, string>> request = [];
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Anyone can link to this page with any address in it: show only a receiver the app is registered for.
+        var query = HttpContext.Request.Query;
+        var clientId = query[OpenIddictConstants.Parameters.ClientId];
+        var redirectUri = query[OpenIddictConstants.Parameters.RedirectUri];
+        if (query.Any(p => p.Value.Count != 1) || clientId.Count == 0 || redirectUri.Count == 0
+            || await Applications.FindByClientIdAsync(clientId.ToString()) is not { } app
+            || !await Applications.ValidateRedirectUriAsync(app, redirectUri.ToString())
+            || !Uri.TryCreate(redirectUri.ToString(), UriKind.Absolute, out var uri))
+            return;
+
+        appName = await Applications.GetDisplayNameAsync(app) ?? clientId.ToString();
+        request = [.. query.Select(p => KeyValuePair.Create(p.Key, p.Value.ToString()))];
+        receiver = uri;
+        // The answer goes to the receiver by a redirect, which the browser holds to this page's policy.
+        SecurityHeaders.AllowFormTarget(HttpContext, uri);
+    }
+}
