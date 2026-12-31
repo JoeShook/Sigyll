@@ -27,9 +27,10 @@ merging two profiles, the ids profiles are known by, and the Profile check page.
   BasicConstraints criticality
 - **EKU picker**: checkboxes for 10 common OIDs with friendly names (TLS Client/Server Auth, Code Signing, S/MIME,
   etc.) plus a custom OID text field
-- Distribution: CDP URL template, AIA URL template. `{CAName}` in a template is replaced with the issuing CA's
-  name. What a certificate is issued with are the issuing CA's own addresses, and the profile says only whether a
-  certificate carries them: see [CRLs and publishing](crls-and-publishing.md#published-addresses)
+- Distribution: whether a certificate carries a CRL address and an issuer address. The addresses themselves are
+  the issuing CA's own: see [CRLs and publishing](crls-and-publishing.md#published-addresses). A profile's CDP
+  and AIA URL templates (`{CAName}` stands for the CA's name) are used only to propose the addresses of a CA
+  that has none yet, and only where every profile the trust domain offers spells out the same one
 - SAN type hints: URI, DNS, Email, IP (they guide the issuance dialog)
 
 ## The keys a profile allows

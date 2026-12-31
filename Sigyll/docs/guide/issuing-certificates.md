@@ -13,8 +13,8 @@ held to, the hash a CA signs with, and renewal by re-key and re-sign.
   - Subject DN field
   - Display name field
   - Validity date pickers (worked out from the profile, clamped to the issuer)
-  - CDP/AIA URL fields (shown when the profile includes them), filled with what the CA will write. Changing them
-    sends an override that the audit trail records; leaving one empty that the profile includes is an error
+  - The CRL and issuer addresses the certificate will carry (shown when the profile includes them), for reading
+    only: they are the issuing CA's [published addresses](crls-and-publishing.md#published-addresses)
   - SAN entries that can be added and removed, each with a type (URI/DNS/Email/IP)
   - PFX password
   - A summary of the profile's key parameters

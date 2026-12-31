@@ -112,13 +112,13 @@ shared key until a key is made on the page.
 - The RA API revokes any end-entity certificate by serial number, never a CA certificate. That an app revokes only
   its own is checked by the portal, which holds the records
 - The CA that signs an order is decided by the trust domain's settings: see
-  [Settings for orders from the portal](trust-domains.md#settings-for-orders-from-the-portal). The issuing CA is
-  the trust domain's intermediate CA when it has one that can sign, otherwise its root
-- The CRL and issuer addresses are built by the issuance core, as for every other request. An order's certificate
-  carries the CRL and issuer addresses its profile asks for, built from the trust domain's base URLs and the CA's
-  name exactly as the admin issuance page builds them. A profile that needs a base URL in a trust domain that has
-  none is refused, not issued without the address. The same holds for `POST /api/ra/issue` and for every
-  certificate of a recipe
+  [Settings for orders from the portal](trust-domains.md#settings-for-orders-from-the-portal). With none chosen
+  there, it is the only intermediate that can sign, or the only CA when there is no intermediate; where several
+  could, the order is refused until one is chosen
+- The CRL and issuer addresses are written by the issuance core, as for every other request: the issuing CA's
+  [published addresses](crls-and-publishing.md#published-addresses), where the profile asks for them. No caller
+  sends them. A profile that asks for an address the CA does not have is refused, not issued without it. The
+  same holds for `POST /api/ra/issue` and for every certificate of a recipe
 
 ### The catalog
 
