@@ -71,6 +71,7 @@ public class SigyllDbContext : DbContext
         modelBuilder.Entity<AuditEvent>(entity =>
         {
             entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).UseIdentityAlwaysColumn();
             entity.HasIndex(e => e.OccurredAt);
             entity.HasIndex(e => new { e.EntityType, e.EntityId });
             entity.HasIndex(e => e.Actor);

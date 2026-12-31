@@ -23,7 +23,11 @@ namespace Sigyll.Vault.Hosting;
 /// </summary>
 public sealed record VaultInitState(
     [property: JsonPropertyName("rootToken")] string RootToken,
-    [property: JsonPropertyName("unsealKeys")] List<string> UnsealKeys);
+    [property: JsonPropertyName("unsealKeys")] List<string> UnsealKeys)
+{
+    /// <summary>Without the values, which a record would print, so logging one by mistake gives nothing away.</summary>
+    public override string ToString() => nameof(VaultInitState);
+}
 
 public static class VaultInitStateStore
 {

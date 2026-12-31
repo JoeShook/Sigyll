@@ -141,6 +141,7 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
         builder.Entity<AuditEvent>(e =>
         {
             e.HasKey(ev => ev.Id);
+            e.Property(ev => ev.Id).UseIdentityAlwaysColumn();
             e.HasIndex(ev => ev.OccurredAt);
             e.HasIndex(ev => ev.Account);
             e.Property(ev => ev.Actor).HasMaxLength(256).IsRequired();

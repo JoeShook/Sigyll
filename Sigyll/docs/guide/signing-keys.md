@@ -65,6 +65,7 @@ to is in [SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md#key-protection).
 ## Under the AppHost and in containers
 
 - The AppHost runs a **Vault container** with the Transit engine set up for it
+  ([The Vault the AppHost runs](#the-vault-the-apphost-runs))
 - **Hosting modes** are chosen by launch profile: `docker` (the default: Sigyll in a Linux container with OpenSSL
   3.5, so every post-quantum algorithm works whatever the desktop is), `docker-gcp`, `project` (Sigyll directly on
   the machine, for a debugger and hot reload)
@@ -76,3 +77,19 @@ to is in [SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md#key-protection).
   credential volume
 - **GCP credentials** are kept apart in a Docker named volume (`sigil-gcloud-config`), never committed to source
 - Containers are given the trusted development certificate
+
+### The Vault the AppHost runs
+
+It is for a development machine only: one unseal key, and what opens it in plain files. Never point a deployment at it
+or keep a key there that matters.
+
+| File in `%LOCALAPPDATA%\Sigyll` | What it holds |
+|---|---|
+| `vault-vault-init.json` | The unseal key and Vault's root token. The AppHost needs it to unseal Vault after each restart; without it the data on the volume `vault-vault-data` can't be opened again |
+| `vault-vault-master-key.txt` | A copy of the master key that encrypts Sigyll's stored key passwords, to put back if Vault loses it |
+
+- Anyone who can read your user profile can read them; they are not encrypted. Don't copy them, share them or commit
+  them
+- Sigyll itself never gets the root token: it signs in with an AppRole limited to its own keys and master key
+- To sign in to the Vault UI, use the `rootToken` in `vault-vault-init.json`. The AppHost never writes it to a log.
+  Earlier versions also made a root token with a fixed name; the next start revokes it

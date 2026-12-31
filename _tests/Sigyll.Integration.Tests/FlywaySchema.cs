@@ -8,6 +8,7 @@
 // */
 #endregion
 
+using System.Security.Cryptography;
 using Npgsql;
 
 namespace Sigyll.Tests;
@@ -36,6 +37,25 @@ public static class FlywaySchema
             var sql = (await File.ReadAllTextAsync(script)).Replace("${flyway:defaultSchema}", schema);
             await ExecuteAsync(connection, $"SET search_path TO {schema};\n{sql}");
         }
+    }
+
+    /// <summary>
+    /// Makes the role an app signs in as with dist/AlloyDB/app_role.sql, as the AppHost does, and returns
+    /// <paramref name="ownerConnectionString"/> for that role. The migrations run as the owner; the app must not.
+    /// </summary>
+    public static async Task<string> CreateAppRoleAsync(string ownerConnectionString, string schema, string role = "app_under_test")
+    {
+        var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        await ExecuteAsync(ownerConnectionString, $"CREATE ROLE {role} LOGIN PASSWORD '{password}'");
+        await GrantAppRoleAsync(ownerConnectionString, schema, role);
+        return new NpgsqlConnectionStringBuilder(ownerConnectionString) { Username = role, Password = password }.ConnectionString;
+    }
+
+    /// <summary>Runs dist/AlloyDB/app_role.sql for a role that exists.</summary>
+    public static async Task GrantAppRoleAsync(string ownerConnectionString, string schema, string role)
+    {
+        var script = await File.ReadAllTextAsync(Path.Combine(FindTables(schema), "..", "..", "..", "app_role.sql"));
+        await ExecuteAsync(ownerConnectionString, $"SET sigyll.app_role = '{role}'; SET sigyll.schema = '{schema}';\n{script}");
     }
 
     /// <summary>The text of one migration, such as <c>V14__passkeys_without_transports.sql</c>.</summary>

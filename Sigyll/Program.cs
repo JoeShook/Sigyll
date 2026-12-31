@@ -285,6 +285,8 @@ try
     using (var scope = app.Services.CreateScope())
     {
         var db = scope.ServiceProvider.GetRequiredService<SigyllDbContext>();
+        // Before anything is written: the role Sigyll signs in as must not be able to undo the audit trail.
+        await AuditTrailOwnership.EnforceAsync(db.Database.GetDbConnection(), "sigil", app.Environment.IsDevelopment(), app.Logger);
         var encrypted = await KeyPasswordMigration.EncryptStoredPasswordsAsync(db);
         if (encrypted > 0)
             Log.Information("Encrypted {Count} stored key password(s) with the key-password master key", encrypted);
