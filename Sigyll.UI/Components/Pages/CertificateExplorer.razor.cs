@@ -2003,6 +2003,17 @@ public partial class CertificateExplorer : IDisposable
     }
 
     private async Task DeleteSelectedAsync()
+    /// <summary>Why the certificate may not be deleted yet, or null. The service refuses it for the same reason.</summary>
+    private static string? DeleteRefusal(CertificateChainNodeViewModel? node) =>
+        node?.EntityType == "IssuedCertificate" ? CertificateManagementService.IssuedDeletionRefusal(node.IsRevoked, node.NotAfter) : null;
+
+    /// <summary>
+    /// An end-entity certificate under a revoked CA shows as revoked and can still be revoked itself, which it must
+    /// be before it is deleted.
+    /// </summary>
+    private static bool CanStillBeRevoked(CertificateChainNodeViewModel node) =>
+        node.Status != CertificateStatus.Revoked || (node.EntityType == "IssuedCertificate" && !node.IsRevoked);
+
     {
         if (selectedNode == null) return;
         // Deleting a certificate that holds a key destroys the key: confirm before the dialog, not after it.

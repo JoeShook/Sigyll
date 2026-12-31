@@ -34,6 +34,10 @@ public class OperatorAccess
     public const string ExportKeysHint =
         "Exporting private keys requires the KeyCustodian role. Another Admin can grant it on the Operators page.";
 
+    /// <summary>Tooltip for a move the operator may not make.</summary>
+    public const string MoveHint =
+        "Moving a certificate to another trust domain requires the Admin role: it comes under that trust domain's rules.";
+
     /// <summary>Reads the operator's permissions; call from OnInitializedAsync.</summary>
     public async Task LoadAsync()
     {
