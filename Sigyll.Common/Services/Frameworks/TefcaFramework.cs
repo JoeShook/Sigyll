@@ -49,6 +49,9 @@ public sealed partial class TefcaFramework : TrustFramework<TefcaFrameworkSettin
         "never carries two that conflict, and a requester from the portal gets only the purposes its " +
         "organization is authorized for.";
 
+    // An NPI beside the URI names is optional in TEFCA's certificate requirements.
+    public override IReadOnlyList<SanType> OptionalSanTypes => [SanType.Npi];
+
     // Letters, digits and the marks a URI takes anywhere without escaping (RFC 3986 "unreserved").
     [GeneratedRegex("^[A-Za-z0-9._~-]+$", RegexOptions.CultureInvariant)]
     private static partial Regex QueryParameterName();

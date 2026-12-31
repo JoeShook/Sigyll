@@ -385,6 +385,24 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ANameOfATypeTheProfileDoesNotList_HasACodeOfItsOwn_AndNothingIsIssued()
+    {
+        await using var host = new ApiIssuanceHost(app);
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var order = new
+        {
+            trustDomainId = SoftwareId,
+            profileId = ClientProfileId,
+            subjectAltNames = new[] { new { type = "uri", value = "https://fhir.example.test/r4" }, new { type = "email", value = "someone@example.test" } },
+            csr = new CertificateRequest("CN=An app", key, HashAlgorithmName.SHA256).CreateSigningRequestPem(),
+        };
+
+        (await client.OrderAsync(order)).ShouldBeProblem(HttpStatusCode.BadRequest, "name-type-not-allowed")
+            .Text("detail").ShouldBe($"Certificate Profile '{Client}' takes only names of type URI, DNS. Not allowed: email:someone@example.test.");
+    }
+
+    [Fact]
     public async Task Profiles_LeaveOutAGrant_WhoseTrustDomainNoLongerOffersTheProfile()
     {
         // A portal of its own: what its CA offers changes here.

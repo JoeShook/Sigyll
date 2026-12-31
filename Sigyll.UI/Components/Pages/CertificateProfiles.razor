@@ -301,6 +301,9 @@
                 <FluentCheckbox @bind-Value="editSanIp" Label="IP" />
                 <FluentCheckbox @bind-Value="editSanNpi" Label="NPI" />
             </div>
+            <FluentText id="profile-san-note" Block="true" Style="color: var(--colorNeutralForeground3); font-size: 0.85rem;">
+                A certificate must carry a name of each type checked, and no other type is taken. With none checked, any type is.
+            </FluentText>
 
             @* SAN Lists *@
             @if (availableSanLists.Count > 0)

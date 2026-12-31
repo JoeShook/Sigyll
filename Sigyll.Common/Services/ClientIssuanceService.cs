@@ -219,7 +219,11 @@ public sealed class ClientIssuanceService(
     private static ClientIssuanceApiResult ToResult(CsrIssuanceResult issued, string? p12)
     {
         if (!issued.Success)
-            return ClientIssuanceApiResult.Failure(issued.Error ?? "Issuance failed.", refused: issued.Refused);
+        {
+            var failure = ClientIssuanceApiResult.Failure(issued.Error ?? "Issuance failed.", refused: issued.Refused);
+            failure.NameTypeNotListed = issued.RefusedByRule == IssuanceGate.NameTypesListedRule;
+            return failure;
+        }
 
         using var certificate = X509Certificate2.CreateFromPem(issued.CertificatePem!);
         return new ClientIssuanceApiResult

@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Services.Issuance;
+using Sigyll.Common.ViewModels;
 
 namespace Sigyll.Common.Services.Frameworks;
 
@@ -42,6 +43,9 @@ public sealed class AdoptedFrameworks
     public static AdoptedFrameworks None { get; } = new([], new Dictionary<string, string>());
 
     public IReadOnlyList<AdoptedFramework> Known { get; }
+
+    /// <summary>The types of name any certificate here may carry (<see cref="TrustFramework.OptionalSanTypes"/>).</summary>
+    public IReadOnlyCollection<SanType> OptionalSanTypes => [.. Known.SelectMany(a => a.Framework.OptionalSanTypes).Distinct()];
 
     /// <summary>Why an adopted framework cannot be applied, one sentence each; empty when all can.</summary>
     public IReadOnlyList<string> Problems { get; }

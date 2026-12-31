@@ -379,6 +379,15 @@ public sealed class FakeIssuingCa : HttpMessageHandler
         };
     }
 
+    /// <summary>As the CA says it of a name whose type the profile does not list.</summary>
+    private static string? UnlistedName(CatalogProfile profile, IEnumerable<ApiSanEntry> names)
+    {
+        var listed = (profile.AllowedSanTypes ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries);
+        var unlisted = names.Where(n => listed.Length > 0 && !listed.Contains(n.Type, StringComparer.OrdinalIgnoreCase)).ToList();
+        return unlisted.Count == 0 ? null
+            : $"Certificate Profile '{profile.Name}' takes only names of type {string.Join(", ", listed)}. Not allowed: {string.Join(", ", unlisted.Select(n => $"{n.Type}:{n.Value}"))}.";
+    }
+
     public static string NotOffered(string profile, string trustDomain) =>
         $"Certificate Profile '{profile}' is not offered in Trust Domain '{trustDomain}'. Add it in the trust domain's settings.";
 
@@ -474,6 +483,8 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                         $"There is no trust domain '{issue.TrustDomainId}' or no certificate profile '{issue.ProfileId}'."));
                 if (OfferedProfiles.GetValueOrDefault(trustDomain.Id!)?.Contains(profile.Id!) != true)
                     return Json(HttpStatusCode.BadRequest, ClientIssuanceApiResult.Failure(NotOffered(profile.Name, trustDomain.Name)));
+                if (UnlistedName(profile, issue.RequestedSans) is { } unlisted)
+                    return Json(HttpStatusCode.Forbidden, new ClientIssuanceApiResult { Error = unlisted, Refused = true, NameTypeNotListed = true });
                 if (issue.CsrPem is null && !trustDomain.ApiSoftwareP12)
                     return Json(HttpStatusCode.Forbidden, new ClientIssuanceApiResult
                     {

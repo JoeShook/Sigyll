@@ -71,6 +71,29 @@ public class IssuanceGatePostgresTests(SigyllApp app)
     }
 
     [Fact]
+    public async Task ANameOfATypeTheProfileDoesNotList_IsForbidden_ByBothEndpoints_AndTheClientsAnswerSaysWhichRefusalItIs()
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+        await lab.ChangeProfileAsync(p => p.SubjectAltNameTypes = "URI");
+        var names = new JsonArray(new JsonObject { ["type"] = "uri", ["value"] = PlainName }, new JsonObject { ["type"] = "dns", ["value"] = "a.example.test" });
+        var why = $"Certificate Profile '{lab.ProfileName}' takes only names of type URI. Not allowed: DNS:a.example.test.";
+
+        (await AskAsync(ra, Issue, lab.Reviewed().With("requestedSans", names.DeepClone()))).ShouldBe((HttpStatusCode.Forbidden, why));
+        var reply = await ra.PostAsJsonAsync(IssueForClient, lab.ForClient().With("requestedSans", names.DeepClone()));
+        reply.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        var refused = (await reply.Content.ReadFromJsonAsync<ClientIssuanceApiResult>())!;
+        (refused.Error, refused.NameTypeNotListed).ShouldBe((why, true));
+        (await lab.IssuedAsync()).ShouldBe(0);
+
+        foreach (var (path, order) in new[] { (Issue, lab.Reviewed()), (IssueForClient, lab.ForClient()) })
+        {
+            var issued = await AskAsync(ra, path, order);
+            issued.Status.ShouldBe(HttpStatusCode.OK, issued.Error);
+        }
+    }
+
+    [Fact]
     public async Task AReviewedOrder_TheGateRefuses_IsForbidden_AndOnRecord()
     {
         var lab = await Lab.CreateAsync(app);

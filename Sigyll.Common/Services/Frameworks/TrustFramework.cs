@@ -10,6 +10,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sigyll.Common.Services.Issuance;
+using Sigyll.Common.ViewModels;
 
 namespace Sigyll.Common.Services.Frameworks;
 
@@ -39,6 +40,13 @@ public abstract class TrustFramework
     /// the other (<see cref="TrustFrameworks.Conflict"/>).
     /// </summary>
     public virtual IReadOnlyCollection<string> ConflictsWith => [];
+
+    /// <summary>
+    /// The types of name a certificate may carry in a trust domain that follows this framework though its profile
+    /// does not list them: ones the framework makes optional, which a profile cannot say, since a type it lists is
+    /// required.
+    /// </summary>
+    public virtual IReadOnlyList<SanType> OptionalSanTypes => [];
 
     /// <summary>
     /// Reads a trust domain's settings for this framework from their JSON (null or blank for none): the settings,

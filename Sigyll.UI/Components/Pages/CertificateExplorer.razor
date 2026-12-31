@@ -661,6 +661,13 @@
                                 This profile requires a SAN of type: @MissingRequiredSanTypesDisplay()
                             </div>
                         }
+                        @if (UnlistedSanError() is string unlistedSan)
+                        {
+                            <div style="color: #e94560; font-size: 0.8rem;">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Warning())" Color="Color.Error" Style="vertical-align: middle;" />
+                                @unlistedSan
+                            </div>
+                        }
                         @if (InvalidSanError() is string invalidSan)
                         {
                             <div style="color: #e94560; font-size: 0.8rem;">
@@ -714,7 +721,7 @@
     </Body>
     <Footer>
         <FluentButton Appearance="ButtonAppearance.Primary" OnClick="IssueCertificateAsync"
-                      Disabled="@(isIssuing || string.IsNullOrWhiteSpace(issuanceSubjectDn) || (issuanceKeyStorage == "local" && string.IsNullOrWhiteSpace(issuancePfxPassword)) || selectedProfile == null || MissingRequiredSanTypes().Count > 0 || InvalidSanError() != null || !Access.CanOperate)">
+                      Disabled="@(isIssuing || string.IsNullOrWhiteSpace(issuanceSubjectDn) || (issuanceKeyStorage == "local" && string.IsNullOrWhiteSpace(issuancePfxPassword)) || selectedProfile == null || MissingRequiredSanTypes().Count > 0 || UnlistedSanError() != null || InvalidSanError() != null || !Access.CanOperate)">
             @(isIssuing ? "Generating..." : "Generate Certificate")
         </FluentButton>
         <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => issuanceDialogHidden = true)"

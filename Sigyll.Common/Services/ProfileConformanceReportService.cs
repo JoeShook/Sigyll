@@ -13,6 +13,8 @@ using System.Security.Cryptography.X509Certificates;
 using Microsoft.EntityFrameworkCore;
 using Sigyll.Common.Data;
 using Sigyll.Common.Security;
+using Sigyll.Common.Services.Frameworks;
+using Sigyll.Common.ViewModels;
 
 namespace Sigyll.Common.Services;
 
@@ -56,6 +58,11 @@ public class ProfileConformanceReportService(IDbContextFactory<SigyllDbContext> 
             })
             .ToListAsync(ct);
 
+        // The types of name each trust domain's frameworks let any certificate carry.
+        var optionalSanTypes = new Dictionary<int, IReadOnlyCollection<SanType>>();
+        foreach (var trustDomainId in rows.Select(r => r.TrustDomainId).Distinct())
+            optionalSanTypes[trustDomainId] = (await AdoptedFrameworks.LoadAsync(db, trustDomainId, ct)).OptionalSanTypes;
+
         var issuers = new Dictionary<int, X509Certificate2>();
         var mismatches = new List<ProfileMismatch>();
         try
@@ -68,7 +75,8 @@ public class ProfileConformanceReportService(IDbContextFactory<SigyllDbContext> 
                     if (!issuers.TryGetValue(row.CaId, out var issuer))
                         issuers[row.CaId] = issuer = X509Certificate2.CreateFromPem(row.CaPem);
                     using var certificate = X509Certificate2.CreateFromPem(row.X509CertificatePem);
-                    findings = ProfileConformance.Check(certificate, row.Profile, issuer);
+                    findings = ProfileConformance.Check(certificate, row.Profile, issuer,
+                        optionalSanTypes: optionalSanTypes[row.TrustDomainId]);
                 }
                 catch (Exception ex) when (ex is CryptographicException or ArgumentException or InvalidOperationException)
                 {

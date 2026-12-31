@@ -12,6 +12,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Services.Frameworks;
+using Sigyll.Common.Validators;
 using Sigyll.Common.ViewModels;
 using Sigyll.Contracts;
 
@@ -53,6 +54,9 @@ public sealed record IssuanceRule(string Id, string Says, Func<IssuanceFacts, st
 /// </summary>
 public static class IssuanceGate
 {
+    /// <summary>The id of the rule that a name is of a type the profile lists.</summary>
+    public const string NameTypesListedRule = "name-types-listed";
+
     /// <summary>The rules every trust domain's orders pass, in order.</summary>
     public static IReadOnlyList<IssuanceRule> Rules { get; } =
     [
@@ -68,6 +72,9 @@ public static class IssuanceGate
         new("validity-within-profile",
             "The certificate is valid for no longer than the profile allows.",
             ValidityWithinProfile),
+        new(NameTypesListedRule,
+            "Every name is of a type the profile lists, where it lists any.",
+            f => IssuanceValidator.UnlistedNamesRefusal(f.Profile, f.SubjectAltNames, f.Frameworks.OptionalSanTypes)),
         new("review-honoured",
             "A certificate is issued on domain validation alone only from a profile that allows it.",
             ReviewHonoured),
