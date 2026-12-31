@@ -141,6 +141,15 @@ instance reads the same keys and nobody is signed out. They are encrypted with t
 portal takes its own in `KeyProtection:MasterKey`. Without a master key they are stored as they are, and the app
 says so at start-up.
 
+## Database sign-in
+
+No connection string or database password is in the repository or the images. The AppHost hands each app its own, a
+run on a developer's machine takes it from user secrets, and a deployment supplies it from its secret store. An app
+without one stops at start-up. Outside Development it also stops when the connection string still has the default
+password of earlier releases (compared by hash), or has no way to sign in to a server on another machine: no
+password, `Passfile` or `SSL Certificate`. A server on the same machine may go without, because that is how a database
+proxy beside the app is reached, which signs in as the app's own service account (`DatabaseConnection.cs`).
+
 ## Operator authentication
 
 Operators sign in with ASP.NET Core Identity: a password plus an authenticator app (time-based codes, RFC 6238, from

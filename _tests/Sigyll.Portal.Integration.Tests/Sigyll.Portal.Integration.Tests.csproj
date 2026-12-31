@@ -28,9 +28,10 @@
     <ProjectReference Include="..\..\samples\Sigyll.Portal.ApiSample\Sigyll.Portal.ApiSample.csproj" />
   </ItemGroup>
 
-  <!-- Shared with the other test projects: the authenticator code, the browser and the Flyway schema. -->
+  <!-- Shared with the other test projects: the authenticator code, the browser, the Flyway schema and an app in its own process. -->
   <ItemGroup>
     <Compile Include="..\Sigyll.Auth.Tests\Totp.cs" Link="Totp.cs" />
+    <Compile Include="..\Sigyll.Integration.Tests\AppProcess.cs" Link="AppProcess.cs" />
     <Compile Include="..\Sigyll.Integration.Tests\Browser.cs" Link="Browser.cs" />
     <Compile Include="..\Sigyll.Integration.Tests\FlywaySchema.cs" Link="FlywaySchema.cs" />
     <Compile Include="..\Sigyll.Integration.Tests\InlineScripts.cs" Link="InlineScripts.cs" />

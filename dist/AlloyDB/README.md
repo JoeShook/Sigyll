@@ -38,7 +38,8 @@ DML (`INSERT`, `UPDATE`, ...), string literals and `DO $$ ... $$` bodies are not
    ```
    dotnet ef dbcontext script --project Sigyll.Common --startup-project Sigyll.Common
    ```
-   (for the portal: `--project Sigyll.Portal --startup-project Sigyll.Portal`). Drop the `sigil.`/`portal.`
+   (for the portal: `--project Sigyll.Portal --startup-project Sigyll.Portal`, which starts the portal far enough
+   to need `ConnectionStrings:PortalDb` in its user secrets, though it does not connect). Drop the `sigil.`/`portal.`
    schema prefix (Flyway sets the default schema), uppercase the types, and add the comments.
 3. `python tools/sql-lint/check_sql.py`
 4. Under the Aspire AppHost: restart the `sigil-flyway` (or `portal-flyway`) resource, then rebuild the app.
@@ -101,18 +102,29 @@ Flyway adopts the copies.
 Create the databases once (as a PostgreSQL superuser), then run Flyway before starting the app:
 
 ```
-CREATE ROLE sigil LOGIN PASSWORD 'sigil_pass';
+CREATE ROLE sigil LOGIN PASSWORD '<your password>';
 CREATE DATABASE sigil OWNER sigil;
 CREATE DATABASE portal OWNER sigil;
 ```
 
 ```
 docker run --rm -v "$PWD/dist/AlloyDB/sigil/sigil:/flyway/sql:ro" flyway/flyway:10 \
-  -url=jdbc:postgresql://host.docker.internal:5432/sigil -user=sigil -password=sigil_pass \
+  -url=jdbc:postgresql://host.docker.internal:5432/sigil -user=sigil -password='<your password>' \
   -schemas=sigil -defaultSchema=sigil -locations=filesystem:/flyway/sql migrate
 ```
 
 Use `portal` in place of `sigil` for the portal database.
+
+Then give each app its connection string, once, in its user secrets. None is in the repository, and an app without
+one stops at start-up and says so:
+
+```bash
+dotnet user-secrets set "ConnectionStrings:SigyllDb" "Host=localhost;Database=sigil;Username=sigil;Password=<your password>" --project Sigyll
+dotnet user-secrets set "ConnectionStrings:PortalDb" "Host=localhost;Database=portal;Username=sigil;Password=<your password>" --project Sigyll.Portal
+```
+
+For Visual Studio's Docker profiles use `Host=host.docker.internal`: inside the container, `localhost` is the
+container.
 
 ## Upgrading a database created by EF Core migrations
 

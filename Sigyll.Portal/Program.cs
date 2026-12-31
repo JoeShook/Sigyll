@@ -61,7 +61,10 @@ builder.Services.AddAuthentication(options =>
 // Sign-in through an OpenID Connect provider, when Auth:Provider names one. The portal's own accounts stay.
 builder.Services.AddProviderSignIn();
 
-var connectionString = builder.Configuration.GetConnectionString("PortalDb") ?? throw new InvalidOperationException("Connection string 'PortalDb' not found.");
+// No connection string is shipped; without a usable one the portal stops here and says how to set it.
+var connectionString = builder.Configuration.GetConnectionString("PortalDb") ?? "";
+if (DatabaseConnection.Problem(connectionString, "PortalDb", builder.Environment.IsDevelopment()) is { } databaseProblem)
+    throw new InvalidOperationException(databaseProblem);
 // The portal never uses Kerberos. Left on, the driver asks for GSS encryption on every new connection, and on a
 // Linux image without the Kerberos library each attempt logs "libgssapi_krb5.so.2: cannot open shared object file".
 // A connection string that sets the mode itself is left alone.
