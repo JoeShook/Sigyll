@@ -64,7 +64,7 @@ the details of a certificate, chain validation, and renaming, archiving, deletin
 ### Opening a certificate from a link
 
 - Clickable names elsewhere (the Dashboard, the Audit Trail) go to
-  `/trust-domains/{communityId}?thumbprint={thumbprint}`, which selects the certificate
+  `/trust-domains/{id}?thumbprint={thumbprint}`, which selects the certificate
 - The thumbprint query parameter is used once, then cleared from the address to prevent stale state
 
 ## Chain validation

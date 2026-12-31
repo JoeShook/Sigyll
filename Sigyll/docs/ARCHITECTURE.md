@@ -415,11 +415,11 @@ here, by subject. A migration is a Flyway file under `dist/AlloyDB`; the CA's an
 - **Sigyll.Common has no UI dependencies** — reusable by CLI tools, APIs, tests
 - **Service layer enforced**: Business logic lives in `Sigyll.Common/Services/` (not in UI code-behinds). UI pages
   inject services, not `IDbContextFactory`. Services extracted: `DashboardService`, `CertificateProfileService`,
-  `CommunityService`, `CertificateManagementService`, `CertificatePublishingService`, `CertificateExportService`
+  `TrustDomainService`, `CertificateManagementService`, `CertificatePublishingService`, `CertificateExportService`
 - **Validators as a separate concern**: `Sigyll.Common/Validators/` contains business rule validators injected
   into services (e.g., `IssuanceValidator` into `CertificateIssuanceService`). The warning about CDP or AIA URLs
   that a renewal would change is one of them, not code in the dialog
-- **Provider projects are separate assemblies** — `Sigyll.Vault.Transit` and `Sigyll.Gcp.Kms` implement
+- **Provider projects are separate assemblies** — `Sigyll.Vault` and `Sigyll.Gcp` implement
   `ISigningProvider` from `Sigyll.Common`, keeping provider-specific dependencies (Vault HTTP, Google.Cloud.Kms)
   out of the core library
 - **CertificateIssuanceService** and all DTOs in Common for multi-host consumption
@@ -446,9 +446,9 @@ here, by subject. A migration is a Flyway file under `dist/AlloyDB`; the CA's an
 - **`RemoteCertificateBuilder`** — BouncyCastle-based certificate assembly with async remote signing (avoids
   sync-over-async deadlock in Blazor Server)
 - **`LocalSigningProvider`** (in `Sigyll.Common`) is the default provider
-- **`Sigyll.Vault.Transit`** converts Vault's P1363 ECDSA signatures to DER
+- **`Sigyll.Vault`** converts Vault's P1363 ECDSA signatures to DER
 - **`Sigyll.Pkcs11`** is the PKCS #11 provider
-- **`Sigyll.Gcp.Kms`** signs a pre-computed digest through the `AsymmetricSign` API
+- **`Sigyll.Gcp`** signs a pre-computed digest through the `AsymmetricSign` API
 - The issuance engine uses the .NET `CertificateRequest` API with BouncyCastle extension helpers, and takes serial
   numbers from `RandomNumberGenerator.GetBytes(16)`. `CertificateIssuanceService.VerifyIssuedBy` is the guard that
   links a certificate only to the CA that signed it (BouncyCastle DN match and signature verification)
