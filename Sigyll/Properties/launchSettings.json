@@ -14,8 +14,7 @@
       "launchBrowser": true,
       "launchUrl": "{Scheme}://{ServiceHost}:{ServicePort}",
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development",
-        "ConnectionStrings__SigyllDb": "Host=host.docker.internal;Database=sigil;Username=sigil;Password=sigil_pass;Search Path=sigil"
+        "ASPNETCORE_ENVIRONMENT": "Development"
       },
       "httpPort": 5200,
       "sslPort": 7200,
@@ -26,8 +25,7 @@
       "launchBrowser": true,
       "launchUrl": "{Scheme}://{ServiceHost}:{ServicePort}",
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development",
-        "ConnectionStrings__SigyllDb": "Host=host.docker.internal;Database=sigil;Username=sigil;Password=sigil_pass;Search Path=sigil"
+        "ASPNETCORE_ENVIRONMENT": "Development"
       },
       "httpPort": 5200,
       "sslPort": 7200,

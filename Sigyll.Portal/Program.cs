@@ -61,7 +61,10 @@ builder.Services.AddAuthentication(options =>
 // Sign-in through an OpenID Connect provider, when Auth:Provider names one. The portal's own accounts stay.
 builder.Services.AddProviderSignIn();
 
-var connectionString = builder.Configuration.GetConnectionString("PortalDb") ?? throw new InvalidOperationException("Connection string 'PortalDb' not found.");
+// No connection string is shipped; without a usable one the portal stops here and says how to set it.
+var connectionString = builder.Configuration.GetConnectionString("PortalDb") ?? "";
+if (DatabaseConnection.Problem(connectionString, "PortalDb", builder.Environment.IsDevelopment()) is { } databaseProblem)
+    throw new InvalidOperationException(databaseProblem);
 // The portal never uses Kerberos. Left on, the driver asks for GSS encryption on every new connection, and on a
 // Linux image without the Kerberos library each attempt logs "libgssapi_krb5.so.2: cannot open shared object file".
 // A connection string that sets the mode itself is left alone.
@@ -77,11 +80,17 @@ builder.Services.AddDbContext<PortalDbContext>(options =>
     options.UseNpgsql(connectionString));
 
 // The keys behind sign-in cookies and anti-forgery tokens live in the database, so a restart or a second
-// instance doesn't sign everyone out. They are encrypted with KeyProtection:MasterKey (base64 of 32 bytes) when
-// it is set.
+// instance doesn't sign everyone out. The portal's own signing keys (its calls to the CA, a sign-in provider) are
+// encrypted with them. They are encrypted themselves with KeyProtection:MasterKey (base64 of 32 bytes); only in
+// Development does the portal start without it.
 if (builder.Configuration["KeyProtection:MasterKey"] is { Length: > 0 } signInMasterKey)
     Sigyll.ServiceDefaults.SignInKeyProtection.UseMasterKey(
         Sigyll.ServiceDefaults.SignInKeyProtection.ParseMasterKey(signInMasterKey));
+else if (!builder.Environment.IsDevelopment())
+    throw new InvalidOperationException(
+        "No master key is configured, so the keys behind sign-in cookies and the portal's own signing keys would be stored " +
+        "in plain text. Set KeyProtection__MasterKey from the deployment's secret store (base64 of 32 random bytes; the " +
+        "portal's own, not the CA's). Keep a copy of the key: what it encrypts can't be read without it.");
 builder.Services.AddDataProtection()
     .SetApplicationName("Sigyll.Portal")
     .PersistKeysToDbContext<PortalDbContext>();
@@ -137,6 +146,7 @@ builder.Services.AddOptions<SecurityStampValidatorOptions>().Configure<IOptions<
     };
 });
 builder.Services.AddScoped<EmailCodes>();
+builder.Services.AddScoped<EmailProof>();
 
 builder.Services.AddAuthorization();
 
@@ -216,6 +226,10 @@ else
 builder.Services.AddHsts(options => options.MaxAge = TimeSpan.FromDays(365));
 
 var app = builder.Build();
+
+if (!SignInKeyProtection.IsEnabled)
+    app.Logger.LogWarning("No master key is configured, so the keys behind sign-in cookies and the portal's own signing keys "
+        + "are stored in plain text (KeyProtection:MasterKey). Outside Development the portal does not start like this");
 
 // A key handed over in the settings is read now, so one that does not read stops the portal here and not at its first call.
 if (app.Services.GetRequiredService<Sigyll.Portal.Services.CaCall.CaCallSigner>().SetByDeployment)

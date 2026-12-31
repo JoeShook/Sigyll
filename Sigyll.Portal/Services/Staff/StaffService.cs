@@ -22,7 +22,7 @@ public sealed class StaffException(string message) : Exception(message);
 
 /// <summary>
 /// Who is portal staff. A portal admin gives the RA or PortalAdmin role to an account that already exists (the
-/// person registers first, like anyone) and takes it away again. Every change is in the audit trail and ends the
+/// person registers and confirms their address first, like anyone) and takes it away again. Every change is in the audit trail and ends the
 /// account's open sessions, so the next sign-in carries the new roles; staff must then have a second factor before
 /// they can do anything (<see cref="StaffMfa"/>). An admin can't take their own admin role, and the last admin
 /// can't be removed, so the portal is never left with nobody to manage it.
@@ -66,13 +66,24 @@ public class StaffService(IServiceScopeFactory scopes)
         var users = scope.ServiceProvider.GetRequiredService<UserManager<PortalUser>>();
         var user = await users.FindByEmailAsync(email) ?? await users.FindByNameAsync(email)
             ?? throw new StaffException($"No account is registered as '{email}'. The person registers first; then give them the role.");
+        // Until then the account belongs to whoever registered the address, which may not be the person who reads its mail.
+        if (!await users.IsEmailConfirmedAsync(user))
+            throw new StaffException($"'{Name(user)}' has not confirmed their email address yet. They follow the link in the portal's mail first; then give them the role.");
         if (await users.IsInRoleAsync(user, role))
             throw new StaffException($"'{Name(user)}' already has the {role} role.");
 
         Demand(await users.AddToRoleAsync(user, role));
+        // Staff can't sign in with a code by email, so an account that did would be shut out. Without it they are
+        // like any staff with no second factor: the next sign-in only sets one up.
+        var detail = $"Given the {role} role.";
+        if (await EmailCodes.IsOnAsync(users, user))
+        {
+            await StaffMfa.TurnOffAuthenticatorAsync(users, user);
+            detail += " Its sign-in codes by email were turned off: staff need an authenticator app or a passkey.";
+        }
         Demand(await users.UpdateSecurityStampAsync(user));
         await scope.ServiceProvider.GetRequiredService<PortalAuditTrail>()
-            .RecordAsync(actor, PortalAuditActions.StaffRoleGranted, Name(user), $"Given the {role} role.");
+            .RecordAsync(actor, PortalAuditActions.StaffRoleGranted, Name(user), detail);
         return await MemberAsync(users, user, admin);
     }
 

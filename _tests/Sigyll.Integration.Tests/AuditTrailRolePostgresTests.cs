@@ -124,7 +124,8 @@ public class AuditTrailRolePostgresTests(SigyllApp app)
     [Fact]
     public async Task AsTheOwner_SigyllDoesNotStart_AndSaysWhy()
     {
-        await using var sigyll = LinuxContainer.Create(LinuxContainer.OpenSsl35, "Sigyll.dll", "SigyllDb", app.OwnerConnectionString);
+        await using var sigyll = LinuxContainer.Create(LinuxContainer.OpenSsl35, "Sigyll.dll", "SigyllDb", app.OwnerConnectionString,
+            ("KeyProtection__MasterKey", Convert.ToBase64String(new byte[32])));
 
         var log = await LinuxContainer.RunAsync(sigyll);
 

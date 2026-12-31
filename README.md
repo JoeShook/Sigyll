@@ -88,7 +88,7 @@ use a PostgreSQL container you already run for other projects, see
 ### 1. Create the PostgreSQL Databases (standalone only)
 
 ```sql
-CREATE USER sigil WITH PASSWORD 'sigil_pass';
+CREATE USER sigil WITH PASSWORD '<your password>';
 CREATE DATABASE sigil;
 CREATE DATABASE portal;
 ```
@@ -119,9 +119,17 @@ upgrading a database created by older (EF-migrated) builds.
 
 ### 3. Run Sigyll (Standalone)
 
+No connection string is in the repository. Set yours once, in the project's user secrets, with the password you gave
+the database user in step 1:
+
 ```bash
+dotnet user-secrets set "ConnectionStrings:SigyllDb" "Host=localhost;Database=sigil;Username=sigil;Password=<your password>" --project Sigyll
 dotnet run --project Sigyll
 ```
+
+The portal has its own: `ConnectionStrings:PortalDb`, with `Database=portal` and `--project Sigyll.Portal`. Without a
+connection string either app stops at start-up and says which setting is missing. The AppHost sets both by itself,
+and what it sets wins over user secrets.
 
 Sigyll will be available at **https://sigyll.dev.localhost:7200** (any `*.localhost` name reaches your own machine,
 and the .NET development certificate covers `*.dev.localhost`).
@@ -150,7 +158,8 @@ That is the default because the container has every algorithm Sigyll offers, and
 can't put a composite ML-DSA key in a certificate, and macOS has none of the post-quantum algorithms. The
 **System** panel in the header shows what the running host supports.
 
-- It runs as Development, like the project, and reads the Sigyll project's user secrets (mounted read-only).
+- It runs as Development, like the project, and reads the Sigyll project's `appsettings.Development.json` and user
+  secrets (both mounted read-only; neither is in the image).
 - Trust domains that publish to a folder on your machine need that folder mounted. List the folders in the AppHost's
   user secrets, and a publishing path under one keeps working as it is written in the database:
 
@@ -177,14 +186,21 @@ system has, so on Windows and macOS some post-quantum choices are refused.
 
 ```json
 {
-  "ConnectionStrings": {
-    "SigyllDb": "Host=localhost;Database=sigil;Username=sigil;Password=sigil_pass;Search Path=sigil"
-  },
   "Signing": {
     "Provider": "local"
   }
 }
 ```
+
+### Settings that hold a secret
+
+These are never in `appsettings.json`: a run on your own machine takes them from user secrets, a deployment from its
+secret store, as environment variables.
+
+| Variable | Description |
+|----------|-------------|
+| `ConnectionStrings__SigyllDb` (CA), `ConnectionStrings__PortalDb` (portal) | The PostgreSQL connection string. Outside Development it needs a password, a `Passfile` or an `SSL Certificate`, unless the server is on the same machine (a database proxy beside the app that signs in for it) |
+| `KeyProtection__MasterKey` | Base64 of 32 random bytes, a different one for each app. The CA encrypts the passwords of its private keys and its sign-in keys with it, the portal its sign-in keys. Outside Development neither starts without one; the CA can take its key from Vault instead (`Vault__KeyProtectionPath`) |
 
 ### Vault Transit (via environment variables or appsettings)
 

@@ -89,7 +89,10 @@ public class CsrIssuanceResult : CertificateIssuanceResult
     public static new CsrIssuanceResult Failure(string error) =>
         new() { Success = false, Error = error };
 
+    /// <summary>The id of the issuance gate's rule that refused the order; null when none did.</summary>
+    public string? RefusedByRule { get; set; }
+
     /// <summary>The order was understood and is not allowed: a rule of the issuance gate refused it.</summary>
-    public static CsrIssuanceResult Refusal(string error) =>
-        new() { Success = false, Error = error, Refused = true };
+    public static CsrIssuanceResult Refusal(string error, string ruleId) =>
+        new() { Success = false, Error = error, Refused = true, RefusedByRule = ruleId };
 }

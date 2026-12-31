@@ -105,7 +105,7 @@ public class IssuanceGateTests
         IssuanceGate.Rules.Select(r => r.Id).ShouldBe(
         [
             "evidence-fits-route", "requester-named", "trust-domain-enabled", "validity-within-profile",
-            "review-honoured", "names-validated", "subject-vouched-for", "frameworks-understood",
+            "name-types-listed", "review-honoured", "names-validated", "subject-vouched-for", "frameworks-understood",
         ]);
         IssuanceGate.Rules.ShouldAllBe(r => r.Says.Length > 0);
     }

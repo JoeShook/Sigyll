@@ -9,6 +9,7 @@
 
 @inject UserManager<SigyllUser> UserManager
 @inject UrlEncoder UrlEncoder
+@inject OperatorConfirmation Confirmation
 @inject IdentityRedirectManager RedirectManager
 @inject ILogger<EnableAuthenticator> Logger
 
@@ -17,6 +18,16 @@
 @if (recoveryCodes is not null)
 {
     <ShowRecoveryCodes RecoveryCodes="recoveryCodes.ToArray()" StatusMessage="@message" />
+}
+else if (alreadyOn)
+{
+    <StatusMessage Message="@message" />
+    <h3>Configure authenticator app</h3>
+    <p>
+        Your authenticator app is already set up. Its key was shown once, when you set it up, and is not shown again.
+        To move to another phone or app, <a href="Account/Manage/ResetAuthenticator">reset your authenticator app</a>:
+        that makes a new key and ends the old one.
+    </p>
 }
 else
 {
@@ -84,6 +95,8 @@ else
     private string? authenticatorUri;
     private string? qrCodeImageDataUri;
     private IEnumerable<string>? recoveryCodes;
+    private bool alreadyOn;
+    private bool mustConfirm;
 
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
@@ -102,6 +115,19 @@ else
             return;
         }
 
+        // The key makes codes for this account: shown only until the app is on, and to someone with another factor
+        // only once they have confirmed it's them with that.
+        alreadyOn = await UserManager.GetTwoFactorEnabledAsync(user);
+        if (alreadyOn) return;
+        mustConfirm = await Confirmation.NeededToChangeFactorsAsync(HttpContext, user);
+        if (mustConfirm)
+        {
+            // A posted form is answered by its handler.
+            if (HttpMethods.IsGet(HttpContext.Request.Method))
+                RedirectManager.RedirectToConfirm("/Account/Manage/EnableAuthenticator");
+            return;
+        }
+
         await LoadSharedKeyAndQrCodeUriAsync(user);
     }
 
@@ -110,6 +136,13 @@ else
         if (user is null)
         {
             RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        if (alreadyOn) return;
+        if (mustConfirm)
+        {
+            RedirectManager.RedirectToConfirm("/Account/Manage/EnableAuthenticator");
             return;
         }
 
@@ -126,6 +159,7 @@ else
         }
 
         await UserManager.SetTwoFactorEnabledAsync(user, true);
+        await Confirmation.KeepSessionAsync(HttpContext, user);
         var userId = await UserManager.GetUserIdAsync(user);
         Logger.LogInformation("User with ID '{UserId}' has enabled 2FA with an authenticator app.", userId);
 
@@ -148,6 +182,7 @@ else
         if (string.IsNullOrEmpty(unformattedKey))
         {
             await UserManager.ResetAuthenticatorKeyAsync(user);
+            await Confirmation.KeepSessionAsync(HttpContext, user);
             unformattedKey = await UserManager.GetAuthenticatorKeyAsync(user);
         }
 

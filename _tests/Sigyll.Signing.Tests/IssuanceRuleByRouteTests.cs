@@ -109,6 +109,20 @@ public partial class IssuanceRoutesTests
                     return ToOutcome(await Core().IssueCertificateAsync(request));
                 });
 
+            case "name-types-listed":
+                var takes = NameFor(route) == PlainName ? "URI" : "DNS";
+                return new($"Certificate Profile 'Client' takes only names of type {takes}, NPI. Not allowed: Email:someone@example.test.", async () =>
+                {
+                    await ChangeProfileAsync(p => p.SubjectAltNameTypes = takes);
+                    var email = new SanEntry(SanType.Email, "someone@example.test");
+                    // A recipe's run gives each certificate only the names its profile lists; an order by its route is held to the rule all the same.
+                    if (route != IssuanceRoute.Operator)
+                        return await AskCoreAsync(TestEvidence.For(route), NameFor(route), order => order.SubjectAltNames.Add(email));
+                    var request = OperatorRequest(PlainName);
+                    request.SubjectAltNames.Add(email);
+                    return ToOutcome(await Core().IssueCertificateAsync(request));
+                });
+
             case "review-honoured" or "names-validated" or "subject-vouched-for" when !maybeUnreviewed:
                 return new($"An order by the {IssuanceEvidence.RouteName(route)} route cannot have its names taken ",
                     () => AskCoreAsync(Evidence(route, new NameAuthority.DomainValidation([dnsName]), PurposesOf(route)), dnsName))

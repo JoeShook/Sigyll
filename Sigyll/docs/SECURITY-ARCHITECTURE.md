@@ -89,8 +89,29 @@ issues the certificate or asks for it ([AUDIT-READINESS.md](AUDIT-READINESS.md))
 |---|---|---|
 | Auditor | View | Read everything, change nothing |
 | CaOperator | View, Operate | Issue, renew, revoke, import, publish CRLs, run jobs |
-| Admin | View, Operate, Administer | Configuration, trust domains, profiles, operators, destructive actions |
+| Admin | View, Operate, Administer | Configuration, trust domains, moving CAs between them, profiles, operators, destructive actions |
 | KeyCustodian | View, ExportKeys | Export private keys; Admin does **not** include this |
+
+**KeyCustodian takes two independent Admins.** Whoever sets an account's sign-in can sign in as it, so operator
+creation, role changes, password set and second-factor reset go through one service (`OperatorAccountService`), which
+keeps for each account the Admins behind its sign-in (`OperatorCredentialSetters`, by account id) and refuses to let
+one of them grant it KeyCustodian. An account that holds the role loses it, in the same database transaction, when an
+Admin sets its password or resets its second factor.
+
+- **A second Admin account is not a second Admin.** An Admin can make or take over another Admin account and act as
+  both, so the Admins behind the acting account are copied to the account it sets up, and a grant is refused when the
+  same Admin is behind the granting and the receiving side. The record keeps the ids of deleted Admins
+- **An Admin who held KeyCustodian at the time is not counted in that comparison** (they still can't grant it to an
+  account they set up): they had key export already. Without this nobody could ever grant it, as every account goes
+  back to the first operator. It leaves one thing to do by hand: when you take KeyCustodian from an Admin you no longer
+  trust, review the Admin accounts they created while they held it
+- **What it can't see.** Accounts set up before version 1.87.0 have no record of who did it. Two people who agree to
+  get around the rule can. So can someone with write access to the database or the deployment's configuration:
+  `Auth:KeyCustodianRecovery:Email` grants the role at start-up while nobody holds it (`KeyCustodianRecovery.cs`),
+  the way back when no independent Admin is left
+
+An install with one Admin has no such separation: the first operator holds both roles. What it can and can't do is in
+the [operator guide](guide/operators.md#an-install-with-one-admin).
 
 **Every service call checks the caller.** Each public method on a service that touches the CA database demands a
 permission, or carries an attribute stating why it needs none. A test (`ServiceBoundaryTests`) fails the build if
@@ -108,7 +129,7 @@ A trust domain can require HSM-held CA keys (an Admin setting, audited). New roo
 an HSM key, checked against the signing provider's configuration before the key is made and against the key service's
 answer after; CAs whose keys are held elsewhere can't issue or re-sign, though they still sign CRLs so existing
 certificates keep a revocation status.
-| **Local (PKCS #12 in the database)** | Each key's password is wrapped with a 256-bit master key (AES-GCM envelope encryption). The master key is read at startup from Vault KV through an AppRole with a read-only policy; it is never stored in the database or in configuration |
+| **Local (PKCS #12 in the database)** | Each key's password is wrapped with a 256-bit master key (AES-GCM envelope encryption). The master key is read at startup from Vault KV through an AppRole with a read-only policy or, without Vault, from the deployment's secret store (`KeyProtection:MasterKey`); it is never stored in the database or in a settings file. Outside Development the CA does not start without one |
 
 Keys signed remotely can't be exported at all. Exporting a local private key requires the KeyCustodian role, and
 the export is written to the audit trail *before* the key is released: if the audit record can't be stored, the
@@ -117,8 +138,21 @@ key isn't returned.
 The keys that protect sign-in cookies and anti-forgery tokens are not CA keys, but they decide who is signed in.
 Both the CA and the portal keep them in their own database (`DataProtectionKeys`), so a restart or a second
 instance reads the same keys and nobody is signed out. They are encrypted with the master key (AES-256-GCM); the
-portal takes its own in `KeyProtection:MasterKey`. Without a master key they are stored as they are, and the app
-says so at start-up.
+portal takes its own in `KeyProtection:MasterKey`, and encrypts its own signing keys (for its calls to the CA and to
+a sign-in provider) with the keys it protects. Outside Development neither app starts without a master key. In
+Development they start, store these keys as they are and say so in the log.
+
+## Database sign-in
+
+No connection string or database password is in the repository or the images. The AppHost hands each app its own, a
+run on a developer's machine takes it from user secrets, and a deployment supplies it from its secret store. An app
+without one stops at start-up. Outside Development it also stops when the connection string still has the default
+password of earlier releases (compared by hash), or has no way to sign in to a server on another machine: no
+password, `Passfile` or `SSL Certificate`. A server on the same machine may go without, because that is how a database
+proxy beside the app is reached, which signs in as the app's own service account (`DatabaseConnection.cs`).
+
+The settings for Development (`appsettings.Development.json`), with the demo sign-ins of a developer's machine, are
+not published and so are in no image; the AppHost mounts the file into the container it runs.
 
 ## Operator authentication
 
@@ -128,7 +162,7 @@ accounts.
 
 - **First sign-in on a new install.** When the database has no operators, start-up creates a *setup account* from
   `Auth:BootstrapAdmin:Email`/`Password`, like an HSM's default credential. It holds no roles and can reach one page,
-  `/Account/Setup`, where it creates the first operator (Admin and KeyCustodian: nobody grants roles to themselves).
+  `/Account/Setup`, where it creates the first operator (Admin and KeyCustodian: nobody grants roles to themselves, and KeyCustodian takes a second Admin).
   The setup account is then retired for good: its password no longer signs in, whatever its lockout, so it can stay
   in the deployment's secrets. Both steps are in the audit trail (`BootstrapSetup.cs`). Installs whose first admin
   was created before this keep that account as it is.
@@ -153,17 +187,54 @@ accounts.
   with `KeyActionConfirmation`, `ConfirmInPlaceEndpoints` and `ConfirmationTickets` (`Sigyll`); a confirmation is
   recorded against its one-time ticket in the `OperatorConfirmations` table
   ([the operator's side](guide/audit-and-confirmation.md#confirm-its-you)).
+- **Confirm before changing a second factor.** An operator who has a second factor confirms the same way before
+  adding or removing a passkey, setting up or resetting the authenticator app, turning it off, or making new recovery
+  codes. The pages check it, and so does the endpoint that starts a passkey's registration
+  (`OperatorConfirmation.NeededToChangeFactorsAsync`), so a stolen session can't add a factor of its own and confirm
+  with that. An operator with none yet sets up the first one without it. The authenticator's key is shown only until
+  the app is turned on. The portal has no such check for its own accounts.
 - **Lockout:** five failed passwords or codes in a row lock the account for 15 minutes.
 - **Session limits:** a session ends after 30 minutes without activity and 8 hours after sign-in, however active
   (`Auth:Session`). The server enforces both, for requests and for open interactive pages; nothing is remembered
   between browser sessions, and there is no "remember this machine". The portal holds everyone who signs in to it to
   the same two limits, with its own `Auth:Session` settings (`PortalSession.cs`).
 - **Admin recovery:** an Admin can unlock an account, or reset an operator's second factor when they lose it, which
-  signs them out; both are recorded in the audit trail. A role change also ends the operator's open sessions.
+  signs them out; both are recorded in the audit trail. A reset, or a password set by an Admin, also takes
+  KeyCustodian away until another Admin grants it. A role change also ends the operator's open sessions.
   Every session is checked against its account once a minute (`Auth:Session:AccountCheckInterval`), so these, a
-  changed password and a removed account take effect within that long on every request, downloads included.
+  changed password and a removed account take effect within that long on every request, downloads included. Sigyll
+  does not start with an interval longer than half the idle timeout, which would never come round. An open page is
+  checked as it opens and then as often (at least once a minute), its roles as well as its security stamp
+  (`IdentityRevalidatingAuthenticationStateProvider.cs`). While a second factor is required, a request whose account
+  is gone is signed out at once (`OperatorMfa.cs`).
+- **A code by email is a requester's factor only.** On the portal's own sign-in, a code is mailed at sign-in, and
+  accepted, only for an account that turned codes by email on and is not staff. The sign-in manager holds the rule,
+  whichever page asks (`EmailCodes.MaySignInAsync`, `PortalSignInManager.cs`).
+
+- **An app is signed in only when the operator allows it.** Sigyll's status app signs in through the browser and
+  gets a token that reads the status report and nothing else. An app on a device has no way to prove which program
+  it is, so `/Account/AllowApp` shows the receiver's address and asks, every time: the answer is not remembered,
+  since what would be stored names the client and not the receiver. The answer needs the page's anti-forgery token,
+  and the page's content security policy lets its form end at that one receiver (`AppSignIn.cs`).
 
 Download endpoints that return private keys require the KeyCustodian policy.
+
+## Portal accounts
+
+The portal takes registrations from anyone when it signs people in itself, so an account is not trusted until its
+email address is proven (`EmailProof.cs`):
+
+- An account with an unconfirmed address can't sign in with a password, a passkey or a provider, so it can't add
+  anything to itself either, and it can't be given a staff role (`StaffService.cs`).
+- Registering sets no password. Whatever credentials an unconfirmed account holds are removed before the address is
+  marked confirmed; the owner of the address then sets a password through the password-reset page and token. Nothing
+  makes a confirmed address unconfirmed, so "unconfirmed" also means "has never signed in" and no separate record
+  is kept.
+- An account that came from a provider that does not vouch for the address is confirmed only when the browser that
+  opens the link has just signed in at that provider as the same person.
+- A changed address needs both the link mailed to it and a session of the account that asked.
+- A password reset removes a requester's passkeys. Staff keep theirs: a passkey is their second factor, and removing
+  it would let whoever reads their mail set up a new one.
 
 ## Audit trail
 
@@ -193,8 +264,15 @@ read them on the Audit Trail page, filtered by action, actor or certificate.
 - **Revocation** records the RFC 5280 reason code, regenerates the issuing CA's CRL, and keeps the serial in
   `CertificateRevocations`.
 - **CRLs** carry monotonically increasing CRL numbers and are renewed by a scheduled job before `nextUpdate`.
-- **Archive** retires a certificate and keeps it; hard delete is limited to Admins and recorded with whether Sigyll
-  held its private key and where a remote key lived.
+- **Archive** retires a certificate and keeps it, and a revoked one stays on the CRL; hard delete is limited to
+  Admins and recorded with whether Sigyll held its private key and where a remote key lived.
+- **Revoke before delete.** An issued certificate that is neither revoked nor expired is not deleted, since its
+  serial could not be revoked afterwards. A revoked one is deleted only once the CA's current CRL lists it (where
+  the CA has a key here to sign one), and the newest CRL is not deleted while it alone records a revocation
+  (`CertificateManagementService.DeleteAsync`). Deleting a childless CA, or a whole trust domain, is not held to this.
+- **Moves between trust domains** are for Admins: a trust domain's rules decide what its CAs may issue. A CA moves
+  with everything under it and never away from its issuer, so its own revocation always has a CRL to go on
+  (`CertificateManagementService.MoveAsync`).
 - **Renewal lineage** (`Version`, `RenewalOfId`) is kept across re-key and re-sign, and is only recorded when the
   subject is unchanged.
 

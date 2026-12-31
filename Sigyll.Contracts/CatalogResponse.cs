@@ -173,7 +173,10 @@ public class CatalogProfile
     /// <summary>One of: <c>RootCa</c>, <c>IntermediateCa</c>, <c>EndEntityClient</c>, <c>EndEntityServer</c>.</summary>
     public string CertificateType { get; set; } = string.Empty;
 
-    /// <summary>Semicolon-delimited SAN type hints, e.g. "DNS" or "URI;DNS".</summary>
+    /// <summary>
+    /// The SAN types the profile lists, semicolon-delimited, e.g. "DNS" or "URI;DNS": each is required and the CA
+    /// refuses any other. Blank when it takes any.
+    /// </summary>
     public string? AllowedSanTypes { get; set; }
 
     /// <summary>When true, requests for this profile may be auto-issued after domain validation.</summary>

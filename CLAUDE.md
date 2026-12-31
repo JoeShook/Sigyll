@@ -39,6 +39,7 @@ dotnet run --project Sigyll.AppHost/Sigyll.AppHost.csproj
 dotnet run --project Sigyll.AppHost/Sigyll.AppHost.csproj --launch-profile https-native
 
 # Standalone app (local signing, no Vault) — https://sigyll.dev.localhost:7200 (portal: https://sigyll-portal.dev.localhost:7124)
+# Needs ConnectionStrings:SigyllDb in user secrets, once (see Database)
 dotnet run --project Sigyll
 
 # Tests — use Shouldly, NOT FluentAssertions (see Conventions)
@@ -73,7 +74,7 @@ Sigyll's version is `<Version>` in `Directory.Build.props` (semantic versioning,
 
 ## Database
 Under the AppHost, PostgreSQL is an Aspire persistent container (default `sigyll-postgres`; name, volume, image tag and the shared-container Aspire version stamp come from `Sigyll.AppHost/appsettings.json`, overridable in the AppHost's user secrets to share an existing container, e.g. one other AppHosts use). Aspire creates the `sigil` and `portal` databases and injects `ConnectionStrings__SigyllDb` / `ConnectionStrings__PortalDb`. Sigyll.AppHost must stay on the same Aspire version as any AppHost it shares the container with (`SharedPostgresGuard.cs`).
-Standalone runs use `Sigyll/appsettings.json` (key **`SigyllDb`**): `Host=localhost;Database=sigil;Username=sigil;Password=sigil_pass;Search Path=sigil`.
+Standalone runs take the connection string from user secrets, set once per project: `dotnet user-secrets set "ConnectionStrings:SigyllDb" "Host=localhost;Database=sigil;Username=sigil;Password=<your password>" --project Sigyll` (portal: `ConnectionStrings:PortalDb`, `--project Sigyll.Portal`). No connection string or database password goes in a committed file, and an app without one stops at start-up and says so (`Sigyll.ServiceDefaults/DatabaseConnection.cs`).
 **The app never signs in as the role that owns the tables** (since 1.87.5): Flyway runs as the owner (`postgres` locally), the apps as roles that own nothing (AppHost: `sigyll_app` and `sigyll_portal_app`, made by `AppDatabaseRole.cs`, passwords made by Aspire in user secrets; standalone: `sigil`), set up by `dist/AlloyDB/app_role.sql`. Outside Development an app whose role owns the audit table, or is a superuser, refuses to start (`Sigyll.ServiceDefaults/AuditTrailOwnership.cs`). Tests do the same: `FlywaySchema.CreateAppRoleAsync`; use `OwnerConnectionString` for DDL.
 The DB/schema name is lowercase **`sigil`** (see Conventions → case-sensitive heritage); the portal uses database/schema `portal`. The model sets its schema (`HasDefaultSchema`), so connection strings need no `Search Path`.
 

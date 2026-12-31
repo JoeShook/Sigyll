@@ -39,4 +39,9 @@
     <ProjectReference Include="..\Sigyll.ServiceDefaults\Sigyll.ServiceDefaults.csproj" />
   </ItemGroup>
 
+  <!-- Development's settings hold sign-ins everyone can read. They stay out of what is published, so out of the images. -->
+  <ItemGroup>
+    <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
 </Project>

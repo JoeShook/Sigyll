@@ -257,6 +257,11 @@ public partial class CertificateManagementService
     /// the remote key is destroyed after the database delete commits; if that fails the key is
     /// left orphaned (reported in <see cref="DeleteResult.Warning"/>) rather than leaving a
     /// certificate row that points at a destroyed key.
+    /// <para>
+    /// Nothing is deleted that would leave a certificate trusted with no way to revoke it, or lose a revocation:
+    /// an end-entity certificate goes only once it is revoked and on its CA's CRL, or expired, and a CRL that is the
+    /// only record of a revocation goes only once a newer one lists it.
+    /// </para>
     /// </summary>
     public async Task<DeleteResult> DeleteAsync(
         int id, string entityType,
@@ -297,6 +302,12 @@ public partial class CertificateManagementService
                 var issued = await db.IssuedCertificates.FindAsync([id], ct);
                 if (issued == null)
                     return new DeleteResult(false, "Certificate not found.");
+                if (IssuedDeletionRefusal(issued.IsRevoked, issued.NotAfter) is { } stillGood)
+                    return new DeleteResult(false, stillGood);
+                if (issued.IsRevoked && issued.NotAfter > DateTime.UtcNow
+                    && await CanSignCrlsAsync(db, issued.IssuingCaCertificateId, ct) && !await IsOnCurrentCrlAsync(db, issued, ct))
+                    return new DeleteResult(false,
+                        "This certificate is revoked, and its CA's current CRL does not list it yet. Generate a new CRL first, or the revocation would be lost.");
                 remoteKeyHint = issued.StoreProviderHint;
                 target = AuditTarget.Of(issued, await db.CaCertificates
                     .Where(c => c.Id == issued.IssuingCaCertificateId).Select(c => (int?)c.TrustDomainId).FirstOrDefaultAsync(ct));
@@ -309,6 +320,9 @@ public partial class CertificateManagementService
                     .FirstOrDefaultAsync(c => c.Id == id, ct);
                 if (crl2 == null)
                     return new DeleteResult(false, "CRL not found.");
+                if (await RevocationsOnlyInAsync(db, crl2, ct) is var onlyHere and > 0)
+                    return new DeleteResult(false,
+                        $"This CRL is the only record here of {onlyHere} revocation(s) that the CA's next CRL must list. Generate a new CRL first, then delete this one.");
                 target = AuditTarget.Of(crl2, await db.CaCertificates
                     .Where(c => c.Id == crl2.CaCertificateId).Select(c => (int?)c.TrustDomainId).FirstOrDefaultAsync(ct));
                 action = AuditActions.CrlDeleted;
@@ -353,30 +367,95 @@ public partial class CertificateManagementService
         return new DeleteResult(true);
     }
 
+    /// <summary>
+    /// Why an end-entity certificate may not be deleted yet, or null: it is neither revoked nor expired, and once its
+    /// row is gone nothing here could revoke it.
+    /// </summary>
+    public static string? IssuedDeletionRefusal(bool isRevoked, DateTime notAfter) =>
+        isRevoked || notAfter <= DateTime.UtcNow ? null
+            : "This certificate is still valid. Revoke it first: a deleted certificate can no longer be revoked, and it is trusted until it expires.";
+
+    /// <summary>Whether Sigyll holds or reaches the CA's key, and so makes its CRLs.</summary>
+    private static Task<bool> CanSignCrlsAsync(SigyllDbContext db, int caId, CancellationToken ct) =>
+        db.CaCertificates.AnyAsync(c => c.Id == caId && (c.EncryptedPfxBytes != null || c.StoreProviderHint != null), ct);
+
+    /// <summary>
+    /// How many revocations only this CRL records. The next CRL takes its entries from the revoked certificates
+    /// stored here and from the CA's latest CRL, so they would be lost with it. None for a CRL that is not the
+    /// latest, or of a CA whose CRLs are not made here.
+    /// </summary>
+    private static async Task<int> RevocationsOnlyInAsync(SigyllDbContext db, Crl crl, CancellationToken ct)
+    {
+        if (!crl.SignatureValid || crl.Revocations.Count == 0 || !await CanSignCrlsAsync(db, crl.CaCertificateId, ct))
+            return 0;
+        var others = db.Crls.Where(c => c.CaCertificateId == crl.CaCertificateId && c.Id != crl.Id && c.SignatureValid);
+        if (await others.AnyAsync(c => c.CrlNumber > crl.CrlNumber, ct))
+            return 0;
+
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        known.UnionWith(await db.IssuedCertificates.Where(c => c.IssuingCaCertificateId == crl.CaCertificateId && c.IsRevoked)
+            .Select(c => c.SerialNumber).ToListAsync(ct));
+        known.UnionWith(await db.CaCertificates.Where(c => c.ParentId == crl.CaCertificateId && c.IsRevoked)
+            .Select(c => c.SerialNumber).ToListAsync(ct));
+        known.UnionWith(await db.SupersededCaCertificates
+            .Where(s => s.CaCertificate.ParentId == crl.CaCertificateId && s.CaCertificate.IsRevoked)
+            .Select(s => s.SerialNumber).ToListAsync(ct));
+        if (await others.OrderByDescending(c => c.CrlNumber).Select(c => (int?)c.Id).FirstOrDefaultAsync(ct) is { } nextLatest)
+            known.UnionWith(await db.CertificateRevocations.Where(r => r.CrlId == nextLatest)
+                .Select(r => r.RevokedCertSerialNumber).ToListAsync(ct));
+        return crl.Revocations.Count(r => !known.Contains(r.RevokedCertSerialNumber));
+    }
+
+    /// <summary>
+    /// Moves a certificate to another trust domain. Admin only, as a trust domain's own rules are: the certificate
+    /// comes under the rules of where it goes (the profiles offered, the keys and chains allowed, its frameworks).
+    /// <para>
+    /// A CA takes everything under it along. A CA another CA here issued goes only to a trust domain that has its
+    /// issuer: cut from it, its revocation would reach no CRL, and it would pass for a root.
+    /// </para>
+    /// </summary>
     public async Task<MoveResult> MoveAsync(
         int id, string entityType, int targetTrustDomainId, CancellationToken ct = default)
     {
-        var identity = await _operator.DemandAsync(Permission.Operate);
+        var identity = await _operator.DemandAsync(Permission.Administer);
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         AuditTarget target;
         int fromTrustDomainId;
+        var movedAlong = 0;
 
         switch (entityType)
         {
             case "CaCertificate":
                 var ca = await db.CaCertificates.FindAsync([id], ct);
                 if (ca == null) return new MoveResult(false, "Certificate not found.");
+                if (ca.TrustDomainId == targetTrustDomainId)
+                    return new MoveResult(false, "It is already in that trust domain.");
+
+                var issuerThere = IsSelfIssued(ca.X509CertificatePem) ? null
+                    : await FindIssuerInTrustDomainAsync(db, ca.X509CertificatePem, targetTrustDomainId, ct);
+                if (ca.ParentId is { } parentId && issuerThere == null)
+                {
+                    var issuer = await db.CaCertificates.Where(c => c.Id == parentId).Select(c => c.Name).SingleAsync(ct);
+                    return new MoveResult(false,
+                        $"'{ca.Name}' was issued by '{issuer}', and the target trust domain has no CA that issued it. " +
+                        $"Move '{issuer}' instead: everything under a CA moves with it.");
+                }
+
                 target = AuditTarget.Of(ca) with { TrustDomainId = targetTrustDomainId };
                 fromTrustDomainId = ca.TrustDomainId;
-                ca.TrustDomainId = targetTrustDomainId;
-                ca.ParentId = null;
+                ca.ParentId = issuerThere;
+                var moving = await WithCasUnderAsync(db, ca, ct);
+                foreach (var one in moving)
+                    one.TrustDomainId = targetTrustDomainId;
+                movedAlong = moving.Count - 1;
 
-                // Fulfilled requests follow the certificate they produced: the CA itself and the certificates it issued
+                // Fulfilled requests follow the certificate they produced: the CAs themselves and the certificates they issued
+                var caIds = moving.Select(c => c.Id).ToList();
                 var issuedIds = await db.IssuedCertificates
-                    .Where(i => i.IssuingCaCertificateId == id).Select(i => i.Id).ToListAsync(ct);
+                    .Where(i => caIds.Contains(i.IssuingCaCertificateId)).Select(i => i.Id).ToListAsync(ct);
                 await MoveFulfilledRequestsAsync(db, r =>
-                    (r.FulfilledEntityType == "CaCertificate" && r.FulfilledCertificateId == id) ||
+                    (r.FulfilledEntityType == "CaCertificate" && caIds.Contains(r.FulfilledCertificateId!.Value)) ||
                     (r.FulfilledEntityType == "IssuedCertificate" && issuedIds.Contains(r.FulfilledCertificateId!.Value)),
                     targetTrustDomainId, ct);
                 break;
@@ -405,8 +484,26 @@ public partial class CertificateManagementService
 
         await db.SaveChangesAsync(ct);
         await _audit.RecordAsync(identity, AuditActions.CertificateMoved, target,
-            $"Moved from trust domain {fromTrustDomainId} to {targetTrustDomainId}.", ct: ct);
+            $"Moved from trust domain {fromTrustDomainId} to {targetTrustDomainId}"
+                + (movedAlong > 0 ? $", with the {movedAlong} CA(s) under it." : "."), ct: ct);
         return new MoveResult(true);
+    }
+
+    /// <summary>The CA and every CA under it that is in the same trust domain.</summary>
+    private static async Task<List<CaCertificate>> WithCasUnderAsync(SigyllDbContext db, CaCertificate top, CancellationToken ct)
+    {
+        var childrenOf = (await db.CaCertificates.Where(c => c.TrustDomainId == top.TrustDomainId && c.Id != top.Id).ToListAsync(ct))
+            .ToLookup(c => c.ParentId);
+        var found = new List<CaCertificate> { top };
+        for (var i = 0; i < found.Count; i++)
+            found.AddRange(childrenOf[found[i].Id]);
+        return found;
+    }
+
+    private static bool IsSelfIssued(string certPem)
+    {
+        using var cert = X509Certificate2.CreateFromPem(certPem);
+        return cert.SubjectName.RawData.AsSpan().SequenceEqual(cert.IssuerName.RawData);
     }
 
     private static async Task MoveFulfilledRequestsAsync(SigyllDbContext db,
@@ -798,6 +895,7 @@ public partial class CertificateManagementService
             CertificateRole = ca.ParentId == null ? "RootCA" : "IntermediateCA",
             EntityType = "CaCertificate",
             Status = caStatus,
+            IsRevoked = ca.IsRevoked,
             LeftToExpire = !ca.AutoRenew,
             IsSuperseded = isSuperseded,
             KeyStorage = !string.IsNullOrEmpty(ca.StoreProviderHint)
@@ -831,6 +929,7 @@ public partial class CertificateManagementService
                 CertificateRole = "EndEntity",
                 EntityType = "IssuedCertificate",
                 Status = issuedStatus,
+                IsRevoked = issued.IsRevoked,
                 LeftToExpire = !issued.AutoRenew,
                 KeyStorage = !string.IsNullOrEmpty(issued.StoreProviderHint)
                         ? issued.StoreProviderHint[..issued.StoreProviderHint.IndexOf(':')]

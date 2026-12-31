@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Sigyll.Components.Account;
 using Sigyll.Data;
 
 namespace Microsoft.AspNetCore.Routing;
@@ -31,6 +32,7 @@ internal static class IdentityComponentsEndpointRouteBuilderExtensions
             HttpContext context,
             [FromServices] UserManager<SigyllUser> userManager,
             [FromServices] SignInManager<SigyllUser> signInManager,
+            [FromServices] OperatorConfirmation confirmation,
             [FromServices] IAntiforgery antiforgery) =>
         {
             await antiforgery.ValidateRequestAsync(context);
@@ -39,6 +41,10 @@ internal static class IdentityComponentsEndpointRouteBuilderExtensions
             if (user is null)
             {
                 return Results.NotFound($"Unable to load user with ID '{userManager.GetUserId(context.User)}'.");
+            }
+            if (await confirmation.NeededToChangeFactorsAsync(context, user))
+            {
+                return Results.Text("Confirm it's you before adding a passkey.", statusCode: StatusCodes.Status403Forbidden);
             }
 
             var userId = await userManager.GetUserIdAsync(user);

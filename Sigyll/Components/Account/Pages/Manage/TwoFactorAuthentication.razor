@@ -64,7 +64,11 @@
     }
 
     <h4>Authenticator app</h4>
-    @if (!hasAuthenticator)
+    @if (is2faEnabled)
+    {
+        <a href="Account/Manage/ResetAuthenticator" class="btn btn-primary">Reset authenticator app</a>
+    }
+    else if (!hasAuthenticator)
     {
         <a href="Account/Manage/EnableAuthenticator" class="btn btn-primary">Add authenticator app</a>
     }

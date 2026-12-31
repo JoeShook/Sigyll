@@ -61,7 +61,8 @@ control.
    ```
    dotnet ef dbcontext script --project Sigyll.Common --startup-project Sigyll.Common
    ```
-   (for the portal: `--project Sigyll.Portal --startup-project Sigyll.Portal`). Drop the `sigil.`/`portal.`
+   (for the portal: `--project Sigyll.Portal --startup-project Sigyll.Portal`, which starts the portal far enough
+   to need `ConnectionStrings:PortalDb` in its user secrets, though it does not connect). Drop the `sigil.`/`portal.`
    schema prefix (Flyway sets the default schema), uppercase the types, and add the comments.
 3. `python tools/sql-lint/check_sql.py`
 4. Under the Aspire AppHost: restart the `sigil-flyway` (or `portal-flyway`) resource, then rebuild the app.
@@ -131,7 +132,7 @@ Create the databases and the apps' role once, as a PostgreSQL superuser (here `p
 rights in each database:
 
 ```
-CREATE ROLE sigil LOGIN PASSWORD 'sigil_pass';
+CREATE ROLE sigil LOGIN PASSWORD '<your password>';
 CREATE DATABASE sigil;
 CREATE DATABASE portal;
 ```
@@ -152,7 +153,18 @@ docker run --rm -e FLYWAY_PASSWORD -v "$PWD/dist/AlloyDB/sigil/sigil:/flyway/sql
 ```
 
 Use `portal` in place of `sigil` for the portal database. A database where `sigil` ran Flyway is handed over as
-[UPGRADING.md](../../Sigyll/docs/UPGRADING.md#1874) says.
+[UPGRADING.md](../../Sigyll/docs/UPGRADING.md#1875) says.
+
+Then give each app its connection string, once, in its user secrets. None is in the repository, and an app without
+one stops at start-up and says so:
+
+```bash
+dotnet user-secrets set "ConnectionStrings:SigyllDb" "Host=localhost;Database=sigil;Username=sigil;Password=<your password>" --project Sigyll
+dotnet user-secrets set "ConnectionStrings:PortalDb" "Host=localhost;Database=portal;Username=sigil;Password=<your password>" --project Sigyll.Portal
+```
+
+For Visual Studio's Docker profiles use `Host=host.docker.internal`: inside the container, `localhost` is the
+container.
 
 ## Upgrading a database created by EF Core migrations
 

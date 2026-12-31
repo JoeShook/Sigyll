@@ -10,6 +10,7 @@
 
 using System.Security.Claims;
 using Microsoft.AspNetCore;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.IdentityModel.Tokens;
@@ -28,6 +29,12 @@ namespace Sigyll.Services;
 /// browser, the operator signs in as they always do, and the app is given a short-lived access token
 /// and a refresh token. A token lets the app read status and nothing else, whatever the operator's role.
 /// </summary>
+/// <remarks>
+/// Any program on the operator's computer, and any app that claims the address scheme, can start a sign-in in the
+/// status app's name: an app on a device has nothing to prove itself with. So the operator is asked each time
+/// (<see cref="AllowPath"/>). The answer is not remembered: what the sign-in library would keep names the client and
+/// not the receiver, and the next program to ask looks the same.
+/// </remarks>
 public static class AppSignIn
 {
     /// <summary>The one permission an app can ask for: read the status report.</summary>
@@ -45,6 +52,14 @@ public static class AppSignIn
     public const string AuthorizePath = "/connect/authorize";
     public const string TokenPath = "/connect/token";
 
+    /// <summary>The page that asks the operator whether an app may be signed in.</summary>
+    public const string AllowPath = "/Account/AllowApp";
+
+    /// <summary>The field that page answers in.</summary>
+    public const string AnswerField = "answer";
+    public const string Allow = "allow";
+    public const string Deny = "deny";
+
     public static IServiceCollection AddAppSignIn(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddOpenIddict()
@@ -60,6 +75,8 @@ public static class AppSignIn
 
                 options.RegisterScopes(StatusScope);
                 options.SetAccessTokenLifetime(TimeSpan.FromMinutes(15));
+                // Counted from the last use: each refresh gives a new one. The page that asks says so.
+                options.SetRefreshTokenLifetime(TimeSpan.FromDays(14));
 
                 // When the sign-in page and the token endpoint are reached by different host names, tokens
                 // must name one issuer; set AppSignIn:Issuer to it. Unset, the issuer is the request's host.
@@ -99,14 +116,17 @@ public static class AppSignIn
         // The app's browser lands here. The operator's own sign-in decides who they are; an operator who is
         // not signed in is sent to the sign-in page and comes back.
         app.MapMethods(AuthorizePath, [HttpMethods.Get, HttpMethods.Post], async (
-            HttpContext http, UserManager<SigyllUser> users) =>
+            HttpContext http, UserManager<SigyllUser> users, IAntiforgery antiforgery) =>
         {
             var request = http.GetOpenIddictServerRequest()
                 ?? throw new InvalidOperationException("The sign-in request could not be read.");
 
+            var mayAsk = !request.HasPromptValue(PromptValues.None);
             var session = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
             if (session is not { Succeeded: true, Principal: not null })
             {
+                if (!mayAsk)
+                    return Refuse(Errors.LoginRequired, "Nobody is signed in.");
                 return Results.Challenge(
                     new AuthenticationProperties
                     {
@@ -118,14 +138,26 @@ public static class AppSignIn
             var user = await users.GetUserAsync(session.Principal);
             if (user == null || !OperatorIdentity.FromPrincipal(session.Principal).Has(Permission.View))
             {
-                return Results.Forbid(
-                    new AuthenticationProperties(new Dictionary<string, string?>
-                    {
-                        [OpenIddictServerAspNetCoreConstants.Properties.Error] = Errors.AccessDenied,
-                        [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] =
-                            "This account may not view Sigyll.",
-                    }),
-                    [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
+                return Refuse(Errors.AccessDenied, "This account may not view Sigyll.");
+            }
+
+            var answer = http.Request.HasFormContentType
+                ? (await http.Request.ReadFormAsync(http.RequestAborted))[AnswerField].ToString()
+                : "";
+            if (answer.Length == 0)
+            {
+                if (!mayAsk)
+                    return Refuse(Errors.ConsentRequired, "The operator has to allow the app.");
+                return Results.Redirect(http.Request.PathBase + AllowPath + QueryString.Create(
+                    request.GetParameters().Select(p => KeyValuePair.Create(p.Key, (string?)p.Value))));
+            }
+            // Only the page's own form carries this token: no other page can answer for the operator.
+            if (!await antiforgery.IsRequestValidAsync(http))
+                return Results.BadRequest("The answer did not come from Sigyll's own page. Start again from the app.");
+            if (answer != Allow)
+            {
+                Log.Information("App sign-in: {Operator} did not allow {ClientId}", user.UserName, request.ClientId);
+                return Refuse(Errors.AccessDenied, "The operator did not allow the app.");
             }
 
             // The token names the operator and what the app may do. It carries no role: what a token can
@@ -137,11 +169,20 @@ public static class AppSignIn
             identity.SetScopes(request.GetScopes().Intersect([StatusScope, Scopes.OfflineAccess]));
             identity.SetDestinations(static _ => [Destinations.AccessToken]);
 
-            Log.Information("App sign-in: {ClientId} was signed in by {Operator}", request.ClientId, user.UserName);
+            Log.Information("App sign-in: {ClientId} at {Receiver} was allowed by {Operator}", request.ClientId, request.RedirectUri, user.UserName);
             return Results.SignIn(new ClaimsPrincipal(identity), properties: null,
                 OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
-        }).AllowAnonymous().DisableAntiforgery();
+        }).AllowAnonymous().DisableAntiforgery();   // an app may post its request here; the answer is checked above
     }
+
+    /// <summary>Sends the app away with a standard error, at the address it gave.</summary>
+    private static IResult Refuse(string error, string why) => Results.Forbid(
+        new AuthenticationProperties(new Dictionary<string, string?>
+        {
+            [OpenIddictServerAspNetCoreConstants.Properties.Error] = error,
+            [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = why,
+        }),
+        [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
 
     /// <summary>
     /// Decides who a request to a session-or-token endpoint acts as. An app's token acts as its operator
@@ -191,7 +232,7 @@ public static class AppSignIn
                 ClientId = StatusAppClientId,
                 ClientType = ClientTypes.Public,
                 ApplicationType = ApplicationTypes.Native,
-                ConsentType = ConsentTypes.Implicit,
+                ConsentType = ConsentTypes.Explicit,
                 DisplayName = "Sigyll Status",
                 Permissions =
                 {

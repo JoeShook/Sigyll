@@ -359,9 +359,14 @@ public class ApiIssuanceService(
         return new CertificateOrderResult(record, issued.Pkcs12Base64, serverMadeKey && trustDomain.ApiP12IncludesRoot, Replayed: false);
     }
 
-    /// <summary>What the client is told when the CA did not issue: that the trust domain makes no keys, or the CA's own reason.</summary>
+    /// <summary>
+    /// What the client is told when the CA did not issue: that the trust domain makes no keys, that the profile does
+    /// not take a type of name, or the CA's own reason.
+    /// </summary>
     internal static ApiProblemException NotIssued(ClientIssuanceApiResult issued, string reason) => issued.NoServerMadeKeys
         ? new ApiProblemException(403, "server-made-key-not-allowed", "This trust domain does not make keys for API clients.", reason)
+        : issued.NameTypeNotListed
+        ? new ApiProblemException(400, "name-type-not-allowed", "The certificate profile does not allow a name of that type.", reason)
         : new ApiProblemException(400, "issuance-refused", "The CA did not issue the certificate.", reason);
 
     /// <summary>The client's own certificates, newest first: issued and revoked ones unless a status is named.</summary>

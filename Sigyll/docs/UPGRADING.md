@@ -30,10 +30,11 @@ What changed for apps that call the portal's API is in the API's own
   1. Stop the CA and the portal
   2. As a superuser, connected to that database, give what the role owns to the role that will run Flyway from now
      on (here `postgres`): `REASSIGN OWNED BY sigil TO postgres;`
-  3. As that role, grant the app's role what it needs. No password changes:
+  3. As that role, grant the app's role what it needs. Its password stays as it is:
      `psql -h localhost -U postgres -d sigil -v ON_ERROR_STOP=1 -c "SET sigyll.app_role = 'sigil'" -f dist/AlloyDB/app_role.sql`
   4. Run Flyway as that role (`-user=postgres`), never again as `sigil`
-  5. Start the CA and the portal, with the connection strings they had
+  5. Start the CA and the portal, each with its own connection string, which still signs in as `sigil`. If that role
+     still has the default password of earlier releases, change it first, as [1.87.4](#1874) says
 - The database change of each (`V42` for the CA, `V27` for the portal) makes the database number the audit trail's
   rows, so an `INSERT` that names an `Id` is refused. The CA and the portal can be upgraded in either order
 - **Under the AppHost** nothing is needed: on the next start it makes the roles `sigyll_app` and `sigyll_portal_app`,
@@ -43,6 +44,93 @@ What changed for apps that call the portal's API is in the API's own
   `%LOCALAPPDATA%\Sigyll\vault-vault-init.json`
   ([The Vault the AppHost runs](guide/signing-keys.md#the-vault-the-apphost-runs)). An AppHost of an earlier version
   running at the same time against the same Vault has to be restarted, and makes the old token again
+
+## 1.87.4
+
+- The CA and the portal can be upgraded in either order; the database does not change. Before starting the new
+  version, in this order:
+  1. **Set each app's connection string**, where that is not done already: `ConnectionStrings__SigyllDb` for the CA,
+     `ConnectionStrings__PortalDb` for the portal. The settings files no longer hold one to fall back on, and an app
+     without one stops at start-up and says so
+  2. **If the database user still has the default password of earlier releases, change it**, in PostgreSQL and then in
+     the connection string. That password was public; outside Development an app that is given it stops at start-up
+  3. A connection string to a server on another machine needs a password, a `Passfile` or an `SSL Certificate` in it;
+     a password in the `PGPASSWORD` variable or a default password file alone is not looked at. One to a server on the
+     same machine, such as a database proxy that signs in with a service account, may go without
+  4. **Give each app a master key**, where it has none: base64 of 32 random bytes (`openssl rand -base64 32`), a
+     different one for each app, in the deployment's secret store and handed over as `KeyProtection__MasterKey`. The CA
+     can take its key from Vault instead (`Vault__KeyProtectionPath`). Outside Development neither app starts without
+     one. Never replace a key that is already set: what it encrypted could not be read again
+- **An app that had no master key before** stored these in plain text. At its first start with one, the CA encrypts the
+  passwords of its private keys. The keys behind sign-in cookies that either app already has stay as they are and keep
+  working; those made from then on are encrypted. Database backups from before still hold the plain text
+- **Running from source without the AppHost**: set the connection string once in user secrets, as the
+  [README](../../README.md#3-run-sigyll-standalone) shows. Under the AppHost nothing changes
+- The images and `dotnet publish` no longer include `appsettings.Development.json`. An image run as Development by
+  hand needs that file mounted at `/app/appsettings.Development.json`, as the AppHost does
+
+## 1.87.3
+
+- The CA and the portal can be upgraded in either order; the database does not change
+- **Operators confirm it's them before changing their own second factors** (passkeys, authenticator app, recovery
+  codes), with a factor they already have. A recovery code signs in but does not confirm, so an operator who has
+  lost their phone or passkey needs another Admin to reset their second factor. Have at least two Admins
+- The CA does not start when `Auth:Session:AccountCheckInterval` is negative or longer than half of
+  `Auth:Session:IdleTimeout`. The defaults, one minute and 30 minutes, are fine
+- **Portal staff can't sign in with a code by email.** Someone given a staff role from now on has it turned off with
+  the role. Staff who still have it on from before can't use the portal's own sign-in: a portal admin takes the role
+  away and gives it again on the Staff page, and their next sign-in asks for an authenticator app or a passkey. If
+  that is the only portal admin, they set up an authenticator app or a passkey before the upgrade. Sign-in through a
+  sign-in provider is not affected
+
+## 1.87.2
+
+- The CA and the portal can be upgraded in either order; the database does not change. Until the portal is upgraded
+  too, an app is told `issuance-refused` where the new portal says `name-type-not-allowed`
+- **Only an Admin moves a CA or a certificate between trust domains.** A CaOperator could before. A CA takes every
+  CA under it along, and a CA that another CA issued moves only to a trust domain that has its issuer. Before, it
+  moved alone and was cut off from its issuer; moving such a CA to the trust domain its issuer is in joins them again
+- **A certificate carries only the types of name its profile lists**, on every route. A profile that lists none
+  still takes any type. Before upgrading, look at what is issued from each profile that lists types: one whose
+  certificates carry another type as well needs that type checked (each checked type is then required), or a
+  profile of its own. After upgrading, the Profile check page lists the certificates already issued that carry a
+  type their profile does not list; those stay valid, and renewing one is refused until its profile takes the type
+- An NPI beside the URI names, which TEFCA makes optional, is taken without being listed only in a trust domain that
+  adopted the TEFCA framework. Where certificates with an NPI are issued from a TEFCA profile and the trust domain
+  has not adopted TEFCA, adopt it, or use a profile that lists NPI
+- **A certificate that is neither revoked nor expired cannot be deleted.** Revoke it first, or archive it to take
+  it out of the tree
+
+## 1.87.1
+
+- The CA and the portal can be upgraded in either order; the database does not change
+- **Registering on the portal asks for an email address only.** The person chooses a password after following the
+  mailed link. An account registered before and not confirmed yet loses its password when it is confirmed, and its
+  owner chooses a new one
+- Accounts confirmed before keep what they have. Someone who doubts theirs resets the password, which now removes a
+  requester's passkeys too; staff keep theirs and are shown them
+- A staff role can no longer be given to an account whose address is not confirmed. A role given to one before stays:
+  look through the Staff page
+- The link that confirms a changed address works only in a browser signed in to the account that asked for it
+- **The status app's sign-in asks the operator first**, each time the app is signed in. An app signed in already
+  stays signed in. The app itself needs no new version
+
+## 1.87.0
+
+- The CA and the portal can be upgraded in either order. The CA has one database change, a new table, which must have
+  run before the new version starts, as Flyway does; the portal's database does not change
+- **KeyCustodian takes two Admins.** The Admin who created an account, set its password or reset its second factor
+  can't grant it KeyCustodian, and a new operator can't be created with it. See
+  [Operators and roles](guide/operators.md#keycustodian-takes-two-admins)
+- **Nothing changes for operators who hold KeyCustodian now**, until an Admin sets their password or resets their
+  second factor: they then lose it, and another Admin has to grant it again
+- Sigyll does not know who set up the accounts it already has, so for those any Admin but the operator themselves can
+  grant it. Check who is Admin and who is KeyCustodian on the Operators page after the upgrade
+- With one or two Admins, read [An install with one Admin](guide/operators.md#an-install-with-one-admin) before
+  resetting anyone's sign-in
+- **Start-up no longer gives KeyCustodian to the account in `Auth:BootstrapAdmin:Email`** when nobody holds it. A new
+  install's first operator still gets it at setup. Where nobody holds it and nobody can grant it, name an Admin in
+  `Auth:KeyCustodianRecovery:Email`, restart, and remove the setting
 
 ## 1.86.1
 

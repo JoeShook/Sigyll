@@ -216,8 +216,14 @@
             case ProviderSignInOutcome.LockedOut:
                 RedirectManager.RedirectTo("Account/Lockout");
                 return;
+            // They came here from the link in the mail that confirms their address, to show it is their account
+            // (EmailProof): back to it, with what the provider just said still at hand.
+            case ProviderSignInOutcome.NotAllowed when !user.EmailConfirmed
+                && ReturnUrl?.StartsWith("/Account/ConfirmEmail?", StringComparison.OrdinalIgnoreCase) == true:
+                RedirectManager.RedirectTo(ReturnUrl);
+                return;
             default:
-                RedirectManager.RedirectToWithStatus("Account/LoginStopped", "Error: This account can't sign in yet.", HttpContext);
+                RedirectManager.RedirectToWithStatus("Account/LoginStopped", "Error: This account can't sign in until its email address is confirmed. Follow the link in the portal's mail.", HttpContext);
                 return;
         }
     }

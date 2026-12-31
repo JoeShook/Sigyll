@@ -1,13 +1,12 @@
 ﻿@page "/Account/ConfirmEmailChange"
 
-@using System.Text
 @using Microsoft.AspNetCore.Identity
-@using Microsoft.AspNetCore.WebUtilities
 @using Sigyll.Portal.Data
 
 @inject UserManager<PortalUser> UserManager
 @inject SignInManager<PortalUser> SignInManager
 @inject IdentityRedirectManager RedirectManager
+@inject NavigationManager NavigationManager
 
 <PageTitle>Confirm email change</PageTitle>
 
@@ -39,6 +38,22 @@
             return;
         }
 
+        // The link was mailed to the new address, whose reader may not be the person who asked for the change. Both
+        // have to agree: it is taken only in a browser signed in to the account that asked.
+        if (HttpContext.User.Identity?.IsAuthenticated != true)
+        {
+            RedirectManager.RedirectTo("Account/Login", new()
+            {
+                ["ReturnUrl"] = $"/Account/ConfirmEmailChange{new Uri(NavigationManager.Uri).Query}",
+            });
+            return;
+        }
+        if (UserManager.GetUserId(HttpContext.User) != UserId)
+        {
+            message = "Error: This link belongs to another account. If you asked for the change, log in to that account and open the link again. If you did not, there is nothing to do: nothing has changed.";
+            return;
+        }
+
         var user = await UserManager.FindByIdAsync(UserId);
         if (user is null)
         {
@@ -46,9 +61,7 @@
             return;
         }
 
-        var code = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(Code));
-        var result = await UserManager.ChangeEmailAsync(user, Email, code);
-        if (!result.Succeeded)
+        if (EmailProof.Decode(Code) is not { } code || !(await UserManager.ChangeEmailAsync(user, Email, code)).Succeeded)
         {
             message = "Error changing email.";
             return;

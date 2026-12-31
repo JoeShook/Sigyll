@@ -13,8 +13,8 @@ using Microsoft.Extensions.Configuration;
 namespace Sigyll.AppHost;
 
 /// <summary>
-/// What Sigyll in a container needs from the developer's machine, which a project run has without asking: its user
-/// secrets, and the folders its trust domains publish to.
+/// What Sigyll in a container needs from the developer's machine, which a project run has without asking: its
+/// Development settings, its user secrets, and the folders its trust domains publish to.
 /// </summary>
 internal static class ContainerDevSettings
 {
@@ -27,6 +27,10 @@ internal static class ContainerDevSettings
     public static void Apply(
         IResourceBuilder<ContainerResource> sigyll, IConfiguration configuration, string sigyllProjectFolder)
     {
+        // The image is the one that ships, so appsettings.Development.json is not in it.
+        sigyll.WithBindMount(Path.Combine(sigyllProjectFolder, "appsettings.Development.json"),
+            "/app/appsettings.Development.json", isReadOnly: true);
+
         // The same secrets.json a project run reads, read-only, where .NET looks for it on Linux.
         if (Directory.Exists(UserSecretsFolder()))
         {

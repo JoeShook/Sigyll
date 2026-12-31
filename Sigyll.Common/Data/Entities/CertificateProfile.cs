@@ -92,7 +92,8 @@ public class CertificateProfile
 
     /// <summary>
     /// Semicolon-delimited SAN types: "URI;DNS;Email;IP". Each listed type is required at
-    /// issuance — requests must include at least one SAN entry of every listed type.
+    /// issuance — requests must include at least one SAN entry of every listed type — and no other type is
+    /// taken, unless a framework the trust domain adopted makes it optional. Blank takes any type.
     /// </summary>
     public string? SubjectAltNameTypes { get; set; }
 

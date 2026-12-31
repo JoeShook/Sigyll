@@ -48,7 +48,12 @@ public sealed record ApiProfile
     /// <summary><c>EndEntityClient</c> or <c>EndEntityServer</c>.</summary>
     public string? CertificateType { get; init; }
 
-    /// <summary>The types of name the profile expects, lowercase: <c>uri</c>, <c>dns</c>, <c>email</c>, <c>ip</c>, <c>npi</c>.</summary>
+    /// <summary>
+    /// The types of name the profile lists, lowercase: <c>uri</c>, <c>dns</c>, <c>email</c>, <c>ip</c>, <c>npi</c>. An
+    /// order must carry at least one name of each, and a name of a type not listed is refused with
+    /// <c>name-type-not-allowed</c>; in a trust domain that follows TEFCA an <c>npi</c> is taken without being listed.
+    /// Empty when the profile takes any type.
+    /// </summary>
     public required IReadOnlyList<string> SanTypes { get; init; }
 
     /// <summary>The longest <c>validityDays</c> an order may ask for, and what an order gets when it asks for none.</summary>

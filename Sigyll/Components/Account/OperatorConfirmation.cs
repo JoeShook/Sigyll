@@ -21,8 +21,9 @@ namespace Sigyll.Components.Account;
 public sealed record ConfirmationResult(bool Succeeded, string? Error = null, bool LockedOut = false);
 
 /// <summary>
-/// A signed-in operator confirms it's them before a private key is exported or destroyed (<see cref="RecentVerification"/>):
-/// with their passkey if they have one, otherwise with a fresh authenticator code. On success the session cookie is
+/// A signed-in operator confirms it's them before a private key is exported or destroyed, or one of their own second
+/// factors is changed (<see cref="RecentVerification"/>): with their passkey if they have one, otherwise with a fresh
+/// authenticator code. On success the session cookie is
 /// issued again with <see cref="RecentVerification.ClaimType"/> set to now; the session keeps its start, so this
 /// doesn't stretch its maximum length. Every attempt is in the audit trail, and wrong codes count towards lockout.
 /// </summary>
@@ -34,6 +35,21 @@ public sealed class OperatorConfirmation(
 {
     /// <summary>Whether the operator confirms with a passkey (they have one) rather than an authenticator code.</summary>
     public async Task<bool> UsesPasskeyAsync(SigyllUser user) => (await users.GetPasskeysAsync(user)).Count > 0;
+
+    /// <summary>
+    /// Whether the operator must confirm it's them before changing their second factors: they have one, and have not
+    /// confirmed with it recently. A session alone could otherwise add a factor of its own and confirm with that.
+    /// With none yet there is nothing to confirm with, and they set up their first.
+    /// </summary>
+    public async Task<bool> NeededToChangeFactorsAsync(HttpContext http, SigyllUser user) =>
+        await OperatorMfa.HasSecondFactorAsync(users, user)
+        && !RecentVerification.IsRecent(OperatorIdentity.FromPrincipal(http.User), DateTimeOffset.UtcNow);
+
+    /// <summary>
+    /// Issues this session again after the operator changed their own account, which gave it a new security stamp:
+    /// their other sessions end, and the one they are using goes on, confirmed for as long as it was.
+    /// </summary>
+    public Task KeepSessionAsync(HttpContext http, SigyllUser user) => ReissueAsync(http, user, verifiedAt: null);
 
     public async Task<ConfirmationResult> PasskeyAsync(HttpContext http, SigyllUser user, string credentialJson)
     {
@@ -80,19 +96,26 @@ public sealed class OperatorConfirmation(
 
     private async Task<ConfirmationResult> StampAsync(HttpContext http, SigyllUser user, string method)
     {
+        await ReissueAsync(http, user, DateTimeOffset.UtcNow);
+        logger.LogInformation("{Account} confirmed it's them with their {Method}", user.UserName, method);
+        await audit.RecordAsync(Actor(http, user), AuditActions.OperatorVerified, AuditTarget.Operator(Account(user)),
+            $"Confirmed with their {method}.");
+        return new ConfirmationResult(true);
+    }
+
+    /// <summary>The session cookie again, for the account as it is now; without a new confirmation the last one stays.</summary>
+    private async Task ReissueAsync(HttpContext http, SigyllUser user, DateTimeOffset? verifiedAt)
+    {
         var current = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         var properties = current.Properties ?? new AuthenticationProperties();
         properties.IssuedUtc = null;   // a fresh idle window; the session's start stays in its items
         properties.ExpiresUtc = null;
 
-        var claims = new List<Claim> { RecentVerification.CreateClaim(DateTimeOffset.UtcNow) };
+        var claims = new List<Claim>();
+        if ((verifiedAt ?? RecentVerification.ReadClaim(current.Principal)) is { } at)
+            claims.Add(RecentVerification.CreateClaim(at));
         claims.AddRange(current.Principal?.FindAll("amr") ?? []);
         await signIn.SignInWithClaimsAsync(user, properties, claims);
-
-        logger.LogInformation("{Account} confirmed it's them with their {Method}", user.UserName, method);
-        await audit.RecordAsync(Actor(http, user), AuditActions.OperatorVerified, AuditTarget.Operator(Account(user)),
-            $"Confirmed with their {method}.");
-        return new ConfirmationResult(true);
     }
 
     private async Task<ConfirmationResult> RefuseAsync(HttpContext http, SigyllUser user, string reason, bool lockedOut = false)

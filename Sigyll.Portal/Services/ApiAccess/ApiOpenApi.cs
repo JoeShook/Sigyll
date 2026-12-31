@@ -32,7 +32,7 @@ public sealed record ApiProblem
     /// <summary>
     /// What to branch on. It does not change between versions, and new codes may be added: treat one you do not
     /// know by its status. The codes: <c>invalid-request</c>, <c>issuance-refused</c>, <c>key-not-allowed</c>,
-    /// <c>recipe-failed</c>, <c>revocation-refused</c> (400); <c>invalid-token</c>, <c>invalid-dpop-proof</c> (401);
+    /// <c>name-type-not-allowed</c>, <c>recipe-failed</c>, <c>revocation-refused</c> (400); <c>invalid-token</c>, <c>invalid-dpop-proof</c> (401);
     /// <c>client-not-approved</c>, <c>not-granted</c>,
     /// <c>server-made-key-not-allowed</c>, <c>recipe-not-offered</c>, <c>recipe-refused</c> (403);
     /// <c>not-found</c> (404); <c>request-in-progress</c>, <c>p12-not-retained</c>, <c>not-revocable</c>,

@@ -56,7 +56,7 @@ public class AuditTrailRoleTests(PortalApp app)
     public async Task AsTheOwner_ThePortalDoesNotStart_AndSaysWhy()
     {
         await using var portal = LinuxContainer.Create(LinuxContainer.OpenSsl35, "Sigyll.Portal.dll", "PortalDb", app.OwnerConnectionString,
-            ("Portal__PublicUrl", "https://localhost"));
+            ("KeyProtection__MasterKey", PortalApp.MasterKey), ("Portal__PublicUrl", "https://localhost"));
 
         var log = await LinuxContainer.RunAsync(portal);
 

@@ -13,6 +13,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Web;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
@@ -127,6 +128,92 @@ public class AppSignInFlowTests(SigyllApp app)
     }
 
     [Fact]
+    public async Task TheOperatorIsAsked_AndToldWhoAsksAndForWhat()
+    {
+        var (browser, _) = await SignedInOperatorAsync();
+        using var _b = browser;
+
+        var response = await browser.GetAsync(AuthorizeUrl(Challenge(NewVerifier()), Redirect));
+
+        response.RequestMessage!.RequestUri!.AbsolutePath.ShouldBe(AppSignIn.AllowPath);
+        var html = await response.Content.ReadAsStringAsync();
+        html.ShouldContain(Redirect);
+        html.ShouldContain("Read the status report");
+        html.ShouldContain("Sigyll Status");
+        InlineScripts.In(html).ShouldBeEmpty();
+        // A browser holds the redirect that follows the form to the page's policy: the receiver, and nothing wider.
+        response.Headers.GetValues("Content-Security-Policy").Single().ShouldContain("form-action 'self' http://127.0.0.1:53124;");
+    }
+
+    [Fact]
+    public async Task TheOperatorIsAskedEveryTime()
+    {
+        var (browser, _) = await SignedInOperatorAsync();
+        using var _b = browser;
+        await SignTheAppInAsync(browser);
+
+        (await Browser.GetAsync(browser, AuthorizeUrl(Challenge(NewVerifier()), Redirect))).Url.AbsolutePath.ShouldBe(AppSignIn.AllowPath);
+    }
+
+    [Fact]
+    public async Task AnOperatorWhoSaysNo_SendsTheAppAway_WithAccessDenied()
+    {
+        var (browser, _) = await SignedInOperatorAsync();
+        using var _b = browser;
+
+        var page = await AnswerAsync(browser, AuthorizeUrl(Challenge(NewVerifier()), Redirect), "deny");
+
+        page.Url.GetLeftPart(UriPartial.Path).ShouldBe(Redirect);
+        var query = HttpUtility.ParseQueryString(page.Url.Query);
+        query["error"].ShouldBe("access_denied");
+        query["state"].ShouldBe("abc");
+        query["code"].ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AnAnswerThatDidNotComeFromThePage_IsNotTaken()
+    {
+        var (browser, _) = await SignedInOperatorAsync();
+        using var _b = browser;
+        var fields = QueryHelpers.ParseQuery(AuthorizeUrl(Challenge(NewVerifier()), Redirect).Split('?')[1])
+            .ToDictionary(p => p.Key, p => p.Value.ToString());
+        fields[AppSignIn.AnswerField] = AppSignIn.Allow;
+
+        var response = await browser.PostAsync(AppSignIn.AuthorizePath, new FormUrlEncodedContent(fields));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        response.RequestMessage!.RequestUri!.Host.ShouldBe("localhost");
+    }
+
+    [Fact]
+    public async Task AnAppThatWantsNoQuestions_IsRefused()
+    {
+        var (browser, _) = await SignedInOperatorAsync();
+        using var _b = browser;
+
+        var page = await Browser.GetAsync(browser, AuthorizeUrl(Challenge(NewVerifier()), Redirect) + "&prompt=none");
+
+        HttpUtility.ParseQueryString(page.Url.Query)["error"].ShouldBe("consent_required");
+    }
+
+    [Theory]
+    [InlineData("?client_id=sigyll-status-app&redirect_uri=https%3A%2F%2Felsewhere.example%2Fcallback")]
+    [InlineData("?client_id=another&redirect_uri=http%3A%2F%2F127.0.0.1%3A53124%2Fcallback")]
+    [InlineData("")]
+    public async Task ThePage_AsksForNothing_ThatIsNotASignInOfAnApp(string query)
+    {
+        var (browser, _) = await SignedInOperatorAsync();
+        using var _b = browser;
+
+        var response = await browser.GetAsync(AppSignIn.AllowPath + query);
+
+        var html = await response.Content.ReadAsStringAsync();
+        html.ShouldContain("This is not a sign-in request");
+        html.ShouldNotContain(AppSignIn.AnswerField);
+        response.Headers.GetValues("Content-Security-Policy").Single().ShouldContain("form-action 'self';");
+    }
+
+    [Fact]
     public async Task ACode_WithoutItsProofKey_BuysNothing()
     {
         var (browser, _) = await SignedInOperatorAsync();
@@ -180,11 +267,24 @@ public class AppSignInFlowTests(SigyllApp app)
     /// <summary>The operator's browser is sent back to the app's address with a code; the port is the app's to pick.</summary>
     private static async Task<string> CodeAsync(HttpClient browser, string challenge)
     {
-        var page = await Browser.GetAsync(browser, AuthorizeUrl(challenge, Redirect));
+        var page = await AnswerAsync(browser, AuthorizeUrl(challenge, Redirect), "allow");
         page.Url.GetLeftPart(UriPartial.Path).ShouldBe(Redirect);
         var query = HttpUtility.ParseQueryString(page.Url.Query);
         query["state"].ShouldBe("abc");
         return query["code"].ShouldNotBeNull();
+    }
+
+    /// <summary>What the operator's browser does: opens the address, and presses one of the two buttons on the page it gets.</summary>
+    private static async Task<Page> AnswerAsync(HttpClient browser, string url, string answer)
+    {
+        var asked = await Browser.GetAsync(browser, url);
+        var form = Regex.Match(asked.Html, $"<form[^>]*action=\"{AppSignIn.AuthorizePath}\".*?</form>", RegexOptions.Singleline).Value;
+        form.ShouldContain($"value=\"{answer}\"");
+        var fields = Regex.Matches(form, "<input[^>]*name=\"([^\"]*)\"[^>]*value=\"([^\"]*)\"")
+            .ToDictionary(m => WebUtility.HtmlDecode(m.Groups[1].Value), m => WebUtility.HtmlDecode(m.Groups[2].Value));
+        fields[AppSignIn.AnswerField] = answer;
+        var response = await browser.PostAsync(AppSignIn.AuthorizePath, new FormUrlEncodedContent(fields));
+        return new Page(response.StatusCode, response.RequestMessage!.RequestUri!, await response.Content.ReadAsStringAsync());
     }
 
     private static string AuthorizeUrl(string challenge, string redirect) =>

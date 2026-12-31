@@ -366,7 +366,18 @@ public class TreeTransferUiTests
 
             await page.GotoAsync("/Account/Manage/Passkeys");
             await page.GetByText("Add a new passkey").ClickAsync();
+            // The account has the authenticator app, so it confirms with that before a passkey is added.
+            await page.Locator("input[name='Input.Code']").FillAsync(Totp.Code(totpKey));
+            await page.Locator("input[name='Input.Code']").PressAsync("Enter");
+            await page.WaitForURLAsync(url => url.EndsWith("/Account/Manage/Passkeys", StringComparison.OrdinalIgnoreCase));
+            await page.GetByText("Add a new passkey").ClickAsync();
             await page.WaitForURLAsync(url => url.Contains("/Account/Manage/RenamePasskey/", StringComparison.OrdinalIgnoreCase));
+
+            // That confirmation would count for the key action too, so start a new session, which has none. The
+            // virtual authenticator answers the sign-in page's passkey prompt by itself.
+            await context.ClearCookiesAsync();
+            await page.GotoAsync("/Account/Login");
+            await page.WaitForURLAsync(url => !url.Contains("/Account/Login", StringComparison.OrdinalIgnoreCase));
 
             await page.GotoAsync($"/trust-domains/{trustDomainId}");
             await page.WaitForFunctionAsync("() => window.Blazor !== undefined");

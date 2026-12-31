@@ -4,6 +4,17 @@ Changes to the API that an app can see, newest first. The number is the portal's
 page. Within `/api/v1` changes are additive, with the one exception marked **Breaking** below: see
 [Versioning](README.md#versioning).
 
+## 1.87.2
+
+- **Changed:** a certificate carries only the types of name its profile lists in `sanTypes`. An
+  [order](certificates.md#ask-for-a-certificate) with a name of another type, or a
+  [renewal](certificates.md#renew-a-certificate) of a certificate that has one, is refused and nothing is issued.
+  Before this version it was issued. A profile whose `sanTypes` is empty takes any type, as before, and in a trust
+  domain that follows TEFCA an `npi` is taken without being listed.
+- **Added:** the problem code `name-type-not-allowed` (400) for that refusal. `detail` names the types the profile
+  takes and the names that were refused.
+- **What to change in an app:** read `sanTypes` from `GET /api/v1/profiles` and send only names of those types.
+
 ## 1.85.0
 
 - **Changed:** the `issuer` (an assertion's `aud`), the token endpoint discovery gives and the address a DPoP proof's `htu` must be on are the portal's

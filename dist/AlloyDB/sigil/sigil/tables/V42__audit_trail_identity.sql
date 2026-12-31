@@ -1,6 +1,5 @@
 -- The audit trail numbers its own rows: an ordinary INSERT that names an event number is refused, so a row is not
 -- slipped in at a chosen place in the record.
--- (V41 is left free: this and another change were written side by side, and Flyway takes them in either order.)
 
 ALTER TABLE "AuditEvents" ALTER COLUMN "Id" SET GENERATED ALWAYS;
 

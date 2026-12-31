@@ -9,12 +9,14 @@
 
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Services.SignIn;
@@ -239,6 +241,39 @@ public class ProviderSignInTests(PortalApp app)
         page.PathAndQuery.ShouldStartWith("/Account/ExternalLogin");
         page.Html.ShouldContain("Input.Email");
         (await app.FindUserAsync(rig.Idp.User.Email!)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AnAddressTheProviderDoesNotVouchFor_IsConfirmedOnlyByWhoeverSignedInThere()
+    {
+        await using var rig = Start();
+        var address = NewEmail();
+        var asker = new FakeUser(NewSubject(), EmailVerified: false);
+        rig.Idp.User = asker;
+        using var browser = rig.Browser();
+        var form = await SignInAsync(browser);
+        await Browser.SubmitAsync(browser, form.PathAndQuery, "confirmation", new Dictionary<string, string> { ["Input.Email"] = address });
+        var link = await app.WithUserAsync(address, async (users, user) =>
+            $"/Account/ConfirmEmail?userId={user.Id}&code={WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(await users.GenerateEmailConfirmationTokenAsync(user)))}");
+
+        // Someone else reads the mail at that address: the link alone gives the sign-in nothing.
+        rig.Idp.User = new FakeUser(NewSubject(), address, EmailVerified: true);
+        using var owner = rig.Browser();
+        var asked = await Browser.GetAsync(owner, link);
+        asked.Html.ShouldContain("Log in with Example accounts");
+        await ContinueAsync(owner, link);
+        (await app.FindUserAsync(address))!.EmailConfirmed.ShouldBeFalse();
+
+        // The person who signed in there and gave the address, in a browser that has forgotten them.
+        rig.Idp.User = asker;
+        using var again = rig.Browser();
+        (await ContinueAsync(again, link)).Html.ShouldContain("Thank you for confirming your email");
+        (await app.FindUserAsync(address))!.EmailConfirmed.ShouldBeTrue();
+        (await SignInAsync(again)).PathAndQuery.ShouldBe("/");
+
+        // The button on the confirmation page: to the provider, and back to the link.
+        static Task<Page> ContinueAsync(HttpClient browser, string link) => Browser.PostWithTokenAsync(browser, link,
+            "/Account/PerformExternalLogin", new Dictionary<string, string> { ["provider"] = ProviderSignIn.Scheme, ["returnUrl"] = link });
     }
 
     [Fact]
