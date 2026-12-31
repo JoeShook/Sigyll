@@ -10,12 +10,14 @@
 
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services;
+using Sigyll.Common.Services.Audit;
 using Sigyll.Common.Services.Export;
 
 namespace Sigyll.Signing.Tests;
@@ -258,6 +260,33 @@ public class VaultExportServiceTests
         saved.Address.ShouldBe("https://vault.example.org:8200");
         saved.Mount.ShouldBe("kv");
         (await Service(Auditor).GetSettingsAsync()).Enabled.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task ChangingWhereExportsGo_IsInTheAuditTrail_AndSavingTheSameIsNot()
+    {
+        await Service(Admin).SaveSettingsAsync(true, VaultAddress.ToString(), "secret");
+        await Service(Admin).SaveSettingsAsync(true, VaultAddress.ToString(), "secret");
+        await Service(Admin).SaveSettingsAsync(true, "https://other.example.org", "kv");
+        var td = await AddTrustDomainAsync("Lab", ns: null);
+        var root = await AddCaAsync(td, "Root");
+        await Service(CaOperator).ExportAsync(new("CaCertificate", root, VaultExportArtifact.Cer), Token, firstNamespace: "team-a");
+        await Service(Admin).SetTrustDomainNamespaceAsync(td, "team-b");
+        await Service(Admin).SetTrustDomainNamespaceAsync(td, "team-b");
+        await Service(Admin).SetTrustDomainBackupAsync(td, true);
+
+        await using var db = _dbFactory.CreateDbContext();
+        var recorded = await db.AuditEvents.Where(e => e.Action == "vault.settings-changed").OrderBy(e => e.Id).ToListAsync();
+        recorded.Select(e => (e.EntityName, e.Detail)).ShouldBe(
+        [
+            (null, "Export to Vault is now on, address https://vault.example.org:8200, mount secret. Before: off, address (none), mount secret."),
+            (null, "Export to Vault is now on, address https://other.example.org, mount kv. Before: on, address https://vault.example.org:8200, mount secret."),
+            ("Lab", "Vault namespace set to team-a by the first export."),
+            ("Lab", "Vault namespace changed from team-a to team-b."),
+            ("Lab", "Full backup to Vault turned on."),
+        ]);
+        recorded.ShouldAllBe(e => e.Succeeded && e.Actor.Length > 0);
+        AuditActions.All.ShouldContain("vault.settings-changed");
     }
 
     [Fact]
