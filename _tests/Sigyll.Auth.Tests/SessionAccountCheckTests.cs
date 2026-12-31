@@ -12,6 +12,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -101,7 +102,7 @@ public class SessionAccountCheckTests
         await Task.Delay(Interval * 2);
         (await state.GetAuthenticationStateAsync()).User.IsInRole(SigyllRoles.Admin).ShouldBeTrue();   // unchanged: stays
 
-        await ChangeAsync(identity, change);
+        await OnceTheDatabaseIsFreeAsync(() => ChangeAsync(identity, change));
 
         await signedOut.WaitAsync(TimeSpan.FromSeconds(10));
         (await state.GetAuthenticationStateAsync()).User.Identity!.IsAuthenticated.ShouldBeFalse();
@@ -144,6 +145,27 @@ public class SessionAccountCheckTests
         {
             using var request = identity.Request();
             await request.Users.UpdateSecurityStampAsync(await request.UserAsync(Email));
+        }
+    }
+
+    /// <summary>
+    /// The open page checks on a timer, through the one in-memory connection these tests share. SQLite refuses a
+    /// second use of it while the first is under way ("database is locked"), before anything is changed, so the
+    /// change is tried again.
+    /// </summary>
+    private static async Task OnceTheDatabaseIsFreeAsync(Func<Task> change)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await change();
+                return;
+            }
+            catch (SqliteException busy) when (busy.SqliteErrorCode == 5 && attempt < 40)
+            {
+                await Task.Delay(50);
+            }
         }
     }
 
