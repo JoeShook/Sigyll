@@ -268,6 +268,27 @@ public class CaAddressesTests
     }
 
     [Fact]
+    public async Task LookingAtACaWithoutAddresses_ShowsItsFirstOnes_AndStoresThemOnlyForAnOperator()
+    {
+        await SeedAsync();
+        async Task<(int Addresses, int Recorded)> StoredAsync()
+        {
+            await using var db = _dbFactory.CreateDbContext();
+            return (await db.CaPublishedAddresses.CountAsync(a => a.CaCertificateId == _intermediateId),
+                await db.AuditEvents.CountAsync(e => e.Action == AuditActions.CaAddressesSet));
+        }
+
+        var looked = (await Service(TestOperators.With(Permission.View)).GetAsync(_intermediateId)).ShouldNotBeNull();
+        looked.Written(CaAddressKind.Crl).Single().Url.ShouldBe(IntermediateCrl);
+        (await StoredAsync()).ShouldBe((0, 0));
+
+        var opened = (await Service(TestOperators.With(Permission.View, Permission.Operate)).GetAsync(_intermediateId)).ShouldNotBeNull();
+        opened.Written(CaAddressKind.Crl).ShouldBe(looked.Written(CaAddressKind.Crl));
+        opened.Also(CaAddressKind.Crl).ShouldBe(looked.Also(CaAddressKind.Crl));
+        (await StoredAsync()).Recorded.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task AddressesThatCannotBeUsed_ChangeNothing_AndOnlyAnAdministratorMayChangeThem()
     {
         await SeedAsync();
