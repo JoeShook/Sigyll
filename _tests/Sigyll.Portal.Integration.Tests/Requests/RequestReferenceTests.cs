@@ -156,7 +156,7 @@ public sealed class RequestReferenceTests : IAsyncLifetime
         var detail = await Browser.GetAsync(requester, $"/requests/{request.Id}");
         detail.Html.ShouldMatch($@"Certificate Profile:</strong>\s*{ProfileNow}\s*<span[^>]*>\({TrustDomainNow}\)</span>");
 
-        var approved = await WithAsync<RequestWorkflowService, CertificateRequest>(w => w.ApproveAsync(request.Id, "ra-user", "Looks right."));
+        var approved = await WithAsync<RequestWorkflowService, CertificateRequest>(async w => await w.ApproveAsync(await _app.StaffAsync("ra-user"), request.Id, "Looks right."));
 
         approved.Status.ShouldBe(RequestStatus.Issued, approved.FailureReason);
         var asked = _ca.Requests.ShouldHaveSingleItem();
@@ -187,7 +187,7 @@ public sealed class RequestReferenceTests : IAsyncLifetime
                 requesterId, null, CatalogueCa.TrustDomainId, CatalogueCa.UdapClientId,
                 [new ApiSanEntry { Type = "Uri", Value = "https://fhir.example.test/r4/T-TRTMNT" }],
                 PemEncoding.WriteString("CERTIFICATE REQUEST", TestAcmeClient.Csr(["app.example.test"], "CN=app.example.test"))));
-            return await WithAsync<RequestWorkflowService, CertificateRequest>(w => w.ApproveAsync(request.Id, "ra-user", "Looks right."));
+            return await WithAsync<RequestWorkflowService, CertificateRequest>(async w => await w.ApproveAsync(await _app.StaffAsync("ra-user"), request.Id, "Looks right."));
         }
 
         // Not adopted: the name is not read for a purpose, here or at the CA.
@@ -211,7 +211,7 @@ public sealed class RequestReferenceTests : IAsyncLifetime
             [new ApiSanEntry { Type = "Uri", Value = "https://fhir.example.test/r4/T-TRTMNT" }],
             PemEncoding.WriteString("CERTIFICATE REQUEST", TestAcmeClient.Csr(["app.example.test"], "CN=app.example.test"))));
         Task<CertificateRequest> ApprovedAsync(int id) =>
-            WithAsync<RequestWorkflowService, CertificateRequest>(w => w.ApproveAsync(id, "ra-user", "Looks right."));
+            WithAsync<RequestWorkflowService, CertificateRequest>(async w => await w.ApproveAsync(await _app.StaffAsync("ra-user"), id, "Looks right."));
         const string flag = "Subscriber is not authorized for exchange purpose(s): T-TRTMNT.";
 
         // Not adopted: nothing is said about exchange purposes, and staff approval issues it.

@@ -15,6 +15,7 @@ using Microsoft.Extensions.Options;
 using Sigyll.Contracts;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
+using Sigyll.Portal.Services.Staff;
 
 namespace Sigyll.Portal.Services.CaCall;
 
@@ -65,7 +66,8 @@ public sealed record CaConnectionView(
 /// copy and paste; the private half never leaves the portal. Every change is in the audit trail.
 /// </summary>
 public class CaCallKeyService(
-    IServiceScopeFactory scopes, CaCallSigner signer, CaCallKeyProtector protector, IOptions<PortalOptions> options, TimeProvider time)
+    IServiceScopeFactory scopes, CaCallSigner signer, CaCallKeyProtector protector, IOptions<PortalOptions> options, TimeProvider time,
+    StaffAuthority authority)
 {
     /// <summary>How long a key the portal makes is good for. The CA takes a key for a year at most.</summary>
     public static readonly TimeSpan KeyLifetime = TimeSpan.FromDays(365);
@@ -106,7 +108,7 @@ public class CaCallKeyService(
     /// </remarks>
     public async Task<CaCallKeyView> MakeKeyAsync(ClaimsPrincipal admin, string algorithm = RaCallAlgorithms.Es256, CancellationToken ct = default)
     {
-        var actor = DemandAdmin(admin);
+        var actor = await DemandAdminAsync(admin);
         DemandChangeable();
         if (!RaCallAlgorithms.Offered.Contains(algorithm))
             throw new CaCallKeyException($"A key is made as {string.Join(" or ", RaCallAlgorithms.Offered)}, not '{algorithm}'.");
@@ -143,7 +145,7 @@ public class CaCallKeyService(
     /// <summary>Puts a waiting key in use. The key it replaces is deleted, private half and all.</summary>
     public async Task UseKeyAsync(ClaimsPrincipal admin, int id, CancellationToken ct = default)
     {
-        var actor = DemandAdmin(admin);
+        var actor = await DemandAdminAsync(admin);
         DemandChangeable();
 
         await using var scope = scopes.CreateAsyncScope();
@@ -164,7 +166,7 @@ public class CaCallKeyService(
     /// <summary>Deletes a waiting key. The key in use is replaced, never deleted: without it the portal's calls go unsigned.</summary>
     public async Task RemoveKeyAsync(ClaimsPrincipal admin, int id, CancellationToken ct = default)
     {
-        var actor = DemandAdmin(admin);
+        var actor = await DemandAdminAsync(admin);
         DemandChangeable();
 
         await using var scope = scopes.CreateAsyncScope();
@@ -223,10 +225,11 @@ public class CaCallKeyService(
             throw new CaCallKeyException("The key is set in this deployment's settings (Portal:CaCall:PrivateKey) and is changed there.");
     }
 
-    private static string DemandAdmin(ClaimsPrincipal admin)
-    {
-        if (admin.Identity?.IsAuthenticated != true || !admin.IsInRole("PortalAdmin"))
-            throw new UnauthorizedAccessException("Only portal admins set up the connection to the CA.");
-        return admin.Identity.Name ?? admin.FindFirstValue(ClaimTypes.NameIdentifier) ?? "unknown";
-    }
+    private const string OnlyAdmin = "Only portal admins set up the connection to the CA.";
+
+    /// <summary>Before a change: the role is read from the database now (<see cref="StaffAuthority"/>).</summary>
+    private async Task<string> DemandAdminAsync(ClaimsPrincipal admin) => (await authority.DemandAdminAsync(admin, OnlyAdmin)).Name;
+
+    /// <summary>Before showing something: the session decides.</summary>
+    private static void DemandAdmin(ClaimsPrincipal admin) => StaffAuthority.DemandAdminSession(admin, OnlyAdmin);
 }

@@ -86,7 +86,7 @@ public sealed class RequestSubjectTests : IAsyncLifetime
         SubmitAsync(csr, CatalogueCa.UdapClientId, "Uri", "https://app.example.test/fhir");
 
     private Task<CertificateRequest> ApproveAsync(int id) =>
-        WithAsync<RequestWorkflowService, CertificateRequest>(workflow => workflow.ApproveAsync(id, "ra-user", "Looks right."));
+        WithAsync<RequestWorkflowService, CertificateRequest>(async workflow => await workflow.ApproveAsync(await _app.StaffAsync("ra-user"), id, "Looks right."));
 
     private Task<CertificateRequest> VerifyAsync(CertificateRequest request)
     {

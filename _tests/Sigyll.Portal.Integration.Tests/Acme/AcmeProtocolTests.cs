@@ -341,7 +341,7 @@ public class AcmeProtocolTests(PortalApp app, AcmeHostFixture fixture) : IClassF
             await Should.ThrowAsync<UnauthorizedAccessException>(() => service.CreateAsync(AcmeHost.Principal(email, "Requester"), userId));
             await Should.ThrowAsync<UnauthorizedAccessException>(() => service.CreateAsync(new System.Security.Claims.ClaimsPrincipal(), userId));
             await Should.ThrowAsync<UnauthorizedAccessException>(() => service.RevokeAsync(AcmeHost.Principal(email), credential.KeyId));
-            await Should.ThrowAsync<InvalidOperationException>(() => service.CreateAsync(AcmeHost.Principal("ra@example.test", "RA"), "no-such-user"));
+            await Should.ThrowAsync<InvalidOperationException>(() => service.CreateAsync(ApiAccess.ApiIssuanceHost.Staff, "no-such-user"));
             return 0;
         });
     }

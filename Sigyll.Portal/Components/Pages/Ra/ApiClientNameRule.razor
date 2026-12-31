@@ -78,7 +78,7 @@
                 ? $"'{Client.Name}' may now ask only for names under {string.Join(" or ", rule.UriPrefixes)}."
                 : $"'{Client.Name}' no longer has a limit on the names it may ask for.");
         }
-        catch (ApiClientException ex)
+        catch (Exception ex) when (ex is ApiClientException or UnauthorizedAccessException)
         {
             _error = ex.Message;
         }

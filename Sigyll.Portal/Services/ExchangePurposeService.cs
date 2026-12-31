@@ -8,6 +8,7 @@
 // */
 #endregion
 
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -16,6 +17,7 @@ using Sigyll.Contracts;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
 using Sigyll.Portal.Services.ApiAccess;
+using Sigyll.Portal.Services.Staff;
 using CertificateRequest = Sigyll.Portal.Data.Entities.CertificateRequest;
 
 namespace Sigyll.Portal.Services;
@@ -112,8 +114,11 @@ public class ExchangePurposeService(
     CaApiClient ca,
     PortalAuditTrail audit,
     CatalogService catalog,
+    StaffAuthority authority,
     ILogger<ExchangePurposeService> logger)
 {
+    private const string OnlyStaff = "Only portal staff authorize and withdraw exchange purposes.";
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>The RFC 5280 reason code the CA gives a certificate revoked for a withdrawn exchange purpose.</summary>
@@ -173,10 +178,11 @@ public class ExchangePurposeService(
         return await CheckAsync(sans, request.OrganizationId, request.TrustDomainId, ct);
     }
 
-    /// <summary>Records that the organization is authorized for <paramref name="code"/>. Re-authorizing is a no-op.</summary>
+    /// <summary>Records that the organization is authorized for <paramref name="code"/>. Re-authorizing is a no-op. Staff only.</summary>
     public async Task<OrganizationExchangePurpose> AuthorizeAsync(
-        int organizationId, string code, string approvedBy, CancellationToken ct = default)
+        ClaimsPrincipal staff, int organizationId, string code, CancellationToken ct = default)
     {
+        var approvedBy = (await authority.DemandStaffAsync(staff, OnlyStaff, ct)).Name;
         var normalized = ExchangePurposeSan.Normalize(code)
             ?? throw new ArgumentException($"'{code}' is not an exchange purpose code (e.g. T-TRTMNT).", nameof(code));
         // The CA issues only for a code TEFCA lists, so an authorization for any other could never be used.
@@ -203,9 +209,10 @@ public class ExchangePurposeService(
         return row;
     }
 
-    /// <summary>Withdraws the organization's authorization for <paramref name="code"/>; false if it had none.</summary>
-    public async Task<bool> WithdrawAsync(int organizationId, string code, string actor, CancellationToken ct = default)
+    /// <summary>Withdraws the organization's authorization for <paramref name="code"/>; false if it had none. Staff only.</summary>
+    public async Task<bool> WithdrawAsync(ClaimsPrincipal staff, int organizationId, string code, CancellationToken ct = default)
     {
+        var actor = (await authority.DemandStaffAsync(staff, OnlyStaff, ct)).Name;
         var normalized = ExchangePurposeSan.Normalize(code);
         if (normalized is null) return false;
 
@@ -254,11 +261,12 @@ public class ExchangePurposeService(
     /// Revokes (reason <c>privilegeWithdrawn</c>) every issued certificate of the organization whose SANs carry
     /// <paramref name="code"/>, whichever way each was asked for. The CA re-checks each certificate, records each
     /// revocation and publishes new CRLs; the portal marks its own records revoked, so an app is told so when it next
-    /// asks, and records the action in its own audit trail.
+    /// asks, and records the action in its own audit trail. Staff only.
     /// </summary>
     public async Task<BulkRevocationOutcome> RevokeByExchangePurposeAsync(
-        int organizationId, string code, string actor, CancellationToken ct = default)
+        ClaimsPrincipal staff, int organizationId, string code, CancellationToken ct = default)
     {
+        var actor = (await authority.DemandStaffAsync(staff, OnlyStaff, ct)).Name;
         var normalized = ExchangePurposeSan.Normalize(code)
             ?? throw new ArgumentException($"'{code}' is not an exchange purpose code (e.g. T-TRTMNT).", nameof(code));
         var org = await db.Organizations.FindAsync([organizationId], ct)

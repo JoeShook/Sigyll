@@ -8,11 +8,13 @@
 // */
 #endregion
 
+using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Sigyll.Contracts;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
+using Sigyll.Portal.Services.Staff;
 
 namespace Sigyll.Portal.Services;
 
@@ -29,8 +31,11 @@ public class RequestWorkflowService(
     DomainValidationService dv,
     CaApiClient ca,
     ExchangePurposeService exchangePurposes,
+    StaffAuthority authority,
     ILogger<RequestWorkflowService> logger)
 {
+    private const string OnlyStaff = "Only portal staff decide on requests.";
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>
@@ -203,8 +208,9 @@ public class RequestWorkflowService(
     /// RA approves a request and issues it (RA approval authorizes non-validated identifiers). A request someone
     /// else decided first is left as they decided it, and returned.
     /// </summary>
-    public async Task<CertificateRequest> ApproveAsync(int requestId, string raUserId, string reason, CancellationToken ct = default)
+    public async Task<CertificateRequest> ApproveAsync(ClaimsPrincipal staff, int requestId, string reason, CancellationToken ct = default)
     {
+        var raUserId = (await authority.DemandStaffAsync(staff, OnlyStaff, ct)).UserId;
         var request = await LoadAsync(requestId, ct);
         if (request.Status != RequestStatus.PendingRaApproval)
             return request;
@@ -223,8 +229,9 @@ public class RequestWorkflowService(
 
         var decidedAt = DateTime.UtcNow;
         var approvalRef = $"ra:{raUserId}:{decidedAt:O}";
+        var staffNow = StaffAuthority.StaffIds(db);
         var claimed = await db.CertificateRequests
-            .Where(r => r.Id == requestId && r.Status == RequestStatus.PendingRaApproval)
+            .Where(r => r.Id == requestId && r.Status == RequestStatus.PendingRaApproval && staffNow.Contains(raUserId))
             .ExecuteUpdateAsync(set => set
                 .SetProperty(r => r.Status, RequestStatus.Approved)
                 .SetProperty(r => r.RaApproverId, raUserId)
@@ -233,7 +240,11 @@ public class RequestWorkflowService(
                 .SetProperty(r => r.RaApprovalRef, approvalRef), ct);
         await RefreshAsync(request, ct);
         if (claimed != 1)
+        {
+            // Someone else decided it first, or the role was taken away since the check above.
+            await authority.DemandStaffAsync(staff, OnlyStaff, ct);
             return request;
+        }
         AddEvent(request, $"ra:{raUserId}", "Approved", reason);
 
         var validated = request.Challenges
@@ -245,15 +256,17 @@ public class RequestWorkflowService(
     }
 
     /// <summary>RA rejects a request. One someone else decided first is left as they decided it, and returned.</summary>
-    public async Task<CertificateRequest> RejectAsync(int requestId, string raUserId, string reason, CancellationToken ct = default)
+    public async Task<CertificateRequest> RejectAsync(ClaimsPrincipal staff, int requestId, string reason, CancellationToken ct = default)
     {
+        var raUserId = (await authority.DemandStaffAsync(staff, OnlyStaff, ct)).UserId;
         var request = await LoadAsync(requestId, ct);
         if (request.Status != RequestStatus.PendingRaApproval)
             return request;
 
         var decidedAt = DateTime.UtcNow;
+        var staffNow = StaffAuthority.StaffIds(db);
         var claimed = await db.CertificateRequests
-            .Where(r => r.Id == requestId && r.Status == RequestStatus.PendingRaApproval)
+            .Where(r => r.Id == requestId && r.Status == RequestStatus.PendingRaApproval && staffNow.Contains(raUserId))
             .ExecuteUpdateAsync(set => set
                 .SetProperty(r => r.Status, RequestStatus.Rejected)
                 .SetProperty(r => r.RaApproverId, raUserId)
@@ -263,7 +276,11 @@ public class RequestWorkflowService(
                 .SetProperty(r => r.UpdatedAt, decidedAt), ct);
         await RefreshAsync(request, ct);
         if (claimed != 1)
+        {
+            // Someone else decided it first, or the role was taken away since the check above.
+            await authority.DemandStaffAsync(staff, OnlyStaff, ct);
             return request;
+        }
         AddEvent(request, $"ra:{raUserId}", "Rejected", reason);
         await db.SaveChangesAsync(ct);
         return request;

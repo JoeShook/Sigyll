@@ -107,7 +107,7 @@ public sealed class AcmeHost : IAsyncDisposable
     {
         var userId = services.GetRequiredService<PortalDbContext>().Users.Single(u => u.Email == email).Id;
         return await services.GetRequiredService<AcmeExternalAccountService>()
-            .CreateAsync(Principal("ra@example.test", "RA"), userId, organizationId, lifetime);
+            .CreateAsync(ApiAccess.ApiIssuanceHost.Staff, userId, organizationId, lifetime);
     });
 
     /// <summary>An organization with <paramref name="email"/> as a member.</summary>

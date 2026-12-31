@@ -59,8 +59,8 @@ public class WithdrawnExchangePurposeTests(PortalApp app) : IAsyncLifetime
     {
         var organization = await _host.WithAsync<OrganizationService, Organization>(s => s.CreateAsync(ApiIssuanceHost.Staff, $"Clinic {Guid.NewGuid():N}"));
         _organizations.Add(organization.Id);
-        await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(organization.Id, Purpose, Actor));
-        await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(organization.Id, "T-PYMNT", Actor));
+        await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(ApiIssuanceHost.Staff, organization.Id, Purpose));
+        await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(ApiIssuanceHost.Staff, organization.Id, "T-PYMNT"));
         return organization;
     }
 
@@ -130,7 +130,7 @@ public class WithdrawnExchangePurposeTests(PortalApp app) : IAsyncLifetime
     }
 
     private Task<BulkRevocationOutcome> RevokeAsync(Organization organization, string code = Purpose) =>
-        _host.WithAsync<ExchangePurposeService, BulkRevocationOutcome>(s => s.RevokeByExchangePurposeAsync(organization.Id, code, Actor));
+        _host.WithAsync<ExchangePurposeService, BulkRevocationOutcome>(s => s.RevokeByExchangePurposeAsync(ApiIssuanceHost.Staff, organization.Id, code));
 
     // ---- each route ----
 

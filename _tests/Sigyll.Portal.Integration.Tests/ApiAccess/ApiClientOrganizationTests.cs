@@ -53,7 +53,7 @@ public class ApiClientOrganizationTests(PortalApp app) : IAsyncLifetime
         var organization = await _host.WithAsync<OrganizationService, Organization>(s => s.CreateAsync(ApiIssuanceHost.Staff, $"Clinic {Guid.NewGuid():N}"));
         _organizations.Add(organization.Id);
         foreach (var code in codes)
-            await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(organization.Id, code, "ra@example.test"));
+            await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(ApiIssuanceHost.Staff, organization.Id, code));
         return organization;
     }
 
@@ -205,11 +205,11 @@ public class ApiClientOrganizationTests(PortalApp app) : IAsyncLifetime
         await _host.WithAsync<OrganizationService>(s => s.SetEnabledAsync(ApiIssuanceHost.Staff, clinic.Id, true));
         await ShouldBeIssuedAsync("after it is enabled again");
 
-        await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(clinic.Id, "T-PYMNT", "ra@example.test"));
-        await _host.WithAsync<ExchangePurposeService>(s => s.WithdrawAsync(clinic.Id, Purpose, "ra@example.test"));
+        await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(ApiIssuanceHost.Staff, clinic.Id, "T-PYMNT"));
+        await _host.WithAsync<ExchangePurposeService>(s => s.WithdrawAsync(ApiIssuanceHost.Staff, clinic.Id, Purpose));
         await ShouldBeRefusedAsync("after the code is withdrawn and another given", "T-PYMNT");
-        await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(clinic.Id, Purpose, "ra@example.test"));
-        await _host.WithAsync<ExchangePurposeService>(s => s.WithdrawAsync(clinic.Id, "T-PYMNT", "ra@example.test"));
+        await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(ApiIssuanceHost.Staff, clinic.Id, Purpose));
+        await _host.WithAsync<ExchangePurposeService>(s => s.WithdrawAsync(ApiIssuanceHost.Staff, clinic.Id, "T-PYMNT"));
         await ShouldBeIssuedAsync("after the code is given again");
 
         await ActForAsync(client, null);

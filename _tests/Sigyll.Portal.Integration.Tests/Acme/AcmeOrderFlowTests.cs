@@ -406,7 +406,7 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
         await CompleteChallengesAsync(client, order);
 
         (await _host.WithServicesAsync(services => services.GetRequiredService<AcmeExternalAccountService>()
-            .RevokeAsync(AcmeHost.Principal("admin@example.test", "PortalAdmin"), credential.KeyId))).ShouldBeTrue();
+            .RevokeAsync(ApiAccess.ApiIssuanceHost.Admin, credential.KeyId))).ShouldBeTrue();
 
         (await client.FinalizeAsync(order.Text("finalize"), TestAcmeClient.Csr(["revoked.example.org"]))).Problem.ShouldBe("unauthorized");
         (await client.NewOrderAsync("revoked.example.org")).Problem.ShouldBe("unauthorized");

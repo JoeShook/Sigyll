@@ -180,7 +180,7 @@ else
             _message = $"Certificate {revoked.SerialNumber} of '{listing.ClientName}' is revoked.";
             _revoking = null;
         }
-        catch (ApiClientException ex)
+        catch (Exception ex) when (ex is ApiClientException or UnauthorizedAccessException)
         {
             _error = ex.Message;
         }

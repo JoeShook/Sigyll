@@ -15,6 +15,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
+using Sigyll.Portal.Services.Staff;
 
 namespace Sigyll.Portal.Services.Acme;
 
@@ -33,6 +34,7 @@ public class AcmeExternalAccountService(
     PortalDbContext db,
     IDataProtectionProvider dataProtection,
     PortalAuditTrail audit,
+    StaffAuthority authority,
     IOptionsMonitor<AcmeOptions> options,
     ILogger<AcmeExternalAccountService> logger)
 {
@@ -49,7 +51,7 @@ public class AcmeExternalAccountService(
         ClaimsPrincipal actor, string userId, int? organizationId = null, TimeSpan? lifetime = null,
         CancellationToken ct = default)
     {
-        var actorName = DemandStaff(actor);
+        var actorName = await DemandStaffAsync(actor);
 
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct)
             ?? throw new InvalidOperationException("The portal account does not exist.");
@@ -104,7 +106,7 @@ public class AcmeExternalAccountService(
     /// </summary>
     public async Task<bool> RevokeAsync(ClaimsPrincipal actor, string keyId, CancellationToken ct = default)
     {
-        var actorName = DemandStaff(actor);
+        var actorName = await DemandStaffAsync(actor);
         var now = DateTime.UtcNow;
         var changed = await db.AcmeExternalAccountKeys
             .Where(k => k.KeyId == keyId && k.RevokedAt == null)
@@ -194,10 +196,8 @@ public class AcmeExternalAccountService(
 
     private IDataProtector Protector(string keyId) => dataProtection.CreateProtector(Purpose, keyId);
 
-    private static string DemandStaff(ClaimsPrincipal actor)
-    {
-        if (actor.Identity?.IsAuthenticated != true || !(actor.IsInRole("RA") || actor.IsInRole("PortalAdmin")))
-            throw new UnauthorizedAccessException("Only RA staff and portal admins manage ACME external account keys.");
-        return actor.Identity.Name ?? actor.FindFirstValue(ClaimTypes.NameIdentifier) ?? "(unknown account)";
-    }
+    private const string OnlyStaff = "Only RA staff and portal admins manage ACME external account keys.";
+
+    /// <summary>Before a change: the role is read from the database now (<see cref="StaffAuthority"/>).</summary>
+    private async Task<string> DemandStaffAsync(ClaimsPrincipal actor) => (await authority.DemandStaffAsync(actor, OnlyStaff)).Name;
 }

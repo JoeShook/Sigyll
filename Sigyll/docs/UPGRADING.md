@@ -31,6 +31,8 @@ What changed for apps that call the portal's API is in the API's own
   [the ACME server](guide/acme.md#what-a-client-is-told-and-what-staff-see)
 - **Two setup forms sent at the same moment on a new install create one operator, not two.** Nothing to do. If an
   install was set up by more than one person at once, look on the Operators page for a first operator nobody knows
+- **A staff role taken away in the portal stops counting at once** for approving, rejecting, revoking and every other
+  change, also on a page the person has open. Nothing to do
 
 ## 1.87.4
 

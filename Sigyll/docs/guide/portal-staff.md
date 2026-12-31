@@ -11,6 +11,10 @@ mail. Other staff pages have guide pages of their own: [sign-in](portal-sign-in.
   it has a second factor. An admin gives a role to an account that is already registered, by its email address,
   and takes a role away. An account that has not confirmed its address yet can't be given one
 - An admin can't take their own PortalAdmin role, and the last PortalAdmin can't be removed
+- A role that is taken away stops counting at once for anything that changes something: approving or rejecting a
+  request, revoking, deciding on apps and organizations, ACME keys, other people's roles and the settings pages. A
+  page the person still has open answers "Your account no longer has a staff role, so nothing was done." It can go
+  on showing what it lists until the session ends
 - A change ends the account's open sessions within a minute (the sign-in is checked against the account every
   minute), so the next sign-in carries the new roles; staff must then set up a passkey or an authenticator app.
   Sign-in codes by email are turned off for an account given a role

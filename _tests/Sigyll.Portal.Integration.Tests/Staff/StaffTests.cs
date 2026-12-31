@@ -94,7 +94,7 @@ public class StaffTests(PortalApp app)
     }
 
     [Fact]
-    public async Task TheLastPortalAdmin_CantBeRemoved()
+    public async Task TheLastPortalAdmin_CantBeRemoved_ByOneWhoNoLongerIsOne()
     {
         // Other tests add admins of their own, so leave exactly one here and put the rest back afterwards.
         var first = await NewAccountAsync("admin", StaffService.PortalAdmin);
@@ -108,8 +108,8 @@ public class StaffTests(PortalApp app)
                 await app.WithUserAsync(email, (users, user) => users.RemoveFromRoleAsync(user, StaffService.PortalAdmin));
 
             // "first" still carries the role in its session; the only admin left in the database is "second".
-            (await Should.ThrowAsync<StaffException>(() => WithServiceAsync(async s => { await s.RemoveAsync(first, secondId, StaffService.PortalAdmin); return 0; })))
-                .Message.ShouldContain("only portal admin");
+            (await Should.ThrowAsync<UnauthorizedAccessException>(() => WithServiceAsync(async s => { await s.RemoveAsync(first, secondId, StaffService.PortalAdmin); return 0; })))
+                .Message.ShouldContain("no longer has the PortalAdmin role");
             (await app.WithUserAsync(second.Identity!.Name!, (users, user) => users.GetRolesAsync(user))).ShouldBe([StaffService.PortalAdmin]);
         }
         finally

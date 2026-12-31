@@ -211,6 +211,13 @@ accounts.
   checked as it opens and then as often (at least once a minute), its roles as well as its security stamp
   (`IdentityRevalidatingAuthenticationStateProvider.cs`). While a second factor is required, a request whose account
   is gone is signed out at once (`OperatorMfa.cs`).
+- **What portal staff change goes by the role they have now, not the one their page was opened with.** Every change
+  (a decision on a request, a revocation, a grant, an organization, an exchange purpose, an ACME binding credential,
+  a staff role, a key or setting) reads the account's roles from the database by its id when it is asked for, in the
+  service and not the page, and is refused when the role is gone. Approving and rejecting a request also name the
+  role in the statement that claims the request, so one taken away a moment before still counts. The session must
+  carry the role as well, which it does only with a second factor. Lists and settings are shown by the session's
+  roles, so an open page can show them for up to a minute more (`StaffAuthority.cs`).
 - **A code by email is a requester's factor only.** On the portal's own sign-in, a code is mailed at sign-in, and
   accepted, only for an account that turned codes by email on and is not staff. The sign-in manager holds the rule,
   whichever page asks (`EmailCodes.MaySignInAsync`, `PortalSignInManager.cs`).

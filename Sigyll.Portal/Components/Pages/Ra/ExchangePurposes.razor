@@ -182,13 +182,7 @@ else
     private static HashSet<string> AuthorizedCodes(Organization org) =>
         org.ExchangePurposes.Select(x => x.Code).ToHashSet(StringComparer.Ordinal);
 
-    private async Task<string> Actor()
-    {
-        var state = await AuthState.GetAuthenticationStateAsync();
-        return state.User.FindFirstValue(ClaimTypes.Name)
-            ?? state.User.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? "ra";
-    }
+    private async Task<ClaimsPrincipal> Me() => (await AuthState.GetAuthenticationStateAsync()).User;
 
     /// <summary>The codes TEFCA lists that the organization is not authorized for yet, in order.</summary>
     private static List<string> NotYetAuthorized(Organization org)
@@ -207,7 +201,7 @@ else
                 _message = "Choose one of TEFCA's exchange purposes.";
                 return;
             }
-            var row = await ExchangePurposeService.AuthorizeAsync(orgId, code!, await Actor());
+            var row = await ExchangePurposeService.AuthorizeAsync(await Me(), orgId, code!);
             _newCode[orgId] = "";
             _message = $"Authorized {row.Code}.";
         });
@@ -217,7 +211,7 @@ else
     {
         await Run(async () =>
         {
-            await ExchangePurposeService.WithdrawAsync(orgId, code, await Actor());
+            await ExchangePurposeService.WithdrawAsync(await Me(), orgId, code);
             _revokeCode[orgId] = code;
             _found[orgId] = (code, await ExchangePurposeService.FindIssuedCarryingAsync(orgId, code));
             _message = $"Withdrew {code}. {_found[orgId].Certificates.Count} issued certificate(s) carry it; revoke them below.";
@@ -244,7 +238,7 @@ else
     {
         await Run(async () =>
         {
-            var outcome = await ExchangePurposeService.RevokeByExchangePurposeAsync(orgId, code, await Actor());
+            var outcome = await ExchangePurposeService.RevokeByExchangePurposeAsync(await Me(), orgId, code);
             _found.Remove(orgId);
             _message = !outcome.Success
                 ? $"Revocation failed: {outcome.Error}"
@@ -262,7 +256,7 @@ else
             await action();
             await Load();
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or UnauthorizedAccessException)
         {
             _message = ex.Message;
         }
