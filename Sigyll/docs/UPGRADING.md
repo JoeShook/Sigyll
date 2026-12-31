@@ -9,7 +9,7 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
-## 1.87.4
+## 1.87.5
 
 - **Sigyll and the portal must sign in to PostgreSQL as a role that does not own their tables.** Outside Development
   neither starts as the owner of the audit trail's table, schema or trigger function, or as a superuser; the log
