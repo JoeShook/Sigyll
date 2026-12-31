@@ -166,8 +166,9 @@ public sealed class SignInService(AppSettings settings, HttpClient http)
                 // "GET /callback?code=...&state=... HTTP/1.1"; a browser may also ask for /favicon.ico.
                 var parts = requestLine.Split(' ');
                 var isCallback = parts.Length >= 2 && parts[1].StartsWith("/callback", StringComparison.Ordinal);
+                var title = isCallback && parts[1].Contains("error=", StringComparison.Ordinal) ? "Not signed in" : "Signed in";
                 var body = isCallback
-                    ? "<!doctype html><meta charset=utf-8><title>Sigyll Status</title><body style=\"font-family:sans-serif;margin:3rem\"><h1>Signed in</h1><p>You can close this window and go back to Sigyll Status.</p>"
+                    ? $"<!doctype html><meta charset=utf-8><title>Sigyll Status</title><body style=\"font-family:sans-serif;margin:3rem\"><h1>{title}</h1><p>You can close this window and go back to Sigyll Status.</p>"
                     : string.Empty;
                 var head = isCallback
                     ? $"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\nConnection: close\r\n\r\n"

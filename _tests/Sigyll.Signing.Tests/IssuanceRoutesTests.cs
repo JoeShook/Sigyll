@@ -581,6 +581,57 @@ public partial class IssuanceRoutesTests
         noKeys.Error.ShouldBe("Trust domain 'Routes' does not make keys for API clients. Send a CSR.");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnApiClientsNameOfATypeTheProfileDoesNotList_IsToldApartFromTheGatesOtherRefusals(bool renewal)
+    {
+        await SeedAsync();
+        await ChangeProfileAsync(p => p.SubjectAltNameTypes = "URI");
+        var order = Order(PlainName, renewal);
+        order.RequestedSans.Add(new ApiSanEntry { Type = "dns", Value = "a.example.test" });
+
+        var refused = await Orders().IssueAsync(order);
+
+        (refused.Success, refused.Refused, refused.NameTypeNotListed).ShouldBe((false, true, true));
+        refused.Error.ShouldBe("Certificate Profile 'Client' takes only names of type URI. Not allowed: DNS:a.example.test.");
+        await NothingIsIssuedAsync();
+
+        order.RequestedSans.RemoveAt(1);
+        var issued = await Orders().IssueAsync(order);
+        (issued.Success, issued.NameTypeNotListed).ShouldBe((true, false), issued.Error);
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryRouteThatTakesUris))]
+    public async Task AProfileThatListsNoTypesOfName_SaysNothingAboutThem(IssuanceRoute route)
+    {
+        // The presets for mTLS clients and for Direct are such: the names are for whoever vouches for them to decide.
+        await SeedAsync();
+        await ChangeProfileAsync(p => p.SubjectAltNameTypes = null);
+
+        (await AskAsync(route, PlainName)).ShouldBe(new Outcome(true, false, null));
+    }
+
+    [Fact]
+    public async Task ACaCertificate_IsHeldToItsProfilesTypesOfName()
+    {
+        await SeedAsync();
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.CertificateProfiles.SingleAsync(p => p.Id == _rootProfileId)).SubjectAltNameTypes = "URI";
+            await db.SaveChangesAsync();
+        }
+
+        var refused = await Core().IssueCertificateAsync(new CertificateIssuanceRequest
+        {
+            ProfileId = _rootProfileId, TrustDomainId = _trustDomainId, SubjectDn = "CN=Second Root", PfxPassword = Password, SigningProviderOverride = "local",
+            SubjectAltNames = [San(PlainName), San("a.example.test")],
+        });
+
+        ToOutcome(refused).ShouldBe(new Outcome(false, false, "Certificate Profile 'Root' takes only names of type URI. Not allowed: DNS:a.example.test."));
+    }
+
     // ---- the audit trail ----
 
     [Fact]

@@ -59,10 +59,11 @@ public static class RenewalIdentity
     /// <summary>
     /// Whether a profile issues the same kind of certificate as <paramref name="predecessor"/>: the same CA flag,
     /// key usages and extended key usages, every certificate policy the predecessor carries (see
-    /// <see cref="FindDroppedPolicies"/>), and every SAN type it requires present in
-    /// <paramref name="subjectAltNames"/>. Algorithm, key size and validity may differ; that is what a re-key is for.
+    /// <see cref="FindDroppedPolicies"/>), every SAN type it requires present in
+    /// <paramref name="subjectAltNames"/>, and none there that it does not take. Algorithm, key size and validity may differ; that is what a re-key is for.
     /// </summary>
-    public static bool IsCompatibleProfile(CertificateProfile profile, X509Certificate2 predecessor, IEnumerable<SanEntry> subjectAltNames)
+    public static bool IsCompatibleProfile(CertificateProfile profile, X509Certificate2 predecessor, IEnumerable<SanEntry> subjectAltNames,
+        IReadOnlyCollection<SanType>? optionalSanTypes = null)
     {
         var isCa = predecessor.Extensions.OfType<X509BasicConstraintsExtension>().FirstOrDefault()?.CertificateAuthority ?? false;
         if (profile.IsBasicConstraintsCa != isCa)
@@ -85,8 +86,9 @@ public static class RenewalIdentity
         if (FindDroppedPolicies(profile, predecessor).Count > 0)
             return false;
 
-        return IssuanceValidator.FindMissingSanTypes(profile.SubjectAltNameTypes,
-            subjectAltNames.Where(s => !string.IsNullOrWhiteSpace(s.Value)).Select(s => s.Type)).Count == 0;
+        var types = subjectAltNames.Where(s => !string.IsNullOrWhiteSpace(s.Value)).Select(s => s.Type).ToList();
+        return IssuanceValidator.FindMissingSanTypes(profile.SubjectAltNameTypes, types).Count == 0
+            && IssuanceValidator.FindUnlistedSanTypes(profile.SubjectAltNameTypes, types, optionalSanTypes).Count == 0;
     }
 
     /// <summary>

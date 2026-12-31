@@ -44,6 +44,15 @@ public static class SecurityHeaders
         "frame-ancestors 'none'; " +
         "report-uri " + CspReportPath;
 
+    private static readonly object FormTargetKey = new();
+
+    /// <summary>
+    /// Lets the form on this one page end up at <paramref name="target"/>, which the caller has checked: an app's own
+    /// address, on this computer (<c>http://127.0.0.1:53124</c>) or by a scheme of its own (<c>sigyll-status:</c>).
+    /// </summary>
+    public static void AllowFormTarget(HttpContext context, Uri target) =>
+        context.Items[FormTargetKey] = target.Scheme is "http" or "https" ? target.GetLeftPart(UriPartial.Authority) : $"{target.Scheme}:";
+
     private const int MaxReportBytes = 16 * 1024;
 
     /// <param name="formTargets">
@@ -88,7 +97,9 @@ public static class SecurityHeaders
                 headers["Referrer-Policy"] = "same-origin";
                 headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
                 headers["Cross-Origin-Opener-Policy"] = "same-origin";
-                headers[cspHeader] = Policy();
+                headers[cspHeader] = context.Items[FormTargetKey] is string own
+                    ? ContentSecurityPolicy(formTargets().Select(Origin).Append(own))
+                    : Policy();
                 return Task.CompletedTask;
             });
             await next();

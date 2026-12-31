@@ -227,6 +227,7 @@ public partial class CertificateExplorer : IDisposable
     private string? issuingCaNameForIssuance;
     private DateTime? issuingCaNotAfter;
     private List<CertificateProfile> availableProfiles = new();
+    private IReadOnlyCollection<SanType> optionalSanTypes = [];
     private CertificateProfile? selectedProfile;
     // The key to make, when the profile allows more than its default; null makes the default.
     private string? issuanceKeyAlgorithm;
@@ -2002,6 +2003,17 @@ public partial class CertificateExplorer : IDisposable
         await ClearSelectionAndReloadTreeAsync();
     }
 
+    /// <summary>Why the certificate may not be deleted yet, or null. The service refuses it for the same reason.</summary>
+    private static string? DeleteRefusal(CertificateChainNodeViewModel? node) =>
+        node?.EntityType == "IssuedCertificate" ? CertificateManagementService.IssuedDeletionRefusal(node.IsRevoked, node.NotAfter) : null;
+
+    /// <summary>
+    /// An end-entity certificate under a revoked CA shows as revoked and can still be revoked itself, which it must
+    /// be before it is deleted.
+    /// </summary>
+    private static bool CanStillBeRevoked(CertificateChainNodeViewModel node) =>
+        node.Status != CertificateStatus.Revoked || (node.EntityType == "IssuedCertificate" && !node.IsRevoked);
+
     private async Task DeleteSelectedAsync()
     {
         if (selectedNode == null) return;
@@ -2795,6 +2807,7 @@ public partial class CertificateExplorer : IDisposable
 
         await using var db = await DbFactory.CreateDbContextAsync();
         issuanceBaseUrls = await CaAddresses.BaseUrlsAsync(db, TrustDomainId);
+        optionalSanTypes = (await Sigyll.Common.Services.Frameworks.AdoptedFrameworks.LoadAsync(db, TrustDomainId)).OptionalSanTypes;
 
         // Load issuing CA's NotAfter to clamp validity, and the addresses its certificates name
         if (issuingCaId.HasValue)
@@ -3110,8 +3123,15 @@ public partial class CertificateExplorer : IDisposable
 
     private void AddSanEntry()
     {
-        issuanceSans.Add(new IssuanceSanEntry { Type = SanType.Uri, Value = string.Empty });
+        // Start on a type the profile takes.
+        var listed = IssuanceValidator.ParseSanTypes(selectedProfile?.SubjectAltNameTypes);
+        issuanceSans.Add(new IssuanceSanEntry { Type = listed.Any() ? listed.First() : SanType.Uri, Value = string.Empty });
     }
+
+    /// <summary>Why the CA would refuse the names for their type, or null when the selected profile takes them all.</summary>
+    private string? UnlistedSanError() => selectedProfile == null ? null
+        : IssuanceValidator.UnlistedNamesRefusal(
+            selectedProfile, issuanceSans.Select(s => new SanEntry(s.Type, s.Value)), optionalSanTypes);
 
     /// <summary>
     /// SAN types the selected profile declares that have no non-empty entry yet.
@@ -3453,7 +3473,7 @@ public partial class CertificateExplorer : IDisposable
         if (cert == null) return;
 
         var sans = renewalSans.Select(s => new SanEntry(s.Type, s.Value)).ToList();
-        var compatible = availableProfiles.Where(p => RenewalIdentity.IsCompatibleProfile(p, cert, sans)).ToList();
+        var compatible = availableProfiles.Where(p => RenewalIdentity.IsCompatibleProfile(p, cert, sans, optionalSanTypes)).ToList();
         noCompatibleRenewalProfile = compatible.Count == 0;
         if (noCompatibleRenewalProfile) return;
 

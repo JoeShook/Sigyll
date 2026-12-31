@@ -1,20 +1,57 @@
 ﻿@page "/Account/ConfirmEmail"
 
 @using System.Text
+@using Microsoft.Extensions.Options
+@using Sigyll.Portal.Services.SignIn
 @using Microsoft.AspNetCore.Identity
 @using Microsoft.AspNetCore.WebUtilities
 @using Sigyll.Portal.Data
 
 @inject UserManager<PortalUser> UserManager
 @inject IdentityRedirectManager RedirectManager
+@inject NavigationManager NavigationManager
+@inject EmailProof Proof
+@inject IOptions<ProviderOptions> Provider
 
 <PageTitle>Confirm email</PageTitle>
 
 <h1>Confirm email</h1>
 <StatusMessage Message="@statusMessage" />
+@if (result == EmailProofResult.NeedsProviderSignIn)
+{
+    <p>
+        This account was registered from a sign-in at another service. Log in there as the same person to finish
+        confirming the address. If you did not register, close this page: nothing has changed.
+    </p>
+    <ExternalLoginPicker Heading="One more step" ButtonText="Log in with {0}" Destination="@ThisLink" />
+}
+else if (result == EmailProofResult.Refused)
+{
+    <p>
+        A link works once and for a limited time. If you have used it already, your address is confirmed:
+        <a href="Account/Login">log in</a>, or <a href="Account/ForgotPassword">choose a password</a> if you have none yet.
+    </p>
+    <p>Otherwise, <a href="Account/ResendEmailConfirmation">ask for a new link</a>.</p>
+}
+else if (result == EmailProofResult.NeedsPassword)
+{
+    @* Only with a sign-in provider: the portal keeps no passwords then. *@
+    <p>
+        This portal now signs people in through @Provider.Value.DisplayName, and this account is not connected to it.
+        Ask the portal's staff to connect it.
+    </p>
+}
+else if (result == EmailProofResult.Confirmed)
+{
+    <p><a href="Account/Login">Log in</a></p>
+}
 
 @code {
     private string? statusMessage;
+    private EmailProofResult? result;
+
+    /// <summary>This page's own address, to come back to after signing in at the provider.</summary>
+    private string ThisLink => $"/Account/ConfirmEmail{new Uri(NavigationManager.Uri).Query}";
 
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
@@ -41,9 +78,24 @@
         }
         else
         {
-            var code = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(Code));
-            var result = await UserManager.ConfirmEmailAsync(user, code);
-            statusMessage = result.Succeeded ? "Thank you for confirming your email." : "Error confirming your email.";
+            result = await Proof.ConfirmAsync(user, EmailProof.Decode(Code));
+            if (result == EmailProofResult.NeedsPassword && !Provider.Value.IsEnabled)
+            {
+                // The page a forgotten password is replaced on, with the same kind of code.
+                var code = await UserManager.GeneratePasswordResetTokenAsync(user);
+                RedirectManager.RedirectTo("Account/ResetPassword", new()
+                {
+                    ["code"] = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code)),
+                    ["confirmed"] = true,
+                });
+                return;
+            }
+            statusMessage = result switch
+            {
+                EmailProofResult.Refused => "Error confirming your email.",
+                EmailProofResult.NeedsProviderSignIn => null,
+                _ => "Thank you for confirming your email.",
+            };
         }
     }
 }

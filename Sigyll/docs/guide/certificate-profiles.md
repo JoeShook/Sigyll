@@ -31,7 +31,10 @@ merging two profiles, the ids profiles are known by, and the Profile check page.
   the issuing CA's own: see [CRLs and publishing](crls-and-publishing.md#published-addresses). A profile's CDP
   and AIA URL templates (`{CAName}` stands for the CA's name) are used only to propose the addresses of a CA
   that has none yet, and only where every profile the trust domain offers spells out the same one
-- SAN type hints: URI, DNS, Email, IP (they guide the issuance dialog)
+- Subject Alternative Name types: URI, DNS, Email, IP, NPI. **A certificate must carry a name of each type
+  checked, and no other type is taken**, whichever way it is asked for:
+  `Certificate Profile 'UDAP Client' takes only names of type URI. Not allowed: DNS:app.example.org.`
+  With none checked, any type is taken. In a trust domain that follows TEFCA an NPI is taken without being checked
 
 ## The keys a profile allows
 

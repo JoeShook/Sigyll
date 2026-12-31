@@ -98,6 +98,21 @@ public class IssuanceValidatorTests
         error.ShouldNotContain("URI");
     }
 
+    [Theory]
+    [InlineData("DNS", new[] { SanType.Dns, SanType.Uri, SanType.Uri }, new[] { SanType.Uri })]
+    [InlineData("URI;dns", new[] { SanType.Dns, SanType.Uri }, new SanType[0])]
+    [InlineData("URI", new[] { SanType.Uri, SanType.Npi, SanType.Email }, new[] { SanType.Npi, SanType.Email })]
+    [InlineData(null, new[] { SanType.Dns, SanType.Email }, new SanType[0])]
+    [InlineData(" ", new[] { SanType.Dns, SanType.Email }, new SanType[0])]
+    // A list nothing in is understood still lists something: it is not taken for a profile that says nothing.
+    [InlineData("Bogus", new[] { SanType.Dns }, new[] { SanType.Dns })]
+    public void FindUnlistedSanTypes_NamesEachTypeAProfileThatListsTypesDoesNot(string? listed, SanType[] provided, SanType[] unlisted) =>
+        IssuanceValidator.FindUnlistedSanTypes(listed, provided).ShouldBe(unlisted);
+
+    [Fact]
+    public void FindUnlistedSanTypes_LeavesOutWhatIsOptionalHere() =>
+        IssuanceValidator.FindUnlistedSanTypes("URI", [SanType.Npi, SanType.Email], [SanType.Npi]).ShouldBe([SanType.Email]);
+
     [Fact]
     public void ValidateRequiredSanTypes_NoDeclaredTypes_ReturnsNull()
     {

@@ -450,6 +450,18 @@ public class IssuanceRulesTests
         findings.ShouldContain("has extended key usage 1.3.6.1.5.5.7.3.1 that the profile does not list");
         ProfileConformance.Describe(findings)!.ShouldStartWith("The certificate lacks extended key usage");
 
+        // A name of a kind the profile does not list, and one of a kind Sigyll has no word for.
+        var listed = profile.SubjectAltNameTypes;
+        profile.SubjectAltNameTypes = "DNS";
+        ProfileConformance.Check(asProfile, profile, issuer).ShouldContain("has a Subject Alternative Name of type URI that the profile does not list");
+        ProfileConformance.Check(asProfile, profile, issuer, optionalSanTypes: [SanType.Uri])
+            .ShouldNotContain(f => f.Contains("does not list"));
+        profile.SubjectAltNameTypes = "URI";
+        using var upn = BareCertificate(issuer, clientAuth: true, names => names.AddUserPrincipalName("someone@example.test"));
+        ProfileConformance.Check(upn, profile, issuer, optionalSanTypes: [SanType.Npi])
+            .ShouldContain("has a Subject Alternative Name of another type that the profile does not list");
+        profile.SubjectAltNameTypes = listed;
+
         using var other = RSA.Create(2048);
         var stranger = new CertificateRequest("CN=Someone Else", other, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         stranger.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
@@ -954,7 +966,7 @@ public class IssuanceRulesTests
         Encoding.ASCII.GetString(certificate.Extensions[oid].ShouldNotBeNull().RawData);
 
     /// <summary>A client certificate from the CA with the profile's key usage and no addresses or policies.</summary>
-    private static X509Certificate2 BareCertificate(X509Certificate2 issuer, bool clientAuth)
+    private static X509Certificate2 BareCertificate(X509Certificate2 issuer, bool clientAuth, Action<SubjectAlternativeNameBuilder>? more = null)
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=issued earlier", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -964,6 +976,7 @@ public class IssuanceRulesTests
             [new Oid(clientAuth ? "1.3.6.1.5.5.7.3.2" : "1.3.6.1.5.5.7.3.1")], false));
         var names = new SubjectAlternativeNameBuilder();
         names.AddUri(new Uri(SanUri));
+        more?.Invoke(names);
         request.CertificateExtensions.Add(names.Build());
         return request.Create(issuer, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(30), RandomNumberGenerator.GetBytes(12));
     }

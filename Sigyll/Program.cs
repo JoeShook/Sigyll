@@ -25,6 +25,7 @@ using Sigyll.ServiceDefaults;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services;
+using Sigyll.Common.Services.Audit;
 using Sigyll.Common.Services.Export;
 using Sigyll.Common.Services.Issuance;
 using Sigyll.Common.Services.Jobs;
@@ -838,7 +839,8 @@ static async Task SeedOperatorAuthAsync(IServiceProvider services, IConfiguratio
     var userManager = services.GetRequiredService<UserManager<SigyllUser>>();
     if (await userManager.Users.AnyAsync())
     {
-        await EnsureBootstrapKeyCustodianAsync(userManager, config);
+        await KeyCustodianRecovery.RunAsync(userManager, services.GetRequiredService<AuditTrail>(), config,
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(KeyCustodianRecovery)));
         return;
     }
 
@@ -866,29 +868,6 @@ static async Task SeedOperatorAuthAsync(IServiceProvider services, IConfiguratio
         Log.Error("Failed to create the setup account: {Errors}",
             string.Join("; ", result.Errors.Select(e => e.Description)));
     }
-}
-
-// Installs whose bootstrap admin was created before it received KeyCustodian: while nobody holds KeyCustodian, the
-// bootstrap admin (Auth:BootstrapAdmin:Email) gets it, so key export is reachable without a second account.
-static async Task EnsureBootstrapKeyCustodianAsync(UserManager<SigyllUser> userManager, IConfiguration config)
-{
-    var email = config["Auth:BootstrapAdmin:Email"];
-    if (string.IsNullOrWhiteSpace(email))
-        return;
-
-    if ((await userManager.GetUsersInRoleAsync(SigyllRoles.KeyCustodian)).Count > 0)
-        return;
-
-    var admin = await userManager.FindByEmailAsync(email);
-    if (admin is null || !await userManager.IsInRoleAsync(admin, SigyllRoles.Admin))
-        return;
-
-    var result = await userManager.AddToRoleAsync(admin, SigyllRoles.KeyCustodian);
-    if (result.Succeeded)
-        Log.Warning("No operator held KeyCustodian; granted it to the bootstrap admin '{Email}'.", email);
-    else
-        Log.Error("Failed to grant KeyCustodian to the bootstrap admin: {Errors}",
-            string.Join("; ", result.Errors.Select(e => e.Description)));
 }
 
 static async Task SeedProfilesAsync(SigyllDbContext db)

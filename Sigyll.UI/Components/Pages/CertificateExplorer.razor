@@ -327,6 +327,13 @@
     <Header>Move to Trust Domain</Header>
     <Body>
         <p style="font-size: 0.9rem;">Move <code>@selectedNode?.Name</code> to:</p>
+        @if (selectedNode?.EntityType == "CaCertificate")
+        {
+            <p style="font-size: 0.8rem; opacity: 0.8;">
+                Everything under this CA moves with it and comes under the other trust domain's rules. A CA that
+                another CA here issued moves only to a trust domain that has its issuer.
+            </p>
+        }
         <FluentSelect TOption="TrustDomainOption" TValue="TrustDomainOption"
                       Items="@trustDomainList.Where(c => c.Id != TrustDomainId).ToList()"
                       OptionSelectedComparer="@(OptionComparer.By<TrustDomainOption, int>(o => o.Id))"
@@ -336,7 +343,7 @@
     </Body>
     <Footer>
         <FluentButton Appearance="ButtonAppearance.Primary" OnClick="MoveSelectedAsync"
-                      Disabled="@(moveTargetTrustDomain == null || !Access.CanOperate)">
+                      Disabled="@(moveTargetTrustDomain == null || !Access.CanAdminister)">
             Move
         </FluentButton>
         <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => moveDialogHidden = true)">Cancel</FluentButton>
@@ -654,6 +661,13 @@
                                 This profile requires a SAN of type: @MissingRequiredSanTypesDisplay()
                             </div>
                         }
+                        @if (UnlistedSanError() is string unlistedSan)
+                        {
+                            <div style="color: #e94560; font-size: 0.8rem;">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Warning())" Color="Color.Error" Style="vertical-align: middle;" />
+                                @unlistedSan
+                            </div>
+                        }
                         @if (InvalidSanError() is string invalidSan)
                         {
                             <div style="color: #e94560; font-size: 0.8rem;">
@@ -707,7 +721,7 @@
     </Body>
     <Footer>
         <FluentButton Appearance="ButtonAppearance.Primary" OnClick="IssueCertificateAsync"
-                      Disabled="@(isIssuing || string.IsNullOrWhiteSpace(issuanceSubjectDn) || (issuanceKeyStorage == "local" && string.IsNullOrWhiteSpace(issuancePfxPassword)) || selectedProfile == null || MissingRequiredSanTypes().Count > 0 || InvalidSanError() != null || !Access.CanOperate)">
+                      Disabled="@(isIssuing || string.IsNullOrWhiteSpace(issuanceSubjectDn) || (issuanceKeyStorage == "local" && string.IsNullOrWhiteSpace(issuancePfxPassword)) || selectedProfile == null || MissingRequiredSanTypes().Count > 0 || UnlistedSanError() != null || InvalidSanError() != null || !Access.CanOperate)">
             @(isIssuing ? "Generating..." : "Generate Certificate")
         </FluentButton>
         <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => issuanceDialogHidden = true)"
@@ -1503,7 +1517,8 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                 <FluentDivider />
                             }
                             <div class="sg-menu-heading">Organize</div>
-                            <FluentMenuItem OnClick="ShowMoveDialog" Disabled="@(!Access.CanOperate)" title="Move to another trust domain">
+                            <FluentMenuItem OnClick="ShowMoveDialog" Disabled="@(!Access.CanAdminister)"
+                                            title="@(Access.CanAdminister ? "Move to another trust domain" : OperatorAccess.MoveHint)">
                                 <FluentIcon Value="@(new Icons.Regular.Size16.ArrowForward())" Slot="start" Color="Color.Primary" />
                                 Move…
                             </FluentMenuItem>
@@ -1514,7 +1529,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                             </FluentMenuItem>
                             <FluentDivider />
                             <div class="sg-menu-heading">Permanent</div>
-                            @if (selectedNode?.Status != CertificateStatus.Revoked)
+                            @if (selectedNode is { } revocable && CanStillBeRevoked(revocable))
                             {
                                 <FluentMenuItem Class="sg-menu-revoke" OnClick="ShowRevokeDialog" Disabled="@(!Access.CanOperate)"
                                                 title="Revoke this certificate">
@@ -1522,8 +1537,9 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                     Revoke…
                                 </FluentMenuItem>
                             }
-                            <FluentMenuItem Class="sg-menu-danger" OnClick="DeleteSelectedAsync" Disabled="@(!Access.CanAdminister)"
-                                            title="Permanently delete this certificate">
+                            <FluentMenuItem Class="sg-menu-danger" OnClick="DeleteSelectedAsync"
+                                            Disabled="@(!Access.CanAdminister || DeleteRefusal(selectedNode) != null)"
+                                            title="@(DeleteRefusal(selectedNode) ?? "Permanently delete this certificate")">
                                 <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Color="Color.Custom" CustomColor="var(--sg-bad)" Slot="start" />
                                 Delete…
                             </FluentMenuItem>
@@ -1992,7 +2008,8 @@ else if (TrustDomainId <= 0)
                 <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Slot="start" Color="Color.Primary" />
                 Copy Subject DN
             </FluentMenuItem>
-            <FluentMenuItem OnClick="ShowMoveDialog" Disabled="@(!Access.CanOperate)">
+            <FluentMenuItem OnClick="ShowMoveDialog" Disabled="@(!Access.CanAdminister)"
+                            title="@(Access.CanAdminister ? "Move to another trust domain" : OperatorAccess.MoveHint)">
                 <FluentIcon Value="@(new Icons.Regular.Size16.ArrowForward())" Slot="start" Color="Color.Primary" />
                 Move…
             </FluentMenuItem>
@@ -2032,7 +2049,7 @@ else if (TrustDomainId <= 0)
             <FluentDivider />
         }
 
-        @if (!isCrl && n.Status != CertificateStatus.Revoked)
+        @if (!isCrl && CanStillBeRevoked(n))
         {
             <FluentMenuItem OnClick="ShowRevokeDialog" Disabled="@(!Access.CanOperate)">
                 <FluentIcon Value="@(new Icons.Regular.Size16.ShieldDismiss())" Slot="start" Color="Color.Primary" />
@@ -2050,7 +2067,8 @@ else if (TrustDomainId <= 0)
             <FluentIcon Value="@(new Icons.Regular.Size16.Archive())" Slot="start" Color="Color.Primary" />
             Archive
         </FluentMenuItem>
-        <FluentMenuItem OnClick="DeleteSelectedAsync" Disabled="@(!Access.CanAdminister)">
+        <FluentMenuItem OnClick="DeleteSelectedAsync" Disabled="@(!Access.CanAdminister || DeleteRefusal(n) != null)"
+                        title="@(DeleteRefusal(n) ?? "Permanently delete")">
             <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" Slot="start" Color="Color.Primary" />
             Delete…
         </FluentMenuItem>

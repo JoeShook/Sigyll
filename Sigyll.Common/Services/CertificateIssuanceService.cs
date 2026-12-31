@@ -70,7 +70,7 @@ public class CertificateIssuanceService
     /// that names another trust domain than its CA's is put to the gate for both: naming another does not get
     /// round the CA's own.
     /// </summary>
-    private static async Task<string?> GateRefusalAsync(SigyllDbContext db, IssuanceEvidence evidence, TrustDomain trustDomain,
+    private static async Task<(IssuanceRule Rule, string Why)?> GateRefusalAsync(SigyllDbContext db, IssuanceEvidence evidence, TrustDomain trustDomain,
         int? issuingCaId, CertificateProfile profile, X500DistinguishedName subject, IReadOnlyList<SanEntry> subjectAltNames,
         DateTimeOffset notBefore, DateTimeOffset notAfter)
     {
@@ -82,7 +82,7 @@ public class CertificateIssuanceService
             : await RefusalInAsync(db, evidence, issuers, profile, subject, subjectAltNames, notBefore, notAfter);
     }
 
-    private static async Task<string?> RefusalInAsync(SigyllDbContext db, IssuanceEvidence evidence, TrustDomain trustDomain,
+    private static async Task<(IssuanceRule Rule, string Why)?> RefusalInAsync(SigyllDbContext db, IssuanceEvidence evidence, TrustDomain trustDomain,
         CertificateProfile profile, X500DistinguishedName subject, IReadOnlyList<SanEntry> subjectAltNames,
         DateTimeOffset notBefore, DateTimeOffset notAfter) =>
         IssuanceGate.Refusal(new IssuanceFacts
@@ -95,7 +95,7 @@ public class CertificateIssuanceService
             NotBefore = notBefore,
             NotAfter = notAfter,
             Frameworks = await AdoptedFrameworks.LoadAsync(db, trustDomain.Id),
-        })?.Why;
+        });
 
     /// <summary>
     /// Why the names may not be issued from a profile of this type for the exchange purposes they carry or lack,
@@ -245,8 +245,12 @@ public class CertificateIssuanceService
             var startsAt = request.NotBefore ?? DateTimeOffset.UtcNow;
             if (await GateRefusalAsync(db, IssuanceEvidence.ByOperator(operatorName), trustDomain,
                     request.IssuingCaCertificateId, profile, subject, request.SubjectAltNames, startsAt, request.NotAfter ?? startsAt.AddDays(profile.ValidityDays)) is { } refused)
-                return new CertificateIssuanceResult { Success = false, Error = refused, Refused = true };
+                return new CertificateIssuanceResult { Success = false, Error = refused.Why, Refused = true };
         }
+        // A CA certificate does not pass the gate; its names are held to its profile all the same.
+        else if (IssuanceValidator.UnlistedNamesRefusal(profile, request.SubjectAltNames,
+                     (await AdoptedFrameworks.LoadAsync(db, trustDomain.Id)).OptionalSanTypes) is { } unlisted)
+            return CertificateIssuanceResult.Failure(unlisted);
 
         // Renewal lineage: the predecessor determines the new certificate's version
         var (renewalVersion, renewalOfId, lineageError) = await ResolveRenewalLineageAsync(
@@ -465,7 +469,7 @@ public class CertificateIssuanceService
                         return CertificateIssuanceResult.Failure(issuerError);
                 }
 
-                if (NotAsProfile(cert, profile, issuingCert) is { } unfit)
+                if (await NotAsProfileAsync(db, request.TrustDomainId, cert, profile, issuingCert) is { } unfit)
                     return CertificateIssuanceResult.Failure(unfit);
 
                 // Export
@@ -596,10 +600,12 @@ public class CertificateIssuanceService
     /// The last check before a certificate is stored or returned: it must carry what its profile calls for
     /// (<see cref="ProfileConformance"/>). Returns the refusal, or null when the certificate is as its profile says.
     /// </summary>
-    private string? NotAsProfile(X509Certificate2 certificate, CertificateProfile profile, X509Certificate2? issuer,
-        TimeSpan? longestLifetime = null)
+    private async Task<string?> NotAsProfileAsync(SigyllDbContext db, int trustDomainId, X509Certificate2 certificate,
+        CertificateProfile profile, X509Certificate2? issuer, TimeSpan? longestLifetime = null)
     {
-        var unfit = ProfileConformance.Describe(ProfileConformance.Check(certificate, profile, issuer, longestLifetime));
+        var optionalSanTypes = (await AdoptedFrameworks.LoadAsync(db, trustDomainId)).OptionalSanTypes;
+        var unfit = ProfileConformance.Describe(
+            ProfileConformance.Check(certificate, profile, issuer, longestLifetime, optionalSanTypes));
         if (unfit == null)
             return null;
 
@@ -880,7 +886,7 @@ public class CertificateIssuanceService
         var notAfter = request.NotAfter ?? notBefore.AddDays(profile.ValidityDays);
         if (await GateRefusalAsync(db, request.Evidence, trustDomain, request.IssuingCaCertificateId, profile, subjectName,
                 request.SubjectAltNames, notBefore, notAfter) is { } refused)
-            return CsrIssuanceResult.Refusal(refused);
+            return CsrIssuanceResult.Refusal(refused.Why, refused.Rule.Id);
 
         // Renewal lineage: the predecessor determines the new certificate's version
         var (renewalVersion, renewalOfId, lineageError) = await ResolveRenewalLineageAsync(
@@ -1024,7 +1030,7 @@ public class CertificateIssuanceService
                 if (issuerError != null)
                     return CsrIssuanceResult.Failure(issuerError);
 
-                if (NotAsProfile(cert, profile, issuingCert, longestLifetime) is { } unfit)
+                if (await NotAsProfileAsync(db, trustDomain.Id, cert, profile, issuingCert, longestLifetime) is { } unfit)
                     return CsrIssuanceResult.Failure(unfit);
 
                 var pem = cert.ExportCertificatePem();
@@ -1500,7 +1506,7 @@ public class CertificateIssuanceService
                         return CertificateIssuanceResult.Failure(issuerError);
                 }
 
-                if (NotAsProfile(cert, profile, issuingCert) is { } unfit)
+                if (await NotAsProfileAsync(db, request.TrustDomainId, cert, profile, issuingCert) is { } unfit)
                     return CertificateIssuanceResult.Failure(unfit);
 
                 var pem = cert.ExportCertificatePem();
@@ -1663,7 +1669,7 @@ public class CertificateIssuanceService
                 if (issuerError != null)
                     return CertificateIssuanceResult.Failure(issuerError);
 
-                if (NotAsProfile(certWithKey, profile, issuingCert) is { } unfit)
+                if (await NotAsProfileAsync(db, request.TrustDomainId, certWithKey, profile, issuingCert) is { } unfit)
                     return CertificateIssuanceResult.Failure(unfit);
 
                 var pfxBytes = Pkcs12Writer.Write(certWithKey, request.PfxPassword);

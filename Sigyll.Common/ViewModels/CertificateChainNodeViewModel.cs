@@ -20,6 +20,11 @@ public class CertificateChainNodeViewModel
     public CertificateStatus Status { get; set; }
 
     /// <summary>
+    /// The certificate itself was revoked here. <see cref="Status"/> is also Revoked when a CA above it was.
+    /// </summary>
+    public bool IsRevoked { get; set; }
+
+    /// <summary>
     /// "RootCA", "IntermediateCA", "EndEntity", or "CRL".
     /// </summary>
     public string CertificateRole { get; set; } = string.Empty;

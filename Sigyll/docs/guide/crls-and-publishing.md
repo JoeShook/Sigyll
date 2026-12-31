@@ -8,6 +8,8 @@ downloads from.
 
 - A CRL can be imported, only for the CA whose key signed the CRL: that CA's next CRL continues from its number and
   keeps its revocations. A CRL that merely names the CA is refused
+- Every CRL a CA signs lists every certificate it revoked, archived ones included, and keeps the entries of the CRL
+  before it, so a revoked certificate stays listed after it is deleted
 - Sigyll tracks each CRL's number and next update date
 - A new CRL is numbered after the highest one already out: before signing, Sigyll reads the CRL at each place the
   CA publishes. When that CRL is signed by the same CA and is ahead of the stored one (a CA brought in from another

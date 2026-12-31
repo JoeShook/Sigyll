@@ -35,8 +35,10 @@ public static class ProfileConformance
     /// </summary>
     /// <param name="issuer">The CA that signed it, or null for a self-signed certificate.</param>
     /// <param name="longestLifetime">When set, the longest the certificate may be valid.</param>
+    /// <param name="optionalSanTypes">The types of name the trust domain's frameworks let any certificate carry.</param>
     public static IReadOnlyList<string> Check(
-        X509Certificate2 certificate, CertificateProfile profile, X509Certificate2? issuer, TimeSpan? longestLifetime = null)
+        X509Certificate2 certificate, CertificateProfile profile, X509Certificate2? issuer, TimeSpan? longestLifetime = null,
+        IReadOnlyCollection<SanType>? optionalSanTypes = null)
     {
         var findings = new List<string>();
 
@@ -50,10 +52,18 @@ public static class ProfileConformance
         if (missingPolicies.Count > 0)
             findings.Add($"lacks certificate policy {string.Join(", ", missingPolicies)}");
 
-        var missingSans = IssuanceValidator.FindMissingSanTypes(profile.SubjectAltNameTypes, ReadSanTypes(certificate));
+        var sanTypes = ReadSanTypes(certificate).ToList();
+        var knownSanTypes = sanTypes.OfType<SanType>().ToList();
+        var missingSans = IssuanceValidator.FindMissingSanTypes(profile.SubjectAltNameTypes, knownSanTypes);
         if (missingSans.Count > 0)
             findings.Add("lacks a Subject Alternative Name of type "
                 + string.Join(", ", missingSans.Select(IssuanceValidator.SanTypeDisplayName)));
+        var unlistedSans = IssuanceValidator.FindUnlistedSanTypes(profile.SubjectAltNameTypes, knownSanTypes, optionalSanTypes);
+        if (unlistedSans.Count > 0)
+            findings.Add("has a Subject Alternative Name of type "
+                + string.Join(", ", unlistedSans.Select(IssuanceValidator.SanTypeDisplayName)) + " that the profile does not list");
+        if (sanTypes.Contains(null) && !string.IsNullOrWhiteSpace(profile.SubjectAltNameTypes))
+            findings.Add("has a Subject Alternative Name of another type that the profile does not list");
 
         // In UTC: local times a daylight-saving change apart would be an hour out.
         var lifetime = certificate.NotAfter.ToUniversalTime() - certificate.NotBefore.ToUniversalTime();
@@ -155,7 +165,8 @@ public static class ProfileConformance
             findings.Add($"has extended key usage {string.Join(", ", extra)} that the profile does not list");
     }
 
-    private static IEnumerable<SanType> ReadSanTypes(X509Certificate2 certificate)
+    /// <summary>The type of each name the certificate carries; null for one of a type no profile can list.</summary>
+    private static IEnumerable<SanType?> ReadSanTypes(X509Certificate2 certificate)
     {
         var extension = certificate.Extensions[SubjectAltNameOid];
         if (extension == null)
@@ -169,7 +180,7 @@ public static class ProfileConformance
                 case GeneralName.DnsName: yield return SanType.Dns; break;
                 case GeneralName.Rfc822Name: yield return SanType.Email; break;
                 case GeneralName.IPAddress: yield return SanType.IpAddress; break;
-                case GeneralName.OtherName: yield return SanType.Npi; break;
+                default: yield return NpiNumber.TryRead(name, out _) ? SanType.Npi : null; break;
             }
         }
     }

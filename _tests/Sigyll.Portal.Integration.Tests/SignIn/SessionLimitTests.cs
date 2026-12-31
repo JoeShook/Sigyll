@@ -277,15 +277,41 @@ public class SessionLimitTests(PortalApp app, SessionLimitTests.OrdinaryPortal o
     {
         var portal = ordinary.Portal;
         var email = await NewUserAsync();
+        using var browser = portal.Browser();
+
+        var home = await SignInWithAPasskeyAsync(browser, email);
+
+        home.Url.AbsolutePath.ShouldBe("/", home.Html);
+        ShouldBeNew(browser, portal);
+        (await app.AuditEventsAsync(email)).ShouldContain(e => e.Action == PortalAuditActions.SignedIn && e.Detail!.StartsWith("Passkey"));
+    }
+
+    [Fact]
+    public async Task APasskey_OfAnAccountWhoseAddressIsNotConfirmed_DoesNotSignIn()
+    {
+        var email = await NewUserAsync();
+        await app.WithUserAsync(email, async (users, user) =>
+        {
+            user.EmailConfirmed = false;
+            return await users.UpdateAsync(user);
+        });
+        using var browser = ordinary.Portal.Browser();
+
+        var page = await SignInWithAPasskeyAsync(browser, email);
+
+        page.Html.ShouldContain("Invalid login attempt");
+        (await Browser.GetAsync(browser, "/requests")).Url.AbsolutePath.ShouldBe(Login);
+    }
+
+    /// <summary>What PasskeySubmit.razor.js does: ask for the options, have the authenticator sign, post the form.</summary>
+    private async Task<Page> SignInWithAPasskeyAsync(HttpClient browser, string email)
+    {
         using var passkey = new SoftPasskey();
         var userId = await app.WithUserAsync(email, async (users, user) =>
         {
             (await users.AddOrUpdatePasskeyAsync(user, passkey.Info)).Succeeded.ShouldBeTrue();
             return user.Id;
         });
-        using var browser = portal.Browser();
-
-        // What PasskeySubmit.razor.js does: ask for the options, have the authenticator sign, post the form.
         var html = await browser.GetStringAsync(Login);
         var options = await browser.PostAsync("/Account/PasskeyRequestOptions", new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -294,14 +320,10 @@ public class SessionLimitTests(PortalApp app, SessionLimitTests.OrdinaryPortal o
         options.StatusCode.ShouldBe(HttpStatusCode.OK);
         var challenge = JsonDocument.Parse(await options.Content.ReadAsStringAsync()).RootElement.GetProperty("challenge").GetString()!;
         browser.DefaultRequestHeaders.Add("Origin", "https://localhost");
-        var home = await Browser.SubmitAsync(browser, Login, "login", new Dictionary<string, string>
+        return await Browser.SubmitAsync(browser, Login, "login", new Dictionary<string, string>
         {
             ["Input.Passkey.CredentialJson"] = passkey.Assert(challenge, userId),
         });
-
-        home.Url.AbsolutePath.ShouldBe("/", home.Html);
-        ShouldBeNew(browser, portal);
-        (await app.AuditEventsAsync(email)).ShouldContain(e => e.Action == PortalAuditActions.SignedIn && e.Detail!.StartsWith("Passkey"));
     }
 
     [Fact]
