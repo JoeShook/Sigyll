@@ -24,7 +24,7 @@ namespace Sigyll.ServiceDefaults;
 /// </summary>
 /// <remarks>
 /// Only changes made by the signed-in account to itself are recorded here (and a password reset by link, made
-/// signed out). An administrator changing someone else's account is recorded by the page that does it, with the
+/// signed out). An administrator changing someone else's account is recorded by what does it, with the
 /// administrator as the actor; Identity's own bookkeeping during sign-in (a passkey's signature counter) is not a
 /// change anyone made.
 /// </remarks>

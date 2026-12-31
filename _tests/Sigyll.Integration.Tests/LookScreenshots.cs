@@ -70,6 +70,7 @@ public class LookScreenshots
         ("portal-keys", "/admin/portal-keys"),
         ("safe-downloads", "/admin/safe-downloads"),
         ("account", "/Account/Manage"),
+        ("allow-app", "/connect/authorize?client_id=sigyll-status-app&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A53124%2Fcallback&scope=status.read%20offline_access&code_challenge=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU&code_challenge_method=S256&state=look"),
     ];
 
     // A page, and the button on it that opens the dialog to picture.
@@ -262,6 +263,18 @@ public class LookScreenshots
                         card.ShouldNotBeNull();
                         (last.X + last.Width).ShouldBeLessThanOrEqualTo(card.X + card.Width, $"{shape}-{theme}-{name}: Delete is outside its card at 1280");
                         await page.SetViewportSizeAsync(width, height);
+                    }
+                    if (name == "allow-app" && shape == "desktop" && theme == "light")
+                    {
+                        // The browser follows the answer to the app's own address: the page's policy lets it.
+                        using var receiver = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 53124);
+                        receiver.Start();
+                        var arrived = receiver.AcceptTcpClientAsync();
+                        await page.GetByRole(AriaRole.Button, new() { Name = "Allow", Exact = true }).ClickAsync(new() { NoWaitAfter = true });
+                        using var app = await arrived.WaitAsync(TimeSpan.FromSeconds(15));
+                        using var reader = new StreamReader(app.GetStream());
+                        (await reader.ReadLineAsync()).ShouldNotBeNull().ShouldStartWith("GET /callback?code=");
+                        continue;
                     }
                     if (name == "profile-check")
                     {
