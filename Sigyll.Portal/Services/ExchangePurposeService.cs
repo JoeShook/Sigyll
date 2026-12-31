@@ -129,6 +129,9 @@ public class ExchangePurposeService(
     {
         var normalized = ExchangePurposeSan.Normalize(code)
             ?? throw new ArgumentException($"'{code}' is not an exchange purpose code (e.g. T-TRTMNT).", nameof(code));
+        // The CA issues only for a code TEFCA lists, so an authorization for any other could never be used.
+        if (!ExchangePurposeSan.IsListed(normalized))
+            throw new ArgumentException($"'{normalized}' is not one of TEFCA's exchange purposes.", nameof(code));
         var org = await db.Organizations.FindAsync([organizationId], ct)
             ?? throw new InvalidOperationException($"Organization {organizationId} not found.");
 

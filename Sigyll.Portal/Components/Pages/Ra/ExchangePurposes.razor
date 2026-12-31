@@ -91,10 +91,21 @@ else
                 }
 
                 <FluentStack HorizontalGap="6" VerticalAlignment="VerticalAlignment.Bottom" Style="margin-top: .5rem;">
+                    @* Only the codes TEFCA lists, less the ones this organization already has: the CA issues for no other. *@
                     @* Value and ValueChanged, not @bind-Value: the first draw can't name a field held in a dictionary. *@
-                    <FluentTextInput Value="@_newCode.GetValueOrDefault(org.Id)" ValueChanged="@((string? code) => _newCode[org.Id] = code ?? "")"
-                                     Label="Authorize exchange purpose" Placeholder="T-TRTMNT" />
-                    <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="@(() => Authorize(org.Id))">Authorize</FluentButton>
+                    @if (NotYetAuthorized(org) is { Count: > 0 } offered)
+                    {
+                        <FluentSelect TOption="string" TValue="string" Items="@offered"
+                                      Value="@_newCode.GetValueOrDefault(org.Id)" ValueChanged="@((string? code) => _newCode[org.Id] = code ?? "")"
+                                      Label="Authorize exchange purpose" Placeholder="Choose a code" Style="flex: 1 1 9rem; min-width: 0; max-width: 16rem;"
+                                      data-testid="authorize-code" />
+                        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="@(() => Authorize(org.Id))"
+                                      Disabled="@(_busy || string.IsNullOrEmpty(_newCode.GetValueOrDefault(org.Id)))">Authorize</FluentButton>
+                    }
+                    else
+                    {
+                        <p class="panel-empty" data-testid="authorize-all">Authorized for every exchange purpose TEFCA lists.</p>
+                    }
                 </FluentStack>
 
                 <FluentStack HorizontalGap="6" VerticalAlignment="VerticalAlignment.Bottom" Style="margin-top: .75rem;">
@@ -171,14 +182,21 @@ else
             ?? "ra";
     }
 
+    /// <summary>The codes TEFCA lists that the organization is not authorized for yet, in order.</summary>
+    private static List<string> NotYetAuthorized(Organization org)
+    {
+        var has = AuthorizedCodes(org);
+        return [.. ExchangePurposeSan.ListedCodes.Where(code => !has.Contains(code)).Order(StringComparer.Ordinal)];
+    }
+
     private async Task Authorize(int orgId)
     {
         await Run(async () =>
         {
             var code = _newCode.GetValueOrDefault(orgId);
-            if (ExchangePurposeSan.Normalize(code) is null)
+            if (!ExchangePurposeSan.IsListed(ExchangePurposeSan.Normalize(code)))
             {
-                _message = $"'{code}' is not an exchange purpose code (e.g. T-TRTMNT).";
+                _message = "Choose one of TEFCA's exchange purposes.";
                 return;
             }
             var row = await ExchangePurposeService.AuthorizeAsync(orgId, code!, await Actor());
