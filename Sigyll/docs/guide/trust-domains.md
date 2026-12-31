@@ -77,9 +77,12 @@ The first framework is **TEFCA** (id `tefca`). Where it is adopted:
 - A recipe's wrong-on-purpose certificate keeps the purpose of the name sent, so it is held to the same rules
 - A certificate issued in a trust domain that follows TEFCA is also checked against the TEFCA certificate rules
   straight after issuance and the result is reported (never enforced), whatever its profile is called
+- A certificate's details show a **TEFCA Conformance** section, to run the same check again by hand, with or
+  without fetching its CRL and AIA addresses
 - Its one setting is the query parameter that can also carry a purpose, kept per trust domain
 
-Where TEFCA is not adopted, such a name is issued as written and nothing reads the code.
+Where TEFCA is not adopted, such a name is issued as written, nothing reads the code, and a certificate's details
+have no TEFCA Conformance section.
 
 What the portal shows and checks for exchange purposes is in
 [The portal for staff](portal-staff.md#exchange-purposes) and

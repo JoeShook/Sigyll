@@ -58,6 +58,30 @@ public class TefcaConformanceService
             new TefcaConformanceOptions { ReachabilityProbe = probeReachability ? _probe : null }, cancellationToken);
     }
 
+    /// <summary>
+    /// Whether the trust domain of the stored end-entity certificate <paramref name="issuedCertificateId"/> (the one
+    /// its issuing CA is in) follows TEFCA. Pages offer the check only where it does; false when it is not found.
+    /// </summary>
+    public async Task<bool> IsFollowedForAsync(int issuedCertificateId, CancellationToken cancellationToken = default)
+    {
+        await _operator.DemandAsync(Permission.View);
+
+        await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+        return await TrustDomainFollowingAsync(db, issuedCertificateId, cancellationToken) is not null;
+    }
+
+    /// <summary>The certificate's trust domain when it follows TEFCA, otherwise null.</summary>
+    private static async Task<int?> TrustDomainFollowingAsync(SigyllDbContext db, int issuedCertificateId, CancellationToken cancellationToken)
+    {
+        var trustDomainId = await db.IssuedCertificates.AsNoTracking()
+            .Where(c => c.Id == issuedCertificateId)
+            .Select(c => (int?)c.IssuingCaCertificate.TrustDomainId)
+            .FirstOrDefaultAsync(cancellationToken);
+        return trustDomainId is int id && await AdoptedFrameworks.TefcaOfTrustDomainAsync(db, id, cancellationToken) is not null
+            ? id
+            : null;
+    }
+
     /// <summary>The role a profile's certificate type implies: client, server, or unknown for no profile.</summary>
     public static TefcaCertificateRole RoleOf(CertificateType? type) => type switch
     {
@@ -74,11 +98,7 @@ public class TefcaConformanceService
     internal static async Task<IReadOnlyList<ConformanceCheckResult>?> CheckWhereFollowedAsync(
         SigyllDbContext db, int issuedCertificateId, CancellationToken cancellationToken = default)
     {
-        var trustDomainId = await db.IssuedCertificates.AsNoTracking()
-            .Where(c => c.Id == issuedCertificateId)
-            .Select(c => (int?)c.IssuingCaCertificate.TrustDomainId)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (trustDomainId is not int id || await AdoptedFrameworks.TefcaOfTrustDomainAsync(db, id, cancellationToken) is null)
+        if (await TrustDomainFollowingAsync(db, issuedCertificateId, cancellationToken) is null)
             return null;
 
         return await CheckAsync(db, issuedCertificateId, new TefcaConformanceOptions(), cancellationToken);
@@ -86,7 +106,8 @@ public class TefcaConformanceService
 
     /// <summary>
     /// Loads the end-entity certificate and its stored issuing chain (nearest first) and checks it, whatever its
-    /// trust domain follows: an operator may ask of any certificate. Returns null when the certificate is not found.
+    /// trust domain follows; the pages offer it only where <see cref="IsFollowedForAsync"/> says so. Returns null
+    /// when the certificate is not found.
     /// <see cref="TefcaConformanceOptions.ExchangePurposeQueryParameter"/> is taken from the certificate's trust
     /// domain, whatever <paramref name="options"/> says.
     /// </summary>
