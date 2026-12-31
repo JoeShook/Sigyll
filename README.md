@@ -137,7 +137,8 @@ dotnet run --project Sigyll.AppHost
 ```
 
 This starts:
-- **Vault** in dev mode (Docker container) with Transit engine and pre-configured signing keys
+- **Vault** (a persistent Docker container, for a development machine only) with the Transit engine; its unseal key and
+  root token are in a plain file on your machine ([where, and what that means](Sigyll/docs/guide/signing-keys.md#the-vault-the-apphost-runs))
 - **Sigyll** in a Linux container, with `Signing.Provider=vault-transit` and Vault connection injected via environment variables
 
 The Aspire dashboard provides observability for both services.

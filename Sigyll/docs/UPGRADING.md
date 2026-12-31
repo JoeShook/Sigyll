@@ -38,6 +38,11 @@ What changed for apps that call the portal's API is in the API's own
   rows, so an `INSERT` that names an `Id` is refused. The CA and the portal can be upgraded in either order
 - **Under the AppHost** nothing is needed: on the next start it makes the roles `sigyll_app` and `sigyll_portal_app`,
   with passwords Aspire makes and keeps in the AppHost's user secrets, and leaves the PostgreSQL container as it is
+- **The AppHost's Vault no longer has the root token `root-token`.** The next start revokes it; the container, its
+  data and its init file are reused as they are. To sign in to that Vault yourself, use the `rootToken` in
+  `%LOCALAPPDATA%\Sigyll\vault-vault-init.json`
+  ([The Vault the AppHost runs](guide/signing-keys.md#the-vault-the-apphost-runs)). An AppHost of an earlier version
+  running at the same time against the same Vault has to be restarted, and makes the old token again
 
 ## 1.86.1
 
