@@ -92,6 +92,27 @@ issues the certificate or asks for it ([AUDIT-READINESS.md](AUDIT-READINESS.md))
 | Admin | View, Operate, Administer | Configuration, trust domains, profiles, operators, destructive actions |
 | KeyCustodian | View, ExportKeys | Export private keys; Admin does **not** include this |
 
+**KeyCustodian takes two independent Admins.** Whoever sets an account's sign-in can sign in as it, so operator
+creation, role changes, password set and second-factor reset go through one service (`OperatorAccountService`), which
+keeps for each account the Admins behind its sign-in (`OperatorCredentialSetters`, by account id) and refuses to let
+one of them grant it KeyCustodian. An account that holds the role loses it, in the same database transaction, when an
+Admin sets its password or resets its second factor.
+
+- **A second Admin account is not a second Admin.** An Admin can make or take over another Admin account and act as
+  both, so the Admins behind the acting account are copied to the account it sets up, and a grant is refused when the
+  same Admin is behind the granting and the receiving side. The record keeps the ids of deleted Admins
+- **An Admin who held KeyCustodian at the time is not counted in that comparison** (they still can't grant it to an
+  account they set up): they had key export already. Without this nobody could ever grant it, as every account goes
+  back to the first operator. It leaves one thing to do by hand: when you take KeyCustodian from an Admin you no longer
+  trust, review the Admin accounts they created while they held it
+- **What it can't see.** Accounts set up before version 1.87.0 have no record of who did it. Two people who agree to
+  get around the rule can. So can someone with write access to the database or the deployment's configuration:
+  `Auth:KeyCustodianRecovery:Email` grants the role at start-up while nobody holds it (`KeyCustodianRecovery.cs`),
+  the way back when no independent Admin is left
+
+An install with one Admin has no such separation: the first operator holds both roles. What it can and can't do is in
+the [operator guide](guide/operators.md#an-install-with-one-admin).
+
 **Every service call checks the caller.** Each public method on a service that touches the CA database demands a
 permission, or carries an attribute stating why it needs none. A test (`ServiceBoundaryTests`) fails the build if
 a new method does neither, so a page or endpoint can't reach CA data by forgetting a check.
@@ -128,7 +149,7 @@ accounts.
 
 - **First sign-in on a new install.** When the database has no operators, start-up creates a *setup account* from
   `Auth:BootstrapAdmin:Email`/`Password`, like an HSM's default credential. It holds no roles and can reach one page,
-  `/Account/Setup`, where it creates the first operator (Admin and KeyCustodian: nobody grants roles to themselves).
+  `/Account/Setup`, where it creates the first operator (Admin and KeyCustodian: nobody grants roles to themselves, and KeyCustodian takes a second Admin).
   The setup account is then retired for good: its password no longer signs in, whatever its lockout, so it can stay
   in the deployment's secrets. Both steps are in the audit trail (`BootstrapSetup.cs`). Installs whose first admin
   was created before this keep that account as it is.
@@ -159,7 +180,8 @@ accounts.
   between browser sessions, and there is no "remember this machine". The portal holds everyone who signs in to it to
   the same two limits, with its own `Auth:Session` settings (`PortalSession.cs`).
 - **Admin recovery:** an Admin can unlock an account, or reset an operator's second factor when they lose it, which
-  signs them out; both are recorded in the audit trail. A role change also ends the operator's open sessions.
+  signs them out; both are recorded in the audit trail. A reset, or a password set by an Admin, also takes
+  KeyCustodian away until another Admin grants it. A role change also ends the operator's open sessions.
   Every session is checked against its account once a minute (`Auth:Session:AccountCheckInterval`), so these, a
   changed password and a removed account take effect within that long on every request, downloads included.
 

@@ -9,6 +9,23 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.87.0
+
+- The CA and the portal can be upgraded in either order. The CA has one database change, a new table, which must have
+  run before the new version starts, as Flyway does; the portal's database does not change
+- **KeyCustodian takes two Admins.** The Admin who created an account, set its password or reset its second factor
+  can't grant it KeyCustodian, and a new operator can't be created with it. See
+  [Operators and roles](guide/operators.md#keycustodian-takes-two-admins)
+- **Nothing changes for operators who hold KeyCustodian now**, until an Admin sets their password or resets their
+  second factor: they then lose it, and another Admin has to grant it again
+- Sigyll does not know who set up the accounts it already has, so for those any Admin but the operator themselves can
+  grant it. Check who is Admin and who is KeyCustodian on the Operators page after the upgrade
+- With one or two Admins, read [An install with one Admin](guide/operators.md#an-install-with-one-admin) before
+  resetting anyone's sign-in
+- **Start-up no longer gives KeyCustodian to the account in `Auth:BootstrapAdmin:Email`** when nobody holds it. A new
+  install's first operator still gets it at setup. Where nobody holds it and nobody can grant it, name an Admin in
+  `Auth:KeyCustodianRecovery:Email`, restart, and remove the setting
+
 ## 1.86.1
 
 - The CA and the portal can be upgraded in either order. Each has one database change, a new column on its accounts
