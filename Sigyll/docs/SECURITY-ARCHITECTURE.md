@@ -164,7 +164,9 @@ accounts.
   `Auth:BootstrapAdmin:Email`/`Password`, like an HSM's default credential. It holds no roles and can reach one page,
   `/Account/Setup`, where it creates the first operator (Admin and KeyCustodian: nobody grants roles to themselves, and KeyCustodian takes a second Admin).
   The setup account is then retired for good: its password no longer signs in, whatever its lockout, so it can stay
-  in the deployment's secrets. Both steps are in the audit trail (`BootstrapSetup.cs`). Installs whose first admin
+  in the deployment's secrets. Retiring it is one conditional update, made before the operator is and undone with it if
+  the operator is refused, so of two setup forms sent at the same moment one creates an operator and the other is told
+  setup is complete. Both steps are in the audit trail (`BootstrapSetup.cs`). Installs whose first admin
   was created before this keep that account as it is.
 - **A second factor is required.** Until an operator has an authenticator app or a passkey, every page sends them
   to set one up, and API calls are refused; they can't remove their last one (`OperatorMfa.cs`). Outside

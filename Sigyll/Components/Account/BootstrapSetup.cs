@@ -10,6 +10,7 @@
 
 using System.Security.Claims;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Sigyll.Common.Security;
 using Sigyll.Data;
 
@@ -48,14 +49,16 @@ public static class BootstrapSetup
     }
 
     /// <summary>
-    /// Creates the first operator (<see cref="FirstOperatorRoles"/>) and retires <paramref name="setupAccount"/>.
-    /// Refused unless the setup account is still pending.
+    /// Retires <paramref name="setupAccount"/> and creates the first operator (<see cref="FirstOperatorRoles"/>), both
+    /// or neither. Retiring it comes first and is one conditional update, so of two forms posted at the same moment one
+    /// creates an operator and the other is told that setup is done: PostgreSQL holds the second update until the first
+    /// form's transaction ends, and then it finds nothing pending. A form that is refused, or a crash, undoes the
+    /// update and leaves setup open.
     /// </summary>
+    /// <param name="db">The context <paramref name="users"/> stores accounts in.</param>
     public static async Task<(IdentityResult Result, SigyllUser? Operator)> CompleteAsync(
-        UserManager<SigyllUser> users, SigyllUser setupAccount, string email, string? displayName, string password)
+        UserManager<SigyllUser> users, SigyllAuthDbContext db, SigyllUser setupAccount, string email, string? displayName, string password)
     {
-        if (await StateAsync(users, setupAccount) != Pending)
-            return (Failed("Setup is already complete: this account has been retired."), null);
         if (string.Equals(email, setupAccount.Email, StringComparison.OrdinalIgnoreCase))
             return (Failed("Use a different email from the setup account's: the setup account is retired once this is done."), null);
 
@@ -66,27 +69,32 @@ public static class BootstrapSetup
             EmailConfirmed = true,
             DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(),
         };
-        var result = await users.CreateAsync(first, password);
-        if (!result.Succeeded)
-            return (result, null);
-        result = await users.AddToRolesAsync(first, FirstOperatorRoles);
-        if (!result.Succeeded)
+
+        // Left without a commit, the transaction is undone, whatever the reason.
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var claimed = await db.UserClaims
+            .Where(c => c.UserId == setupAccount.Id && c.ClaimType == ClaimType && c.ClaimValue == Pending)
+            .ExecuteUpdateAsync(set => set.SetProperty(c => c.ClaimValue, Retired));
+        if (claimed != 1)
+            return (Failed("Setup is already complete: this account has been retired."), null);
+
+        // The page read the account before the transaction began.
+        await db.Entry(setupAccount).ReloadAsync();
+        foreach (var step in new Func<Task<IdentityResult>>[]
         {
-            await users.DeleteAsync(first);
-            return (result, null);
+            () => users.CreateAsync(first, password),
+            () => users.AddToRolesAsync(first, FirstOperatorRoles),
+            () => users.SetLockoutEnabledAsync(setupAccount, true),
+            () => users.SetLockoutEndDateAsync(setupAccount, DateTimeOffset.MaxValue),
+            // Ends the setup account's session everywhere.
+            () => users.UpdateSecurityStampAsync(setupAccount),
+        })
+        {
+            if (await step() is { Succeeded: false } refused)
+                return (refused, null);
         }
-
-        await RetireAsync(users, setupAccount);
+        await transaction.CommitAsync();
         return (IdentityResult.Success, first);
-    }
-
-    private static async Task RetireAsync(UserManager<SigyllUser> users, SigyllUser setupAccount)
-    {
-        await users.ReplaceClaimAsync(setupAccount, new Claim(ClaimType, Pending), new Claim(ClaimType, Retired));
-        await users.SetLockoutEnabledAsync(setupAccount, true);
-        await users.SetLockoutEndDateAsync(setupAccount, DateTimeOffset.MaxValue);
-        // Ends the setup account's session everywhere.
-        await users.UpdateSecurityStampAsync(setupAccount);
     }
 
     private static IdentityResult Failed(string description) =>

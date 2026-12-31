@@ -9,6 +9,11 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.87.5
+
+- **Two setup forms sent at the same moment on a new install create one operator, not two.** Nothing to do. If an
+  install was set up by more than one person at once, look on the Operators page for a first operator nobody knows
+
 ## 1.87.4
 
 - The CA and the portal can be upgraded in either order; the database does not change. Before starting the new
