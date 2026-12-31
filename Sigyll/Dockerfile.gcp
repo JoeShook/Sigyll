@@ -19,14 +19,22 @@ RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
-# Install gcloud CLI.
+# Install gcloud CLI. The package source is trusted only when the downloaded signing key is exactly this one
+# (Google's "Artifact Registry Repository Signer"). When Google replaces the key the build stops here: check the new
+# fingerprint against Google's install page for the gcloud CLI before changing it.
+ARG GCLOUD_APT_KEY_FINGERPRINT=35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         curl gnupg apt-transport-https ca-certificates && \
     echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" \
       > /etc/apt/sources.list.d/google-cloud-sdk.list && \
-    curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg \
-      | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg && \
+    curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg -o /tmp/cloud.google.asc && \
+    found="$(gpg --show-keys --with-colons /tmp/cloud.google.asc | awk -F: '$1 == "pub" { want = 1 } $1 == "fpr" && want { print $10; want = 0 }')" && \
+    if [ "$found" != "$GCLOUD_APT_KEY_FINGERPRINT" ]; then \
+        echo "The Google Cloud apt key is not the expected one. Found: $found" >&2; exit 1; \
+    fi && \
+    gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg /tmp/cloud.google.asc && \
+    rm /tmp/cloud.google.asc && \
     apt-get update && \
     apt-get install -y --no-install-recommends google-cloud-cli && \
     apt-get clean && \
