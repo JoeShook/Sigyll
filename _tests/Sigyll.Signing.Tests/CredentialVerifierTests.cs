@@ -8,6 +8,8 @@
 // */
 #endregion
 
+using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Sigyll.Common.Data.Entities;
@@ -94,6 +96,48 @@ public class CredentialVerifierTests
         var result = await verifier.VerifyAsync("not.a.valid-jwt-because.too.many.segments");
 
         result.Valid.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Verify_RevokedCredential_SaysSo()
+    {
+        var jwt = await IssueOneAsync();
+        await using var db = _dbFactory.CreateDbContext();
+        var issued = await db.IssuedCredentials.SingleAsync();
+        await new CredentialIssuanceService(_dbFactory, TestOperators.Full, _signing, NullLogger<CredentialIssuanceService>.Instance)
+            .RevokeAsync(issued.Id);
+
+        var result = await new CredentialVerifier(_dbFactory, TestOperators.Full).VerifyAsync(jwt);
+
+        result.Valid.ShouldBeFalse();
+        result.Message.ShouldStartWith("Credential was revoked at ");
+    }
+
+    [Theory]
+    [InlineData("iss", "\"did:key:zSomeoneElse\"", "names the issuer 'did:key:zSomeoneElse'")]
+    [InlineData("iss", null, "names the issuer ''")]
+    [InlineData("nbf", "32503680000", "not valid before 3000-01-01")]
+    [InlineData("nbf", "\"soon\"", "could not be read")]
+    [InlineData("exp", "946684800", "expired at 2000-01-01")]
+    [InlineData("exp", "1e300", "could not be read")]
+    [InlineData("exp", null, null)]
+    [InlineData("nbf", "946684800.5", null)]
+    public async Task Verify_AWellSignedCredential_IsHeldToItsIssuerAndDates(string claim, string? value, string? problem)
+    {
+        var issued = await IssueOneAsync();
+        await using var db = _dbFactory.CreateDbContext();
+        var key = await db.DidDocuments.SelectMany(d => d.VerificationMethods).SingleAsync();
+        var (header, payload, _) = CredentialJwtBuilder.Decompose(issued);
+        var changed = JsonNode.Parse(payload)!.AsObject();
+        changed.Remove(claim);
+        if (value is not null)
+            changed[claim] = JsonNode.Parse(value);
+        var jwt = await CredentialJwtBuilder.BuildAsync(key, JsonNode.Parse(header)!.AsObject(), changed, _signing);
+
+        var result = await new CredentialVerifier(_dbFactory, TestOperators.Full).VerifyAsync(jwt);
+
+        result.Valid.ShouldBe(problem is null, result.Message);
+        result.Message.ShouldContain(problem ?? "Verified.");
     }
 
     private async Task<string> IssueOneAsync()

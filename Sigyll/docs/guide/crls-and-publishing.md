@@ -31,6 +31,8 @@ How revocation and scheduled CRL renewal are protected is in
   certificate in use names it; a copy button on each. An Admin edits the list (add, remove, change which are
   written, add the default layout); removing an address a certificate in use names asks first. Saving writes the
   CA certificate and current CRL at any new address Sigyll publishes to
+- A CA that never had addresses is given its first ones when someone who may operate it opens its page. Someone who
+  may only view is shown what they would be, and nothing is stored
 - Certificates in use that name another address than their CA writes now are listed on the
   [Profile check](certificate-profiles.md#profile-check) page
 

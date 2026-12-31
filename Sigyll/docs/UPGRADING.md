@@ -9,6 +9,14 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.85.1
+
+- The CA and the portal can be upgraded in either order; the database does not change
+- A portal request whose domain check passed more than 7 days ago and that was not issued yet has its name checked
+  again before it is issued
+- A host that resolves to an address from a documentation, benchmarking or other special-purpose range is refused like
+  a private one. Where a test network uses such addresses, list the host in `OutboundFetch:AllowedHosts`
+
 ## 1.85.0
 
 - **Upgrade the portal first.** The CA keeps with each certificate that the portal asked for it and which API

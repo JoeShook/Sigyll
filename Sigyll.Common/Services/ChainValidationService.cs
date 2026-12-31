@@ -300,8 +300,7 @@ public class ChainValidationService
                     link.SignatureValid = false;
                 }
 
-                var matchedRoot = trustedRoots.FirstOrDefault(ca =>
-                    ca.bcCert.SubjectDN.Equivalent(current.SubjectDN));
+                var matchedRoot = trustedRoots.FirstOrDefault(ca => IsSameAnchor(ca.bcCert, current));
                 if (matchedRoot.entity != null)
                 {
                     link.IsTrustAnchor = true;
@@ -548,8 +547,7 @@ public class ChainValidationService
                     link.SignatureValid = false;
                 }
 
-                var matchedRoot = bcCas.FirstOrDefault(ca =>
-                    ca.bcCert.SubjectDN.Equivalent(current.SubjectDN));
+                var matchedRoot = bcCas.FirstOrDefault(ca => IsSameAnchor(ca.bcCert, current));
                 if (matchedRoot.entity != null)
                 {
                     link.IsTrustAnchor = true;
@@ -630,6 +628,15 @@ public class ChainValidationService
             Warnings = MarkMixedPqcChain(chainLinks),
         };
     }
+
+    /// <summary>
+    /// Whether the root a chain ends in is the stored one: a trust anchor is a name and a key (RFC 5280 section 6.1.1),
+    /// and anyone can make a root with the name alone. A root signed again with the same key is still that anchor.
+    /// </summary>
+    private static bool IsSameAnchor(BcX509Certificate stored, BcX509Certificate root) =>
+        stored.SubjectDN.Equivalent(root.SubjectDN)
+        && stored.CertificateStructure.SubjectPublicKeyInfo.GetDerEncoded().AsSpan()
+            .SequenceEqual(root.CertificateStructure.SubjectPublicKeyInfo.GetDerEncoded());
 
     private async Task CheckCrlRevocationAsync(
         BcX509Certificate cert,

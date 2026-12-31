@@ -33,6 +33,8 @@ public static class AuditActions
     public const string VaultBackedUp = "vault.backed-up";
     public const string VaultUpdated = "vault.updated";
     public const string VaultSecretsRemoved = "vault.secrets-removed";
+    /// <summary>Where exports go: the Vault address and mount, a trust domain's namespace, or whether it may be backed up.</summary>
+    public const string VaultSettingsChanged = "vault.settings-changed";
     public const string RequestCreated = "request.created";
     public const string RequestFulfilled = "request.fulfilled";
     public const string RequestDeleted = "request.deleted";
@@ -85,7 +87,7 @@ public static class AuditActions
     [
         CertificateIssued, UntrustedCertificateMade, CertificateImported, CertificateRevoked, CertificatesRevokedByExchangePurpose, CertificateDeleted, CertificateArchived,
         CertificateMoved, CrlGenerated, CrlImported, CrlDeleted, KeyExported, TreeExported, TreeImported, VaultExported, VaultBackedUp, VaultUpdated,
-        VaultSecretsRemoved, RequestCreated, RequestFulfilled, RequestDeleted, TrustDomainDeleted, TrustDomainKeyPolicyChanged, TrustDomainExchangePurposesChanged, TrustDomainFrameworkAdopted, TrustDomainFrameworkSettingsChanged, TrustDomainFrameworkDropped, TrustDomainPqcPolicyChanged, TrustDomainOrderIssuerChanged, TrustDomainProfilesChanged, TrustDomainRecipesChanged,
+        VaultSecretsRemoved, VaultSettingsChanged, RequestCreated, RequestFulfilled, RequestDeleted, TrustDomainDeleted, TrustDomainKeyPolicyChanged, TrustDomainExchangePurposesChanged, TrustDomainFrameworkAdopted, TrustDomainFrameworkSettingsChanged, TrustDomainFrameworkDropped, TrustDomainPqcPolicyChanged, TrustDomainOrderIssuerChanged, TrustDomainProfilesChanged, TrustDomainRecipesChanged,
         RecipeCreated, RecipeChanged, RecipeDeleted, RecipeRun, OperatorCreated,
         OperatorDeleted, OperatorRolesChanged, OperatorPasswordSet, OperatorUnlocked, OperatorSecondFactorReset,
         OperatorSignedIn, OperatorSignInFailed, OperatorLockedOut, OperatorSignedOut, OperatorSecurityChanged,

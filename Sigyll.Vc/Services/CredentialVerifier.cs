@@ -22,7 +22,9 @@ namespace Sigyll.Vc.Services;
 
 /// <summary>
 /// Verifies a JWT-VC by resolving the issuer DID from the kid header, fetching the
-/// verification method's public key, and checking the EdDSA signature.
+/// verification method's public key, and checking the EdDSA signature, that the credential names that issuer, its
+/// dates, and whether this Sigyll issued it and revoked it since. The credential itself carries no status address,
+/// so only this Sigyll can tell that it was revoked.
 /// Phase A: only Ed25519 (did:key); future phases extend to other key algorithms / methods.
 /// </summary>
 public class CredentialVerifier
@@ -115,9 +117,8 @@ public class CredentialVerifier
         if (!ok)
             return new CredentialVerifyResult(false, "Signature did not verify.", headerJson, payloadJson);
 
-        var expiry = TryGetExp(payloadJson);
-        if (expiry.HasValue && DateTimeOffset.UtcNow > expiry.Value)
-            return new CredentialVerifyResult(false, $"Credential expired at {expiry.Value:O}", headerJson, payloadJson);
+        if (await ProblemWithContentAsync(db, doc.Id, issuerDid, payloadJson, ct) is { } problem)
+            return new CredentialVerifyResult(false, problem, headerJson, payloadJson);
 
         return new CredentialVerifyResult(true, "Verified.", headerJson, payloadJson);
     }
@@ -132,18 +133,59 @@ public class CredentialVerifier
         return decoded[2..];
     }
 
-    private static DateTimeOffset? TryGetExp(string payloadJson)
+    /// <summary>What is wrong with a credential whose signature is good, or null.</summary>
+    private static async Task<string?> ProblemWithContentAsync(
+        SigyllDbContext db, int issuerDocumentId, string issuerDid, string payloadJson, CancellationToken ct)
     {
+        JsonDocument payload;
         try
         {
-            using var doc = JsonDocument.Parse(payloadJson);
-            if (doc.RootElement.TryGetProperty("exp", out var expElem) &&
-                expElem.ValueKind == JsonValueKind.Number)
-            {
-                return DateTimeOffset.FromUnixTimeSeconds(expElem.GetInt64());
-            }
+            payload = JsonDocument.Parse(payloadJson);
         }
-        catch { /* ignore — treat as no exp */ }
-        return null;
+        catch (JsonException ex)
+        {
+            return $"Payload parse error: {ex.Message}";
+        }
+
+        using (payload)
+        {
+            var root = payload.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return "Payload is not a JSON object.";
+
+            // The key that signed belongs to the DID in the header; the credential must claim no other issuer.
+            if (Text(root, "iss") != issuerDid)
+                return $"The credential names the issuer '{Text(root, "iss")}', and was signed by {issuerDid}.";
+
+            if (!TryGetTime(root, "nbf", out var notBefore) || !TryGetTime(root, "exp", out var expiry))
+                return "The credential's dates (nbf, exp) could not be read.";
+            var now = DateTimeOffset.UtcNow;
+            if (now < notBefore)
+                return $"Credential is not valid before {notBefore:O}";
+            if (now > expiry)
+                return $"Credential expired at {expiry:O}";
+
+            var credentialId = Text(root, "jti");
+            var revoked = await db.IssuedCredentials.AsNoTracking()
+                .Where(c => c.IssuerDidDocumentId == issuerDocumentId && c.CredentialId == credentialId && c.Revoked)
+                .Select(c => new { c.RevokedAt }).FirstOrDefaultAsync(ct);
+            return revoked is null ? null : $"Credential was revoked at {revoked.RevokedAt:O}";
+        }
+
+        static string? Text(JsonElement root, string name) =>
+            root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    }
+
+    /// <summary>Reads an optional date (seconds since 1970). False when it is there and is no date; null when it is not there.</summary>
+    private static bool TryGetTime(JsonElement root, string name, out DateTimeOffset? time)
+    {
+        time = null;
+        if (!root.TryGetProperty(name, out var value))
+            return true;
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out var seconds)
+            || !(Math.Abs(seconds) <= DateTimeOffset.MaxValue.ToUnixTimeSeconds()))
+            return false;
+        time = DateTimeOffset.UnixEpoch.AddSeconds(Math.Max(seconds, DateTimeOffset.MinValue.ToUnixTimeSeconds()));
+        return true;
     }
 }

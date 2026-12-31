@@ -92,18 +92,24 @@ public class CaAddressService(
 {
     private readonly PublishedFiles _publishedFiles = publishedFiles ?? PublishedFiles.Unrestricted;
 
-    /// <summary>The CA's addresses; a CA that never had any is given its first ones here.</summary>
+    /// <summary>
+    /// The CA's addresses. A CA that never had any is given its first ones here when the operator may operate it;
+    /// someone who may only look is shown what those would be, and nothing is stored.
+    /// </summary>
     public async Task<CaAddressesView?> GetAsync(int caId, CancellationToken ct = default)
     {
-        await operatorContext.DemandAsync(Permission.View);
+        var identity = await operatorContext.DemandAsync(Permission.View);
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var ca = await db.CaCertificates.FindAsync([caId], ct);
         if (ca == null)
             return null;
 
-        await CaAddresses.EnsureFilledAsync(db, ca, ct);
+        if (identity.Has(Permission.Operate))
+            await CaAddresses.EnsureFilledAsync(db, ca, ct);
         var set = await CaAddresses.OfAsync(db, caId, ct);
+        if (set.Entries.Count == 0 && ca.AddressesSetAt == null)
+            set = new CaAddressSet(await CaAddresses.ProposeAsync(db, ca, ct));
         var sites = await db.TrustDomainBaseUrls.AsNoTracking()
             .Where(bu => bu.TrustDomainId == ca.TrustDomainId)
             .OrderBy(bu => bu.SortOrder).ThenBy(bu => bu.Id)

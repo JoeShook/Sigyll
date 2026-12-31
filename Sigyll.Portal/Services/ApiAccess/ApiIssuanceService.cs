@@ -285,8 +285,6 @@ public class ApiIssuanceService(
                 $"Profile '{profile.Name}' allows: {string.Join(", ", profile.AllowedKeys!)}. " +
                 "GET /api/v1/profiles lists each profile's keyAlgorithms.");
 
-        await ApiLimitCheck.DemandAsync(db, limits.Value, client, now, ct);
-
         var record = new ApiCertificate
         {
             ApiClientId = client.Id,
@@ -307,7 +305,7 @@ public class ApiIssuanceService(
         db.ApiCertificates.Add(record);
         try
         {
-            await db.SaveChangesAsync(ct);
+            await ApiLimitCheck.SaveWithinLimitsAsync(db, limits.Value, client, now, ct);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {

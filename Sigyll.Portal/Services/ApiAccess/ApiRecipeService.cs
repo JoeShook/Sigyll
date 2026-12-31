@@ -361,8 +361,6 @@ public class ApiRecipeService(
         if (nameRule.FirstRefused(sans.Select(s => (s.Type, s.Value))) is { } refused)
             throw new ApiProblemException(403, ApiNameRule.ProblemCode, "The client may not ask for that name.", nameRule.Refusal(refused));
 
-        await ApiLimitCheck.DemandAsync(db, limits.Value, client, now, ct);
-
         var run = new ApiRecipeRun
         {
             ApiClientId = client.Id,
@@ -381,7 +379,7 @@ public class ApiRecipeService(
         db.ApiRecipeRuns.Add(run);
         try
         {
-            await db.SaveChangesAsync(ct);
+            await ApiLimitCheck.SaveWithinLimitsAsync(db, limits.Value, client, now, ct);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {

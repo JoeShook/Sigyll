@@ -39,6 +39,26 @@ public class OutboundFetchTests
     [InlineData("127.0.0.1", false, false)]
     [InlineData("8.8.8.8", true, false)]
     [InlineData("2606:4700:4700::1111", true, false)]
+    [InlineData("192.0.0.8", true, true)]           // special-purpose ranges
+    [InlineData("192.0.2.1", true, true)]
+    [InlineData("198.19.0.1", true, true)]
+    [InlineData("198.51.100.1", true, true)]
+    [InlineData("203.0.113.1", true, true)]
+    [InlineData("192.0.1.1", true, false)]          // beside them
+    [InlineData("198.20.0.1", true, false)]
+    [InlineData("64:ff9b::a00:1", true, true)]      // NAT64 and 6to4 of 10.0.0.1
+    [InlineData("2002:a00:1::1", true, true)]
+    [InlineData("64:ff9b::a00:1", false, false)]
+    [InlineData("64:ff9b::a9fe:a9fe", false, true)] // of 169.254.169.254: always refused
+    [InlineData("2002:a9fe:a9fe::1", false, true)]
+    [InlineData("::169.254.169.254", false, true)]
+    [InlineData("64:ff9b::808:808", true, false)]   // of 8.8.8.8
+    [InlineData("2002:808:808::1", true, false)]
+    [InlineData("64:ff9b:1::1", true, true)]
+    [InlineData("2001:0:1::1", true, true)]
+    [InlineData("2001:db8::1", true, true)]
+    [InlineData("2001:4860:4860::8888", true, false)]
+    [InlineData("::", false, true)]
     public void Addresses_AreRefusedByCategory(string address, bool blockPrivate, bool refused) =>
         OutboundFetch.IsRefused(IPAddress.Parse(address), blockPrivate).ShouldBe(refused);
 

@@ -151,9 +151,11 @@ else
         _busy = true;
         try
         {
-            var result = await Workflow.ApproveAsync(id, await RaUserId(), Reason(id));
+            var me = await RaUserId();
+            var result = await Workflow.ApproveAsync(id, me, Reason(id));
             _message = result.Status switch
             {
+                not RequestStatus.PendingRaApproval when result.RaApproverId != me => DecidedByAnother(id),
                 RequestStatus.Issued => $"Request #{id} approved and issued (serial {result.SerialNumber}).",
                 RequestStatus.PendingRaApproval =>
                     $"Request #{id} was not approved. {(await ExchangePurposes.CheckRequestAsync(result)).Describe()} " +
@@ -170,12 +172,17 @@ else
         _busy = true;
         try
         {
-            await Workflow.RejectAsync(id, await RaUserId(), Reason(id));
-            _message = $"Request #{id} rejected.";
+            var me = await RaUserId();
+            var result = await Workflow.RejectAsync(id, me, Reason(id));
+            _message = result.Status == RequestStatus.Rejected && result.RaApproverId == me
+                ? $"Request #{id} rejected."
+                : DecidedByAnother(id);
             await Load();
         }
         finally { _busy = false; }
     }
+
+    private static string DecidedByAnother(int id) => $"Request #{id} was already decided. Nothing was changed.";
 
     private string Reason(int id) =>
         _reasons.TryGetValue(id, out var r) && !string.IsNullOrWhiteSpace(r) ? r : "(no reason given)";

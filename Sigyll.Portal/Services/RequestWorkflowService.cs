@@ -86,6 +86,11 @@ public class RequestWorkflowService(
         // Kept as the certificate will carry them, so every check and the RA read the same names.
         sans = [.. sans.Select(s => new ApiSanEntry { Type = s.Type, Value = s.Value?.Trim() ?? string.Empty })];
 
+        // A DNS name becomes the address the domain check fetches, and the CA refuses one that is no host name.
+        if (sans.Where(s => string.Equals(s.Type, "Dns", StringComparison.OrdinalIgnoreCase))
+                .Select(s => DomainValidationService.NameProblem(s.Value)).FirstOrDefault(p => p is not null) is { } badName)
+            throw new InvalidOperationException(badName);
+
         // Said now, to the person who can put it right, and not after a reviewer approved a request the CA refuses.
         if (WhatTefcaRefuses(trustDomain, profile, sans) is { } refused)
             throw new InvalidOperationException(refused);
@@ -157,32 +162,47 @@ public class RequestWorkflowService(
         return request;
     }
 
-    /// <summary>Verifies all http-01 challenges for an auto-issue request and, when all pass, issues.</summary>
-    public async Task<CertificateRequest> VerifyAndIssueAsync(int requestId, string actor, CancellationToken ct = default)
+    /// <summary>
+    /// Verifies all http-01 challenges for an auto-issue request and, when all pass, issues. Only the person who sent
+    /// the request can ask; to anyone else it is not there. Asked twice at once, it issues once.
+    /// </summary>
+    public async Task<CertificateRequest> VerifyAndIssueAsync(int requestId, string requesterId, CancellationToken ct = default)
     {
         var request = await LoadAsync(requestId, ct);
+        if (request.RequesterId != requesterId)
+            throw NotFound(requestId);
         if (request.Status is not (RequestStatus.PendingValidation or RequestStatus.Validated))
             return request;
 
-        foreach (var challenge in request.Challenges.Where(c => c.Status != DomainValidationStatus.Valid))
+        // A name proven a while ago may have another owner now, so it is proven again.
+        foreach (var challenge in request.Challenges.Where(c => !DomainValidationService.IsProven(c, DateTime.UtcNow)))
             await dv.VerifyAsync(challenge, ct);
         await db.SaveChangesAsync(ct);
 
         if (request.Challenges.Any(c => c.Status != DomainValidationStatus.Valid))
         {
-            AddEvent(request, actor, "ValidationPending", "One or more identifiers not yet validated.");
+            AddEvent(request, requesterId, "ValidationPending", "One or more identifiers not yet validated.");
             await db.SaveChangesAsync(ct);
             return request;
         }
 
-        request.Status = RequestStatus.Validated;
-        AddEvent(request, actor, "Validated", "All identifiers validated via http-01.");
+        var claimed = await db.CertificateRequests
+            .Where(r => r.Id == requestId && (r.Status == RequestStatus.PendingValidation || r.Status == RequestStatus.Validated))
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.Status, RequestStatus.Issuing), ct);
+        await RefreshAsync(request, ct);
+        if (claimed != 1)
+            return request;
+
+        AddEvent(request, requesterId, "Validated", "All identifiers validated via http-01.");
         var validated = request.Challenges.Select(c => c.Identifier).ToList();
-        await IssueAsync(request, validated, raApprovalRef: null, actor, ct);
+        await IssueAsync(request, validated, raApprovalRef: null, requesterId, ct);
         return request;
     }
 
-    /// <summary>RA approves a request and issues it (RA approval authorizes non-validated identifiers).</summary>
+    /// <summary>
+    /// RA approves a request and issues it (RA approval authorizes non-validated identifiers). A request someone
+    /// else decided first is left as they decided it, and returned.
+    /// </summary>
     public async Task<CertificateRequest> ApproveAsync(int requestId, string raUserId, string reason, CancellationToken ct = default)
     {
         var request = await LoadAsync(requestId, ct);
@@ -201,11 +221,19 @@ public class RequestWorkflowService(
             return request;
         }
 
-        request.RaApproverId = raUserId;
-        request.RaReason = reason;
-        request.RaDecisionAt = DateTime.UtcNow;
-        request.RaApprovalRef = $"ra:{raUserId}:{DateTime.UtcNow:O}";
-        request.Status = RequestStatus.Approved;
+        var decidedAt = DateTime.UtcNow;
+        var approvalRef = $"ra:{raUserId}:{decidedAt:O}";
+        var claimed = await db.CertificateRequests
+            .Where(r => r.Id == requestId && r.Status == RequestStatus.PendingRaApproval)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, RequestStatus.Approved)
+                .SetProperty(r => r.RaApproverId, raUserId)
+                .SetProperty(r => r.RaReason, reason)
+                .SetProperty(r => r.RaDecisionAt, decidedAt)
+                .SetProperty(r => r.RaApprovalRef, approvalRef), ct);
+        await RefreshAsync(request, ct);
+        if (claimed != 1)
+            return request;
         AddEvent(request, $"ra:{raUserId}", "Approved", reason);
 
         var validated = request.Challenges
@@ -216,20 +244,27 @@ public class RequestWorkflowService(
         return request;
     }
 
-    /// <summary>RA rejects a request.</summary>
+    /// <summary>RA rejects a request. One someone else decided first is left as they decided it, and returned.</summary>
     public async Task<CertificateRequest> RejectAsync(int requestId, string raUserId, string reason, CancellationToken ct = default)
     {
         var request = await LoadAsync(requestId, ct);
         if (request.Status != RequestStatus.PendingRaApproval)
             return request;
 
-        request.RaApproverId = raUserId;
-        request.RaReason = reason;
-        request.RaDecisionAt = DateTime.UtcNow;
-        request.Status = RequestStatus.Rejected;
-        request.FailureReason = reason;
+        var decidedAt = DateTime.UtcNow;
+        var claimed = await db.CertificateRequests
+            .Where(r => r.Id == requestId && r.Status == RequestStatus.PendingRaApproval)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.Status, RequestStatus.Rejected)
+                .SetProperty(r => r.RaApproverId, raUserId)
+                .SetProperty(r => r.RaReason, reason)
+                .SetProperty(r => r.RaDecisionAt, decidedAt)
+                .SetProperty(r => r.FailureReason, reason)
+                .SetProperty(r => r.UpdatedAt, decidedAt), ct);
+        await RefreshAsync(request, ct);
+        if (claimed != 1)
+            return request;
         AddEvent(request, $"ra:{raUserId}", "Rejected", reason);
-        request.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         return request;
     }
@@ -304,11 +339,27 @@ public class RequestWorkflowService(
         return orgIds.Count == 1 ? orgIds[0] : null;
     }
 
-    private async Task<CertificateRequest> LoadAsync(int requestId, CancellationToken ct) =>
-        await db.CertificateRequests
+    /// <summary>
+    /// The request as the database has it now. A page keeps one context for as long as it is open, and a query
+    /// alone would give back what that context read earlier.
+    /// </summary>
+    private async Task<CertificateRequest> LoadAsync(int requestId, CancellationToken ct)
+    {
+        var request = await db.CertificateRequests
             .Include(r => r.Challenges)
-            .FirstOrDefaultAsync(r => r.Id == requestId, ct)
-        ?? throw new InvalidOperationException($"Request {requestId} not found.");
+            .FirstOrDefaultAsync(r => r.Id == requestId, ct) ?? throw NotFound(requestId);
+        await RefreshAsync(request, ct);
+        return request;
+    }
+
+    private async Task RefreshAsync(CertificateRequest request, CancellationToken ct)
+    {
+        await db.Entry(request).ReloadAsync(ct);
+        foreach (var challenge in request.Challenges)
+            await db.Entry(challenge).ReloadAsync(ct);
+    }
+
+    private static InvalidOperationException NotFound(int requestId) => new($"Request {requestId} not found.");
 
     private static void AddEvent(CertificateRequest request, string actor, string type, string? detail) =>
         request.Events.Add(new RequestEvent { Actor = actor, EventType = type, Detail = detail });

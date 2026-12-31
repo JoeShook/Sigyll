@@ -57,3 +57,5 @@ the CA (Settings says so too).
 - Only for trust domains with full backup on, and not for certificates left out of it
 
 Every Vault export, backup, update and secret removal is in the [audit trail](audit-and-confirmation.md#audit-trail).
+So is every change to where exports go (`vault.settings-changed`): the address and mount, turning export on or off, a
+trust domain's namespace, also when a first export sets it, and its full backup switch.

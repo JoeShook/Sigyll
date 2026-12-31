@@ -187,16 +187,22 @@ public partial class VaultExportService
             settings = new VaultExportSettings();
             db.VaultExportSettings.Add(settings);
         }
+        var before = Describe(settings);
         settings.Enabled = enabled;
         settings.Address = address;
         settings.Mount = normalizedMount;
         settings.UpdatedAt = DateTime.UtcNow;
         settings.UpdatedBy = identity.Name;
+        if (Describe(settings) is var now && now != before)
+            AuditTrail.Add(db, identity, AuditActions.VaultSettingsChanged, detail: $"Export to Vault is now {now}. Before: {before}.");
         await db.SaveChangesAsync(ct);
 
         _logger.LogInformation("{Actor} set export to Vault {State}: {Address}, mount {Mount}",
             identity.Name, enabled ? "on" : "off", address, normalizedMount);
         return settings;
+
+        static string Describe(VaultExportSettings s) =>
+            $"{(s.Enabled ? "on" : "off")}, address {s.Address ?? "(none)"}, mount {s.Mount}";
     }
 
     public async Task<List<TrustDomainVaultSettings>> GetTrustDomainVaultSettingsAsync(CancellationToken ct = default)
@@ -221,6 +227,8 @@ public partial class VaultExportService
         if (trustDomain.VaultBackupEnabled == enabled) return;
 
         trustDomain.VaultBackupEnabled = enabled;
+        AuditTrail.Add(db, identity, AuditActions.VaultSettingsChanged, AuditTarget.Of(trustDomain),
+            $"Full backup to Vault turned {(enabled ? "on" : "off")}.");
         await db.SaveChangesAsync(ct);
         _logger.LogInformation("{Actor} turned full backup to Vault {State} for trust domain {TrustDomain}",
             identity.Name, enabled ? "on" : "off", trustDomain.Name);
@@ -242,6 +250,8 @@ public partial class VaultExportService
 
         _logger.LogInformation("{Actor} changed the Vault namespace of trust domain {TrustDomain} from {Old} to {New}",
             identity.Name, trustDomain.Name, trustDomain.VaultNamespace ?? "(none)", normalized ?? "(none)");
+        AuditTrail.Add(db, identity, AuditActions.VaultSettingsChanged, AuditTarget.Of(trustDomain),
+            $"Vault namespace changed from {trustDomain.VaultNamespace ?? "(none)"} to {normalized ?? "(none)"}.");
         trustDomain.VaultNamespace = normalized;
         await db.SaveChangesAsync(ct);
     }
@@ -305,7 +315,7 @@ public partial class VaultExportService
         var version = await _vault.MergeAsync(new Uri(settings.Address!), token.Trim(), settings.Mount, path, fields, ct: ct);
 
         if (settingNamespace)
-            await SaveFirstNamespaceAsync(db, plan.TrustDomainId, ns, identity.Name, ct);
+            await SaveFirstNamespaceAsync(db, plan.TrustDomainId, ns, identity, ct);
         await MarkExportedAsync(db, target, ct);
 
         _logger.LogInformation(
@@ -423,7 +433,7 @@ public partial class VaultExportService
         if (succeeded > 0)
         {
             if (settingNamespace)
-                await SaveFirstNamespaceAsync(db, plan.TrustDomainId, ns, identity.Name, ct);
+                await SaveFirstNamespaceAsync(db, plan.TrustDomainId, ns, identity, ct);
             foreach (var target in written.Concat(unchanged))
                 await MarkExportedAsync(db, target, ct);
             var trustDomain = await db.TrustDomains.FindAsync([plan.TrustDomainId], ct);
@@ -883,15 +893,17 @@ public partial class VaultExportService
     }
 
     /// <summary>Records the namespace the first export chose, once Vault has accepted a write to it.</summary>
-    private async Task SaveFirstNamespaceAsync(SigyllDbContext db, int trustDomainId, string ns, string actor, CancellationToken ct)
+    private async Task SaveFirstNamespaceAsync(SigyllDbContext db, int trustDomainId, string ns, OperatorIdentity identity, CancellationToken ct)
     {
         var trustDomain = await db.TrustDomains.FindAsync([trustDomainId], ct);
         if (trustDomain is not { VaultNamespace: null }) return;
 
         trustDomain.VaultNamespace = ns;
+        AuditTrail.Add(db, identity, AuditActions.VaultSettingsChanged, AuditTarget.Of(trustDomain),
+            $"Vault namespace set to {ns} by the first export.");
         await db.SaveChangesAsync(ct);
         _logger.LogInformation("{Actor} set the Vault namespace of trust domain {TrustDomain} to {Namespace}",
-            actor, trustDomain.Name, ns);
+            identity.Name, trustDomain.Name, ns);
     }
 
     private const string InvalidNamespaceMessage =

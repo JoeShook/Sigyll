@@ -23,6 +23,24 @@ public class DomainValidationService(IHttpClientFactory httpClientFactory, ILogg
 {
     public const string WellKnownPath = ".well-known/sigyll-challenge";
 
+    /// <summary>How long a passed check stands. After that the name is checked again before anything is issued for it.</summary>
+    public static readonly TimeSpan ProofLifetime = TimeSpan.FromDays(7);
+
+    /// <summary>Whether the challenge was passed, and recently enough to issue on.</summary>
+    public static bool IsProven(DomainValidationChallenge challenge, DateTime now) =>
+        challenge.Status == DomainValidationStatus.Valid && challenge.VerifiedAt is { } at && now - at < ProofLifetime;
+
+    /// <summary>
+    /// Why a DNS name cannot be asked for, or null: it must be a bare host name (a leading <c>*.</c> is allowed), with
+    /// no scheme, port or path, as the CA requires too.
+    /// </summary>
+    public static string? NameProblem(string name)
+    {
+        var host = name.StartsWith("*.", StringComparison.Ordinal) ? name[2..] : name;
+        return Uri.CheckHostName(host) == UriHostNameType.Dns ? null
+            : $"DNS name '{name}' is not a host name. Leave out the scheme, the port and the path.";
+    }
+
     /// <summary>Creates a pending challenge for one DNS identifier (caller persists it).</summary>
     public DomainValidationChallenge CreateChallenge(string identifier)
     {

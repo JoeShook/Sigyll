@@ -79,6 +79,12 @@ public class Asn1ParsingService
         ["1.3.132.0.35"] = "secp521r1 (P-521)",
     };
 
+    /// <summary>
+    /// How deep a structure is shown. Certificates and CRLs nest about a dozen levels; bytes that nest without end
+    /// would use up the stack, which ends the whole process. What lies deeper is shown as bytes.
+    /// </summary>
+    public const int MaxDepth = 64;
+
     public Asn1Node? Parse(byte[] derBytes)
     {
         try
@@ -124,6 +130,13 @@ public class Asn1ParsingService
             TagNumber = GetTagNumber(obj),
             IsConstructed = obj is Asn1Sequence or Asn1Set or Asn1TaggedObject
         };
+
+        if (depth >= MaxDepth && obj is Asn1Sequence or Asn1Set or Asn1TaggedObject or DerOctetString)
+        {
+            node.IsConstructed = false;
+            node.Value = "(nested too deeply to show)";
+            return node;
+        }
 
         switch (obj)
         {

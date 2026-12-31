@@ -3,8 +3,10 @@ name: "PKCS #11 relay client"
 # Publishes the relay's Windows client library (tools/pkcs11-relay) as a GitHub release, so a developer can
 # download it instead of needing the C++ build tools to build it. The release is named after
 # tools/pkcs11-relay/VERSION (pkcs11-relay-v<n>) and is published once: a version that already has a release is
-# left alone, so a given version is always the same file. Anyone can check the file came from this workflow:
-#   gh attestation verify sigyll-pkcs11-relay-win-x64.dll --repo <owner>/Sigyll
+# left alone, so a given version is always the same file. Only main publishes: get-client.ps1 refuses a library built
+# from another branch, and a version published from one could not be published again. Anyone can check the file came
+# from this workflow:
+#   gh attestation verify sigyll-pkcs11-relay-win-x64.dll --repo <owner>/Sigyll --source-ref refs/heads/main
 on:
   push:
     branches: [main]
@@ -23,6 +25,7 @@ env:
 jobs:
   windows:
     name: Windows client library
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     permissions:
       contents: write       # create the release

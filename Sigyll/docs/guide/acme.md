@@ -67,8 +67,10 @@ is not built yet.
 - Plain HTTP on port 80 only, no proxy, at most 2 redirects that must each be plain HTTP on port 80 to a DNS name,
   10 seconds per request, 2 KB of response
 - Connects only to public addresses, checked on the address actually connected to: loopback, private,
-  carrier-grade NAT, link-local, multicast and unspecified addresses are refused.
+  carrier-grade NAT, documentation and other special-purpose, link-local, multicast and unspecified addresses are
+  refused. An IPv6 address that stands for an IPv4 one (NAT64, 6to4) is judged by that IPv4 address.
   `Acme:Http01:AllowPrivateAddresses` allows loopback and private ones for tests and development
+- The client is told the same for a name that does not resolve and for one that resolves to a refused address
 
 ## Not yet
 

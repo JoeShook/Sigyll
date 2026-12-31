@@ -21,7 +21,7 @@ namespace Sigyll.ServiceDefaults;
 /// </summary>
 public sealed class OutboundFetchOptions
 {
-    /// <summary>Refuse private, loopback and carrier-grade NAT addresses unless the host is in <see cref="AllowedHosts"/>.</summary>
+    /// <summary>Refuse private, loopback, carrier-grade NAT and other special-purpose addresses unless the host is in <see cref="AllowedHosts"/>.</summary>
     public bool BlockPrivateAddresses { get; set; } = true;
 
     /// <summary>Host names that may resolve to private or loopback addresses: an exact name, or ".example.com" for its subdomains.</summary>
@@ -41,7 +41,7 @@ public sealed class OutboundFetchBlockedException(string message) : Exception(me
 /// HTTP clients for untrusted URLs. The address check runs when each connection is made, after DNS resolution and
 /// for every redirect, so a host can't pass the check and then resolve somewhere else. Link-local addresses (cloud
 /// metadata services), multicast and unspecified addresses are always refused; allow-listing a host can't override
-/// that.
+/// that. An IPv6 address that stands for an IPv4 one (NAT64, 6to4) is judged by the IPv4 address it leads to.
 /// </summary>
 public static class OutboundFetch
 {
@@ -103,6 +103,7 @@ public static class OutboundFetch
     public static bool IsRefused(IPAddress address, bool blockPrivate)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        else if (EmbeddedIPv4(address) is { } reached) address = reached;
 
         if (address.AddressFamily == AddressFamily.InterNetwork)
         {
@@ -113,12 +114,45 @@ public static class OutboundFetch
             return b[0] == 10 || b[0] == 127                                // private, loopback
                 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)                // private
                 || (b[0] == 192 && b[1] == 168)                             // private
-                || (b[0] == 100 && b[1] >= 64 && b[1] <= 127);              // carrier-grade NAT
+                || (b[0] == 100 && b[1] >= 64 && b[1] <= 127)               // carrier-grade NAT
+                || (b[0] == 192 && b[1] == 0 && b[2] is 0 or 2)             // protocol assignments, documentation
+                || (b[0] == 192 && b[1] == 88 && b[2] == 99)                // former 6to4 relays
+                || (b[0] == 198 && b[1] is 18 or 19)                        // benchmarking
+                || (b[0] == 198 && b[1] == 51 && b[2] == 100)               // documentation
+                || (b[0] == 203 && b[1] == 0 && b[2] == 113);               // documentation
         }
 
         if (address.IsIPv6LinkLocal || address.IsIPv6Multicast || address.Equals(IPAddress.IPv6None)
             || address.Equals(IPAddress.IPv6Any)) return true;
         if (!blockPrivate) return false;
-        return IPAddress.IsLoopback(address) || address.IsIPv6SiteLocal || address.IsIPv6UniqueLocal;
+        return IPAddress.IsLoopback(address) || address.IsIPv6SiteLocal || address.IsIPv6UniqueLocal
+            || SpecialPurposeIPv6.Any(network => network.Contains(address));
+    }
+
+    /// <summary>IPv6 ranges with no public host in them (IANA special-purpose registry).</summary>
+    private static readonly IPNetwork[] SpecialPurposeIPv6 =
+    [
+        IPNetwork.Parse("64:ff9b:1::/48"),   // NAT64 inside one network
+        IPNetwork.Parse("100::/64"),         // discard only
+        IPNetwork.Parse("2001::/23"),        // protocol assignments, Teredo among them
+        IPNetwork.Parse("2001:db8::/32"),    // documentation
+        IPNetwork.Parse("3fff::/20"),        // documentation
+        IPNetwork.Parse("5f00::/16"),        // segment routing
+    ];
+
+    private static readonly IPNetwork Nat64 = IPNetwork.Parse("64:ff9b::/96");
+    private static readonly IPNetwork SixToFour = IPNetwork.Parse("2002::/16");
+    private static readonly IPNetwork IPv4Compatible = IPNetwork.Parse("::/96");
+
+    /// <summary>The IPv4 address a connection to this IPv6 address ends up at, or null for an ordinary one.</summary>
+    private static IPAddress? EmbeddedIPv4(IPAddress address)
+    {
+        if (address.AddressFamily != AddressFamily.InterNetworkV6) return null;
+        var b = address.GetAddressBytes();
+        if (Nat64.Contains(address)) return new IPAddress(b.AsSpan(12, 4));
+        if (SixToFour.Contains(address)) return new IPAddress(b.AsSpan(2, 4));
+        // "::" and "::1" are in this range too, and are what they say.
+        return IPv4Compatible.Contains(address) && !address.Equals(IPAddress.IPv6Any) && !IPAddress.IsLoopback(address)
+            ? new IPAddress(b.AsSpan(12, 4)) : null;
     }
 }

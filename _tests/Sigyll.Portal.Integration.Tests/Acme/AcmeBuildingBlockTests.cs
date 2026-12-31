@@ -159,6 +159,20 @@ public class AcmeBuildingBlockTests
         result.Detail!.ShouldContain("does not resolve to a public address");
     }
 
+    [Fact]
+    public async Task ANameThatDoesNotResolve_IsAnsweredLikeOneOnThisNetwork()
+    {
+        using var handler = AcmeHttp01Validator.CreateHandler(new AcmeOptions.Http01Options { TimeoutSeconds = 5 });
+        var validator = Validator(handler);
+
+        var onThisNetwork = await validator.ValidateAsync("localhost", "tok", "tok.thumb");
+        // ".invalid" never resolves (RFC 6761).
+        var unknown = await validator.ValidateAsync("nowhere.invalid", "tok", "tok.thumb");
+
+        unknown.ErrorType.ShouldBe(onThisNetwork.ErrorType);
+        unknown.Detail!.Replace("nowhere.invalid", "localhost").ShouldBe(onThisNetwork.Detail);
+    }
+
     [Theory]
     [InlineData("10.1.2.3")]
     [InlineData("172.16.0.1")]

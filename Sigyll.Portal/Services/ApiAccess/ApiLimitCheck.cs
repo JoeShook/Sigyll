@@ -21,8 +21,26 @@ namespace Sigyll.Portal.Services.ApiAccess;
 /// </summary>
 internal static class ApiLimitCheck
 {
-    /// <summary>Throws the <c>rate-limited</c> problem when the client is at one of the limits that hold for it.</summary>
-    public static async Task DemandAsync(
+    /// <summary>The first half of the advisory lock this takes; the second is the client's row id.</summary>
+    private const int LockClass = 0x4C494D54;
+
+    /// <summary>
+    /// Saves the record of a request, added to <paramref name="db"/> and not yet saved, if the client is under its
+    /// limits; throws the <c>rate-limited</c> problem and saves nothing when it is at one. One client's requests take
+    /// turns here, on every instance of the portal, so each counts the ones before it.
+    /// </summary>
+    public static async Task SaveWithinLimitsAsync(
+        PortalDbContext db, ApiIssuanceLimits defaults, ApiClient client, DateTime now, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        // Held until the transaction ends, which is before the CA is asked for anything.
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({LockClass}, {client.Id})", ct);
+        await DemandAsync(db, defaults, client, now, ct);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    private static async Task DemandAsync(
         PortalDbContext db, ApiIssuanceLimits defaults, ApiClient client, DateTime now, CancellationToken ct)
     {
         var limits = EffectiveApiLimits.Of(defaults, client);

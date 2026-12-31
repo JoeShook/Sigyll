@@ -154,8 +154,6 @@ public class ApiRenewalService(
         if (nameRule.FirstRefused(sans.Select(s => (s.Type, s.Value))) is { } refused)
             throw new ApiProblemException(403, ApiNameRule.ProblemCode, "The client may no longer ask for this certificate's names.", nameRule.Refusal(refused));
 
-        await ApiLimitCheck.DemandAsync(db, limits.Value, client, now, ct);
-
         var record = new ApiCertificate
         {
             ApiClientId = client.Id,
@@ -181,7 +179,7 @@ public class ApiRenewalService(
         db.ApiCertificates.Add(record);
         try
         {
-            await db.SaveChangesAsync(ct);
+            await ApiLimitCheck.SaveWithinLimitsAsync(db, limits.Value, client, now, ct);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
