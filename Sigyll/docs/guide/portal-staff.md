@@ -12,7 +12,8 @@ mail. Other staff pages have guide pages of their own: [sign-in](portal-sign-in.
   and takes a role away
 - An admin can't take their own PortalAdmin role, and the last PortalAdmin can't be removed
 - A change ends the account's open sessions within a minute (the sign-in is checked against the account every
-  minute), so the next sign-in carries the new roles; staff must then set up a passkey or an authenticator app
+  minute), so the next sign-in carries the new roles; staff must then set up a passkey or an authenticator app.
+  Sign-in codes by email are turned off for an account given a role
 - Audit actions `staff.role-granted` and `staff.role-removed`
 - The first PortalAdmin comes from `Auth:BootstrapAdmin` at first start
 

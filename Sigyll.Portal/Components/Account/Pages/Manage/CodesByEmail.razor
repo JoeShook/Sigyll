@@ -105,7 +105,7 @@ else
     private async Task OnSendAsync()
     {
         if (user is null || !canTurnOn) return;
-        message = EmailCodes.Describe(await EmailCodeService.SendAsync(user));
+        message = EmailCodes.Describe(await EmailCodeService.SendToTurnOnAsync(user));
     }
 
     private async Task OnTurnOnAsync()

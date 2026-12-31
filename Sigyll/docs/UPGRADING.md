@@ -9,6 +9,20 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.87.1
+
+- The CA and the portal can be upgraded in either order; the database does not change
+- **Operators confirm it's them before changing their own second factors** (passkeys, authenticator app, recovery
+  codes), with a factor they already have. A recovery code signs in but does not confirm, so an operator who has
+  lost their phone or passkey needs another Admin to reset their second factor. Have at least two Admins
+- The CA does not start when `Auth:Session:AccountCheckInterval` is negative or longer than half of
+  `Auth:Session:IdleTimeout`. The defaults, one minute and 30 minutes, are fine
+- **Portal staff can't sign in with a code by email.** Someone given a staff role from now on has it turned off with
+  the role. Staff who still have it on from before can't use the portal's own sign-in: a portal admin takes the role
+  away and gives it again on the Staff page, and their next sign-in asks for an authenticator app or a passkey. If
+  that is the only portal admin, they set up an authenticator app or a passkey before the upgrade. Sign-in through a
+  sign-in provider is not affected
+
 ## 1.86.1
 
 - The CA and the portal can be upgraded in either order. Each has one database change, a new column on its accounts

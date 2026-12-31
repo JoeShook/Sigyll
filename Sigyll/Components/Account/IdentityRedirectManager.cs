@@ -42,6 +42,9 @@ internal sealed class IdentityRedirectManager(NavigationManager navigationManage
         RedirectTo(uri);
     }
 
+    /// <summary>To the page that confirms it's the operator, to come back to <paramref name="returnPath"/>.</summary>
+    public void RedirectToConfirm(string returnPath) => RedirectTo(Sigyll.Common.Security.RecentVerification.ConfirmUrl(returnPath));
+
     private string CurrentPath => navigationManager.ToAbsoluteUri(navigationManager.Uri).GetLeftPart(UriPartial.Path);
 
     public void RedirectToCurrentPage() => RedirectTo(CurrentPath);

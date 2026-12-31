@@ -8,6 +8,7 @@
 // */
 #endregion
 
+using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
 using Sigyll.Tests;
 
@@ -30,6 +31,9 @@ public class SecurityChangeFlowTests(SigyllApp app)
         });
         await Browser.SubmitAsync(browser, twoFactor.PathAndQuery, "login-with-2fa",
             new Dictionary<string, string> { ["Input.TwoFactorCode"] = Totp.Code(key!) });
+
+        await Browser.SubmitAsync(browser, RecentVerification.ConfirmUrl("/Account/Manage"), "confirm",
+            new Dictionary<string, string> { ["Input.Code"] = Totp.Code(key!) });
 
         var codes = await Browser.SubmitAsync(browser, "/Account/Manage/GenerateRecoveryCodes", "generate-recovery-codes",
             new Dictionary<string, string>());

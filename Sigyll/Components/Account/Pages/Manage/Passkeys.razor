@@ -8,6 +8,7 @@
 @inject UserManager<SigyllUser> UserManager
 @inject SignInManager<SigyllUser> SignInManager
 @inject OperatorSignIn OperatorSignIn
+@inject OperatorConfirmation Confirmation
 @inject IdentityRedirectManager RedirectManager
 @inject IConfiguration Configuration
 @inject IWebHostEnvironment Environment
@@ -55,6 +56,10 @@ else
     {
         <p class="text-danger">You have reached the maximum number of allowed passkeys. Please delete one before adding a new one.</p>
     }
+    else if (mustConfirm)
+    {
+        <button type="submit" class="btn btn-primary">Add a new passkey</button>
+    }
     else
     {
         <PasskeySubmit Operation="PasskeyOperation.Create" Name="Input" class="btn btn-primary">Add a new passkey</PasskeySubmit>
@@ -67,6 +72,7 @@ else
 
     private SigyllUser? user;
     private IList<UserPasskeyInfo>? currentPasskeys;
+    private bool mustConfirm;
 
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
@@ -91,6 +97,7 @@ else
             return;
         }
         currentPasskeys = await UserManager.GetPasskeysAsync(user);
+        mustConfirm = await Confirmation.NeededToChangeFactorsAsync(HttpContext, user);
     }
 
     private async Task AddPasskey()
@@ -98,6 +105,12 @@ else
         if (user is null)
         {
             RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        if (mustConfirm)
+        {
+            RedirectManager.RedirectToConfirm("/Account/Manage/Passkeys");
             return;
         }
 
@@ -164,6 +177,12 @@ else
         if (user is null)
         {
             RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        if (mustConfirm)
+        {
+            RedirectManager.RedirectToConfirm("/Account/Manage/Passkeys");
             return;
         }
 

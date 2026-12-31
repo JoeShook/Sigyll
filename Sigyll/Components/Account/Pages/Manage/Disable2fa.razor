@@ -4,6 +4,7 @@
 @using Sigyll.Data
 
 @inject UserManager<SigyllUser> UserManager
+@inject OperatorConfirmation Confirmation
 @inject IdentityRedirectManager RedirectManager
 @inject ILogger<Disable2fa> Logger
 @inject IConfiguration Configuration
@@ -34,6 +35,7 @@
 
 @code {
     private SigyllUser? user;
+    private bool mustConfirm;
 
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
@@ -44,6 +46,15 @@
         if (user is null)
         {
             RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        mustConfirm = await Confirmation.NeededToChangeFactorsAsync(HttpContext, user);
+        if (mustConfirm)
+        {
+            // A posted form is answered by its handler.
+            if (HttpMethods.IsGet(HttpContext.Request.Method))
+                RedirectManager.RedirectToConfirm("/Account/Manage/Disable2fa");
             return;
         }
 
@@ -60,6 +71,11 @@
             RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
             return;
         }
+        if (mustConfirm)
+        {
+            RedirectManager.RedirectToConfirm("/Account/Manage/Disable2fa");
+            return;
+        }
 
         if (OperatorMfa.IsRequired(Configuration, Environment) && !await OperatorMfa.CanTurnOffAuthenticatorAsync(UserManager, user))
         {
@@ -71,6 +87,7 @@
         }
 
         await OperatorMfa.TurnOffAuthenticatorAsync(UserManager, user);
+        await Confirmation.KeepSessionAsync(HttpContext, user);
 
         var userId = await UserManager.GetUserIdAsync(user);
         Logger.LogInformation("User with ID '{UserId}' has disabled 2fa.", userId);

@@ -36,5 +36,11 @@ Each guide page names the audit actions of its own subject, such as `trust-domai
 - An authenticator code is accepted once, wherever it is used: the code that signed the operator in can't also
   confirm it's them. A used code is refused like a wrong one; the app shows the next within 30 seconds
 - Every attempt is in the audit trail (`operator.verified`), and wrong codes count towards lockout
+- Changing your own second factors needs it too: adding or removing a passkey, setting up, resetting or turning off
+  the authenticator app, and making new recovery codes. An operator who has no second factor yet sets up the first
+  one without it
+- A recovery code signs an operator in but does not confirm it's them. An operator who has lost the passkey or
+  authenticator app they confirm with asks another Admin to reset their second factor on the Operators page
+- The authenticator app's key is shown only while the app is being set up. To move to another phone, reset it
 - A page with no prompt falls back to the confirm page (`/Account/Confirm`), which returns to where the operator
   was

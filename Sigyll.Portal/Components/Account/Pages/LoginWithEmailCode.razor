@@ -51,6 +51,7 @@
 @code {
     private string? message;
     private PortalUser user = default!;
+    private bool refused;
 
     [SupplyParameterFromForm(FormName = "login-with-email-code")]
     private InputModel Input { get; set; } = default!;
@@ -73,12 +74,37 @@
         user = await SignInManager.GetTwoFactorAuthenticationUserAsync() ??
             throw new InvalidOperationException("Unable to load two-factor authentication user.");
 
+        // Whoever comes here by hand finishes with the factor the account has. An emailed code is only for an account
+        // that turned them on, and never for staff.
+        refused = !await EmailCodes.MaySignInAsync(UserManager, user);
+        if (refused)
+        {
+            // A posted form is answered by its handler.
+            if (HttpMethods.IsGet(HttpContext.Request.Method))
+                await RedirectToOwnFactorAsync();
+            return;
+        }
+
         if (HttpMethods.IsGet(HttpContext.Request.Method) && Enum.TryParse<EmailCodeSend>(Sent, out var sent))
             message = EmailCodes.Describe(sent);
     }
 
+    private async Task RedirectToOwnFactorAsync()
+    {
+        if (await StaffMfa.HasAuthenticatorAsync(UserManager, user))
+            RedirectManager.RedirectTo("Account/LoginWith2fa", new() { ["returnUrl"] = ReturnUrl });
+        else
+            RedirectManager.RedirectTo("Account/Login");
+    }
+
     private async Task OnValidSubmitAsync()
     {
+        if (refused)
+        {
+            await RedirectToOwnFactorAsync();
+            return;
+        }
+
         var code = Input.Code!.Replace(" ", string.Empty).Replace("-", string.Empty);
         var result = await SignInManager.TwoFactorSignInAsync(EmailCodes.Provider, code, isPersistent: false, Input.RememberMachine);
         var userId = await UserManager.GetUserIdAsync(user);
@@ -102,6 +128,11 @@
 
     private async Task OnResendAsync()
     {
+        if (refused)
+        {
+            await RedirectToOwnFactorAsync();
+            return;
+        }
         message = EmailCodes.Describe(await EmailCodeService.SendAsync(user));
     }
 

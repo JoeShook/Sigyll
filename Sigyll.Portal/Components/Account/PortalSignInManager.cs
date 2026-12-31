@@ -106,6 +106,23 @@ public sealed class PortalSignInManager(
         return await base.PreSignInCheck(user);
     }
 
+    /// <summary>
+    /// An emailed code finishes a sign-in only for an account that uses them (<see cref="EmailCodes.MaySignInAsync"/>):
+    /// Identity itself takes a code from any provider for any account, whichever factor the account set up.
+    /// </summary>
+    public override async Task<SignInResult> TwoFactorSignInAsync(string provider, string code, bool isPersistent, bool rememberClient)
+    {
+        if (provider == EmailCodes.Provider
+            && await GetTwoFactorAuthenticationUserAsync() is { } user
+            && !await EmailCodes.MaySignInAsync(UserManager, user))
+        {
+            await RecordAsync(SignInEvent.SignInFailed, await UserManager.GetUserNameAsync(user),
+                From("Emailed code refused: this account doesn't sign in with one"), false);
+            return SignInResult.NotAllowed;
+        }
+        return await base.TwoFactorSignInAsync(provider, code, isPersistent, rememberClient);
+    }
+
     public override async Task<SignInResult> PasskeySignInAsync(string credentialJson)
     {
         _refusedHere = false;

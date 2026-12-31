@@ -4,7 +4,7 @@
 @using Sigyll.Data
 
 @inject UserManager<SigyllUser> UserManager
-@inject SignInManager<SigyllUser> SignInManager
+@inject OperatorConfirmation Confirmation
 @inject IdentityRedirectManager RedirectManager
 @inject ILogger<ResetAuthenticator> Logger
 
@@ -34,12 +34,33 @@
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
 
-    private async Task OnSubmitAsync()
+    private SigyllUser? user;
+    private bool mustConfirm;
+
+    protected override async Task OnInitializedAsync()
     {
-        var user = await UserManager.GetUserAsync(HttpContext.User);
+        user = await UserManager.GetUserAsync(HttpContext.User);
         if (user is null)
         {
             RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        mustConfirm = await Confirmation.NeededToChangeFactorsAsync(HttpContext, user);
+        if (mustConfirm && HttpMethods.IsGet(HttpContext.Request.Method))   // a posted form is answered by its handler
+            RedirectManager.RedirectToConfirm("/Account/Manage/ResetAuthenticator");
+    }
+
+    private async Task OnSubmitAsync()
+    {
+        if (user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+        if (mustConfirm)
+        {
+            RedirectManager.RedirectToConfirm("/Account/Manage/ResetAuthenticator");
             return;
         }
 
@@ -48,7 +69,7 @@
         var userId = await UserManager.GetUserIdAsync(user);
         Logger.LogInformation("User with ID '{UserId}' has reset their authentication app key.", userId);
 
-        await SignInManager.RefreshSignInAsync(user);
+        await Confirmation.KeepSessionAsync(HttpContext, user);
 
         RedirectManager.RedirectToWithStatus(
             "Account/Manage/EnableAuthenticator",

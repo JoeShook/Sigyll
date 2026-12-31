@@ -153,6 +153,12 @@ accounts.
   with `KeyActionConfirmation`, `ConfirmInPlaceEndpoints` and `ConfirmationTickets` (`Sigyll`); a confirmation is
   recorded against its one-time ticket in the `OperatorConfirmations` table
   ([the operator's side](guide/audit-and-confirmation.md#confirm-its-you)).
+- **Confirm before changing a second factor.** An operator who has a second factor confirms the same way before
+  adding or removing a passkey, setting up or resetting the authenticator app, turning it off, or making new recovery
+  codes. The pages check it, and so does the endpoint that starts a passkey's registration
+  (`OperatorConfirmation.NeededToChangeFactorsAsync`), so a stolen session can't add a factor of its own and confirm
+  with that. An operator with none yet sets up the first one without it. The authenticator's key is shown only until
+  the app is turned on. The portal has no such check for its own accounts.
 - **Lockout:** five failed passwords or codes in a row lock the account for 15 minutes.
 - **Session limits:** a session ends after 30 minutes without activity and 8 hours after sign-in, however active
   (`Auth:Session`). The server enforces both, for requests and for open interactive pages; nothing is remembered
@@ -161,7 +167,14 @@ accounts.
 - **Admin recovery:** an Admin can unlock an account, or reset an operator's second factor when they lose it, which
   signs them out; both are recorded in the audit trail. A role change also ends the operator's open sessions.
   Every session is checked against its account once a minute (`Auth:Session:AccountCheckInterval`), so these, a
-  changed password and a removed account take effect within that long on every request, downloads included.
+  changed password and a removed account take effect within that long on every request, downloads included. Sigyll
+  does not start with an interval longer than half the idle timeout, which would never come round. An open page is
+  checked as it opens and then as often (at least once a minute), its roles as well as its security stamp
+  (`IdentityRevalidatingAuthenticationStateProvider.cs`). While a second factor is required, a request whose account
+  is gone is signed out at once (`OperatorMfa.cs`).
+- **A code by email is a requester's factor only.** On the portal's own sign-in, a code is mailed at sign-in, and
+  accepted, only for an account that turned codes by email on and is not staff. The sign-in manager holds the rule,
+  whichever page asks (`EmailCodes.MaySignInAsync`, `PortalSignInManager.cs`).
 
 Download endpoints that return private keys require the KeyCustodian policy.
 

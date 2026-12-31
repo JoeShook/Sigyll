@@ -7,9 +7,13 @@ using Sigyll.Data;
 
 namespace Sigyll.Components.Account;
 
-// This is a server-side AuthenticationStateProvider that revalidates the security stamp for the connected user
-// every 30 minutes an interactive circuit is connected.
-internal sealed class IdentityRevalidatingAuthenticationStateProvider(
+/// <summary>
+/// Checks the session behind an open page against its limits and its account, as the page opens and then every
+/// <see cref="OperatorSessionOptions.AccountCheckInterval"/> (at least once a minute). An open page makes no requests
+/// of its own, so the cookie's checks don't reach it. The page stops acting for the operator when the account is gone,
+/// its security stamp has changed, or its roles are not the ones the page was opened with.
+/// </summary>
+public sealed class IdentityRevalidatingAuthenticationStateProvider(
         ILoggerFactory loggerFactory,
         IServiceScopeFactory scopeFactory,
         IOptions<IdentityOptions> options,
@@ -17,8 +21,23 @@ internal sealed class IdentityRevalidatingAuthenticationStateProvider(
         CircuitActivity activity)
     : RevalidatingServerAuthenticationStateProvider(loggerFactory)
 {
+    private static readonly TimeSpan Shortest = TimeSpan.FromSeconds(1);
+
     // Often enough that an idle or over-long session ends within a minute of its limit.
-    protected override TimeSpan RevalidationInterval => TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan Longest = TimeSpan.FromMinutes(1);
+
+    protected override TimeSpan RevalidationInterval =>
+        session.AccountCheckInterval < Shortest ? Shortest
+        : session.AccountCheckInterval > Longest ? Longest
+        : session.AccountCheckInterval;
+
+    /// <summary>Checks the session now, and signs the page out if it no longer stands.</summary>
+    public async Task CheckNowAsync(CancellationToken cancellationToken)
+    {
+        var state = await GetAuthenticationStateAsync();
+        if (state.User.Identity?.IsAuthenticated == true && !await ValidateAuthenticationStateAsync(state, cancellationToken))
+            SetAuthenticationState(Task.FromResult(new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity()))));
+    }
 
     protected override async Task<bool> ValidateAuthenticationStateAsync(
         AuthenticationState authenticationState, CancellationToken cancellationToken)
@@ -31,25 +50,20 @@ internal sealed class IdentityRevalidatingAuthenticationStateProvider(
         // Get the user manager from a new scope to ensure it fetches fresh data
         await using var scope = scopeFactory.CreateAsyncScope();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<SigyllUser>>();
-        return await ValidateSecurityStampAsync(userManager, authenticationState.User);
+        return await MatchesAccountAsync(userManager, authenticationState.User);
     }
 
-    private async Task<bool> ValidateSecurityStampAsync(UserManager<SigyllUser> userManager, ClaimsPrincipal principal)
+    private async Task<bool> MatchesAccountAsync(UserManager<SigyllUser> userManager, ClaimsPrincipal principal)
     {
-        var user = await userManager.GetUserAsync(principal);
-        if (user is null)
-        {
+        if (await userManager.GetUserAsync(principal) is not { } user)
             return false;
-        }
-        else if (!userManager.SupportsUserSecurityStamp)
-        {
-            return true;
-        }
-        else
-        {
-            var principalStamp = principal.FindFirstValue(options.Value.ClaimsIdentity.SecurityStampClaimType);
-            var userStamp = await userManager.GetSecurityStampAsync(user);
-            return principalStamp == userStamp;
-        }
+
+        var claims = options.Value.ClaimsIdentity;
+        if (principal.FindFirstValue(claims.SecurityStampClaimType) != await userManager.GetSecurityStampAsync(user))
+            return false;
+
+        // A role can change without the stamp: the page's permissions come from the roles it was opened with.
+        return principal.FindAll(claims.RoleClaimType).Select(c => c.Value).ToHashSet()
+            .SetEquals(await userManager.GetRolesAsync(user));
     }
 }

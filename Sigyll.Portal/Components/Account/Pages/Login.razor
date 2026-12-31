@@ -226,6 +226,11 @@ else
             if (await UserManager.FindByEmailAsync(Input.Email) is { } emailed && await EmailCodes.IsOnAsync(UserManager, emailed))
             {
                 var sent = await EmailCodeService.SendAsync(emailed);
+                if (sent == EmailCodeSend.NotForThisAccount)
+                {
+                    errorMessage = "Error: Staff can't sign in with a code by email. Ask a portal admin to take your staff role away and give it again: your next sign-in then asks you to set up an authenticator app or a passkey.";
+                    return;
+                }
                 RedirectManager.RedirectTo(
                     "Account/LoginWithEmailCode",
                     new() { ["returnUrl"] = ReturnUrl, ["sent"] = sent.ToString() });

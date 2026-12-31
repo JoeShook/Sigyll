@@ -70,9 +70,17 @@ public class StaffService(IServiceScopeFactory scopes)
             throw new StaffException($"'{Name(user)}' already has the {role} role.");
 
         Demand(await users.AddToRoleAsync(user, role));
+        // Staff can't sign in with a code by email, so an account that did would be shut out. Without it they are
+        // like any staff with no second factor: the next sign-in only sets one up.
+        var detail = $"Given the {role} role.";
+        if (await EmailCodes.IsOnAsync(users, user))
+        {
+            await StaffMfa.TurnOffAuthenticatorAsync(users, user);
+            detail += " Its sign-in codes by email were turned off: staff need an authenticator app or a passkey.";
+        }
         Demand(await users.UpdateSecurityStampAsync(user));
         await scope.ServiceProvider.GetRequiredService<PortalAuditTrail>()
-            .RecordAsync(actor, PortalAuditActions.StaffRoleGranted, Name(user), $"Given the {role} role.");
+            .RecordAsync(actor, PortalAuditActions.StaffRoleGranted, Name(user), detail);
         return await MemberAsync(users, user, admin);
     }
 
