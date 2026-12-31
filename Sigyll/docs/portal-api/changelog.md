@@ -4,7 +4,7 @@ Changes to the API that an app can see, newest first. The number is the portal's
 page. Within `/api/v1` changes are additive, with the one exception marked **Breaking** below: see
 [Versioning](README.md#versioning).
 
-## 1.87.5
+## 1.87.6
 
 - **Changed:** when the portal's staff withdraw an exchange purpose from an organization and revoke its certificates,
   the ones its apps were given by an [order](certificates.md#ask-for-a-certificate), a

@@ -61,7 +61,7 @@ Exchange purposes belong to the TEFCA framework a trust domain can adopt
 - Withdrawing alone revokes nothing: it stops new certificates. Neither the people nor the apps whose certificates
   are revoked are notified by the portal
 - An app's certificate counts for the organization the app acted for when it asked for it. Where the portal has no
-  record of that (some from before 1.87.5), it counts for the one the app acts for now
+  record of that (some from before 1.87.6), it counts for the one the app acts for now
 - The CA checks every certificate again and leaves out one it has on record for another organization. The page and
   the audit trail (`certificate.bulk-revoked`) say which were left out and why
 - Which organization an app acts for is set on the API Clients page: see

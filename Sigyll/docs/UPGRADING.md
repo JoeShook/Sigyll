@@ -9,7 +9,7 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
-## 1.87.5
+## 1.87.6
 
 - **Upgrade the portal first, then the CA**, each after its own database script (portal `V28`, CA `V43`). An older CA
   takes everything the new portal sends. An older portal against the new CA has an order refused when the subscriber
