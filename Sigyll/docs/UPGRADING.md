@@ -9,6 +9,30 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.87.4
+
+- The CA and the portal can be upgraded in either order; the database does not change. Before starting the new
+  version, in this order:
+  1. **Set each app's connection string**, where that is not done already: `ConnectionStrings__SigyllDb` for the CA,
+     `ConnectionStrings__PortalDb` for the portal. The settings files no longer hold one to fall back on, and an app
+     without one stops at start-up and says so
+  2. **If the database user still has the default password of earlier releases, change it**, in PostgreSQL and then in
+     the connection string. That password was public; outside Development an app that is given it stops at start-up
+  3. A connection string to a server on another machine needs a password, a `Passfile` or an `SSL Certificate` in it;
+     a password in the `PGPASSWORD` variable or a default password file alone is not looked at. One to a server on the
+     same machine, such as a database proxy that signs in with a service account, may go without
+  4. **Give each app a master key**, where it has none: base64 of 32 random bytes (`openssl rand -base64 32`), a
+     different one for each app, in the deployment's secret store and handed over as `KeyProtection__MasterKey`. The CA
+     can take its key from Vault instead (`Vault__KeyProtectionPath`). Outside Development neither app starts without
+     one. Never replace a key that is already set: what it encrypted could not be read again
+- **An app that had no master key before** stored these in plain text. At its first start with one, the CA encrypts the
+  passwords of its private keys. The keys behind sign-in cookies that either app already has stay as they are and keep
+  working; those made from then on are encrypted. Database backups from before still hold the plain text
+- **Running from source without the AppHost**: set the connection string once in user secrets, as the
+  [README](../../README.md#3-run-sigyll-standalone) shows. Under the AppHost nothing changes
+- The images and `dotnet publish` no longer include `appsettings.Development.json`. An image run as Development by
+  hand needs that file mounted at `/app/appsettings.Development.json`, as the AppHost does
+
 ## 1.87.3
 
 - The CA and the portal can be upgraded in either order; the database does not change

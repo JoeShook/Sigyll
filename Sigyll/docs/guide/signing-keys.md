@@ -12,6 +12,10 @@ The signing provider is chosen in configuration: `local`, `vault-transit` or `gc
 ### Local
 
 - In-memory RSA and ECDSA keys; the default provider
+- The passwords of the stored keys are encrypted with a master key kept outside the database: in Vault
+  (`Vault:KeyProtectionPath`) or in the deployment's secret store (`KeyProtection:MasterKey`, base64 of 32 random
+  bytes). Outside Development Sigyll does not start without one. Keep a copy of it: without it the stored keys can't
+  be used
 
 ### HashiCorp Vault Transit
 

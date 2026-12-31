@@ -63,16 +63,16 @@ try
         .ReadFrom.Configuration(context.Configuration)
         .WriteTo.Console());
 
-    // PostgreSQL
-    builder.Services.AddDbContextFactory<SigyllDbContext>(options =>
-        options.UseNpgsql(Sigyll.Common.Data.PostgresConnectionString.WithoutGssEncryption(
-            builder.Configuration.GetConnectionString("SigyllDb"))));
+    // PostgreSQL. No connection string is shipped; without a usable one Sigyll stops here and says how to set it.
+    var databaseConnection = builder.Configuration.GetConnectionString("SigyllDb");
+    if (DatabaseConnection.Problem(databaseConnection, "SigyllDb", builder.Environment.IsDevelopment()) is { } databaseProblem)
+        throw new InvalidOperationException(databaseProblem);
+    databaseConnection = PostgresConnectionString.WithoutGssEncryption(databaseConnection);
+    builder.Services.AddDbContextFactory<SigyllDbContext>(options => options.UseNpgsql(databaseConnection));
 
     // CA operator authentication — deliberately a separate user store from the RA portal's
     // requester accounts (true RA/CA split). Same database and schema.
-    builder.Services.AddDbContext<SigyllAuthDbContext>(options =>
-        options.UseNpgsql(Sigyll.Common.Data.PostgresConnectionString.WithoutGssEncryption(
-            builder.Configuration.GetConnectionString("SigyllDb"))));
+    builder.Services.AddDbContext<SigyllAuthDbContext>(options => options.UseNpgsql(databaseConnection));
 
     // The keys behind sign-in cookies and anti-forgery tokens live in the database, so a restart or a second
     // instance doesn't sign everyone out. They are encrypted with the master key when one is configured.
@@ -279,7 +279,7 @@ try
             Log.Warning("Publishing:AllowedRoots is empty: publishing to trust-domain folders and buckets is refused until it is set");
     }
 
-    await UseKeyPasswordMasterKeyAsync(app.Services, builder.Configuration);
+    await UseKeyPasswordMasterKeyAsync(app.Services, builder.Configuration, app.Environment);
 
     // Seed data. The schema is Flyway's (dist/AlloyDB/sigil), applied before the app starts.
     using (var scope = app.Services.CreateScope())
@@ -800,8 +800,9 @@ finally
 
 // Key passwords (PfxPassword, KeyPassword) are encrypted with a master key from Vault KV (Vault:KeyProtectionPath,
 // read with the Vault credentials) or, without Vault, from configuration (KeyProtection:MasterKey, base64 of 32
-// bytes). With neither, they are stored in plain text. A configured source that cannot be read stops startup.
-static async Task UseKeyPasswordMasterKeyAsync(IServiceProvider services, IConfiguration config)
+// bytes). With neither, Sigyll does not start; only in Development does it go on, storing them in plain text. A
+// configured source that cannot be read stops startup everywhere.
+static async Task UseKeyPasswordMasterKeyAsync(IServiceProvider services, IConfiguration config, IHostEnvironment environment)
 {
     var masterKey = await services.GetRequiredService<VaultKeyProtectionLoader>().LoadAsync();
     var source = "Vault";
@@ -813,9 +814,15 @@ static async Task UseKeyPasswordMasterKeyAsync(IServiceProvider services, IConfi
 
     if (masterKey is null)
     {
+        if (!environment.IsDevelopment())
+            throw new InvalidOperationException(
+                "No master key is configured, so the passwords of private keys and the keys behind sign-in cookies would be " +
+                "stored in plain text. Set KeyProtection__MasterKey from the deployment's secret store (base64 of 32 random " +
+                "bytes), or keep the key in Vault and set Vault__KeyProtectionPath. Keep a copy of the key: what it encrypts " +
+                "can't be read without it.");
         Log.Warning(
-            "No key-password master key is configured (Vault:KeyProtectionPath or KeyProtection:MasterKey): " +
-            "private-key passwords and the keys behind sign-in cookies are stored in plain text.");
+            "No master key is configured, so the passwords of private keys and the keys behind sign-in cookies are stored in " +
+            "plain text (Vault:KeyProtectionPath or KeyProtection:MasterKey). Outside Development Sigyll does not start like this");
         return;
     }
 

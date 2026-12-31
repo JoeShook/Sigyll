@@ -27,7 +27,7 @@ A portal admin sets the provider up on the **Sign-in Provider** page; no deploym
   reached on
 - **The key**: the portal makes an EC P-384 key (ES384, `private_key_jwt`) and shows its public half as a JSON Web
   Key Set and as PEM, for the provider. The private half is stored encrypted with the portal's data protection
-  keys (those keys are themselves encrypted when `KeyProtection:MasterKey` is set) and is never shown or logged. A
+  keys (those keys are themselves encrypted with `KeyProtection:MasterKey`) and is never shown or logged. A
   new key waits beside the one in use until an admin puts it in use; the old one is then deleted. A public client
   (PKCE alone) can be chosen instead
 - **The key expires**: a key the portal makes is good for one year. Its public half is given out as a certificate

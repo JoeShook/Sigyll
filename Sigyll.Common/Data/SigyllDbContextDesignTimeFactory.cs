@@ -21,17 +21,14 @@ namespace Sigyll.Common.Data;
 ///
 /// <code>dotnet ef dbcontext script --project Sigyll.Common --startup-project Sigyll.Common</code>
 ///
-/// It never opens a connection; the connection string only needs to be well-formed.
+/// It never opens a connection, so it has no connection string.
 /// </summary>
 public sealed class SigyllDbContextDesignTimeFactory : IDesignTimeDbContextFactory<SigyllDbContext>
 {
     public SigyllDbContext CreateDbContext(string[] args)
     {
-        var connectionString = Environment.GetEnvironmentVariable("SIGYLL_DESIGN_TIME_CONNECTION")
-            ?? "Host=localhost;Database=sigil;Username=sigil;Password=sigil_pass;Search Path=sigil";
-
         var options = new DbContextOptionsBuilder<SigyllDbContext>()
-            .UseNpgsql(connectionString)
+            .UseNpgsql()
             .Options;
 
         return new SigyllDbContext(options);
