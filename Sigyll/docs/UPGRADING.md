@@ -15,6 +15,7 @@ What changed for apps that call the portal's API is in the API's own
   table, which must have run before the new version starts, as Flyway does; there is nothing else to do
 - An authenticator app's code is accepted once. Someone who signs in and is asked for a code again within the same
   30 seconds waits for the app to show the next one
+
 ## 1.86.0
 
 - The CA and the portal can be upgraded in either order; the database does not change
