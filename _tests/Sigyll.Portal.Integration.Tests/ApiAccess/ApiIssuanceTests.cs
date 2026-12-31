@@ -1048,6 +1048,22 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RequestsSentTogether_DoNotPassTheLimitTogether()
+    {
+        await using var host = new ApiIssuanceHost(app, limits => limits.CertificatesPerHour = 3);
+        var client = await host.ClientAsync((SoftwareId, ClientProfileId));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var orders = Enumerable.Range(0, 12).Select(_ => CsrOrder(key)).ToList();
+
+        var answers = await Task.WhenAll(orders.Select(order => Task.Run(() => client.OrderAsync(order))));
+
+        answers.Count(a => a.Status == HttpStatusCode.Created).ShouldBe(3);
+        foreach (var answer in answers.Where(a => a.Status != HttpStatusCode.Created))
+            answer.ShouldBeProblem(HttpStatusCode.TooManyRequests, "rate-limited");
+        host.Ca.Requests.Count.ShouldBe(3);
+    }
+
+    [Fact]
     public async Task AnAppWithALimitOfItsOwn_IsHeldToThat_AndToldItsOwnNumbers()
     {
         await using var host = new ApiIssuanceHost(app, limits => limits.CertificatesPerHour = 1);
