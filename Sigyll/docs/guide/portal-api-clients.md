@@ -98,6 +98,9 @@ what it may issue from, listed by Trust Domain with that domain's Certificate Pr
   purposes that organization is authorized for, while it is enabled
 - An app that acts for none is authorized for none, so in a trust domain that follows TEFCA a name of its that
   carries an exchange purpose is refused (`issuance-refused`, with the CA's reason)
+- **A certificate stays with the organization the app acted for when it asked**, also when the app acts for another
+  now. When an exchange purpose is withdrawn from that organization, the app's certificates that carry it are
+  revoked with the rest: see [Exchange purposes](portal-staff.md#exchange-purposes)
 
 ### Recipes an app may run
 

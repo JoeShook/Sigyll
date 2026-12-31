@@ -667,6 +667,8 @@ try
         if (apiRequest.AuthorizedExchangePurposes is not { } authorizedPurposes)
             return Results.BadRequest(IssuanceApiResult.Failure(
                 "The request does not say which exchange purposes the subscriber is authorized for (authorizedExchangePurposes; an empty list for none)."));
+        if (RaOrganization.Problem(apiRequest.OrganizationId, authorizedPurposes) is { } organizationProblem)
+            return Results.BadRequest(IssuanceApiResult.Failure(organizationProblem));
 
         if (!string.IsNullOrWhiteSpace(apiRequest.RaApprovalRef) && apiRequest.ApprovedSubject is null)
             return Results.BadRequest(IssuanceApiResult.Failure(
@@ -702,11 +704,12 @@ try
             TrustDomainId = trustDomain.Id,
             CsrPem = apiRequest.CsrPem,
             SubjectAltNames = subjectAltNames,
+            RaOrganizationId = apiRequest.OrganizationId,
         };
 
         var result = await issuanceService.IssueCertificateFromCsrAsync(csrRequest);
         if (!result.Success)
-            return Results.Json(IssuanceApiResult.Failure(result.Error ?? "Issuance failed."),
+            return Results.Json(IssuanceApiResult.Failure(result.Error ?? "Issuance failed.", result.RefusalKind),
                 statusCode: result.Refused ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest);
 
         return Results.Ok(new IssuanceApiResult
@@ -719,8 +722,6 @@ try
         });
     });
 
-    // Revokes the listed certificates whose exchange purpose authorization the RA withdrew (reason privilegeWithdrawn),
-    // each only if a URI SAN carries that exchange purpose, and publishes new CRLs. Audit-logged by the service.
     // An approved API client of the portal asks for a certificate: with its own CSR, or, where the trust domain
     // allows it, with a key made here and returned once as a P12 under the client's password.
     app.MapPost("/api/ra/issue-for-client", async (
@@ -771,6 +772,9 @@ try
         return result.Success ? Results.Ok(result) : Results.BadRequest(result);
     });
 
+    // Revokes the listed certificates whose exchange purpose authorization the RA withdrew (reason privilegeWithdrawn),
+    // each only if it was issued for that organization and a URI SAN carries that exchange purpose, and publishes new
+    // CRLs. Audit-logged by the service.
     app.MapPost("/api/ra/revoke-by-exchange-purpose", async (
         HttpContext http,
         RevocationApiRequest apiRequest,
@@ -781,8 +785,8 @@ try
         operatorContext.RunAs(RaClient);
 
         var result = await management.RevokeByExchangePurposeAsync(
-            apiRequest.SerialNumbers, apiRequest.ExchangePurpose, apiRequest.SubscriberRef, apiRequest.RequestedBy,
-            http.RequestAborted);
+            apiRequest.SerialNumbers, apiRequest.ExchangePurpose, apiRequest.OrganizationId, apiRequest.SubscriberRef,
+            apiRequest.RequestedBy, http.RequestAborted);
         return result.Success ? Results.Ok(result) : Results.BadRequest(result);
     });
 

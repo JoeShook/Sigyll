@@ -10,6 +10,7 @@
 @attribute [Authorize]
 
 @inject UserManager<SigyllUser> UserManager
+@inject SigyllAuthDbContext Db
 @inject SignInManager<SigyllUser> SignInManager
 @inject IdentityRedirectManager RedirectManager
 @inject AuditTrail Audit
@@ -88,10 +89,12 @@ else
             return;
 
         var email = Input.Email.Trim();
-        var (result, first) = await BootstrapSetup.CompleteAsync(UserManager, setupAccount, email, Input.DisplayName, Input.Password);
+        var (result, first) = await BootstrapSetup.CompleteAsync(UserManager, Db, setupAccount, email, Input.DisplayName, Input.Password);
         if (!result.Succeeded || first == null)
         {
             message = $"Error: {string.Join(" ", result.Errors.Select(e => e.Description))}";
+            // Another form may have completed setup since this page was read; then there is no form to try again.
+            pending = await BootstrapSetup.StateAsync(UserManager, setupAccount) == BootstrapSetup.Pending;
             return;
         }
 

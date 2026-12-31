@@ -9,6 +9,31 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.87.6
+
+- **Upgrade the portal first, then the CA**, each after its own database script (portal `V28`, CA `V43`). An older CA
+  takes everything the new portal sends. An older portal against the new CA has an order refused when the subscriber
+  is authorized for any exchange purpose ("does not say which organization they are authorized for"), and cannot
+  revoke by exchange purpose; both work again once the portal is upgraded. Nothing is issued or revoked wrongly meanwhile
+- **The CA keeps with each certificate which organization of the portal it is for**, by a permanent id each
+  organization is given (`org_...`), and an exchange purpose withdrawn from one organization no longer revokes a
+  certificate the CA has on record for another. Certificates issued before both apps are upgraded have none on
+  record: they are revoked on the portal's word, as before, and the answer and both audit trails say which they were
+- **Revoking for a withdrawn exchange purpose now covers the certificates of the organization's apps**, by order,
+  renewal and recipe; before, it covered only what people had asked for on the web pages. **After upgrading, look at
+  the purposes withdrawn before**: enter each code again under "Revoke certificates carrying" on the Exchange
+  Purposes page and revoke what is found
+- The portal's script fills in which organization each app's certificate is for from the audit trail. Where that does
+  not say, the certificate counts for the organization its app acts for now
+- **An ACME client gets a fixed sentence and an ACME error type for each kind of refusal**, no longer the CA's own
+  words; those are in the portal's audit trail as `acme.certificate-refused`. Until the CA is upgraded too, every
+  order it refuses is `serverInternal` to the client. Orders refused before the upgrade keep the error they have. See
+  [the ACME server](guide/acme.md#what-a-client-is-told-and-what-staff-see)
+- **Two setup forms sent at the same moment on a new install create one operator, not two.** Nothing to do. If an
+  install was set up by more than one person at once, look on the Operators page for a first operator nobody knows
+- **A staff role taken away in the portal stops counting at once** for approving, rejecting, revoking and every other
+  change, also on a page the person has open. Nothing to do
+
 ## 1.87.5
 
 - **Sigyll and the portal must sign in to PostgreSQL as a role that does not own their tables.** Outside Development

@@ -16,6 +16,7 @@ using OpenIddict.Abstractions;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
 using static OpenIddict.Abstractions.OpenIddictConstants;
+using Sigyll.Portal.Services.Staff;
 
 namespace Sigyll.Portal.Services.ApiAccess;
 
@@ -37,7 +38,7 @@ public sealed record ApiClientListing(ApiClient Client, string Owner);
 /// Each call does its work in a scope of its own, so a page that stays open for a long time never acts on a copy
 /// of a client that someone else has changed since.
 /// </remarks>
-public class ApiClientService(IServiceScopeFactory scopes)
+public class ApiClientService(IServiceScopeFactory scopes, StaffAuthority authority)
 {
     public const int MaxClientsPerAccount = 10;
     public const int MaxKeysPerClient = 5;
@@ -210,7 +211,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
     /// </summary>
     public async Task GrantAsync(ClaimsPrincipal staff, int id, string? trustDomainId, string? profileId, CancellationToken ct = default)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
         if (string.IsNullOrWhiteSpace(trustDomainId) || string.IsNullOrWhiteSpace(profileId))
             throw new ApiClientException("Choose a trust domain and a certificate profile.");
 
@@ -242,7 +243,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
     /// <summary>Takes one trust domain and certificate profile away from a client. Staff only.</summary>
     public async Task RemoveGrantAsync(ClaimsPrincipal staff, int id, int grantId, CancellationToken ct = default)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
 
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
@@ -264,7 +265,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
     /// </summary>
     public async Task GrantRecipeAsync(ClaimsPrincipal staff, int id, string? trustDomainId, string? recipeId, CancellationToken ct = default)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
         if (string.IsNullOrWhiteSpace(trustDomainId) || string.IsNullOrWhiteSpace(recipeId))
             throw new ApiClientException("Choose a trust domain and a recipe.");
 
@@ -295,7 +296,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
     /// <summary>Takes one recipe in one trust domain away from a client. Staff only.</summary>
     public async Task RemoveRecipeGrantAsync(ClaimsPrincipal staff, int id, int grantId, CancellationToken ct = default)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
 
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
@@ -318,7 +319,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
     /// </summary>
     public async Task<ApiNameRule> SetNameRuleAsync(ClaimsPrincipal staff, int id, string? prefixes, CancellationToken ct = default)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
         var rule = ApiNameRule.Parse(prefixes);
 
         await using var scope = scopes.CreateAsyncScope();
@@ -345,7 +346,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
     /// </summary>
     public async Task SetOrganizationAsync(ClaimsPrincipal staff, int id, int? organizationId, CancellationToken ct = default)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
 
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
@@ -400,9 +401,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
     public async Task SetLimitsAsync(
         ClaimsPrincipal admin, int id, int? certificatesPerHour, int? certificatesPerDay, CancellationToken ct = default)
     {
-        if (admin.Identity?.IsAuthenticated != true || !admin.IsInRole("PortalAdmin"))
-            throw new UnauthorizedAccessException("Only a portal admin sets an app's limits.");
-        var actor = admin.Identity.Name ?? admin.FindFirstValue(ClaimTypes.NameIdentifier) ?? "(unknown account)";
+        var actor = (await authority.DemandAdminAsync(admin, "Only a portal admin sets an app's limits.", ct)).Name;
         foreach (var limit in new[] { certificatesPerHour, certificatesPerDay })
             if (limit is < 0 or > EffectiveApiLimits.Max)
                 throw new ApiClientException($"A limit is a whole number from 0 to {EffectiveApiLimits.Max:N0}; 0 means no limit.");
@@ -433,7 +432,7 @@ public class ApiClientService(IServiceScopeFactory scopes)
     private async Task DecideAsync(
         ClaimsPrincipal staff, int id, ApiClientStatus status, string action, string word, CancellationToken ct)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
 
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
@@ -530,10 +529,11 @@ public class ApiClientService(IServiceScopeFactory scopes)
         return (userId, user.Identity!.Name ?? userId);
     }
 
-    private static string DemandStaff(ClaimsPrincipal actor)
-    {
-        if (actor.Identity?.IsAuthenticated != true || !(actor.IsInRole("RA") || actor.IsInRole("PortalAdmin")))
-            throw new UnauthorizedAccessException("Only RA staff and portal admins decide on API clients.");
-        return actor.Identity.Name ?? actor.FindFirstValue(ClaimTypes.NameIdentifier) ?? "(unknown account)";
-    }
+    private const string OnlyStaff = "Only RA staff and portal admins decide on API clients.";
+
+    /// <summary>Before a change: the role is read from the database now (<see cref="StaffAuthority"/>).</summary>
+    private async Task<string> DemandStaffAsync(ClaimsPrincipal actor) => (await authority.DemandStaffAsync(actor, OnlyStaff)).Name;
+
+    /// <summary>Before showing something: the session decides.</summary>
+    private static void DemandStaff(ClaimsPrincipal actor) => StaffAuthority.DemandStaffSession(actor, OnlyStaff);
 }

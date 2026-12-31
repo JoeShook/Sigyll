@@ -19,6 +19,7 @@ using Npgsql;
 using Sigyll.Contracts;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
+using Sigyll.Portal.Services.Staff;
 
 namespace Sigyll.Portal.Services.ApiAccess;
 
@@ -161,7 +162,7 @@ public sealed class ApiRequestCounter(IOptions<ApiIssuanceLimits> limits, TimePr
 /// </summary>
 public class ApiIssuanceService(
     IServiceScopeFactory scopes, CaApiClient ca, CatalogService catalog, IOptions<ApiIssuanceLimits> limits,
-    TimeProvider time, ILogger<ApiIssuanceService> logger)
+    TimeProvider time, StaffAuthority authority, ILogger<ApiIssuanceService> logger)
 {
     public const int MaxIdempotencyKeyLength = 128;
     public const int MaxPasswordLength = 256;
@@ -288,6 +289,7 @@ public class ApiIssuanceService(
         var record = new ApiCertificate
         {
             ApiClientId = client.Id,
+            OrganizationId = client.OrganizationId,
             TrustDomainId = trustDomain.Id,
             ProfileId = profile.Id,
             TrustDomainName = trustDomain.Name,
@@ -324,6 +326,7 @@ public class ApiIssuanceService(
                 ClientRef = $"{client.ClientId} ('{client.Name}')",
                 RequesterRef = record.Requester,
                 AuthorizedExchangePurposes = await ApiClientService.AuthorizedExchangePurposesAsync(db, client.OrganizationId, CancellationToken.None),
+                OrganizationId = await db.OrganizationPublicIdAsync(client.OrganizationId, CancellationToken.None),
                 CsrPem = serverMadeKey ? null : order.Csr,
                 KeyAlgorithm = serverMadeKey ? order.KeyAlgorithm : null,
                 P12Password = serverMadeKey ? order.P12Password : null,
@@ -437,7 +440,7 @@ public class ApiIssuanceService(
     /// <summary>Staff revoke a certificate an API client was issued.</summary>
     public async Task<ApiCertificate> RevokeAsStaffAsync(ClaimsPrincipal staff, long id, int reasonCode, CancellationToken ct = default)
     {
-        var actor = DemandStaff(staff);
+        var actor = await DemandStaffAsync(staff);
         if (!RevocationReasons.Values.Contains(reasonCode))
             throw new ApiClientException("Choose a revocation reason.");
 
@@ -653,10 +656,11 @@ public class ApiIssuanceService(
     private static Task<string?> OwnerAsync(PortalDbContext db, string ownerUserId) =>
         db.Users.AsNoTracking().Where(u => u.Id == ownerUserId).Select(u => u.UserName).FirstOrDefaultAsync();
 
-    private static string DemandStaff(ClaimsPrincipal actor)
-    {
-        if (actor.Identity?.IsAuthenticated != true || !(actor.IsInRole("RA") || actor.IsInRole("PortalAdmin")))
-            throw new UnauthorizedAccessException("Only RA staff and portal admins see and revoke API clients' certificates.");
-        return actor.Identity.Name ?? actor.FindFirstValue(ClaimTypes.NameIdentifier) ?? "(unknown account)";
-    }
+    private const string OnlyStaff = "Only RA staff and portal admins see and revoke API clients' certificates.";
+
+    /// <summary>Before a change: the role is read from the database now (<see cref="StaffAuthority"/>).</summary>
+    private async Task<string> DemandStaffAsync(ClaimsPrincipal actor) => (await authority.DemandStaffAsync(actor, OnlyStaff)).Name;
+
+    /// <summary>Before showing something: the session decides.</summary>
+    private static void DemandStaff(ClaimsPrincipal actor) => StaffAuthority.DemandStaffSession(actor, OnlyStaff);
 }

@@ -228,6 +228,8 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
             await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(["other.example.org"])),
             await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(names, moreNames: san => san.AddEmailAddress("a@example.org"))),
             await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(names, moreNames: san => san.AddIpAddress(IPAddress.Loopback))),
+            // So no ACME certificate carries an exchange purpose, and withdrawing one has none to find.
+            await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(names, moreNames: san => san.AddUri(new Uri("https://fhir.example.org/T-TRTMNT")))),
             await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(names, "CN=csr.example.org, O=Somebody Else")),
             await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(names, "CN=unrelated.example.org")),
             await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(names, key: (ECDsa)client.Key)),
@@ -248,22 +250,57 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
         (await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(names))).Text("status").ShouldBe("valid");
     }
 
-    [Fact]
-    public async Task WhenTheCaRefuses_TheOrderIsInvalid_AndHasNoCertificate()
+    /// <summary>
+    /// The client gets one fixed sentence for each kind of refusal. The CA's own words, which name what is inside it,
+    /// go to the audit trail and the log.
+    /// </summary>
+    [Theory]
+    [InlineData(IssuanceRefusals.Key, "badCSR", "The certificate authority does not accept the key in the CSR. Place a new order and finalize it with a key of another type or size.")]
+    [InlineData(IssuanceRefusals.Csr, "badCSR", "The certificate authority does not accept the CSR. Place a new order and finalize it with a CSR whose subject is empty or one of the order's names.")]
+    [InlineData(IssuanceRefusals.Names, "rejectedIdentifier", "The certificate authority does not issue a certificate for these names.")]
+    [InlineData(IssuanceRefusals.Policy, "unauthorized", "The certificate authority does not allow this certificate to be issued through ACME. The registration authority's staff can say why.")]
+    [InlineData(null, "serverInternal", "The certificate authority could not issue the certificate. Place a new order later; if that fails too, ask the registration authority's staff.")]
+    [InlineData("a kind from a newer CA", "serverInternal", "The certificate authority could not issue the certificate. Place a new order later; if that fails too, ask the registration authority's staff.")]
+    public async Task WhenTheCaRefuses_TheClientIsToldTheKind_AndTheCasWordsGoToTheAuditTrail(string? kind, string problem, string sentence)
     {
         await using var host = new AcmeHost(app);
-        var (client, _) = await BoundClientAsync(host);
+        var (client, email) = await BoundClientAsync(host);
         using var __ = client;
         var order = await client.NewOrderAsync("refused.example.org");
         await CompleteChallengesAsync(client, order, host);
 
-        host.Ca.RefuseWith = "The key is too small for this profile.";
+        const string inside = "CDP cannot be published to C:\\publish\\internal-ca: access is denied for CA #17 'Payer Root'.";
+        (host.Ca.RefuseWith, host.Ca.RefusalKind) = (inside, kind);
         var finalized = await client.FinalizeAsync(order.Text("finalize"), TestAcmeClient.Csr(["refused.example.org"]));
         finalized.Status.ShouldBe(HttpStatusCode.OK);
         finalized.Text("status").ShouldBe("invalid");
-        finalized.Json!["error"]!["detail"]!.GetValue<string>().ShouldContain("too small");
+        finalized.Json!["error"]!["type"]!.GetValue<string>().ShouldBe($"urn:ietf:params:acme:error:{problem}");
+        finalized.Json["error"]!["detail"]!.GetValue<string>().ShouldBe(sentence);
         finalized.Json["certificate"].ShouldBeNull();
+        (await client.PostAsync(order.Location!, null)).Body.ShouldNotContain("Payer Root");
         (await client.PostAsync(order.Location!.Replace("/order/", "/cert/"), null)).Status.ShouldBe(HttpStatusCode.NotFound);
+
+        var refused = (await app.AuditEventsAsync(email)).Single(e => e.Action == PortalAuditActions.AcmeCertificateRefused);
+        refused.Succeeded.ShouldBeFalse();
+        refused.Detail!.ShouldContain(inside);
+        refused.Detail!.ShouldContain("refused.example.org");
+    }
+
+    [Fact]
+    public async Task WhenTheCaCannotBeReached_TheClientIsNotToldWhereItIs()
+    {
+        await using var host = new AcmeHost(app);
+        var (client, email) = await BoundClientAsync(host);
+        using var __ = client;
+        var order = await client.NewOrderAsync("unreached.example.org");
+        await CompleteChallengesAsync(client, order, host);
+
+        host.Ca.Unreachable = true;
+        var finalized = await client.FinalizeAsync(order.Text("finalize"), TestAcmeClient.Csr(["unreached.example.org"]));
+        finalized.Text("status").ShouldBe("invalid");
+        finalized.Json!["error"]!["type"]!.GetValue<string>().ShouldBe("urn:ietf:params:acme:error:serverInternal");
+        finalized.Body.ShouldNotContain("ca.internal.example");
+        (await app.AuditEventsAsync(email)).ShouldContain(e => e.Action == PortalAuditActions.AcmeCertificateRefused && !e.Succeeded);
     }
 
     [Fact]
@@ -369,7 +406,7 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
         await CompleteChallengesAsync(client, order);
 
         (await _host.WithServicesAsync(services => services.GetRequiredService<AcmeExternalAccountService>()
-            .RevokeAsync(AcmeHost.Principal("admin@example.test", "PortalAdmin"), credential.KeyId))).ShouldBeTrue();
+            .RevokeAsync(ApiAccess.ApiIssuanceHost.Admin, credential.KeyId))).ShouldBeTrue();
 
         (await client.FinalizeAsync(order.Text("finalize"), TestAcmeClient.Csr(["revoked.example.org"]))).Problem.ShouldBe("unauthorized");
         (await client.NewOrderAsync("revoked.example.org")).Problem.ShouldBe("unauthorized");
@@ -387,7 +424,12 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
         var order = await client.NewOrderAsync("client.example.org");
         order.Status.ShouldBe(HttpStatusCode.Forbidden);
         order.Problem.ShouldBe("rejectedIdentifier");
+        order.Text("detail").ShouldBe(NotAutomatic);
     }
+
+    /// <summary>What a client is told when the portal's policy sends the names to a person; why is the audit trail's.</summary>
+    private const string NotAutomatic =
+        "A certificate for these names is not issued through ACME: a person has to review it. Ask for it on the registration authority's portal.";
 
     /// <summary>The order at <paramref name="location"/>, as it is stored.</summary>
     private static Task<AcmeOrder> StoredAsync(AcmeHost host, string? location)
@@ -461,9 +503,11 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
 
         refused.Status.ShouldBe(HttpStatusCode.InternalServerError);
         refused.Problem.ShouldBe("serverInternal");
-        refused.Text("detail")!.ShouldContain("Acme:TrustDomainId");
-        refused.Text("detail")!.ShouldContain("Acme:ProfileId");
+        refused.Text("detail").ShouldBe(NoOrdersNow);
     }
+
+    /// <summary>What a client is told when the server's own settings stand in the way; which setting is in the log.</summary>
+    private const string NoOrdersNow = "This server cannot take orders at the moment. Try again later; if it goes on, tell the registration authority's staff.";
 
     [Theory]
     [InlineData(AcmeHost.TrustDomain, AcmeHost.ServerProfileId)]
@@ -478,13 +522,14 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
 
         refused.Status.ShouldBe(HttpStatusCode.InternalServerError);
         refused.Problem.ShouldBe("serverInternal");
+        refused.Text("detail").ShouldBe(NoOrdersNow);
     }
 
     [Fact]
     public async Task AnOrganizationsTrustDomain_CountsForAcme_ByItsId()
     {
-        // A profile that is neither issued automatically nor always reviewed: the refusal says whether the account's
-        // organization is authorized for the trust domain.
+        // A profile that is neither issued automatically nor always reviewed: the audit entry of the refusal says
+        // whether the account's organization is authorized for the trust domain. The client is not told.
         await using var host = new AcmeHost(app, options => options.ProfileId = AcmeHost.ClientProfileId);
         await host.CaChangesAsync(catalog => catalog.Profiles.Single(p => p.Id == AcmeHost.ClientProfileId).RequiresRaApproval = false);
         var email = NewEmail();
@@ -497,7 +542,8 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
         {
             var refused = await client.NewOrderAsync("holder.example.org");
             refused.Problem.ShouldBe("rejectedIdentifier", refused.Body);
-            return refused.Text("detail")!;
+            refused.Text("detail").ShouldBe(NotAutomatic);
+            return (await app.AuditEventsAsync(email)).Last(e => e.Action == PortalAuditActions.AcmeCertificateRefused).Detail!;
         }
 
         // The trust domain's own name, on a row that never got an id.

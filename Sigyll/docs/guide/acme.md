@@ -60,6 +60,28 @@ is not built yet.
   order. A CSR that does not fit is `badCSR` and leaves the order ready. The CA is sent the order's names as the
   validated identifiers
 
+## What a client is told, and what staff see
+
+- When the CA does not issue, the order becomes `invalid` and its `error` holds one fixed sentence for the kind of
+  refusal:
+
+  | Kind of refusal | ACME error type |
+  |---|---|
+  | The key in the CSR is not one the CA certifies here | `badCSR` |
+  | The CA does not accept the CSR for another reason | `badCSR` |
+  | The certificate may not carry one of the names | `rejectedIdentifier` |
+  | The profile, the trust domain or another rule does not allow it | `unauthorized` |
+  | The CA could not be reached, or could not issue for a reason of its own | `serverInternal` |
+
+- The CA's own words are never passed on, since they can name its CAs, files and settings. They are in the portal's
+  audit trail as `acme.certificate-refused`, with the ACME account, the portal account behind it and the order, and
+  in the portal's log
+- newOrder does the same: an order that needs a person's review is `rejectedIdentifier` and one the server's
+  settings stand in the way of is `serverInternal`. Which profile, trust domain or setting it was is in the audit
+  trail and the log
+- An external account credential the portal can no longer read is refused like one it does not have. The log says
+  which it was; create another for the portal account
+
 ## http-01 validation
 
 - Fetches `http://<name>/.well-known/acme-challenge/<token>` when the client answers the challenge, and compares

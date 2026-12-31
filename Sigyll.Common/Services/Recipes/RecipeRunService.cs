@@ -12,6 +12,7 @@ using Sigyll.Common.Data;
 using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
+using Sigyll.Common.Services.Issuance;
 using Sigyll.Common.Validators;
 using Sigyll.Common.ViewModels;
 using Sigyll.Contracts;
@@ -74,6 +75,8 @@ public sealed class RecipeRunService(
         if (request.AuthorizedExchangePurposes is null)
             return RecipeRunApiResult.Failure(
                 "The run does not say which exchange purposes the client is authorized for (authorizedExchangePurposes; an empty list for none).");
+        if (RaOrganization.Problem(request.OrganizationId, request.AuthorizedExchangePurposes) is { } organizationProblem)
+            return RecipeRunApiResult.Failure(organizationProblem);
         if (request.OnlyLabel is not null)
             return RecipeRunApiResult.Failure(ByLabelRefused);
         if (request.OnlyEntryId is not null && request.EntryIds is not null)
@@ -224,6 +227,7 @@ public sealed class RecipeRunService(
                 ClientRef = $"{request.ClientRef}, recipe '{recipe.Name}', '{entry.Label}'",
                 RequesterRef = request.RequesterRef,
                 AuthorizedExchangePurposes = request.AuthorizedExchangePurposes,
+                OrganizationId = request.OrganizationId,
                 KeyAlgorithm = entry.KeyAlgorithm,
                 P12Password = request.P12Password,
                 Subject = request.Subject,

@@ -140,19 +140,16 @@ else
         }
     }
 
-    private async Task<string> RaUserId()
-    {
-        var state = await AuthState.GetAuthenticationStateAsync();
-        return state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "ra";
-    }
+    private async Task<ClaimsPrincipal> Me() => (await AuthState.GetAuthenticationStateAsync()).User;
 
     private async Task Approve(int id)
     {
         _busy = true;
         try
         {
-            var me = await RaUserId();
-            var result = await Workflow.ApproveAsync(id, me, Reason(id));
+            var staff = await Me();
+            var me = staff.FindFirstValue(ClaimTypes.NameIdentifier);
+            var result = await Workflow.ApproveAsync(staff, id, Reason(id));
             _message = result.Status switch
             {
                 not RequestStatus.PendingRaApproval when result.RaApproverId != me => DecidedByAnother(id),
@@ -164,6 +161,10 @@ else
             };
             await Load();
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            _message = ex.Message;
+        }
         finally { _busy = false; }
     }
 
@@ -172,12 +173,17 @@ else
         _busy = true;
         try
         {
-            var me = await RaUserId();
-            var result = await Workflow.RejectAsync(id, me, Reason(id));
+            var staff = await Me();
+            var me = staff.FindFirstValue(ClaimTypes.NameIdentifier);
+            var result = await Workflow.RejectAsync(staff, id, Reason(id));
             _message = result.Status == RequestStatus.Rejected && result.RaApproverId == me
                 ? $"Request #{id} rejected."
                 : DecidedByAnother(id);
             await Load();
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            _message = ex.Message;
         }
         finally { _busy = false; }
     }

@@ -117,6 +117,7 @@ builder.Services.AddIdentityCore<PortalUser>(options =>
     // In place of Identity's own, which takes the same code again while its time lasts.
     .AddTokenProvider<PortalAuthenticatorTokenProvider>(TokenOptions.DefaultAuthenticatorProvider);
 builder.Services.AddScoped<PortalAuditTrail>();
+builder.Services.AddScoped<Sigyll.Portal.Services.Staff.StaffAuthority>();
 builder.Services.AddScoped<Sigyll.Portal.Services.Staff.StaffService>();
 builder.Services.AddScoped<Sigyll.Portal.Services.Status.PortalStatusService>();
 // How long anyone stays signed in: Auth:Session. After the identity cookies, whose events it adds to.

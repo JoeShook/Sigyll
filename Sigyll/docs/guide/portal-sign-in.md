@@ -153,7 +153,8 @@ no session and are not affected.
 - An open page makes no requests of its own, so its script tells the portal while the person is active
   (`/Account/KeepAlive`) and leaves the page when they are not. The portal holds an open page to the limits without
   the script too: within a minute the page is sent away, and nothing clicked on it after that is carried out
-- A changed role or password, or a removed account, also ends an open page within about a minute
+- A changed role or password, or a removed account, also ends an open page within about a minute. What staff change
+  is refused at once when the role is gone (see [staff](portal-staff.md#staff))
 - **The page that says so** (`/Account/SessionExpired`) tells the person which limit it was and offers to sign in
   again, back to the page they were on. It does not go on to a sign-in provider by itself
 - Each session that ends for a limit is in the audit trail as `user.session-ended`, with who and why. A browser that

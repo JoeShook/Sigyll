@@ -51,7 +51,7 @@ public sealed class OrganizationTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _staffKey = (await _app.CreateUserAsync(_staffEmail, authenticator: true, roles: StaffService.Ra))!;
-        _staff = Principal(_staffEmail, StaffService.Ra);
+        _staff = ApiAccess.ApiIssuanceHost.Principal((await _app.FindUserAsync(_staffEmail))!.Id, _staffEmail, StaffService.Ra);
     }
 
     public async Task DisposeAsync()
@@ -378,7 +378,7 @@ public sealed class OrganizationTests : IAsyncLifetime
     {
         var organization = await CreateAsync();
         using (var scope = _portal.Services.CreateScope())
-            await scope.ServiceProvider.GetRequiredService<ExchangePurposeService>().AuthorizeAsync(organization.Id, "T-TRTMNT", _staffEmail);
+            await scope.ServiceProvider.GetRequiredService<ExchangePurposeService>().AuthorizeAsync(_staff, organization.Id, "T-TRTMNT");
         using var staff = await SignedInAsync(_staffEmail, _staffKey);
 
         async Task ShownAsync(bool shown)

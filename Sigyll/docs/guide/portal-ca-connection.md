@@ -109,6 +109,11 @@ shared key until a key is made on the page.
 - The CA keeps with each certificate that the portal asked for it and which API client it is for (from the order's
   `clientId`). `revoke-for-client` names the client and is refused for a certificate that is not that client's, and
   `revoke-by-exchange-purpose` skips one the portal did not ask for; an operator can revoke either
+- **An order says which organization it is for** (`organizationId`, the portal's permanent `org_...` id for it), and
+  the CA keeps it with the certificate. It is required as soon as `authorizedExchangePurposes` names any. A purpose is
+  withdrawn from one organization, so `revoke-by-exchange-purpose` requires the id too, and skips a certificate on
+  record for another organization. One with no organization on record (issued before the id was kept) is revoked on
+  the portal's word; the answer (`revokedWithoutOrganization`) and the audit trail say which those were
 - The RA API revokes any end-entity certificate by serial number, never a CA certificate. That an app revokes only
   its own is checked by the portal, which holds the records
 - The CA that signs an order is decided by the trust domain's settings: see

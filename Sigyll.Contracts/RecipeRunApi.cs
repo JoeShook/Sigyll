@@ -41,6 +41,13 @@ public class RecipeRunApiRequest
     /// </summary>
     public List<string>? AuthorizedExchangePurposes { get; set; }
 
+    /// <summary>
+    /// The portal's permanent id (<c>org_...</c>) of the organization the client acts for, which the CA keeps with
+    /// every certificate it makes; null when it acts for none. Required with any <see cref="AuthorizedExchangePurposes"/>:
+    /// withdrawing one of them revokes only certificates of the organization it was authorized for.
+    /// </summary>
+    public string? OrganizationId { get; set; }
+
     /// <summary>The password for every returned P12. Always the client's own; the CA never makes one up or keeps it.</summary>
     public string? P12Password { get; set; }
 

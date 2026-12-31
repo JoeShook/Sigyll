@@ -307,6 +307,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     private readonly ECDsa _intermediateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     private readonly ConcurrentDictionary<string, DateTime> _revoked = new();
     private readonly ConcurrentDictionary<string, string> _issuedTo = new();
+    private readonly ConcurrentDictionary<string, string?> _issuedFor = new();
 
     public FakeIssuingCa()
     {
@@ -440,6 +441,9 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     /// <summary>The recipes each trust domain offers, all by id.</summary>
     public ConcurrentDictionary<string, List<string>> OfferedRecipes { get; } = new();
 
+    /// <summary>Every withdrawal of an exchange purpose received, oldest first.</summary>
+    public ConcurrentQueue<RevocationApiRequest> Withdrawals { get; } = new();
+
     /// <summary>Every run of a recipe received, oldest first.</summary>
     public ConcurrentQueue<RecipeRunApiRequest> RecipeRuns { get; } = new();
 
@@ -520,6 +524,23 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                 var at = _revoked.GetOrAdd(revoke.SerialNumber, now);
                 return Json(HttpStatusCode.OK, new ClientRevocationApiResult { Success = true, AlreadyRevoked = at != now, RevokedAt = at });
 
+            case "/api/ra/revoke-by-exchange-purpose":
+                var withdrawn = (await request.Content!.ReadFromJsonAsync<RevocationApiRequest>(ct))!;
+                Withdrawals.Enqueue(withdrawn);
+                if (string.IsNullOrWhiteSpace(withdrawn.OrganizationId))
+                    return Json(HttpStatusCode.BadRequest, RevocationApiResult.Failure("The request does not say which organization the exchange purpose was withdrawn from."));
+                var bulk = new RevocationApiResult { Success = true };
+                foreach (var serial in withdrawn.SerialNumbers)
+                {
+                    if (_issuedFor.TryGetValue(serial, out var issuedFor) && issuedFor is not null && issuedFor != withdrawn.OrganizationId)
+                        bulk.Skipped[serial] = "It was issued for another organization.";
+                    else if (!_revoked.TryAdd(serial, DateTime.UtcNow))
+                        bulk.Skipped[serial] = "Already revoked.";
+                    else
+                        bulk.Revoked.Add(serial);
+                }
+                return Json(HttpStatusCode.OK, bulk);
+
             default:
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
@@ -581,7 +602,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
             made.Certificate = Issue(new ClientIssuanceApiRequest
             {
                 TrustDomainId = run.TrustDomainId, ProfileId = entry.ProfileId, ClientId = run.ClientId, KeyAlgorithm = entry.KeyAlgorithm,
-                P12Password = run.P12Password, Subject = run.Subject, RequestedSans = names, ValidityDays = entry.ValidityDays,
+                P12Password = run.P12Password, Subject = run.Subject, RequestedSans = names, ValidityDays = entry.ValidityDays, OrganizationId = run.OrganizationId,
             });
             if (entry.Fault == "revoked")
             {
@@ -658,6 +679,7 @@ public sealed class FakeIssuingCa : HttpMessageHandler
             DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(issue.ValidityDays ?? MaxValidityDays),
             RandomNumberGenerator.GetBytes(12));
         _issuedTo[leaf.SerialNumber] = issue.ClientId;
+        _issuedFor[leaf.SerialNumber] = issue.OrganizationId;
 
         string? p12 = null;
         if (attachKey is not null)

@@ -264,7 +264,7 @@ else
         {
             _message = await work(await Me());
         }
-        catch (OrganizationException ex)
+        catch (Exception ex) when (ex is OrganizationException or UnauthorizedAccessException)
         {
             _error = ex.Message;
         }

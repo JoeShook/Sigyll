@@ -149,6 +149,9 @@ hold in every trust domain, and then the rules of each framework the trust domai
 - **A refusal is told apart from a fault.** A rule's refusal comes back with `Refused` set and the rule's id
   (`RefusedByRule`), and the RA API answers 403 for it and 400 for a request it could not carry out. An API
   client's answer also says when the rule was `name-types-listed`, so the portal gives it a problem code of its own.
+  The answer to a person's request and an ACME order says what kind of refusal it is (`RefusalKind`, one of
+  `IssuanceRefusals`: the CSR, its key, the names, or policy; none for a fault of the CA's own). An ACME client is
+  told by the kind and never in the CA's words.
 - **To add a rule** every trust domain is held to, add it to `IssuanceGate.Rules`. A rule for only some trust
   domains belongs to a framework. To add a route, add it to `IssuanceRoute` and say in `evidence-fits-route` what
   may vouch for it; there is no other place to put either.
@@ -203,6 +206,10 @@ The classes and tables are drawn in [Object model](#object-model-the-gate-framew
   portal neither fails nor guesses at its rules, and the CA applies them. The portal's Exchange Purposes page, its
   menu item, and the exchange purposes shown on organizations and apps appear only while a trust domain in the
   catalogue follows TEFCA; what was recorded stays stored either way.
+- **A withdrawn purpose is looked for on every route that can carry one.** `ExchangePurposeService` reads
+  `CertificateRequests` and `ApiCertificates` (orders, renewals and recipe runs; `OrganizationId` there is the
+  organization the app acted for when it asked). An ACME order has DNS names only. A new route that issues
+  certificates with URI names has to be added to `FindIssuedCarryingAsync` and `CertificateRoute`.
 - **Every rule is tested on every route.** `IssuanceRuleByRouteTests` crosses `IssuanceGate.AllRules` with
   `IssuanceRoute` and sends an order that breaks the rule through the services that issue. A new rule or route
   fails there until it says how an order breaks it, or why the rule cannot apply.
@@ -468,7 +475,7 @@ here, by subject. A migration is a Flyway file under `dist/AlloyDB`; the CA's an
 | Subject | In the CA | In the portal |
 |---|---|---|
 | Certificate profiles a trust domain offers | `TrustDomainProfiles` (`Sigyll.Common/Services`) is the one place that answers whether a trust domain offers a profile; `CertificateIssuanceService` asks it for every certificate it makes or signs from a CSR. Table `TrustDomainCertificateProfiles` (`V19__trust_domain_certificate_profiles.sql`) | |
-| Public ids | Column `PublicId` on trust domains, certificate profiles and recipes; `CertificateRecipeEntries.PublicId` for a recipe's entries (`V36__recipe_entry_ids.sql`) | |
+| Public ids | Column `PublicId` on trust domains, certificate profiles and recipes; `CertificateRecipeEntries.PublicId` for a recipe's entries (`V36__recipe_entry_ids.sql`) | `Organizations.PublicId`, which the CA knows an organization by (`V28__organization_ids.sql`) |
 | The Trust Domains page | The splitter is a `FluentSplitter`; tree items are `InitiallyExpanded`; the extension table's column drag is JS interop. Archiving sets `IsArchived` and `ArchivedAt`. The Expiry Warning box is the stored flag still named `AutoRenew`. The theme toggle is the FluentUI theme service and the menu a `FluentNavMenu`. The dialog resize handle uses center-based mouse tracking and sets the `--dialog-width` CSS variable to penetrate FluentDialog's shadow DOM | |
 | Profile check | `ProfileConformanceReportService`; "Certificates that name other addresses" is `CaAddressService.FindMismatchesAsync` | |
 | Re-signed CAs | The earlier certificates of a re-signed CA are kept in `SupersededCaCertificates` | |
@@ -476,10 +483,10 @@ here, by subject. A migration is a Flyway file under `dist/AlloyDB`; the CA's an
 | Export and download | `CertificateExportService` in `Sigyll.Common` does Copy Key and Copy Cert; a key is exportable only when `CertSecurityLevel` is `Software` | |
 | Export to Vault KV | `VaultExportService` (`Sigyll.Common`) and `VaultKvClient` (`Sigyll.Vault`); settings in `VaultExportSettings` and `TrustDomains.VaultNamespace` (Flyway V4); `TrustDomains.VaultBackupEnabled` (V5); `VaultBackupExcluded` (V6); `VaultExportedAt` (V7) | |
 | Export and import between instances | `TreeExportService`, `TreeImportService` and `TreeArchive` (`Sigyll.Common/Services/Transfer`) | |
-| Orders from the portal | The RA API endpoints are in `Sigyll/Program.cs`, their contracts in `Sigyll.Contracts/ClientIssuanceApi.cs`, the service is `ClientIssuanceService`. `IssuedCertificates.IssuedThroughRa` and `ApiClientId` say that the portal asked for a certificate and for which API client (`V39__issued_through_portal.sql`). The CA chosen to sign is `TrustDomains.OrderIssuingCaId` (`V21__order_issuing_ca.sql`); the two API settings of a trust domain are in `V17__api_software_p12.sql` | The portal asks `CatalogResponse.FindById` whether a pair is offered |
+| Orders from the portal | The RA API endpoints are in `Sigyll/Program.cs`, their contracts in `Sigyll.Contracts/ClientIssuanceApi.cs`, the service is `ClientIssuanceService`. `IssuedCertificates.IssuedThroughRa` and `ApiClientId` say that the portal asked for a certificate and for which API client (`V39__issued_through_portal.sql`); `RaOrganizationId` says for which organization of the portal (`V43__issued_for_organization.sql`; `RaOrganization` holds the rule). The CA chosen to sign is `TrustDomains.OrderIssuingCaId` (`V21__order_issuing_ca.sql`); the two API settings of a trust domain are in `V17__api_software_p12.sql` | The portal asks `CatalogResponse.FindById` whether a pair is offered |
 | Signed calls from the portal | The token is `Sigyll.Contracts/RaCallToken.cs`, used by both sides | Table `CaCallKeys`; the portal's client is `CaApiClient` |
 | A person's pages | | `RequestWording` holds the words for where a request stands; `RequesterOverviewService` reads the lists; `Offering` (`Sigyll.Portal/Services`) puts a profile into the words of the request page; the look is `Sigyll.Portal/wwwroot/css/look.css` |
-| Staff, organizations, status | | `StaffService` (`Sigyll.Portal/Services/Staff`); `OrganizationService`, `OrganizationAuthority` (`Sigyll.Portal/Services`) and table `OrganizationTrustDomains`; `PortalStatusService` (`Sigyll.Portal/Services/Status`) |
+| Staff, organizations, status | | `StaffService`, and `StaffAuthority`, which every service that acts for staff asks before a change (`Sigyll.Portal/Services/Staff`); `OrganizationService`, `OrganizationAuthority` (`Sigyll.Portal/Services`) and table `OrganizationTrustDomains`; `PortalStatusService` (`Sigyll.Portal/Services/Status`) |
 | Account mail and addresses | | `Sigyll.Portal/Services/Email` (MailKit); `PublicAddress` works out the portal's own address; the emailed sign-in code is `Sigyll.Portal/Components/Account/EmailCodes.cs` |
 | ACME | | `Sigyll.Portal/Services/Acme`; `AcmeExternalAccountService.CreateAsync` makes a binding credential and `RevokeAsync` revokes one |
 | Sign-in provider and sessions | | `Sigyll.Portal/Services/SignIn`; the sign-in key is protected by `ISignInKeyProtector` and its expiry came with `V14__sign_in_key_expiry.sql`; the rule that the portal's own sign-in is closed also holds in `PortalSignInManager.SignInWithClaimsAsync`; session limits are `Sigyll.Portal/Components/Account/PortalSession.cs` |

@@ -157,6 +157,7 @@ public class ApiRenewalService(
         var record = new ApiCertificate
         {
             ApiClientId = client.Id,
+            OrganizationId = client.OrganizationId,
             TrustDomainId = old.TrustDomainId,
             ProfileId = entry?.ProfileId ?? profile?.Id ?? old.ProfileId,
             TrustDomainName = trustDomain?.Name ?? old.TrustDomainName,
@@ -203,6 +204,7 @@ public class ApiRenewalService(
                     ClientRef = clientRef,
                     RequesterRef = record.Requester,
                     AuthorizedExchangePurposes = await ApiClientService.AuthorizedExchangePurposesAsync(db, client.OrganizationId, CancellationToken.None),
+                    OrganizationId = await db.OrganizationPublicIdAsync(client.OrganizationId, CancellationToken.None),
                     P12Password = renewal.P12Password,
                     Subject = subject,
                     RequestedSans = sans,
@@ -238,6 +240,7 @@ public class ApiRenewalService(
                     RequesterRef = record.Requester,
                     Renewal = true,
                     AuthorizedExchangePurposes = await ApiClientService.AuthorizedExchangePurposesAsync(db, client.OrganizationId, CancellationToken.None),
+                    OrganizationId = await db.OrganizationPublicIdAsync(client.OrganizationId, CancellationToken.None),
                     CsrPem = old.ServerMadeKey ? null : renewal.Csr,
                     KeyAlgorithm = old.ServerMadeKey ? old.KeyAlgorithm : null,
                     P12Password = old.ServerMadeKey ? renewal.P12Password : null,

@@ -49,7 +49,9 @@ For the same parts drawn as a running service, with the people and programs that
 **CA and RA are separate applications.** The RA vets requesters and requests; only the CA signs. The RA reaches
 the CA through the endpoints under `/api/ra`, and acts as a system identity that holds two permissions.
 `IssueFromRa` lets it ask for end-entity certificates. `RevokeFromRa` lets it revoke end-entity certificates that were
-issued through it, and for an API client only the ones issued to that client. It can do nothing else.
+issued through it: for an API client only the ones issued to that client, and for an exchange purpose withdrawn from
+an organization only the ones the CA has on record for that organization. A certificate from before the CA kept the
+organization is revoked for a withdrawn purpose on the RA's word, and the audit trail says so. It can do nothing else.
 
 **The RA signs every call it makes to the CA.** The portal holds a key pair of its own, EC P-256 (ES256) or
 ML-DSA; the CA holds only the public half. A key is of one algorithm, kept with it when it is registered, and the
@@ -164,7 +166,9 @@ accounts.
   `Auth:BootstrapAdmin:Email`/`Password`, like an HSM's default credential. It holds no roles and can reach one page,
   `/Account/Setup`, where it creates the first operator (Admin and KeyCustodian: nobody grants roles to themselves, and KeyCustodian takes a second Admin).
   The setup account is then retired for good: its password no longer signs in, whatever its lockout, so it can stay
-  in the deployment's secrets. Both steps are in the audit trail (`BootstrapSetup.cs`). Installs whose first admin
+  in the deployment's secrets. Retiring it is one conditional update, made before the operator is and undone with it if
+  the operator is refused, so of two setup forms sent at the same moment one creates an operator and the other is told
+  setup is complete. Both steps are in the audit trail (`BootstrapSetup.cs`). Installs whose first admin
   was created before this keep that account as it is.
 - **A second factor is required.** Until an operator has an authenticator app or a passkey, every page sends them
   to set one up, and API calls are refused; they can't remove their last one (`OperatorMfa.cs`). Outside
@@ -207,6 +211,13 @@ accounts.
   checked as it opens and then as often (at least once a minute), its roles as well as its security stamp
   (`IdentityRevalidatingAuthenticationStateProvider.cs`). While a second factor is required, a request whose account
   is gone is signed out at once (`OperatorMfa.cs`).
+- **What portal staff change goes by the role they have now, not the one their page was opened with.** Every change
+  (a decision on a request, a revocation, a grant, an organization, an exchange purpose, an ACME binding credential,
+  a staff role, a key or setting) reads the account's roles from the database by its id when it is asked for, in the
+  service and not the page, and is refused when the role is gone. Approving and rejecting a request also name the
+  role in the statement that claims the request, so one taken away a moment before still counts. The session must
+  carry the role as well, which it does only with a second factor. Lists and settings are shown by the session's
+  roles, so an open page can show them for up to a minute more (`StaffAuthority.cs`).
 - **A code by email is a requester's factor only.** On the portal's own sign-in, a code is mailed at sign-in, and
   accepted, only for an account that turned codes by email on and is not staff. The sign-in manager holds the rule,
   whichever page asks (`EmailCodes.MaySignInAsync`, `PortalSignInManager.cs`).

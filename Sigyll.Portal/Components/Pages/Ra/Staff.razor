@@ -130,7 +130,7 @@ else
         {
             _message = await work(await Me());
         }
-        catch (StaffException ex)
+        catch (Exception ex) when (ex is StaffException or UnauthorizedAccessException)
         {
             _error = ex.Message;
         }

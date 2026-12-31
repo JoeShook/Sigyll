@@ -8,6 +8,7 @@
 #endregion
 
 using System.Net;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -78,10 +79,10 @@ public sealed class RequestDecisionTests : IAsyncLifetime
     private Task<CertificateRequest> SubmitServerAsync() => SubmitAsync(CatalogueCa.ServerId, "Dns", Host);
 
     private Task<CertificateRequest> ApproveAsync(int id, string staff = "ra-one") =>
-        WithAsync<RequestWorkflowService, CertificateRequest>(w => w.ApproveAsync(id, staff, "Looks right."));
+        WithAsync<RequestWorkflowService, CertificateRequest>(async w => await w.ApproveAsync(await _app.StaffAsync(staff), id, "Looks right."));
 
     private Task<CertificateRequest> RejectAsync(int id, string staff = "ra-one") =>
-        WithAsync<RequestWorkflowService, CertificateRequest>(w => w.RejectAsync(id, staff, "Not theirs."));
+        WithAsync<RequestWorkflowService, CertificateRequest>(async w => await w.RejectAsync(await _app.StaffAsync(staff), id, "Not theirs."));
 
     private Task<CertificateRequest> VerifyAsync(int id, string? requesterId = null) =>
         WithAsync<RequestWorkflowService, CertificateRequest>(w => w.VerifyAndIssueAsync(id, requesterId ?? _requesterId));
@@ -118,8 +119,11 @@ public sealed class RequestDecisionTests : IAsyncLifetime
         foreach (var page in pages)
             (await page.ServiceProvider.GetRequiredService<PortalDbContext>().CertificateRequests.SingleAsync(r => r.Id == request.Id))
                 .Status.ShouldBe(RequestStatus.PendingRaApproval);
+        var reviewers = new List<ClaimsPrincipal>();
+        foreach (var i in Enumerable.Range(0, pages.Count))
+            reviewers.Add(await _app.StaffAsync($"ra-{i}"));
         await Task.WhenAll(pages.Select((page, i) => Task.Run(() =>
-            page.ServiceProvider.GetRequiredService<RequestWorkflowService>().ApproveAsync(request.Id, $"ra-{i}", "Looks right."))));
+            page.ServiceProvider.GetRequiredService<RequestWorkflowService>().ApproveAsync(reviewers[i], request.Id, "Looks right."))));
         pages.ForEach(page => page.Dispose());
 
         var asked = _ca.Requests.ShouldHaveSingleItem();
@@ -146,8 +150,8 @@ public sealed class RequestDecisionTests : IAsyncLifetime
         (await RejectAsync(rejected.Id)).Status.ShouldBe(RequestStatus.Rejected);
         (await ApproveAsync(issued.Id)).Status.ShouldBe(RequestStatus.Issued);
 
-        var approvedLate = await workflow.ApproveAsync(rejected.Id, "ra-late", "Looks right.");
-        var rejectedLate = await workflow.RejectAsync(issued.Id, "ra-late", "Not theirs.");
+        var approvedLate = await workflow.ApproveAsync(await _app.StaffAsync("ra-late"), rejected.Id, "Looks right.");
+        var rejectedLate = await workflow.RejectAsync(await _app.StaffAsync("ra-late"), issued.Id, "Not theirs.");
 
         (approvedLate.Status, approvedLate.RaApproverId).ShouldBe((RequestStatus.Rejected, "ra-one"));
         (rejectedLate.Status, rejectedLate.RaApproverId).ShouldBe((RequestStatus.Issued, "ra-one"));

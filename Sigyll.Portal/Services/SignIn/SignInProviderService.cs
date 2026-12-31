@@ -18,6 +18,7 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
+using Sigyll.Portal.Services.Staff;
 
 namespace Sigyll.Portal.Services.SignIn;
 
@@ -90,6 +91,7 @@ public class SignInProviderService(
     ProviderSettings settings,
     ISignInKeyProtector protector,
     IOptionsMonitor<OpenIdConnectOptions> signIn,
+    StaffAuthority authority,
     ILogger<SignInProviderService> logger)
 {
     private const string Algorithm = SecurityAlgorithms.EcdsaSha384;
@@ -172,7 +174,7 @@ public class SignInProviderService(
 
     public async Task SaveAsync(ClaimsPrincipal admin, SignInProviderForm form, CancellationToken ct = default)
     {
-        var actor = DemandAdmin(admin);
+        var actor = await DemandAdminAsync(admin);
         DemandChangeable();
 
         var issuer = CleanIssuer(WithScheme(form.Issuer));
@@ -241,7 +243,7 @@ public class SignInProviderService(
     /// </remarks>
     public async Task<SignInProviderKeyView> MakeKeyAsync(ClaimsPrincipal admin, CancellationToken ct = default)
     {
-        var actor = DemandAdmin(admin);
+        var actor = await DemandAdminAsync(admin);
         DemandChangeable();
 
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP384);
@@ -282,7 +284,7 @@ public class SignInProviderService(
     /// <summary>Puts a waiting key in use. The key it replaces is deleted, private half and all.</summary>
     public async Task UseKeyAsync(ClaimsPrincipal admin, int id, CancellationToken ct = default)
     {
-        var actor = DemandAdmin(admin);
+        var actor = await DemandAdminAsync(admin);
         DemandChangeable();
 
         await using var scope = scopes.CreateAsyncScope();
@@ -302,7 +304,7 @@ public class SignInProviderService(
     /// <summary>Deletes a key. The key in use stays while the provider is on and signed in to with it.</summary>
     public async Task RemoveKeyAsync(ClaimsPrincipal admin, int id, CancellationToken ct = default)
     {
-        var actor = DemandAdmin(admin);
+        var actor = await DemandAdminAsync(admin);
         DemandChangeable();
 
         await using var scope = scopes.CreateAsyncScope();
@@ -381,10 +383,11 @@ public class SignInProviderService(
             throw new SignInProviderException("The sign-in provider is set in this deployment's settings (Auth:Provider) and is changed there.");
     }
 
-    private static string DemandAdmin(ClaimsPrincipal admin)
-    {
-        if (admin.Identity?.IsAuthenticated != true || !admin.IsInRole("PortalAdmin"))
-            throw new UnauthorizedAccessException("Only portal admins set up the sign-in provider.");
-        return admin.Identity.Name ?? admin.FindFirstValue(ClaimTypes.NameIdentifier) ?? "unknown";
-    }
+    private const string OnlyAdmin = "Only portal admins set up the sign-in provider.";
+
+    /// <summary>Before a change: the role is read from the database now (<see cref="StaffAuthority"/>).</summary>
+    private async Task<string> DemandAdminAsync(ClaimsPrincipal admin) => (await authority.DemandAdminAsync(admin, OnlyAdmin)).Name;
+
+    /// <summary>Before showing something: the session decides.</summary>
+    private static void DemandAdmin(ClaimsPrincipal admin) => StaffAuthority.DemandAdminSession(admin, OnlyAdmin);
 }

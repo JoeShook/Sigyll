@@ -18,6 +18,13 @@ namespace Sigyll.Portal.Data.Entities;
 public class Organization
 {
     public int Id { get; set; }
+
+    /// <summary>
+    /// What the CA knows this organization by: <c>org_</c> and 32 hex digits. Set when the row is made, never changed
+    /// and never given to another. The CA keeps it with every certificate it issues for the organization.
+    /// </summary>
+    public string PublicId { get; set; } = $"org_{Guid.NewGuid():N}";
+
     public string Name { get; set; } = string.Empty;
 
     /// <summary>Semicolon-delimited DNS domains this org has been validated to control.</summary>
