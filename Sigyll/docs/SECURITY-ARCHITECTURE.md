@@ -145,7 +145,10 @@ accounts.
   authenticator code if they have no passkey. `/Account/Confirm` stamps the session, keeping its start; the services
   check it (`RecentVerification.cs`), so the download endpoints are covered too. A stolen session cookie can't take a
   key out or destroy one. Background jobs and machine clients are exempt. Each confirmation, and each refusal, is in
-  the audit trail.
+  the audit trail. The prompt that opens in place on the operator's page is `ConfirmItsYou.razor` (`Sigyll.UI`),
+  with `KeyActionConfirmation`, `ConfirmInPlaceEndpoints` and `ConfirmationTickets` (`Sigyll`); a confirmation is
+  recorded against its one-time ticket in the `OperatorConfirmations` table
+  ([the operator's side](guide/audit-and-confirmation.md#confirm-its-you)).
 - **Lockout:** five failed passwords or codes in a row lock the account for 15 minutes.
 - **Session limits:** a session ends after 30 minutes without activity and 8 hours after sign-in, however active
   (`Auth:Session`). The server enforces both, for requests and for open interactive pages; nothing is remembered
@@ -168,7 +171,7 @@ subject, thumbprint, trust domain) and a detail line.
 
 The table is **append-only in the database**, not just in the application: a trigger stamps the time from the
 database clock and rejects every UPDATE, DELETE and TRUNCATE, and where the deployment has a separate write role,
-that role has those privileges revoked (`dist/AlloyDB/sigil/sigil/tables/V8__audit_trail.sql`). Records outlive the certificates they describe. Auditors
+that role has those privileges revoked (`dist/AlloyDB/sigil/sigil/tables/V8__audit_trail.sql`). The table has no foreign keys, so records outlive the certificates they describe. Auditors
 read them on the Audit Trail page, filtered by action, actor or certificate.
 
 ## Certificate lifecycle integrity

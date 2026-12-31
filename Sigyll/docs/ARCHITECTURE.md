@@ -405,9 +405,97 @@ the trust domain's base URLs and the CA's name, and publishing followed whatever
 profiles, a renamed CA or a hand-typed override could give one CA's certificates different addresses, and a file
 could be missing at the one a new certificate named. Since 1.56.0 the addresses are a property of the CA.
 
+## Where things are in the code
+
+The [operator guide](guide/README.md) says what Sigyll does and leaves out class, file and table names. They are
+here, by subject. A migration is a Flyway file under `dist/AlloyDB`; the CA's and the portal's are numbered apart.
+
+### Design decisions
+
+- **Sigyll.Common has no UI dependencies** — reusable by CLI tools, APIs, tests
+- **Service layer enforced**: Business logic lives in `Sigyll.Common/Services/` (not in UI code-behinds). UI pages
+  inject services, not `IDbContextFactory`. Services extracted: `DashboardService`, `CertificateProfileService`,
+  `TrustDomainService`, `CertificateManagementService`, `CertificatePublishingService`, `CertificateExportService`
+- **Validators as a separate concern**: `Sigyll.Common/Validators/` contains business rule validators injected
+  into services (e.g., `IssuanceValidator` into `CertificateIssuanceService`). The warning about CDP or AIA URLs
+  that a renewal would change is one of them, not code in the dialog
+- **Provider projects are separate assemblies** — `Sigyll.Vault` and `Sigyll.Gcp` implement
+  `ISigningProvider` from `Sigyll.Common`, keeping provider-specific dependencies (Vault HTTP, Google.Cloud.Kms)
+  out of the core library
+- **CertificateIssuanceService** and all DTOs in Common for multi-host consumption
+- **Extension helpers** extracted from Udap.PKI.Generator test project into Sigyll.Common
+  (`CertificateExtensionHelpers`: AddAuthorityKeyIdentifier, MakeCdp, BuildAiaExtension)
+- **Tree highlighting** via JS interop into FluentTreeItem shadow DOM (avoids Blazor re-render/collapse); the
+  highlights target the `positioning-region` inside the item's shadow DOM
+- **Re-sign updates in-place** to preserve child relationships (vs creating new entity): the same database row,
+  with a new `CertificateRequest` built on the same public key
+- **Preset profiles** seeded idempotently on startup
+- **`StoreProviderHint`** metadata tracks which provider holds each key (e.g., `"vault-transit:sigil-abc123"`,
+  `"gcp-kms:sigil-def456"`); a key generated and used in a remote provider has
+  `StoreProviderHint = "{provider}:{keyId}"`
+
+### Signing providers
+
+- **`ISigningProvider` interface** in `Sigyll.Common` — pluggable signing abstraction
+  - `GenerateKeyAsync` — creates key pair in the provider
+  - `GetPublicKeyAsync` — retrieves public key for certificate building
+  - `SignDataAsync` — signs TBS (to-be-signed) data
+- **`SigningKeyReference`** record — identifies a key across provider boundaries (provider, keyId, algorithm, size)
+- **`SigningProviderOptions`** — configuration-driven provider selection: `"local"`, `"vault-transit"`, or
+  `"gcp-kms"`
+- **`RemoteCertificateBuilder`** — BouncyCastle-based certificate assembly with async remote signing (avoids
+  sync-over-async deadlock in Blazor Server)
+- **`LocalSigningProvider`** (in `Sigyll.Common`) is the default provider
+- **`Sigyll.Vault`** converts Vault's P1363 ECDSA signatures to DER
+- **`Sigyll.Pkcs11`** is the PKCS #11 provider
+- **`Sigyll.Gcp`** signs a pre-computed digest through the `AsymmetricSign` API
+- The issuance engine uses the .NET `CertificateRequest` API with BouncyCastle extension helpers, and takes serial
+  numbers from `RandomNumberGenerator.GetBytes(16)`. `CertificateIssuanceService.VerifyIssuedBy` is the guard that
+  links a certificate only to the CA that signed it (BouncyCastle DN match and signature verification)
+- **Dockerfile** is a multi-stage build for VS Container Tools compatibility. Under the AppHost, Aspire's
+  `WithHttpsCertificateConfiguration` injects the trusted development certificate into containers, and the Vault
+  container's Transit keys are created by a lifecycle hook
+
+### Classes, tables and migrations by subject
+
+| Subject | In the CA | In the portal |
+|---|---|---|
+| Certificate profiles a trust domain offers | `TrustDomainProfiles` (`Sigyll.Common/Services`) is the one place that answers whether a trust domain offers a profile; `CertificateIssuanceService` asks it for every certificate it makes or signs from a CSR. Table `TrustDomainCertificateProfiles` (`V19__trust_domain_certificate_profiles.sql`) | |
+| Public ids | Column `PublicId` on trust domains, certificate profiles and recipes; `CertificateRecipeEntries.PublicId` for a recipe's entries (`V36__recipe_entry_ids.sql`) | |
+| The Trust Domains page | The splitter is a `FluentSplitter`; tree items are `InitiallyExpanded`; the extension table's column drag is JS interop. Archiving sets `IsArchived` and `ArchivedAt`. The Expiry Warning box is the stored flag still named `AutoRenew`. The theme toggle is the FluentUI theme service and the menu a `FluentNavMenu`. The dialog resize handle uses center-based mouse tracking and sets the `--dialog-width` CSS variable to penetrate FluentDialog's shadow DOM | |
+| Profile check | `ProfileConformanceReportService`; "Certificates that name other addresses" is `CaAddressService.FindMismatchesAsync` | |
+| Re-signed CAs | The earlier certificates of a re-signed CA are kept in `SupersededCaCertificates` | |
+| Recipes | Tables `CertificateRecipes`, `CertificateRecipeEntries` and `TrustDomainCertificateRecipes` (`V20__certificate_recipes.sql`). Faults are a list in code (`RecipeFault.All`); one more is one more entry there. `ThrowawayIssuer` makes the `untrusted` fault's root; `RecipeEntryNames` makes a faulted certificate's names. A run is `RecipeRunService` (`Sigyll.Contracts/RecipeRunApi.cs`) | `ApiRecipeRuns`, and `ApiClientRecipeGrants` (`V16__api_recipes.sql`); a certificate's entry id came with `V24__recipe_entry_id.sql`. The portal asks `CatalogResponse.FindRecipeById` |
+| Export and download | `CertificateExportService` in `Sigyll.Common` does Copy Key and Copy Cert; a key is exportable only when `CertSecurityLevel` is `Software` | |
+| Export to Vault KV | `VaultExportService` (`Sigyll.Common`) and `VaultKvClient` (`Sigyll.Vault`); settings in `VaultExportSettings` and `TrustDomains.VaultNamespace` (Flyway V4); `TrustDomains.VaultBackupEnabled` (V5); `VaultBackupExcluded` (V6); `VaultExportedAt` (V7) | |
+| Export and import between instances | `TreeExportService`, `TreeImportService` and `TreeArchive` (`Sigyll.Common/Services/Transfer`) | |
+| Orders from the portal | The RA API endpoints are in `Sigyll/Program.cs`, their contracts in `Sigyll.Contracts/ClientIssuanceApi.cs`, the service is `ClientIssuanceService`. `IssuedCertificates.IssuedThroughRa` and `ApiClientId` say that the portal asked for a certificate and for which API client (`V39__issued_through_portal.sql`). The CA chosen to sign is `TrustDomains.OrderIssuingCaId` (`V21__order_issuing_ca.sql`); the two API settings of a trust domain are in `V17__api_software_p12.sql` | The portal asks `CatalogResponse.FindById` whether a pair is offered |
+| Signed calls from the portal | The token is `Sigyll.Contracts/RaCallToken.cs`, used by both sides | Table `CaCallKeys`; the portal's client is `CaApiClient` |
+| A person's pages | | `RequestWording` holds the words for where a request stands; `RequesterOverviewService` reads the lists; `Offering` (`Sigyll.Portal/Services`) puts a profile into the words of the request page; the look is `Sigyll.Portal/wwwroot/css/look.css` |
+| Staff, organizations, status | | `StaffService` (`Sigyll.Portal/Services/Staff`); `OrganizationService`, `OrganizationAuthority` (`Sigyll.Portal/Services`) and table `OrganizationTrustDomains`; `PortalStatusService` (`Sigyll.Portal/Services/Status`) |
+| Account mail and addresses | | `Sigyll.Portal/Services/Email` (MailKit); `PublicAddress` works out the portal's own address; the emailed sign-in code is `Sigyll.Portal/Components/Account/EmailCodes.cs` |
+| ACME | | `Sigyll.Portal/Services/Acme`; `AcmeExternalAccountService.CreateAsync` makes a binding credential and `RevokeAsync` revokes one |
+| Sign-in provider and sessions | | `Sigyll.Portal/Services/SignIn`; the sign-in key is protected by `ISignInKeyProtector` and its expiry came with `V14__sign_in_key_expiry.sql`; the rule that the portal's own sign-in is closed also holds in `PortalSignInManager.SignInWithClaimsAsync`; session limits are `Sigyll.Portal/Components/Account/PortalSession.cs` |
+| API clients | | `Sigyll.Portal/Services/ApiAccess`. The token endpoint is OpenIddict's; its tables and the portal's own are in `V8__api_access.sql`. Key expiry is `V12__api_key_expiry.sql`, what was uploaded for a key `V13__api_key_upload.sql`. DPoP is `Dpop.cs` there, with accepted proofs in `ApiDpopProofs` (`V10__api_dpop.sql`). Orders are `ApiCertificates` (`V9__api_issuance.sql`). An app's own limits are the columns `CertificatesPerHour` and `CertificatesPerDay` on `ApiClients` (`V18__api_client_limits.sql`), null for the default. The organization an app acts for is `ApiClients.OrganizationId` (`V23__api_client_organization.sql`) |
+
+### Tests by subject
+
+| Subject | Tests |
+|---|---|
+| Signing providers (`_tests/Sigyll.Signing.Tests`) | **LocalSigningProvider**: key generation (RSA/ECDSA), signature verification round-trip, multi-hash support, error handling. **VaultTransitSigningProvider**: P1363→DER conversion correctness (P-256, P-384), high-bit padding, leading-zero trimming, fuzz-style round-trip. **SigningKeyReference**: record equality, deconstruction |
+| Issuance rules | `IssuanceRulesTests` (every way in gives the same extensions), `CaAddressesTests` (a CA's first addresses, changing them, where files go, re-signing), `IssuanceRulesPostgresTests` (the RA API and the table) |
+| Recipes | `_tests/Sigyll.Signing.Tests/RecipeTests.cs`, `_tests/Sigyll.Integration.Tests/RecipesPostgresTests.cs`; the `untrusted` fault in `_tests/Sigyll.Signing.Tests/IssuanceRulesTests.cs` (the same extensions as a good certificate, the throwaway root as the chain and in the P12, nothing stored, RSA, ECDSA and ML-DSA) |
+| ACME (`_tests/Sigyll.Portal.Integration.Tests/Acme`) | A small ACME client written for the tests drives full orders against the portal on PostgreSQL, with stand-ins for the CA's RA API and for the web servers that answer http-01 |
+| Sign-in provider | `_tests/Sigyll.Portal.Integration.Tests/SignIn`, against a stand-in provider (`FakeProvider`) that is set up with settings alone |
+| Session limits | `SignIn/SessionLimitTests.cs` in `_tests/Sigyll.Portal.Integration.Tests`, on a clock the tests move. `SignIn/SessionInABrowserTests.cs` checks the page's script in a real browser; it runs with the pictures (`SIGYLL_LOOK_SHOTS`) |
+| API clients | `_tests/Sigyll.Portal.Integration.Tests/ApiAccess`: key uploads that are taken and refused; and, against the portal on PostgreSQL, tokens for an approved app and refusals for a pending or suspended one, a wrong key, a wrong audience, an expired, over-long, replayed or unidentified assertion, a missing scope, and the API with and without a token. With a stand-in for the CA: grants and what `profiles` answers, orders with a CSR and with a key made by the CA (the P12 loads with the app's password for RSA, ECDSA and, where the platform has it, ML-DSA-87), the password rule, repeats under an `Idempotency-Key`, both kinds of limit, lists and pages, an app's own certificates only, revoking by the app and by staff, and a suspended app |
+| API clients and recipes | `_tests/Sigyll.Portal.Integration.Tests/ApiAccess/ApiRecipeTests.cs`: recipe grants, what `recipes` answers, the zip and its manifest, the records, the password and name rules, a run counting once, a run of some entries by id, repeats, a certificate that fails, a run that makes nothing, and a certificate from a throwaway CA that cannot be revoked. An app's own limits are in `ApiIssuanceTests.cs`: the numbers the app is told, what it is held to, and who may set them |
+| The CA's side of an API order | `_tests/Sigyll.Signing.Tests/ClientIssuanceServiceTests.cs`: the CA's side with real CAs: the P12 for RSA, ECDSA and ML-DSA-87, with and without the root, the trust domain setting, the subject rules, the order of subject alternative names, validity, and revoking by serial number |
+| Signed calls | `_tests/Sigyll.Signing.Tests/RaSignedCallTests.cs`: the token (wrong key, expired, dated ahead, audience, body, path, method, forged claim), reading a key from each form, registering and revoking, replay, expiry, two keys at once, keys from settings, the shared key taken only while configured, and the portal's own `CaApiClient` signing against the CA's check. `_tests/Sigyll.Integration.Tests/RaSignedCallPostgresTests.cs`: signed calls against the CA host over PostgreSQL. `_tests/Sigyll.Portal.Integration.Tests/CaConnection/CaCallKeyTests.cs`: make, verify, use and replace a key |
+
 ## What exists today
 
-As of December 2026. [FEATURES.md](FEATURES.md) and [ROADMAP.md](../../ROADMAP.md) are the record; this table
+As of December 2026. The [operator guide](guide/README.md) and [ROADMAP.md](../../ROADMAP.md) are the record; this table
 only says which lines of the map to trust.
 
 | Path | State | Detail |

@@ -1,0 +1,36 @@
+# The audit trail and confirming it's you
+
+Sigyll records who did what in an append-only audit trail, and asks an operator to prove it is still them before a
+private key leaves or is destroyed. This page covers both. Operator accounts, roles, sign-in and session limits
+are described in [SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md#operator-authentication).
+
+## Audit trail
+
+- Every issuance (including re-sign and issuance from a CSR), import, revocation, archive, move and deletion of a
+  certificate or CRL, every CRL generated or imported, every private-key export, every Vault export, backup, update
+  and secret removal, external CA request creation, fulfilment and deletion, trust domain deletion, a change to
+  the certificate profiles a trust domain offers, and every operator account change (created, deleted, roles
+  changed, password set) adds a row to the audit trail: who (operator or system job), what, which record (name,
+  subject and thumbprint as they were), whether it worked, and details such as the revocation reason, export format
+  or roles granted
+- Append-only: the database stamps each row's time and refuses updates, deletes and truncation for any user;
+  hosted databases also revoke UPDATE/DELETE/TRUNCATE from the write role. The record outlives what it describes
+- A private key is never handed over unrecorded: exports write their audit row first and fail if they can't
+- **Audit Trail** page (`/audit`), readable by every role: filter by action, actor and certificate name, subject,
+  thumbprint or detail; certificates still on the Trust Domains page link to it
+
+Each guide page names the audit actions of its own subject, such as `trust-domain.profiles-changed` or
+`recipe.run`.
+
+## Confirm it's you
+
+- Exporting or destroying a private key (a P12, a tree export or Vault export with keys, a delete) needs the
+  operator's passkey, or a fresh authenticator code when they have no passkey, within the last 5 minutes
+- The prompt opens on the page the operator is on, over whatever dialog is open, and the action carries on with
+  everything they had entered. Nothing is loaded again, so a typed password or Vault token is not lost
+- The browser sends the passkey or code with a one-time ticket the open page made. The session cookie is stamped,
+  so downloads see it, and the confirmation is recorded against the ticket in the database for that page to collect
+  once: only the page that asked learns of it, and it works across instances
+- Every attempt is in the audit trail (`operator.verified`), and wrong codes count towards lockout
+- A page with no prompt falls back to the confirm page (`/Account/Confirm`), which returns to where the operator
+  was

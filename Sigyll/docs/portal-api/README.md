@@ -8,7 +8,7 @@ that staff approved, can:
 - run a **recipe**: a named set of test certificates made in one call, some of them wrong on purpose
 
 This is the reference for people writing such an app. It describes what the portal answers, not how the portal is
-built or run; that is in [FEATURES.md](../FEATURES.md).
+built or run; that is in the [operator guide](../guide/README.md).
 
 | Page | What it covers |
 |---|---|
