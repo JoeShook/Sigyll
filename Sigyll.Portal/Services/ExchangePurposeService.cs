@@ -25,7 +25,15 @@ public record BulkRevocationOutcome(
     string? Error,
     IReadOnlyList<string> Revoked,
     IReadOnlyDictionary<string, string> Skipped,
-    IReadOnlyList<string> CrlErrors);
+    IReadOnlyList<string> CrlErrors)
+{
+    /// <summary>Those of <see cref="Revoked"/> the CA had no organization on record for, and revoked on the portal's word.</summary>
+    public IReadOnlyList<string> WithoutOrganization { get; init; } = [];
+
+    /// <summary>A sentence about <see cref="WithoutOrganization"/>; empty when there are none.</summary>
+    public string DescribeWithoutOrganization() => WithoutOrganization.Count == 0 ? "" :
+        $"{WithoutOrganization.Count} of them had no organization on record at the CA, so the CA went by the portal's records: {string.Join(", ", WithoutOrganization)}.";
+}
 
 /// <summary>Result of checking requested SANs against a subscriber's authorized exchange purposes.</summary>
 /// <param name="Unauthorized">Exchange purposes the SANs carry that the subscriber is not authorized for, sorted.</param>
@@ -219,6 +227,7 @@ public class ExchangePurposeService(
             {
                 SerialNumbers = requests.Select(r => r.SerialNumber!).ToList(),
                 ExchangePurpose = normalized,
+                OrganizationId = org.PublicId,
                 SubscriberRef = subscriber,
                 RequestedBy = actor,
             }, ct);
@@ -250,15 +259,20 @@ public class ExchangePurposeService(
         }
         await db.SaveChangesAsync(ct);
 
+        var outcome = new BulkRevocationOutcome(true, null, result.Revoked, result.Skipped, result.CrlErrors)
+        {
+            WithoutOrganization = result.RevokedWithoutOrganization,
+        };
         await audit.RecordAsync(actor, PortalAuditActions.CertificatesRevokedByExchangePurpose, null,
             $"Revoked {result.Revoked.Count} certificate(s) of {subscriber} carrying {normalized}" +
             (result.Revoked.Count > 0 ? $": {string.Join(", ", result.Revoked)}" : "") + "." +
+            (outcome.WithoutOrganization.Count > 0 ? $" {outcome.DescribeWithoutOrganization()}" : "") +
             (result.Skipped.Count > 0
                 ? $" Skipped: {string.Join("; ", result.Skipped.Select(s => $"{s.Key} ({s.Value})"))}."
                 : "") +
             (result.CrlErrors.Count > 0 ? $" CRL problems: {string.Join("; ", result.CrlErrors)}." : ""));
 
-        return new BulkRevocationOutcome(true, null, result.Revoked, result.Skipped, result.CrlErrors);
+        return outcome;
     }
 
     /// <summary>

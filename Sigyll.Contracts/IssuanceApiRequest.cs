@@ -54,6 +54,13 @@ public class IssuanceApiRequest
     /// refuses a request that leaves it out, and refuses a URI SAN carrying any other exchange purpose
     /// (see <see cref="ExchangePurposeSan"/>).</summary>
     public List<string>? AuthorizedExchangePurposes { get; set; }
+
+    /// <summary>
+    /// The portal's permanent id (<c>org_...</c>) of the organization the certificate is for, which the CA keeps
+    /// with the certificate; null when it is for none. Required with any <see cref="AuthorizedExchangePurposes"/>:
+    /// withdrawing one of them revokes only certificates of the organization it was authorized for.
+    /// </summary>
+    public string? OrganizationId { get; set; }
 }
 
 /// <summary>The values of <see cref="IssuanceApiRequest.Route"/>.</summary>

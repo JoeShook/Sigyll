@@ -210,6 +210,8 @@ public class ExchangePurposeServiceTests
         outcome.Success.ShouldBeTrue();
         _ca.Received!.SerialNumbers.ShouldBe([treatment.Serial]);
         _ca.Received.ExchangePurpose.ShouldBe("T-TRTMNT");
+        await using (var stored = new PortalDbContext(_options))
+            _ca.Received.OrganizationId.ShouldBe((await stored.Organizations.SingleAsync(o => o.Id == orgId)).PublicId);
         _ca.Received.RequestedBy.ShouldBe("ra@example.test");
         _ca.Received.SubscriberRef.ShouldContain("Example Clinic");
 

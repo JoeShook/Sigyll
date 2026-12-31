@@ -19,6 +19,7 @@ using Sigyll.Common.Data.Entities;
 using Sigyll.Common.Security;
 using Sigyll.Common.Services.Audit;
 using Sigyll.Common.Services.Frameworks;
+using Sigyll.Common.Services.Issuance;
 using Sigyll.Common.Services.Jobs;
 using Sigyll.Common.Services.Pqc;
 using Sigyll.Common.Services.Signing;
@@ -568,23 +569,29 @@ public partial class CertificateManagementService
     }
 
     /// <summary>
-    /// Revokes, with reason <c>privilegeWithdrawn</c>, each listed issued certificate whose URI SANs carry
-    /// <paramref name="exchangePurpose"/> (read by <see cref="ExchangePurposeSan"/>), records each revocation and one
-    /// summary event in the audit trail, then generates and publishes a new CRL for every issuing CA involved.
-    /// Certificates that are unknown, already revoked or carry no such SAN are left alone and reported as skipped.
+    /// Revokes, with reason <c>privilegeWithdrawn</c>, each listed certificate that was issued for the portal's
+    /// organization <paramref name="organizationId"/> and whose URI SANs carry <paramref name="exchangePurpose"/>
+    /// (read by <see cref="ExchangePurposeSan"/>), records each revocation and one summary event in the audit trail,
+    /// then generates and publishes a new CRL for every issuing CA involved. Certificates that are unknown, already
+    /// revoked, issued for another organization or carry no such SAN are left alone and reported as skipped.
+    /// A certificate whose record names no organization (from before <see cref="IssuedCertificate.RaOrganizationId"/>
+    /// was kept) is revoked on the portal's word, and counted on its own in the result and the audit trail: leaving it
+    /// would keep a withdrawn purpose in use.
     /// An exchange purpose is read from a name only where the certificate's trust domain (the one its issuing CA
     /// is in) adopted the TEFCA framework, with that trust domain's settings; a certificate anywhere else carries
     /// none as far as this goes, and is skipped. Where the settings cannot be read, the reason given says so.
     /// </summary>
     public async Task<RevocationApiResult> RevokeByExchangePurposeAsync(
-        IReadOnlyCollection<string> serialNumbers, string exchangePurpose, string subscriberRef, string requestedBy,
-        CancellationToken ct = default)
+        IReadOnlyCollection<string> serialNumbers, string exchangePurpose, string? organizationId, string subscriberRef,
+        string requestedBy, CancellationToken ct = default)
     {
         var identity = await _operator.DemandAsync(Permission.Operate, Permission.RevokeFromRa);
 
         var code = ExchangePurposeSan.Normalize(exchangePurpose);
         if (code is null)
             return RevocationApiResult.Failure($"'{exchangePurpose}' is not an exchange purpose code.");
+        if (RaOrganization.Of(organizationId) is not { } organization)
+            return RevocationApiResult.Failure("The request does not say which organization the exchange purpose was withdrawn from (organizationId).");
 
         var result = new RevocationApiResult { Success = true };
         var wanted = serialNumbers
@@ -614,6 +621,11 @@ public partial class CertificateManagementService
             var issued = candidates.FirstOrDefault(c => string.Equals(c.SerialNumber, serial, StringComparison.OrdinalIgnoreCase));
             if (issued is null) { result.Skipped[serial] = "No certificate with this serial number."; continue; }
             if (!issued.IssuedThroughRa) { result.Skipped[serial] = "It was not issued through the portal; an operator can revoke it."; continue; }
+            if (issued.RaOrganizationId is { } issuedFor && !string.Equals(issuedFor, organization, StringComparison.Ordinal))
+            {
+                result.Skipped[serial] = "It was issued for another organization.";
+                continue;
+            }
             if (issued.IsRevoked) { result.Skipped[serial] = "Already revoked."; continue; }
             var frameworks = frameworksOf[issued.IssuingCaCertificate.TrustDomainId];
             if (frameworks.SettingsOf<TefcaFrameworkSettings>(TefcaFramework.FrameworkId) is not { } tefca)
@@ -655,16 +667,21 @@ public partial class CertificateManagementService
         // They are revoked: the record of it and the CRLs are made also when whoever asked has stopped waiting.
         ct = CancellationToken.None;
 
-        var detail = $"Exchange purpose {code} withdrawn for {subscriberRef}; ordered by {requestedBy}.";
+        var detail = $"Exchange purpose {code} withdrawn for {subscriberRef} [{organization}]; ordered by {requestedBy}.";
         foreach (var issued in revoked)
         {
             result.Revoked.Add(issued.SerialNumber);
+            if (issued.RaOrganizationId is null)
+                result.RevokedWithoutOrganization.Add(issued.SerialNumber);
             await _audit.RecordAsync(identity, AuditActions.CertificateRevoked, AuditTarget.Of(issued),
                 $"Reason: {X509RevocationReason.PrivilegeWithdrawn} ({(int)X509RevocationReason.PrivilegeWithdrawn}). {detail}", ct: ct);
         }
 
         await _audit.RecordAsync(identity, AuditActions.CertificatesRevokedByExchangePurpose, null,
             $"{detail} Revoked {revoked.Count}: {string.Join(", ", result.Revoked)}." +
+            (result.RevokedWithoutOrganization.Count is > 0 and var unsaid
+                ? $" {unsaid} of them with no organization on record, so on the portal's word that they are its: {string.Join(", ", result.RevokedWithoutOrganization)}."
+                : "") +
             (result.Skipped.Count > 0 ? $" Skipped {result.Skipped.Count}: {string.Join(", ", result.Skipped.Keys)}." : ""),
             ct: ct);
 

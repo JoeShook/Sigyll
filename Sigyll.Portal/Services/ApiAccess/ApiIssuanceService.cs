@@ -324,6 +324,7 @@ public class ApiIssuanceService(
                 ClientRef = $"{client.ClientId} ('{client.Name}')",
                 RequesterRef = record.Requester,
                 AuthorizedExchangePurposes = await ApiClientService.AuthorizedExchangePurposesAsync(db, client.OrganizationId, CancellationToken.None),
+                OrganizationId = await db.OrganizationPublicIdAsync(client.OrganizationId, CancellationToken.None),
                 CsrPem = serverMadeKey ? null : order.Csr,
                 KeyAlgorithm = serverMadeKey ? order.KeyAlgorithm : null,
                 P12Password = serverMadeKey ? order.P12Password : null,

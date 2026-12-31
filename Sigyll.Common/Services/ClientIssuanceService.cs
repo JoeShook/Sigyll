@@ -73,6 +73,8 @@ public sealed class ClientIssuanceService(
         if (request.AuthorizedExchangePurposes is null)
             return ClientIssuanceApiResult.Failure(
                 "The order does not say which exchange purposes the client is authorized for (authorizedExchangePurposes; an empty list for none).");
+        if (RaOrganization.Problem(request.OrganizationId, request.AuthorizedExchangePurposes) is { } organizationProblem)
+            return ClientIssuanceApiResult.Failure(organizationProblem);
 
         if (untrustedIssuer && !string.IsNullOrWhiteSpace(request.CsrPem))
             return ClientIssuanceApiResult.Failure("A certificate signed by a throwaway CA is made with a key made here, not from a CSR.");
@@ -164,6 +166,7 @@ public sealed class ClientIssuanceService(
             AuditNote = wantsKey ? $"{note}, with a key made by Sigyll and returned as a P12" : note,
             UntrustedIssuer = untrustedIssuer,
             ApiClientId = request.ClientId.Trim(),
+            RaOrganizationId = request.OrganizationId,
         };
 
         if (wantsCsr)

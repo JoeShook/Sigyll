@@ -49,6 +49,9 @@ public class CsrIssuanceRequest
     /// <summary>The client id of the portal's API client the certificate is for; null when it is not for one.</summary>
     public string? ApiClientId { get; set; }
 
+    /// <summary>The portal's permanent id of the organization the certificate is for; null when it is for none.</summary>
+    public string? RaOrganizationId { get; set; }
+
     /// <summary>Friendly display name; defaults to the CSR subject CN when empty.</summary>
     public string CertificateName { get; set; } = string.Empty;
 

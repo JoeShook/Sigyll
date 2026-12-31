@@ -240,7 +240,7 @@ else
             _found.Remove(orgId);
             _message = !outcome.Success
                 ? $"Revocation failed: {outcome.Error}"
-                : $"Revoked {outcome.Revoked.Count} certificate(s) carrying {code}." +
+                : $"Revoked {outcome.Revoked.Count} certificate(s) carrying {code}. {outcome.DescribeWithoutOrganization()}" +
                   (outcome.Skipped.Count > 0 ? $" Skipped {outcome.Skipped.Count}: {string.Join("; ", outcome.Skipped.Select(s => $"{s.Key} ({s.Value})"))}." : "") +
                   (outcome.CrlErrors.Count > 0 ? $" CRL problems: {string.Join("; ", outcome.CrlErrors)}." : " New CRLs published.");
         });

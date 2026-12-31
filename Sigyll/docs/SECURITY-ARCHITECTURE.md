@@ -49,7 +49,9 @@ For the same parts drawn as a running service, with the people and programs that
 **CA and RA are separate applications.** The RA vets requesters and requests; only the CA signs. The RA reaches
 the CA through the endpoints under `/api/ra`, and acts as a system identity that holds two permissions.
 `IssueFromRa` lets it ask for end-entity certificates. `RevokeFromRa` lets it revoke end-entity certificates that were
-issued through it, and for an API client only the ones issued to that client. It can do nothing else.
+issued through it: for an API client only the ones issued to that client, and for an exchange purpose withdrawn from
+an organization only the ones the CA has on record for that organization. A certificate from before the CA kept the
+organization is revoked for a withdrawn purpose on the RA's word, and the audit trail says so. It can do nothing else.
 
 **The RA signs every call it makes to the CA.** The portal holds a key pair of its own, EC P-256 (ES256) or
 ML-DSA; the CA holds only the public half. A key is of one algorithm, kept with it when it is registered, and the

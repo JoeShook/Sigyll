@@ -1079,6 +1079,7 @@ public class CertificateIssuanceService
                     RenewalOfId = renewalOfId,
                     IssuedThroughRa = request.Evidence.Route != IssuanceRoute.Operator,
                     ApiClientId = request.ApiClientId,
+                    RaOrganizationId = RaOrganization.Of(request.RaOrganizationId),
                 };
 
                 db.IssuedCertificates.Add(issuedEntity);

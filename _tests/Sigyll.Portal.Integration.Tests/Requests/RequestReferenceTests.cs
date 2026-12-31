@@ -197,7 +197,9 @@ public sealed class RequestReferenceTests : IAsyncLifetime
         await CaChangesAsync(catalog => catalog.TrustDomains.Single(t => t.Id == CatalogueCa.TrustDomainId).AdoptTefca());
         var issued = await ApprovedAsync();
         issued.Status.ShouldBe(RequestStatus.Issued, issued.FailureReason);
-        _ca.Requests.ShouldAllBe(r => r.AuthorizedExchangePurposes!.Single() == "T-TRTMNT");
+        // With the organization the purpose is authorized for, by the id that never changes.
+        _ca.Requests.ShouldAllBe(r => r.AuthorizedExchangePurposes!.Single() == "T-TRTMNT" && r.OrganizationId == organization.PublicId);
+        organization.PublicId.ShouldStartWith("org_");
     }
 
     [Fact]

@@ -295,6 +295,46 @@ public class IssuanceGatePostgresTests(SigyllApp app)
         static JsonArray List(string[] codes) => [.. codes.Select(c => JsonValue.Create(c))];
     }
 
+    /// <summary>What an organization's withdrawn purpose revokes is what was issued for that organization, however it was asked for.</summary>
+    [Fact]
+    public async Task ACertificateSaysWhichOrganizationItIsFor_AndAPurposeWithdrawnFromAnotherLeavesIt()
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+        await lab.WithServicesAsync((dbFactory, operatorContext) =>
+            new TrustDomainService(dbFactory, operatorContext, NullLogger<TrustDomainService>.Instance).SetFrameworksAsync(lab.TrustDomainId, [new WantedFramework("tefca")]));
+
+        var orders = new[] { (Issue, lab.Reviewed(name: PurposeName)), (IssueForClient, lab.ForClient(name: PurposeName)) };
+        foreach (var (endpoint, order) in orders)
+        {
+            var asked = order.With("authorizedExchangePurposes", new JsonArray("T-TRTMNT"));
+            // A purpose is some organization's: without saying whose, it could not be withdrawn from it later.
+            var unsaid = await AskAsync(ra, endpoint, asked.Without("organizationId"));
+            unsaid.Status.ShouldBe(HttpStatusCode.BadRequest);
+            unsaid.Error!.ShouldContain("organizationId");
+            (await AskAsync(ra, endpoint, asked)).ShouldBe((HttpStatusCode.OK, null));
+        }
+        List<IssuedCertificate> issued = [];
+        await lab.WithDbAsync(async db => issued = await db.IssuedCertificates.Where(c => c.IssuingCaCertificate.TrustDomainId == lab.TrustDomainId).ToListAsync());
+        issued.Select(c => c.RaOrganizationId).ShouldBe([Lab.Organization, Lab.Organization]);
+
+        async Task<(HttpStatusCode Status, RevocationApiResult Result)> WithdrawnFromAsync(string? organization)
+        {
+            var reply = await ra.PostAsJsonAsync("/api/ra/revoke-by-exchange-purpose", new RevocationApiRequest
+            {
+                SerialNumbers = [.. issued.Select(c => c.SerialNumber)], ExchangePurpose = "T-TRTMNT", OrganizationId = organization,
+                SubscriberRef = "Clinic", RequestedBy = "ra@example.test",
+            });
+            return (reply.StatusCode, (await reply.Content.ReadFromJsonAsync<RevocationApiResult>())!);
+        }
+        (await WithdrawnFromAsync(null)).Status.ShouldBe(HttpStatusCode.BadRequest);
+        var others = await WithdrawnFromAsync("org_other");
+        (others.Status, others.Result.Revoked.Count, others.Result.Skipped.Count).ShouldBe((HttpStatusCode.OK, 0, 2));
+        var own = await WithdrawnFromAsync(Lab.Organization);
+        own.Result.Revoked.ShouldBe(issued.Select(c => c.SerialNumber), ignoreOrder: true);
+        own.Result.RevokedWithoutOrganization.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task ATrustDomainThatAdoptedAFrameworkThisSigyllDoesNotKnow_IssuesNothing_UntilItIsTakenOff()
     {
@@ -510,6 +550,9 @@ public class IssuanceGatePostgresTests(SigyllApp app)
         /// <summary>The subject of every CSR that does not say otherwise.</summary>
         public const string Subject = "CN=gate.example.test";
 
+        /// <summary>The portal's id of the organization every order is for.</summary>
+        public const string Organization = "org_gate";
+
         private SigyllApp _app = null!;
         private readonly string _tag = Guid.NewGuid().ToString("N")[..8];
         private string _profileId = "";
@@ -523,14 +566,15 @@ public class IssuanceGatePostgresTests(SigyllApp app)
         public JsonObject Reviewed(string? route = IssuanceApiRoutes.Request, string name = PlainName, string type = "Uri") => new()
         {
             ["csrPem"] = Csr(), ["trustDomainId"] = TrustDomainPublicId, ["profileId"] = _profileId, ["route"] = route, ["requesterRef"] = "tester",
-            ["raApprovalRef"] = "approved in a test", ["approvedSubject"] = Subject, ["authorizedExchangePurposes"] = new JsonArray(), ["requestedSans"] = Names(name, type),
+            ["raApprovalRef"] = "approved in a test", ["approvedSubject"] = Subject, ["authorizedExchangePurposes"] = new JsonArray(),
+            ["organizationId"] = Organization, ["requestedSans"] = Names(name, type),
         };
 
         /// <summary>An API client's order, as the portal sends it.</summary>
         public JsonObject ForClient(string name = PlainName) => new()
         {
             ["csrPem"] = Csr(), ["trustDomainId"] = TrustDomainPublicId, ["profileId"] = _profileId, ["clientId"] = "client-1", ["clientRef"] = "client-1",
-            ["authorizedExchangePurposes"] = new JsonArray(), ["requestedSans"] = Names(name, "uri"),
+            ["authorizedExchangePurposes"] = new JsonArray(), ["organizationId"] = Organization, ["requestedSans"] = Names(name, "uri"),
         };
 
         private static JsonArray Names(string name, string type) => [new JsonObject { ["type"] = type, ["value"] = name }];

@@ -399,6 +399,7 @@ public class ApiRecipeService(
                 ClientRef = clientRef,
                 RequesterRef = run.Requester,
                 AuthorizedExchangePurposes = await ApiClientService.AuthorizedExchangePurposesAsync(db, client.OrganizationId, CancellationToken.None),
+                OrganizationId = await db.OrganizationPublicIdAsync(client.OrganizationId, CancellationToken.None),
                 P12Password = order.P12Password,
                 Subject = order.Subject,
                 RequestedSans = sans,

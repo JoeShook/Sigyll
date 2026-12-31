@@ -179,6 +179,9 @@ public class ApiClientOrganizationTests(PortalApp app) : IAsyncLifetime
                 var reply = await askAsync();
                 ((int)reply.Status).ShouldBeInRange(200, 201, $"{what} {when}: {reply.Body}");
                 LastSent(what).ShouldBe(new[] { Purpose }, ignoreOrder: false, customMessage: $"{what} {when}");
+                // And whose they are, by the id the CA keeps with the certificate.
+                (what.Contains("recipe") ? _host.Ca.RecipeRuns.Last().OrganizationId : _host.Ca.Requests.Last().OrganizationId)
+                    .ShouldBe(clinic.PublicId, $"{what} {when}");
             }
         }
         async Task ShouldBeRefusedAsync(string when, params string[] sent)

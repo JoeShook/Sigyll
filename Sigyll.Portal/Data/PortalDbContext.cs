@@ -64,6 +64,10 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
     public DbSet<SignInProviderKey> SignInProviderKeys => Set<SignInProviderKey>();
     public DbSet<CaCallKey> CaCallKeys => Set<CaCallKey>();
 
+    /// <summary>What the CA is told of the organization with this id: its permanent id, or null when there is no such organization.</summary>
+    public async Task<string?> OrganizationPublicIdAsync(int? organizationId, CancellationToken ct = default) =>
+        organizationId is null ? null : await Organizations.Where(o => o.Id == organizationId).Select(o => o.PublicId).FirstOrDefaultAsync(ct);
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         builder.HasDefaultSchema(Schema);
@@ -195,6 +199,14 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
 
         // The token endpoint's own tables (OpenIddict), in this schema (V8__api_access.sql).
         builder.UseOpenIddict();
+
+        builder.Entity<Organization>(e =>
+        {
+            e.HasIndex(o => o.PublicId).IsUnique();
+            e.Property(o => o.PublicId).HasMaxLength(64).IsRequired()
+                // Written once, when the row is made; an update leaves it out.
+                .Metadata.SetAfterSaveBehavior(Microsoft.EntityFrameworkCore.Metadata.PropertySaveBehavior.Ignore);
+        });
 
         builder.Entity<ApiClient>(e =>
         {

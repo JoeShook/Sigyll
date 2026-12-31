@@ -358,6 +358,7 @@ public partial class AcmeService(
                 RequestedSans = names.Select(n => new ApiSanEntry { Type = "Dns", Value = n }).ToList(),
                 AuthorizedExchangePurposes = (await exchangePurposes.AuthorizedCodesAsync(scope.OrganizationId, ct))
                     .Order(StringComparer.Ordinal).ToList(),
+                OrganizationId = await db.OrganizationPublicIdAsync(scope.OrganizationId, ct),
             }, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

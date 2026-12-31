@@ -293,6 +293,7 @@ public class RequestWorkflowService(
             // The CA re-checks every exchange purpose a SAN carries against this list.
             AuthorizedExchangePurposes = (await exchangePurposes.AuthorizedCodesAsync(request.OrganizationId, ct))
                 .Order(StringComparer.Ordinal).ToList(),
+            OrganizationId = await db.OrganizationPublicIdAsync(request.OrganizationId, ct),
         };
 
         IssuanceApiResult result;
