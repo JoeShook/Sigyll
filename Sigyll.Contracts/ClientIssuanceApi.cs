@@ -108,6 +108,9 @@ public class ClientIssuanceApiResult
     /// <summary>With <see cref="Refused"/>: the order asked the CA for a key, and the trust domain makes none for API clients.</summary>
     public bool NoServerMadeKeys { get; set; }
 
+    /// <summary>With <see cref="Refused"/>: a name is of a type the certificate profile does not list.</summary>
+    public bool NameTypeNotListed { get; set; }
+
     public string? CertificatePem { get; set; }
 
     /// <summary>The issuing chain (issuer up to root), PEM, in order.</summary>

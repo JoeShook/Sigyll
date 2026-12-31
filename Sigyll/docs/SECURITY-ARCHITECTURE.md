@@ -89,7 +89,7 @@ issues the certificate or asks for it ([AUDIT-READINESS.md](AUDIT-READINESS.md))
 |---|---|---|
 | Auditor | View | Read everything, change nothing |
 | CaOperator | View, Operate | Issue, renew, revoke, import, publish CRLs, run jobs |
-| Admin | View, Operate, Administer | Configuration, trust domains, profiles, operators, destructive actions |
+| Admin | View, Operate, Administer | Configuration, trust domains, moving CAs between them, profiles, operators, destructive actions |
 | KeyCustodian | View, ExportKeys | Export private keys; Admin does **not** include this |
 
 **KeyCustodian takes two independent Admins.** Whoever sets an account's sign-in can sign in as it, so operator
@@ -174,6 +174,12 @@ accounts.
   with `KeyActionConfirmation`, `ConfirmInPlaceEndpoints` and `ConfirmationTickets` (`Sigyll`); a confirmation is
   recorded against its one-time ticket in the `OperatorConfirmations` table
   ([the operator's side](guide/audit-and-confirmation.md#confirm-its-you)).
+- **Confirm before changing a second factor.** An operator who has a second factor confirms the same way before
+  adding or removing a passkey, setting up or resetting the authenticator app, turning it off, or making new recovery
+  codes. The pages check it, and so does the endpoint that starts a passkey's registration
+  (`OperatorConfirmation.NeededToChangeFactorsAsync`), so a stolen session can't add a factor of its own and confirm
+  with that. An operator with none yet sets up the first one without it. The authenticator's key is shown only until
+  the app is turned on. The portal has no such check for its own accounts.
 - **Lockout:** five failed passwords or codes in a row lock the account for 15 minutes.
 - **Session limits:** a session ends after 30 minutes without activity and 8 hours after sign-in, however active
   (`Auth:Session`). The server enforces both, for requests and for open interactive pages; nothing is remembered
@@ -183,9 +189,39 @@ accounts.
   signs them out; both are recorded in the audit trail. A reset, or a password set by an Admin, also takes
   KeyCustodian away until another Admin grants it. A role change also ends the operator's open sessions.
   Every session is checked against its account once a minute (`Auth:Session:AccountCheckInterval`), so these, a
-  changed password and a removed account take effect within that long on every request, downloads included.
+  changed password and a removed account take effect within that long on every request, downloads included. Sigyll
+  does not start with an interval longer than half the idle timeout, which would never come round. An open page is
+  checked as it opens and then as often (at least once a minute), its roles as well as its security stamp
+  (`IdentityRevalidatingAuthenticationStateProvider.cs`). While a second factor is required, a request whose account
+  is gone is signed out at once (`OperatorMfa.cs`).
+- **A code by email is a requester's factor only.** On the portal's own sign-in, a code is mailed at sign-in, and
+  accepted, only for an account that turned codes by email on and is not staff. The sign-in manager holds the rule,
+  whichever page asks (`EmailCodes.MaySignInAsync`, `PortalSignInManager.cs`).
+
+- **An app is signed in only when the operator allows it.** Sigyll's status app signs in through the browser and
+  gets a token that reads the status report and nothing else. An app on a device has no way to prove which program
+  it is, so `/Account/AllowApp` shows the receiver's address and asks, every time: the answer is not remembered,
+  since what would be stored names the client and not the receiver. The answer needs the page's anti-forgery token,
+  and the page's content security policy lets its form end at that one receiver (`AppSignIn.cs`).
 
 Download endpoints that return private keys require the KeyCustodian policy.
+
+## Portal accounts
+
+The portal takes registrations from anyone when it signs people in itself, so an account is not trusted until its
+email address is proven (`EmailProof.cs`):
+
+- An account with an unconfirmed address can't sign in with a password, a passkey or a provider, so it can't add
+  anything to itself either, and it can't be given a staff role (`StaffService.cs`).
+- Registering sets no password. Whatever credentials an unconfirmed account holds are removed before the address is
+  marked confirmed; the owner of the address then sets a password through the password-reset page and token. Nothing
+  makes a confirmed address unconfirmed, so "unconfirmed" also means "has never signed in" and no separate record
+  is kept.
+- An account that came from a provider that does not vouch for the address is confirmed only when the browser that
+  opens the link has just signed in at that provider as the same person.
+- A changed address needs both the link mailed to it and a session of the account that asked.
+- A password reset removes a requester's passkeys. Staff keep theirs: a passkey is their second factor, and removing
+  it would let whoever reads their mail set up a new one.
 
 ## Audit trail
 
@@ -205,8 +241,15 @@ read them on the Audit Trail page, filtered by action, actor or certificate.
 - **Revocation** records the RFC 5280 reason code, regenerates the issuing CA's CRL, and keeps the serial in
   `CertificateRevocations`.
 - **CRLs** carry monotonically increasing CRL numbers and are renewed by a scheduled job before `nextUpdate`.
-- **Archive** retires a certificate and keeps it; hard delete is limited to Admins and recorded with whether Sigyll
-  held its private key and where a remote key lived.
+- **Archive** retires a certificate and keeps it, and a revoked one stays on the CRL; hard delete is limited to
+  Admins and recorded with whether Sigyll held its private key and where a remote key lived.
+- **Revoke before delete.** An issued certificate that is neither revoked nor expired is not deleted, since its
+  serial could not be revoked afterwards. A revoked one is deleted only once the CA's current CRL lists it (where
+  the CA has a key here to sign one), and the newest CRL is not deleted while it alone records a revocation
+  (`CertificateManagementService.DeleteAsync`). Deleting a childless CA, or a whole trust domain, is not held to this.
+- **Moves between trust domains** are for Admins: a trust domain's rules decide what its CAs may issue. A CA moves
+  with everything under it and never away from its issuer, so its own revocation always has a CRL to go on
+  (`CertificateManagementService.MoveAsync`).
 - **Renewal lineage** (`Version`, `RenewalOfId`) is kept across re-key and re-sign, and is only recorded when the
   subject is unchanged.
 

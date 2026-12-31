@@ -95,9 +95,17 @@ the details of a certificate, chain validation, and renaming, archiving, deletin
 - **Permanent delete**: full removal from the database, with its CRLs and revocations
   - Safety check: a CA with children or issued certificates cannot be deleted until its dependents are removed or
     moved
+  - A certificate that is neither revoked nor expired cannot be deleted: its serial number would be forgotten, and
+    nothing could revoke it any more. Delete is greyed out with the reason; revoke it first, or archive it
+  - A revoked certificate that has not expired can be deleted once its CA's current CRL lists it, and the newest CRL
+    cannot be deleted while it is the only record of a revocation. Every later CRL keeps the entry
+  - Deleting a CA that issued nothing here does not ask for it to be revoked first, and deleting a trust domain
+    takes everything in it, certificates in use included
   - Deleting a certificate leaves its key in the key store while another certificate uses the same key
-- **Move**: relocate certificates between trust domains. A CA takes what it issued along; an end-entity certificate
-  moves only to a trust domain that has a CA whose name and key issued it
+- **Move** (Admin role): relocate certificates between trust domains
+  - A CA takes everything under it along: the CAs below it and what each of them issued
+  - A CA that another CA issued moves only to a trust domain that has its issuer; otherwise move the issuer. An
+    end-entity certificate moves only to a trust domain that has a CA whose name and key issued it
 
 Deleting something that destroys a private key asks the operator to
 [confirm it's them](audit-and-confirmation.md#confirm-its-you).

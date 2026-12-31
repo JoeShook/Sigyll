@@ -123,6 +123,12 @@ public class RenewalIdentityTests
         profile.SubjectAltNameTypes = "URI";
         RenewalIdentity.IsCompatibleProfile(profile, cert, sans).ShouldBeFalse("would require a URI the certificate lacks");
 
+        profile.SubjectAltNameTypes = "DNS";
+        RenewalIdentity.IsCompatibleProfile(profile, cert, sans).ShouldBeTrue();
+        List<SanEntry> withNpi = [.. sans, new(SanType.Npi, "1234567893")];
+        RenewalIdentity.IsCompatibleProfile(profile, cert, withNpi).ShouldBeFalse("does not take the certificate's NPI");
+        RenewalIdentity.IsCompatibleProfile(profile, cert, withNpi, [SanType.Npi]).ShouldBeTrue("an NPI is optional there");
+
         profile.SubjectAltNameTypes = null;
         profile.KeyUsageFlags = (int)(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment);
         RenewalIdentity.IsCompatibleProfile(profile, cert, sans).ShouldBeFalse("different key usages");

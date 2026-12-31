@@ -69,6 +69,7 @@ How frameworks are built, and how to add one, is in [ARCHITECTURE.md](../ARCHITE
 
 The first framework is **TEFCA** (id `tefca`). Where it is adopted:
 
+- A certificate may carry an NPI beside the names its profile lists
 - A URI name that carries an exchange purpose code is checked: never two that conflict, and a subscriber only the
   codes its organization is authorized for
 - Two more rules hold on every route, an operator's own order included: a code in a name must be on TEFCA's list

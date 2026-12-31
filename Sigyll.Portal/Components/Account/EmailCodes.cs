@@ -24,6 +24,8 @@ public enum EmailCodeSend
     Failed,
     /// <summary>The portal has no mail server.</summary>
     Unavailable,
+    /// <summary>Not a factor of this account: it never turned codes by email on, or it is staff.</summary>
+    NotForThisAccount,
 }
 
 /// <summary>
@@ -51,6 +53,13 @@ public sealed class EmailCodes(UserManager<PortalUser> users, IServiceProvider s
     /// <summary>Whether this account's second step is an emailed code.</summary>
     public static async Task<bool> IsOnAsync(UserManager<PortalUser> users, PortalUser user) =>
         await users.GetTwoFactorEnabledAsync(user) && await IsMarkedAsync(users, user);
+
+    /// <summary>
+    /// Whether an emailed code may finish signing this account in: it turned codes by email on, and it is not staff.
+    /// The one rule for sending a code at sign-in and for accepting one (<see cref="PortalSignInManager"/>).
+    /// </summary>
+    public static async Task<bool> MaySignInAsync(UserManager<PortalUser> users, PortalUser user) =>
+        await IsOnAsync(users, user) && !await StaffMfa.IsStaffAsync(users, user);
 
     public static async Task<bool> IsMarkedAsync(UserManager<PortalUser> users, PortalUser user) =>
         await users.GetAuthenticationTokenAsync(user, Store, Marker) == MarkerValue;
@@ -81,8 +90,18 @@ public sealed class EmailCodes(UserManager<PortalUser> users, IServiceProvider s
             Check(await users.RemoveAuthenticationTokenAsync(user, Store, SentAt));
     }
 
-    /// <summary>Mails the account a code, unless one went out within <see cref="ResendAfter"/>.</summary>
-    public async Task<EmailCodeSend> SendAsync(PortalUser user)
+    /// <summary>
+    /// Mails the account a code to sign in with, unless one went out within <see cref="ResendAfter"/>. Nothing is
+    /// sent to an account that may not sign in with one (<see cref="MaySignInAsync"/>).
+    /// </summary>
+    public async Task<EmailCodeSend> SendAsync(PortalUser user) =>
+        await MaySignInAsync(users, user) ? await MailAsync(user) : EmailCodeSend.NotForThisAccount;
+
+    /// <summary>Mails the signed-in account the code that turns codes by email on, if it may turn them on.</summary>
+    public async Task<EmailCodeSend> SendToTurnOnAsync(PortalUser user) =>
+        await CanTurnOnAsync(user) ? await MailAsync(user) : EmailCodeSend.NotForThisAccount;
+
+    private async Task<EmailCodeSend> MailAsync(PortalUser user)
     {
         if (services.GetService<ISignInCodeMailer>() is not { } mailer || await users.GetEmailAsync(user) is not { } email)
             return EmailCodeSend.Unavailable;
@@ -100,12 +119,13 @@ public sealed class EmailCodes(UserManager<PortalUser> users, IServiceProvider s
         return EmailCodeSend.Sent;
     }
 
-    /// <summary>What to tell the person after <see cref="SendAsync"/>.</summary>
+    /// <summary>What to tell the person after a code was asked for.</summary>
     public static string Describe(EmailCodeSend result) => result switch
     {
         EmailCodeSend.Sent => "We sent a code to your email address. It works for a few minutes.",
         EmailCodeSend.SentRecently => "A code was sent moments ago and still works. You can ask for another in half a minute.",
         EmailCodeSend.Failed => "Error: The code could not be sent. Try again shortly.",
+        EmailCodeSend.NotForThisAccount => "Error: This account doesn't use codes by email, so no code was sent.",
         _ => "Error: This portal can't send email at the moment, so no code was sent.",
     };
 

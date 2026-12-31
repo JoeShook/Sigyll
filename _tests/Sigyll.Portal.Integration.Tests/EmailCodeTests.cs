@@ -9,6 +9,9 @@
 #endregion
 
 using System.Collections.Concurrent;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -152,7 +155,7 @@ public class EmailCodeTests(PortalApp app)
     }
 
     [Fact]
-    public async Task ARequesterMadeStaff_MustStillSetUpARealSecondFactor()
+    public async Task ARequesterMadeStaff_LosesEmailedCodes_AndMustSetUpARealSecondFactor()
     {
         var mail = new Mailbox();
         await using var portal = WithMail(mail);
@@ -163,18 +166,153 @@ public class EmailCodeTests(PortalApp app)
             await SignInWithPasswordAsync(browser, email);
             await TurnOnAsync(browser, mail, email);
         }
-        await app.WithUserAsync(email, async (users, user) => (await users.AddToRoleAsync(user, "RA")).Succeeded);
+        var sent = mail.Count(email);
 
-        (await app.WithUserAsync(email, StaffMfa.HasSecondFactorAsync)).ShouldBeFalse();
+        await GrantAsync(portal, email, "RA");
+
+        (await app.WithUserAsync(email, EmailCodes.IsMarkedAsync)).ShouldBeFalse();
+        (await app.WithUserAsync(email, (users, user) => users.GetTwoFactorEnabledAsync(user))).ShouldBeFalse();
+        (await app.AuditEventsAsync(email)).ShouldContain(e =>
+            e.Action == PortalAuditActions.StaffRoleGranted && e.Detail!.Contains("codes by email were turned off"));
+        // As any staff without a second factor: only the account pages, to set one up. No code is mailed.
         using var staff = Open(portal);
-        var step = await SignInWithPasswordAsync(staff, email);
-        step.Url.AbsolutePath.ShouldBe(EnterCode);
-        await Browser.SubmitAsync(staff, step.PathAndQuery, "login-with-email-code", new Dictionary<string, string> { ["Input.Code"] = mail.Code(email) });
-
-        // Signed in, but the emailed code counts for nothing: only the account pages, to set up a real one.
+        await SignInWithPasswordAsync(staff, email);
         var queue = await Browser.GetAsync(staff, "/ra/queue");
         queue.Url.AbsolutePath.ShouldBe(TwoFactor);
         queue.Html.ShouldContain("RA staff need a second factor");
+        mail.Count(email).ShouldBe(sent);
+    }
+
+    [Fact]
+    public async Task StaffWhoStillHaveEmailedCodesOn_AreMailedNone_AndCannotSignInWithOne()
+    {
+        var mail = new Mailbox();
+        await using var portal = WithMail(mail);
+        var email = NewEmail();
+        await app.CreateUserAsync(email);
+        using (var browser = Open(portal))
+        {
+            await SignInWithPasswordAsync(browser, email);
+            await TurnOnAsync(browser, mail, email);
+        }
+        // The role alone, as an account given it before it turned emailed codes off.
+        await app.WithUserAsync(email, async (users, user) => (await users.AddToRoleAsync(user, "RA")).Succeeded);
+        var sent = mail.Count(email);
+
+        using var staff = Open(portal);
+        var step = await SignInWithPasswordAsync(staff, email);
+
+        step.Url.AbsolutePath.ShouldBe(Login);
+        step.Html.ShouldContain("Staff can&#x27;t sign in with a code by email");
+        await TryEmailCodeAsync(staff, email);
+        mail.Count(email).ShouldBe(sent);
+        (await Browser.GetAsync(staff, "/requests")).Url.AbsolutePath.ShouldBe(Login);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("RA")]
+    [InlineData("PortalAdmin")]
+    public async Task AnAccountWithTheAuthenticatorApp_CannotFinishWithAnEmailedCodeInstead(string? role)
+    {
+        var mail = new Mailbox();
+        await using var portal = WithMail(mail);
+        var email = NewEmail();
+        var key = await app.CreateUserAsync(email, authenticator: true, roles: role is null ? [] : [role]);
+        using var browser = Open(portal);
+        var step = await SignInWithPasswordAsync(browser, email);
+        step.Url.AbsolutePath.ShouldBe("/Account/LoginWith2fa");
+
+        // Going to the other page by hand comes back to the authenticator.
+        (await Browser.GetAsync(browser, EnterCode)).Url.AbsolutePath.ShouldBe("/Account/LoginWith2fa");
+        await TryEmailCodeAsync(browser, email);
+
+        mail.Count(email).ShouldBe(0);
+        (await Browser.GetAsync(browser, "/requests")).Url.AbsolutePath.ShouldBe(Login);
+
+        // The password step still stands for the factor the account does have.
+        (await Browser.SubmitAsync(browser, step.PathAndQuery, "login-with-2fa", new Dictionary<string, string> { ["Input.TwoFactorCode"] = Totp.Code(key!) }))
+            .Url.AbsolutePath.ShouldBe("/");
+    }
+
+    [Theory]
+    [InlineData(false, null, false)]
+    [InlineData(false, "RA", false)]
+    [InlineData(true, "RA", false)]
+    [InlineData(true, null, true)]
+    public async Task TheRuleHolds_WhateverPageAsks(bool turnedOn, string? role, bool allowed)
+    {
+        var mail = new Mailbox();
+        await using var portal = WithMail(mail);
+        var email = NewEmail();
+        await app.CreateUserAsync(email, authenticator: !turnedOn, roles: role is null ? [] : [role]);
+
+        IList<string> cookies;
+        using (var scope = portal.Services.CreateScope())
+        {
+            var http = Request(scope, []);
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<PortalUser>>();
+            var codes = scope.ServiceProvider.GetRequiredService<EmailCodes>();
+            var user = (await users.FindByEmailAsync(email))!;
+            if (turnedOn) await codes.TurnOnAsync(user);
+
+            (await codes.SendAsync(user)).ShouldBe(allowed ? EmailCodeSend.Sent : EmailCodeSend.NotForThisAccount);
+            mail.Count(email).ShouldBe(allowed ? 1 : 0);
+
+            (await scope.ServiceProvider.GetRequiredService<SignInManager<PortalUser>>()
+                .PasswordSignInAsync(email, PortalApp.Password, false, false)).RequiresTwoFactor.ShouldBeTrue();
+            cookies = [.. http.Response.Headers.SetCookie.OfType<string>().Select(c => c.Split(';')[0])];
+        }
+
+        using (var scope = portal.Services.CreateScope())
+        {
+            Request(scope, cookies);
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<PortalUser>>();
+            // A right code, however it was come by.
+            var code = await users.GenerateTwoFactorTokenAsync((await users.FindByEmailAsync(email))!, EmailCodes.Provider);
+            var result = await scope.ServiceProvider.GetRequiredService<SignInManager<PortalUser>>()
+                .TwoFactorSignInAsync(EmailCodes.Provider, code, false, false);
+            result.Succeeded.ShouldBe(allowed);
+        }
+
+        var audit = await app.AuditEventsAsync(email);
+        audit.Any(e => e.Action == PortalAuditActions.SignInFailed && e.Detail!.StartsWith("Emailed code refused")).ShouldBe(!allowed);
+        audit.Any(e => e.Action == PortalAuditActions.SignedIn).ShouldBe(allowed);
+    }
+
+    private static HttpContext Request(IServiceScope scope, IList<string> cookies)
+    {
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.Scheme = "https";
+        http.Request.Host = new HostString("localhost");
+        if (cookies.Count > 0) http.Request.Headers.Cookie = string.Join("; ", cookies);
+        scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>().HttpContext = http;
+        return http;
+    }
+
+    /// <summary>
+    /// Asks the emailed-code page for a code, then hands it a right one, posting both forms directly: the page need
+    /// not have been shown.
+    /// </summary>
+    private async Task TryEmailCodeAsync(HttpClient browser, string email)
+    {
+        (await Browser.PostWithTokenAsync(browser, Login, EnterCode, new Dictionary<string, string> { ["_handler"] = "resend-email-code" }))
+            .Url.AbsolutePath.ShouldNotBe(EnterCode);
+        var code = await app.WithUserAsync(email, (users, user) => users.GenerateTwoFactorTokenAsync(user, EmailCodes.Provider));
+        (await Browser.PostWithTokenAsync(browser, Login, EnterCode,
+            new Dictionary<string, string> { ["_handler"] = "login-with-email-code", ["Input.Code"] = code })).Url.AbsolutePath.ShouldNotBe(EnterCode);
+    }
+
+    private async Task GrantAsync(WebApplicationFactory<Program> portal, string email, string role)
+    {
+        var admin = await app.FindUserAsync(PortalApp.BootstrapAdmin);
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, admin!.Id), new Claim(ClaimTypes.Name, PortalApp.BootstrapAdmin),
+            new Claim(ClaimTypes.Role, "PortalAdmin"),
+        ], "Test"));
+        using var scope = portal.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Services.Staff.StaffService>().GrantAsync(principal, email, role);
     }
 
     [Fact]

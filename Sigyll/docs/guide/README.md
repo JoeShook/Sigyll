@@ -21,7 +21,7 @@ certificate request portal. Each page says what the product does now. What chang
 | [Signing keys](signing-keys.md) | Local keys, Vault Transit, PKCS #11 tokens and Google Cloud KMS, the three signing paths, and running them under the AppHost |
 | [The dashboard and system status](dashboard-and-status.md) | What needs an operator today, the System panel, instance labels, the status API and app, and how the admin app looks |
 | [Operators and roles](operators.md) | Operator accounts, the four roles, why KeyCustodian takes two Admins, and what an install with one Admin can do |
-| [The audit trail and confirming it's you](audit-and-confirmation.md) | What is recorded, the Audit Trail page, and the confirmation before a private key leaves or is destroyed |
+| [The audit trail and confirming it's you](audit-and-confirmation.md) | What is recorded, the Audit Trail page, and the confirmation before a private key leaves or is destroyed, or a second factor changes |
 
 ## The portal
 

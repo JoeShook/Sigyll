@@ -79,6 +79,7 @@ public class AuditTrailTests
     public async Task Delete_IsRecorded_AndTheRecordOutlivesTheCertificate()
     {
         var (_, issuedId, thumbprint) = await SeedAsync();
+        await ExpireAsync(issuedId);
 
         (await Management(Alice).DeleteAsync(issuedId, "IssuedCertificate")).Success.ShouldBeTrue();
 
@@ -101,11 +102,20 @@ public class AuditTrailTests
 
         await Should.ThrowAsync<OperatorVerificationRequiredException>(() => export.ExportPfxAsync(issuedId, "IssuedCertificate", false));
         await Should.ThrowAsync<OperatorVerificationRequiredException>(() => export.ExportPrivateKeyPemAsync(issuedId, "IssuedCertificate"));
+        await ExpireAsync(issuedId);
         await Should.ThrowAsync<OperatorVerificationRequiredException>(() => Management(bob).DeleteAsync(issuedId, "IssuedCertificate"));
 
         await using (var db = _dbFactory.CreateDbContext())
             (await db.IssuedCertificates.AnyAsync(i => i.Id == issuedId)).ShouldBeTrue();
         (await EventsAsync()).ShouldNotContain(e => e.Action == AuditActions.KeyExported || e.Action == AuditActions.CertificateDeleted);
+    }
+
+    /// <summary>Only a revoked or expired certificate can be deleted.</summary>
+    private async Task ExpireAsync(int issuedId)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.IssuedCertificates.SingleAsync(i => i.Id == issuedId)).NotAfter = DateTime.UtcNow.AddMinutes(-1);
+        await db.SaveChangesAsync();
     }
 
     [Fact]

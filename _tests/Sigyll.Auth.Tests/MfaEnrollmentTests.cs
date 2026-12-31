@@ -13,6 +13,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
@@ -106,6 +107,21 @@ public class MfaEnrollmentTests
         (await site.GetAsync("/certificates", userId: null)).StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
+    [Theory]
+    [InlineData("/certificates")]
+    [InlineData("/api/certificates/1/download")]
+    [InlineData("/Account/Manage")]
+    public async Task ASessionWhoseAccountIsGone_IsTreatedAsSignedOut(string path)
+    {
+        await using var site = await TestSite.StartAsync();
+        var userId = await site.CreateOperatorAsync(authenticator: true);
+        (await site.WhoAsync(path, userId)).ShouldBe(userId);
+
+        await site.DeleteAsync(userId);
+
+        (await site.WhoAsync(path, userId)).ShouldBe("nobody");
+    }
+
     [Fact]
     public async Task InDevelopment_TheGateCanBeTurnedOff()
     {
@@ -176,7 +192,7 @@ public class MfaEnrollmentTests
                 return next(context);
             });
             app.UseOperatorMfaEnrollment();
-            app.Map("/{**path}", () => "ok");
+            app.Map("/{**path}", (HttpContext http) => http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "nobody");
             await app.StartAsync();
             return new TestSite(app, database);
         }
@@ -194,6 +210,17 @@ public class MfaEnrollmentTests
                 (await users.AddOrUpdatePasskeyAsync(user, TestIdentity.Passkey())).Succeeded.ShouldBeTrue();
             return user.Id;
         }
+
+        public async Task DeleteAsync(string userId)
+        {
+            using var scope = _app.Services.CreateScope();
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<SigyllUser>>();
+            (await users.DeleteAsync((await users.FindByIdAsync(userId))!)).Succeeded.ShouldBeTrue();
+        }
+
+        /// <summary>Who the request was for by the time it reached the page behind the gate.</summary>
+        public async Task<string> WhoAsync(string path, string userId) =>
+            await (await GetAsync(path, userId)).Content.ReadAsStringAsync();
 
         public Task<HttpResponseMessage> GetAsync(string path, string? userId)
         {

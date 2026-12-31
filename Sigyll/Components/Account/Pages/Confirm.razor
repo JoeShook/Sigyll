@@ -11,8 +11,9 @@
 @inject OperatorConfirmation Confirmation
 @inject IdentityRedirectManager RedirectManager
 
-@* Asked for before a private key is exported or destroyed (RecentVerification): a passkey if the operator has one,
-   otherwise a fresh authenticator code. Success stamps the session and goes back to where they were. *@
+@* Asked for before a private key is exported or destroyed, or the operator changes their own second factors
+   (RecentVerification): a passkey if the operator has one, otherwise a fresh authenticator code. Success stamps the
+   session and goes back to where they were. *@
 
 <PageTitle>Confirm it's you</PageTitle>
 
@@ -22,7 +23,8 @@
     <div class="col-lg-6">
         <StatusMessage Message="@errorMessage" />
         <p>
-            Exporting or destroying a private key needs a fresh check, not only a signed-in session.
+            Exporting or destroying a private key, or changing your passkeys, authenticator app or recovery codes,
+            needs a fresh check, not only a signed-in session.
             @(usesPasskey ? "Use your passkey." : "Enter a code from your authenticator app.")
             It counts for @RecentVerification.Window.TotalMinutes.ToString("0") minutes; then you go back to where you were.
         </p>
@@ -45,7 +47,11 @@
                 <button type="submit" class="w-100 btn btn-lg btn-primary">Confirm</button>
             </EditForm>
         }
-        <p class="mt-3"><a href="@Back">Cancel</a></p>
+        <p class="mt-3">
+            No longer have @(usesPasskey ? "your passkey" : "your authenticator app")? Another Admin can reset your
+            second factor on the Operators page; you then set up a new one when you next sign in.
+        </p>
+        <p><a href="@CancelTo">Cancel</a></p>
     </div>
 </div>
 
@@ -66,6 +72,10 @@
     /// <summary>The page to go back to: a path in Sigyll, never another site.</summary>
     private string Back =>
         ReturnUrl is { Length: > 0 } url && url[0] == '/' && !url.StartsWith("//") && !url.StartsWith("/\\") ? url : "/";
+
+    /// <summary>Where Cancel goes: an account page that asked would only ask again.</summary>
+    private string CancelTo => Back.StartsWith("/Account/Manage/", StringComparison.OrdinalIgnoreCase)
+        ? OperatorMfa.EnrollPath : Back;
 
     protected override async Task OnInitializedAsync()
     {

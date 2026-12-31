@@ -2,7 +2,7 @@
 
 The portal signs people in itself, or hands sign-in to an OpenID Connect provider. This page covers setting a
 provider up, who is let in, the emergency sign-in for administrators, second factors, sign-out, session limits,
-and the sign-in code by email.
+the portal's own accounts, and the sign-in code by email.
 
 ## Sign-in through an OpenID Connect provider
 
@@ -84,7 +84,9 @@ to `on` keeps them, for a run that proves them. The lock after wrong passwords i
 - An unknown pair with an email the provider vouches for (`email_verified`) gets a new account under that email,
   already confirmed and without a password
 - An unknown pair whose email already belongs to a portal account is **not** attached to it, and is turned away
-- An unknown pair without a vouched-for email is asked for one, confirmed by mail as for any new account
+- An unknown pair without a vouched-for email is asked for one, confirmed by mail. The link confirms it only in a
+  browser that has just signed in at the provider as the same person; any other is asked to do that first. So
+  nobody's sign-in gets an address because someone else followed the link
 - With `AllowNewAccounts` off, an unknown pair is turned away
 
 ### The portal's own sign-in is closed
@@ -168,6 +170,23 @@ no session and are not affected.
 
 Write times as `hh:mm:ss`: a bare number is read as days. The portal does not start with limits that make no sense.
 
+## Accounts of the portal's own
+
+This is for a portal that signs people in itself. With a sign-in provider, nobody registers here and the password
+pages are closed.
+
+- **Registering** takes an email address and nothing else. The portal mails a link to it; following the link confirms
+  the address and leads to choosing a password. Until then the account can't sign in by any means
+- **Confirming an address clears the account.** A password, passkeys, an authenticator app and recovery codes that
+  were put on it before are removed, because whoever registered the address may not be the person who reads its
+  mail. What was removed is in the audit trail (`user.security-changed`). A link followed again later removes nothing
+- **Changing the address** takes a link mailed to the new one, opened in a browser signed in to the account that
+  asked. Anyone else who opens it changes nothing
+- **Resetting a forgotten password** takes a mailed link. It also removes a requester's passkeys, in case someone else
+  added one; they add their own again after logging in. An authenticator app stays on. Staff keep their passkeys,
+  since a passkey is their second factor and reading their mail must not be enough to act as staff; the page lists
+  them so that one that isn't theirs is noticed
+
 ## Authenticator app codes
 
 For the portal's own sign-in, an authenticator app's code is accepted once. A code already used, to sign in or to set
@@ -182,8 +201,11 @@ mailed to them as the second step of signing in (Account, Two-factor authenticat
 - Turning it on takes a code from a first email, so it can't be turned on for an address that gets no mail
 - At sign-in the code goes out once the password is right. Another can be asked for after 30 seconds; wrong codes
   count towards the account's lockout
-- It is the weakest second factor, so it is for requesters only. RA staff and portal admins are not offered it, and
-  for a requester later made staff it counts for nothing: they are sent to set up an authenticator app or a passkey
+- It is the weakest second factor, so it is for requesters only. RA staff and portal admins are not offered it. A
+  requester made staff has it turned off with the role, and is sent to set up an authenticator app or a passkey
+- A code is mailed at sign-in, and accepted, only for an account that turned this on and is not staff. An account
+  with the authenticator app can't finish signing in with a code by email instead; a try is in the audit trail as a
+  failed sign-in
 - Setting up the authenticator app takes over from it. Turning it on and off, and each sign-in with a code, go to
   the audit trail
 - A portal without a mail server does not offer it

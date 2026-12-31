@@ -189,6 +189,7 @@ public class CertificateManagementServiceTests
     {
         var (_, issuedId) = await SeedCaAndIssuedAsync();
         var service = CreateService();
+        await service.RevokeAsync(issuedId, "IssuedCertificate", 0);
 
         var result = await service.DeleteAsync(issuedId, "IssuedCertificate");
 

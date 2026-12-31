@@ -47,8 +47,7 @@ public class AuthenticatorCodeOnceFlowTests(SigyllApp app)
         using var browser = app.Browser();
         await PasswordAsync(browser, email);
         const string setUp = "/Account/Manage/EnableAuthenticator";
-        await Browser.GetAsync(browser, setUp);   // makes the key, which ends the session here: every request checks it
-        await PasswordAsync(browser, email);
+        await Browser.GetAsync(browser, setUp);   // makes the key
         var key = await app.WithServicesAsync(async services =>
         {
             var users = services.GetRequiredService<UserManager<SigyllUser>>();

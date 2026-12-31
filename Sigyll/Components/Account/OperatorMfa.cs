@@ -8,6 +8,8 @@
 // */
 #endregion
 
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Sigyll.Data;
 
@@ -54,7 +56,10 @@ public static class OperatorMfa
     public static async Task<bool> CanRemovePasskeyAsync(UserManager<SigyllUser> users, SigyllUser user) =>
         await users.GetTwoFactorEnabledAsync(user) || (await users.GetPasskeysAsync(user)).Count > 1;
 
-    /// <summary>Sends signed-in operators without a second factor to set one up; API calls get 403.</summary>
+    /// <summary>
+    /// Sends signed-in operators without a second factor to set one up; API calls get 403. A session whose account is
+    /// gone is signed out here, before anything acts on it.
+    /// </summary>
     public static WebApplication UseOperatorMfaEnrollment(this WebApplication app)
     {
         if (!IsRequired(app.Configuration, app.Environment))
@@ -65,10 +70,16 @@ public static class OperatorMfa
 
         app.Use(async (context, next) =>
         {
-            if (context.User.Identity?.IsAuthenticated == true && !IsExempt(context.Request.Path))
+            var account = context.Request.Path.StartsWithSegments("/Account");
+            if (context.User.Identity?.IsAuthenticated == true && (account || !IsExempt(context.Request.Path)))
             {
                 var users = context.RequestServices.GetRequiredService<UserManager<SigyllUser>>();
-                if (await users.GetUserAsync(context.User) is { } user && !await HasSecondFactorAsync(users, user))
+                if (await users.GetUserAsync(context.User) is not { } user)
+                {
+                    await context.SignOutAsync(IdentityConstants.ApplicationScheme);
+                    context.User = new ClaimsPrincipal(new ClaimsIdentity());
+                }
+                else if (!account && !await HasSecondFactorAsync(users, user))
                 {
                     if (context.Request.Path.StartsWithSegments("/api"))
                         context.Response.StatusCode = StatusCodes.Status403Forbidden;

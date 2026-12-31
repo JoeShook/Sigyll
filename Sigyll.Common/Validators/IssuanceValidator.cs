@@ -95,6 +95,37 @@ public class IssuanceValidator
     }
 
     /// <summary>
+    /// The types among <paramref name="providedTypes"/> that the profile does not take. A profile that lists types
+    /// takes those and no others, save <paramref name="optionalTypes"/>, which a framework the trust domain adopted
+    /// lets any certificate carry (<see cref="Services.Frameworks.TrustFramework.OptionalSanTypes"/>). A profile
+    /// that lists none says nothing about names and takes any.
+    /// </summary>
+    public static List<SanType> FindUnlistedSanTypes(
+        string? subjectAltNameTypes, IEnumerable<SanType> providedTypes, IEnumerable<SanType>? optionalTypes = null)
+    {
+        if (string.IsNullOrWhiteSpace(subjectAltNameTypes)) return [];
+        var taken = ParseSanTypes(subjectAltNameTypes).Union(optionalTypes ?? []).ToHashSet();
+        return [.. providedTypes.Distinct().Where(t => !taken.Contains(t))];
+    }
+
+    /// <summary>
+    /// Why the names may not go into a certificate from this profile for their type
+    /// (<see cref="FindUnlistedSanTypes"/>), or null.
+    /// </summary>
+    public static string? UnlistedNamesRefusal(
+        CertificateProfile profile, IEnumerable<SanEntry> subjectAltNames, IReadOnlyCollection<SanType>? optionalTypes = null)
+    {
+        var names = subjectAltNames.Where(s => !string.IsNullOrWhiteSpace(s.Value)).ToList();
+        var unlisted = FindUnlistedSanTypes(profile.SubjectAltNameTypes, names.Select(s => s.Type), optionalTypes);
+        if (unlisted.Count == 0) return null;
+
+        var taken = ParseSanTypes(profile.SubjectAltNameTypes).Union(optionalTypes ?? []).Select(SanTypeDisplayName).ToList();
+        if (taken.Count == 0) taken.Add($"'{profile.SubjectAltNameTypes}', which Sigyll does not know");
+        var refused = names.Where(s => unlisted.Contains(s.Type)).Select(s => $"{SanTypeDisplayName(s.Type)}:{s.Value}");
+        return $"Certificate Profile '{profile.Name}' takes only names of type {string.Join(", ", taken)}. Not allowed: {string.Join(", ", refused)}.";
+    }
+
+    /// <summary>
     /// Validates individual SAN values. A DNS SAN (dNSName, RFC 5280) must be a bare host
     /// name — no port, scheme, or path; ports are fine in URI SANs. Wildcard prefixes
     /// ("*.example.com") are allowed. An NPI SAN must be 10 digits whose last digit is the Luhn

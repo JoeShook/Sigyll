@@ -12,6 +12,7 @@ using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.Identity;
 using Sigyll.Common.Security;
@@ -44,6 +45,15 @@ public sealed class OperatorSessionOptions
     /// removed account end the account's sessions within this long.
     /// </summary>
     public TimeSpan AccountCheckInterval { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// What is wrong with these settings, or null. The cookie is renewed once half its idle time has passed, which
+    /// starts the interval again: a longer interval would never come round while the operator is active.
+    /// </summary>
+    public string? Problem() =>
+        AccountCheckInterval < TimeSpan.Zero || AccountCheckInterval > IdleTimeout / 2
+            ? $"{SectionName}: AccountCheckInterval ({AccountCheckInterval}) must be at most half of IdleTimeout ({IdleTimeout}). Write times as hh:mm:ss."
+            : null;
 }
 
 /// <summary>
@@ -70,6 +80,8 @@ public static class OperatorSession
     {
         var options = configuration.GetSection(OperatorSessionOptions.SectionName).Get<OperatorSessionOptions>()
                       ?? new OperatorSessionOptions();
+        if (options.Problem() is { } problem)
+            throw new InvalidOperationException(problem);
         services.AddSingleton(options);
         services.AddScoped<CircuitActivity>();
         services.AddScoped<CircuitHandler, CircuitActivityHandler>();
@@ -171,9 +183,17 @@ public sealed class CircuitActivity
     public void Touch() => LastActivity = DateTimeOffset.UtcNow;
 }
 
-/// <summary>Records every inbound circuit event (clicks, input, navigation) as activity.</summary>
-internal sealed class CircuitActivityHandler(CircuitActivity activity) : CircuitHandler
+/// <summary>
+/// Records every inbound circuit event (clicks, input, navigation) as activity, and checks the session behind a page
+/// as it opens: the cookie it opened with may have last been checked a whole interval ago.
+/// </summary>
+internal sealed class CircuitActivityHandler(CircuitActivity activity, AuthenticationStateProvider? authentication = null) : CircuitHandler
 {
+    public override Task OnCircuitOpenedAsync(Circuit circuit, CancellationToken cancellationToken) =>
+        authentication is IdentityRevalidatingAuthenticationStateProvider session
+            ? session.CheckNowAsync(cancellationToken)
+            : Task.CompletedTask;
+
     public override Func<CircuitInboundActivityContext, Task> CreateInboundActivityHandler(
         Func<CircuitInboundActivityContext, Task> next) => context =>
     {

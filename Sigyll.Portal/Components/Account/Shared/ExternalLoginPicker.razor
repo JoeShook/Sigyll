@@ -13,7 +13,7 @@
     <form class="form-horizontal" action="Account/PerformExternalLogin" method="post">
         <div>
             <AntiforgeryToken />
-            <input type="hidden" name="ReturnUrl" value="@ReturnUrl" />
+            <input type="hidden" name="ReturnUrl" value="@(Destination ?? ReturnUrl)" />
             <p>
                 @foreach (var provider in externalLogins)
                 {
@@ -32,6 +32,9 @@
 
     /// <summary>The words on a service's button; <c>{0}</c> is its name.</summary>
     [Parameter] public string ButtonText { get; set; } = "{0}";
+
+    /// <summary>The page to go on to after signing in; the address's ReturnUrl unless set.</summary>
+    [Parameter] public string? Destination { get; set; }
 
     [SupplyParameterFromQuery]
     private string? ReturnUrl { get; set; }

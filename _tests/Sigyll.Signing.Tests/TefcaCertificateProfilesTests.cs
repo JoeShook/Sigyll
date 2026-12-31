@@ -93,8 +93,8 @@ public class TefcaCertificateProfilesTests
     [InlineData(TefcaCertificateProfiles.ValidationClientName, "RCE-FHIR-TEST", false)]
     public async Task IssueFromCsr_WithLeafPreset_WritesTheTefcaExtensions(string name, string ou, bool policies)
     {
-        var (caId, profileId, trustDomainId) = await SeedAsync(Preset(name));
-        const string uri = "https://fhir.example.org/r4";
+        var (caId, profileId, trustDomainId) = await SeedAsync(Preset(name), tefca: true);
+        const string uri = "https://fhir.example.org/r4/T-TRTMNT";
 
         using var subjectKey = RSA.Create(2048);
         var subject = $"CN={uri}, OU={ou}, O=Example Health, ST=CA, C=US";
@@ -105,7 +105,7 @@ public class TefcaCertificateProfilesTests
                 NullLogger<CertificateIssuanceService>.Instance)
             .IssueCertificateFromCsrAsync(new CsrIssuanceRequest
             {
-                Evidence = TestEvidence.StaffApprovedFor(subject),
+                Evidence = TestEvidence.StaffApprovedFor(subject, "T-TRTMNT"),
                 IssuingCaCertificateId = caId,
                 ProfileId = profileId,
                 TrustDomainId = trustDomainId,
@@ -136,6 +136,47 @@ public class TefcaCertificateProfilesTests
             issuedPolicies.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnNpi_IsOptionalOnALeafPreset_WhereTheTrustDomainFollowsTefca_AndNoOtherTypeIs(bool tefca)
+    {
+        var (caId, profileId, trustDomainId) = await SeedAsync(Preset(TefcaCertificateProfiles.ServerName), tefca);
+        const string subject = "CN=https://fhir.example.org/r4";
+        using var subjectKey = RSA.Create(2048);
+        Task<CsrIssuanceResult> AskAsync(params SanEntry[] more) => new CertificateIssuanceService(_dbFactory, TestOperators.Full,
+            NullLogger<CertificateIssuanceService>.Instance).IssueCertificateFromCsrAsync(new CsrIssuanceRequest
+        {
+            Evidence = TestEvidence.StaffApprovedFor(subject), IssuingCaCertificateId = caId, ProfileId = profileId, TrustDomainId = trustDomainId,
+            CsrPem = new CertificateRequest(subject, subjectKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1).CreateSigningRequestPem(),
+            SubjectAltNames = [new SanEntry(SanType.Uri, "https://fhir.example.org/r4"), .. more],
+        });
+        var npi = new SanEntry(SanType.Npi, "1234567893");
+        const string profile = $"Certificate Profile '{TefcaCertificateProfiles.ServerName}' takes only names of type URI";
+
+        (await AskAsync()).Success.ShouldBeTrue();
+        (await AskAsync(new SanEntry(SanType.Dns, "fhir.example.org"))).Error
+            .ShouldBe($"{profile}{(tefca ? ", NPI" : "")}. Not allowed: DNS:fhir.example.org.");
+        var withNpi = await AskAsync(npi);
+        if (!tefca)
+        {
+            withNpi.Error.ShouldBe($"{profile}. Not allowed: NPI:1234567893.");
+            return;
+        }
+        withNpi.Success.ShouldBeTrue(withNpi.Error);
+
+        // The later check of what was issued reads the same frameworks: nothing differs until the trust domain drops TEFCA.
+        var report = new ProfileConformanceReportService(_dbFactory, TestOperators.Full);
+        (await report.FindMismatchesAsync()).Mismatches.ShouldBeEmpty();
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.TrustDomainFrameworks.RemoveRange(db.TrustDomainFrameworks);
+            await db.SaveChangesAsync();
+        }
+        (await report.FindMismatchesAsync()).Mismatches.Single().Findings
+            .ShouldBe(["has a Subject Alternative Name of type NPI that the profile does not list"]);
+    }
+
     [Fact]
     public async Task IssueFromCsr_WithLeafPreset_WithoutUriSan_IsRejected()
     {
@@ -161,11 +202,13 @@ public class TefcaCertificateProfilesTests
         result.Error.ShouldContain("URI");
     }
 
-    private async Task<(int caId, int profileId, int trustDomainId)> SeedAsync(CertificateProfile profile)
+    private async Task<(int caId, int profileId, int trustDomainId)> SeedAsync(CertificateProfile profile, bool tefca = false)
     {
         await using var db = _dbFactory.CreateDbContext();
 
         var trustDomain = new TrustDomain { Name = "TEFCA TD", Enabled = true };
+        if (tefca)
+            trustDomain.Frameworks.Add(new TrustDomainFramework { FrameworkId = "tefca", Settings = "{}", AdoptedBy = "test" });
         db.TrustDomains.Add(trustDomain);
         db.TrustDomainBaseUrls.Add(new TrustDomainBaseUrl { TrustDomain = trustDomain, Url = "http://crl.example.org" });
         db.CertificateProfiles.Add(profile);

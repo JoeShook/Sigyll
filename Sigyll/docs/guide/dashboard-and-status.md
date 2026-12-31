@@ -57,6 +57,10 @@ API and app, and how the admin app looks and behaves.
   still sign in and still has the View permission. Codes and tokens are protected with the database-held sign-in
   keys, so they outlive a restart. `AppSignIn:Issuer` names the issuer when the sign-in page and the token endpoint
   are reached by different host names
+- **The operator is asked first**, each time an app is signed in: a page says what is asking, with the address the
+  answer goes to, and what it gets, and has **Allow** and **Don't allow**. Any program on the computer can ask in
+  the status app's name, so allow it only right after pressing Sign in in the app. Don't allow sends the app away
+  with `access_denied`. An app that is not used for 14 days has to be signed in again
 - **Status app** (`Sigyll.Status.App`, .NET MAUI): shows the status report on Windows and Android, signing in
   through the system browser; it reads and does nothing else
 
