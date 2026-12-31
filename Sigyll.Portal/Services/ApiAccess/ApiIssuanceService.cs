@@ -322,6 +322,7 @@ public class ApiIssuanceService(
             {
                 TrustDomainId = record.TrustDomainId,
                 ProfileId = record.ProfileId,
+                ClientId = client.ClientId,
                 ClientRef = $"{client.ClientId} ('{client.Name}')",
                 RequesterRef = record.Requester,
                 AuthorizedExchangePurposes = await ApiClientService.AuthorizedExchangePurposesAsync(db, client.OrganizationId, CancellationToken.None),
@@ -488,6 +489,7 @@ public class ApiIssuanceService(
             {
                 SerialNumber = record.SerialNumber!,
                 Reason = reasonCode,
+                ClientId = record.ApiClient.ClientId,
                 ClientRef = $"{record.ApiClient.ClientId} ('{record.ApiClient.Name}')",
                 RequestedBy = actor,
             }, ct);

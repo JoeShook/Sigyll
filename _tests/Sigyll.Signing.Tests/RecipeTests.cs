@@ -55,7 +55,7 @@ public class RecipeTests
     {
         TrustDomainId = TrustDomainId,
         RecipeId = recipeId ?? _recipeId,
-        ClientRef = "client-1",
+        ClientId = "client-1", ClientRef = "client-1",
         RequesterRef = "someone@example.test",
         AuthorizedExchangePurposes = [], P12Password = Password,
         RequestedSans = [new ApiSanEntry { Type = "uri", Value = "https://fhir.example.test/client/1" }],

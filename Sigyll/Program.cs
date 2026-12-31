@@ -211,6 +211,7 @@ try
 
     builder.Services.AddScoped<CrlGenerationService>();
     builder.Services.AddScoped<CsrGenerationService>();
+    builder.Services.AddScoped<ServerFileReader>();
     builder.Services.AddScoped<Pkcs12BundleService>();
     builder.Services.AddScoped<ExternalCertificateRequestService>();
     builder.Services.AddScoped<DirectPqcPairService>();
@@ -752,7 +753,7 @@ try
             : Results.Json(result, statusCode: result.Refused ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest);
     });
 
-    // Revokes one end-entity certificate an API client of the portal was issued, and publishes a new CRL.
+    // Revokes one end-entity certificate the named API client of the portal was issued, and no other, and publishes a new CRL.
     app.MapPost("/api/ra/revoke-for-client", async (
         HttpContext http,
         ClientRevocationApiRequest apiRequest,
@@ -763,7 +764,7 @@ try
         operatorContext.RunAs(RaClient);
 
         var result = await management.RevokeForClientAsync(
-            apiRequest.SerialNumber, apiRequest.Reason, apiRequest.ClientRef, apiRequest.RequestedBy, http.RequestAborted);
+            apiRequest.SerialNumber, apiRequest.Reason, apiRequest.ClientId, apiRequest.ClientRef, apiRequest.RequestedBy, http.RequestAborted);
         return result.Success ? Results.Ok(result) : Results.BadRequest(result);
     });
 

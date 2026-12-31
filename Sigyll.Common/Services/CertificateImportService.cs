@@ -112,8 +112,12 @@ public class CertificateImportService
         {
             if (parsed.HasPrivateKey && existingCa.EncryptedPfxBytes == null)
             {
+                if ((RefuseSecondKey(existingCa.Name, existingCa.StoreProviderHint)
+                     ?? await RefuseSoftwareCaKeyAsync(db, trustDomainId, existingCa.Name, ct)) is { } refusal)
+                    return SingleImportResult.Failed(refusal, await LocateAsync(db, thumbprint, ct));
                 existingCa.EncryptedPfxBytes = fileBytes;
                 existingCa.PfxPassword = password;
+                existingCa.CertSecurityLevel = CertSecurityLevel.Software;
                 await db.SaveChangesAsync(ct);
                 await _audit.RecordAsync(identity, AuditActions.CertificateImported, AuditTarget.Of(existingCa),
                     "Its private key was imported into the existing certificate.", ct: ct);
@@ -130,8 +134,11 @@ public class CertificateImportService
         {
             if (parsed.HasPrivateKey && existingIssued.EncryptedPfxBytes == null)
             {
+                if (RefuseSecondKey(existingIssued.Name, existingIssued.StoreProviderHint) is { } refusal)
+                    return SingleImportResult.Failed(refusal, await LocateAsync(db, thumbprint, ct));
                 existingIssued.EncryptedPfxBytes = fileBytes;
                 existingIssued.PfxPassword = password;
+                existingIssued.CertSecurityLevel = CertSecurityLevel.Software;
                 await db.SaveChangesAsync(ct);
                 await _audit.RecordAsync(identity, AuditActions.CertificateImported, AuditTarget.Of(existingIssued),
                     "Its private key was imported into the existing certificate.", ct: ct);
@@ -145,6 +152,10 @@ public class CertificateImportService
             return SingleImportResult.Failed(
                 $"'{certName.Trim()}' is already present as '{holder.Name}' in {holder.Describe()}. " +
                 "A certificate can be in only one trust domain; import it there or move it.", holder);
+
+        if (parsed is { HasPrivateKey: true, DetectedRole: DetectedCertRole.RootCa or DetectedCertRole.IntermediateCa }
+            && await RefuseSoftwareCaKeyAsync(db, trustDomainId, certName.Trim(), ct) is { } noSoftwareKey)
+            return SingleImportResult.Failed(noSoftwareKey);
 
         // --- Public-only import: pair with a stored private key if the public key is already known ---
         // This completes the CSR round trip: the operator generated a CSR with an existing key,
@@ -304,6 +315,22 @@ public class CertificateImportService
             $"Imported from {parsed.FileName}, {keyNote}.", ct: ct);
 
         return SingleImportResult.Imported(certName.Trim(), keyPairedFrom);
+    }
+
+    /// <summary>Why a file's key can't be added to a certificate whose key is held elsewhere; null when it can. Signing
+    /// goes to the key store the certificate names, so the copy would only be one more place the key could leak from.</summary>
+    private static string? RefuseSecondKey(string name, string? storeProviderHint) =>
+        string.IsNullOrEmpty(storeProviderHint) ? null
+            : $"'{name}' has its key in {storeProviderHint.Split(':')[0]}, so the file's key was not added to it.";
+
+    /// <summary>Why a CA's key in a file can't come into this trust domain; null when it can.</summary>
+    private static async Task<string?> RefuseSoftwareCaKeyAsync(SigyllDbContext db, int trustDomainId, string caName, CancellationToken ct)
+    {
+        var trustDomain = await db.TrustDomains.AsNoTracking().Where(t => t.Id == trustDomainId)
+            .Select(t => new { t.Name, t.RequireHardwareKeys }).FirstOrDefaultAsync(ct);
+        return trustDomain is { RequireHardwareKeys: true }
+            ? $"Trust domain '{trustDomain.Name}' requires CA keys held in an HSM, and the file holds the key of CA '{caName}'."
+            : null;
     }
 
     /// <summary>
@@ -538,7 +565,8 @@ public class CertificateImportService
     public async Task<List<ImportPreviewViewModel>> ScanCertStoreAsync(
         string certstoresPath, string pfxPassword, IReadOnlyDictionary<string, string>? passwords = null)
     {
-        await _operator.DemandAsync(Permission.Operate);
+        // What it finds can only be imported by an Admin, and it reads folders of the server.
+        await _operator.DemandAsync(Permission.Administer);
 
         var results = new List<ImportPreviewViewModel>();
 
@@ -589,7 +617,8 @@ public class CertificateImportService
     }
 
     /// <summary>
-    /// Imports all certificates from a trustDomain directory into the database.
+    /// Imports all certificates from a trustDomain directory into the database, as a new trust domain. Like adding
+    /// one, that is for an Admin.
     /// </summary>
     /// <param name="passwords">Passwords for single files, by full path; any other file is opened with
     /// <paramref name="pfxPassword"/>.</param>
@@ -599,7 +628,7 @@ public class CertificateImportService
         IReadOnlyDictionary<string, string>? passwords = null,
         CancellationToken ct = default)
     {
-        await _operator.DemandAsync(Permission.Operate);
+        var identity = await _operator.DemandAsync(Permission.Administer);
 
         var trustDomainName = Path.GetFileName(trustDomainDir);
         var errors = new List<string>();
@@ -770,6 +799,12 @@ public class CertificateImportService
             }
         }
 
+        var caCount = await db.CaCertificates.CountAsync(c => c.TrustDomainId == trustDomain.Id, ct);
+        var issuedCount = await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificate.TrustDomainId == trustDomain.Id, ct);
+        var crlCount = await db.Crls.CountAsync(c => c.CaCertificate.TrustDomainId == trustDomain.Id, ct);
+        await _audit.RecordAsync(identity, AuditActions.TreeImported, AuditTarget.Of(trustDomain),
+            $"Created from the folder {trustDomainDir}: {caCount} CAs and {issuedCount} certificates with their private keys, {crlCount} CRLs." +
+            (errors.Count > 0 ? $" {errors.Count} file(s) could not be imported." : ""), ct: ct);
         return (imported, errors);
     }
 
@@ -885,17 +920,11 @@ public class CertificateImportService
 
         // Find the issuing CA by matching the CRL issuer to a CA subject
         var issuerDn = crl.IssuerDN.ToString();
-        CaCertificate? issuingCa = null;
+        var named = rootCas.Values.Concat(intermediates.Values).Where(ca => DnMatch(ca.Subject, issuerDn)).ToList();
+        var issuingCa = named.Find(ca => CrlSignature.IsBy(ca.X509CertificatePem, crl));
 
-        foreach (var ca in rootCas.Values.Concat(intermediates.Values))
-        {
-            // Compare normalized DN
-            if (DnMatch(ca.Subject, issuerDn))
-            {
-                issuingCa = ca;
-                break;
-            }
-        }
+        if (issuingCa == null && named.Count > 0)
+            throw new InvalidOperationException($"No CA named {issuerDn} here signed it.");
 
         if (issuingCa == null)
         {
@@ -904,27 +933,8 @@ public class CertificateImportService
             return 0;
         }
 
-        // Extract CRL number
-        long crlNumber = 0;
-        var crlNumExt = crl.GetExtensionValue(
-            Org.BouncyCastle.Asn1.X509.X509Extensions.CrlNumber);
-        if (crlNumExt != null)
-        {
-            var asn1Num = X509ExtensionUtilities.FromExtensionValue(crlNumExt);
-            crlNumber = DerInteger.GetInstance(asn1Num).LongValueExact;
-        }
-
-        // Validate CRL signature
-        bool signatureValid = false;
-        try
-        {
-            var bcCertParser = new X509CertificateParser();
-            var bcCaCert = bcCertParser.ReadCertificate(
-                System.Text.Encoding.UTF8.GetBytes(issuingCa.X509CertificatePem));
-            crl.Verify(bcCaCert.GetPublicKey());
-            signatureValid = true;
-        }
-        catch { }
+        var crlNumber = CrlSignature.NumberOf(crl)
+            ?? throw new InvalidOperationException("Its CRL number is too large for Sigyll to continue from.");
 
         // Create CRL entity
         var crlEntity = new Crl
@@ -936,7 +946,7 @@ public class CertificateImportService
             SignatureAlgorithm = crl.SigAlgName,
             RawBytes = crlBytes,
             FileName = Path.GetFileName(crlFile),
-            SignatureValid = signatureValid
+            SignatureValid = true
         };
 
         db.Crls.Add(crlEntity);
@@ -964,8 +974,8 @@ public class CertificateImportService
             await db.SaveChangesAsync(ct);
         }
 
-        _logger.LogInformation("Imported CRL #{CrlNumber} from {File}: {Count} revocations, signature {Valid}",
-            crlNumber, Path.GetFileName(crlFile), imported, signatureValid ? "valid" : "INVALID");
+        _logger.LogInformation("Imported CRL #{CrlNumber} from {File}: {Count} revocations",
+            crlNumber, Path.GetFileName(crlFile), imported);
 
         return imported + 1; // +1 for the CRL entity itself
     }

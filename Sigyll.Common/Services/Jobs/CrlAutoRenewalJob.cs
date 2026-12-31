@@ -59,7 +59,7 @@ public class CrlAutoRenewalJob : IRecurringJobDefinition
 
         var cas = await db.CaCertificates
             .Where(ca => !ca.IsArchived)
-            .Include(ca => ca.Crls.Where(c => !c.IsArchived))
+            .Include(ca => ca.Crls.Where(c => !c.IsArchived && c.SignatureValid))
             .ToListAsync(ct);
 
         foreach (var ca in cas)
@@ -81,7 +81,7 @@ public class CrlAutoRenewalJob : IRecurringJobDefinition
             if (!needsRenewal)
             {
                 _logger.LogDebug("CRL for CA '{CaName}' (ID {CaId}) is current, republishing to filesystem", ca.Name, ca.Id);
-                await _crlGenerationService.PublishCrlAsync(ca.Id, ct);
+                await RepublishAsync(ca, ct);
                 continue;
             }
 
@@ -99,8 +99,22 @@ public class CrlAutoRenewalJob : IRecurringJobDefinition
             {
                 _logger.LogWarning(
                     "CRL auto-renewal failed for CA '{CaName}': {Error}. Republishing existing CRL if available.", ca.Name, result.Error);
-                await _crlGenerationService.PublishCrlAsync(ca.Id, ct);
+                await RepublishAsync(ca, ct);
             }
+        }
+    }
+
+    /// <summary>Publishes the CA's current CRL again. When another instance has the CA's CRL in hand, that one publishes it
+    /// and this job goes on with the other CAs.</summary>
+    private async Task RepublishAsync(CaCertificate ca, CancellationToken ct)
+    {
+        try
+        {
+            await _crlGenerationService.PublishCrlAsync(ca.Id, ct);
+        }
+        catch (TimeoutException ex)
+        {
+            _logger.LogWarning(ex, "The CRL of CA '{CaName}' was not published again", ca.Name);
         }
     }
 

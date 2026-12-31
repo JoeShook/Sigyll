@@ -14,6 +14,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.FluentUI.AspNetCore.Components;
 using Microsoft.JSInterop;
 using Sigyll.Common.Data;
+using Sigyll.Common.Security;
 using Sigyll.Common.Services;
 using Sigyll.Common.ViewModels;
 using Sigyll.UI.Security;
@@ -28,6 +29,7 @@ public partial class CsrTool : IDisposable
 {
     [Inject] private Services.TimeDisplayService TimeDisplay { get; set; } = null!;
     [Inject] private CsrGenerationService CsrGenService { get; set; } = null!;
+    [Inject] private ServerFileReader ServerFiles { get; set; } = null!;
     [Inject] private Pkcs12BundleService BundleService { get; set; } = null!;
     [Inject] private CertificateParsingService ParsingService { get; set; } = null!;
     [Inject] private CertificateImportService ImportService { get; set; } = null!;
@@ -325,20 +327,17 @@ public partial class CsrTool : IDisposable
             }
             else
             {
-                var path = serverPath.Trim().Trim('"');
-                if (!File.Exists(path))
-                {
-                    loadError = $"File not found on the server: {path}";
-                    return;
-                }
-                bytes = await File.ReadAllBytesAsync(path);
-                name = Path.GetFileName(path);
+                (bytes, name) = await ServerFiles.ReadAsync(serverPath);
             }
 
             var cert = LoadCertificate(bytes, name, password);
             Clear();
             loadedCert = cert;
             loadedName = Path.GetFileNameWithoutExtension(name);
+        }
+        catch (Exception ex) when (ex is OperatorAccessDeniedException or FileNotFoundException or InvalidDataException)
+        {
+            loadError = ex.Message;
         }
         catch (Exception ex)
         {

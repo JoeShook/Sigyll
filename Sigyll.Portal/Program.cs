@@ -182,6 +182,11 @@ builder.Services.AddScoped<OrganizationService>();
 builder.Services.AddScoped<RequestWorkflowService>();
 builder.Services.AddScoped<RequesterOverviewService>();
 
+// Links in mail and the address apps prove themselves to are never taken from a request's own host.
+builder.Services.AddScoped<PublicAddress>();
+if (PublicAddress.Problem(builder.Configuration, builder.Environment.IsDevelopment()) is { } addressProblem)
+    throw new InvalidOperationException(addressProblem);
+
 // The ACME server (RFC 8555). Registered always; its endpoints answer only while Acme:Enabled is true.
 builder.Services.AddAcmeServer(builder.Configuration);
 

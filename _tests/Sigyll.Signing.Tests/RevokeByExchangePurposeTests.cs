@@ -145,6 +145,19 @@ public class RevokeByExchangePurposeTests
     }
 
     [Fact]
+    public async Task ACertificateThePortalDidNotAskFor_IsLeftToAnOperator()
+    {
+        var caId = await SeedCaAsync();
+        var serial = await SeedIssuedAsync(caId, "urn:oid:1.2.3#T-TRTMNT", throughRa: false);
+
+        var ra = TestOperators.As(OperatorIdentity.System("ra-client", Permission.IssueFromRa, Permission.RevokeFromRa));
+        var result = await CreateService(ra).RevokeByExchangePurposeAsync([serial], "T-TRTMNT", "org", "ra");
+
+        result.Revoked.ShouldBeEmpty();
+        result.Skipped[serial].ShouldBe("It was not issued through the portal; an operator can revoke it.");
+    }
+
+    [Fact]
     public async Task RejectsSomethingThatIsNotAnExchangePurpose()
     {
         var result = await CreateService(TestOperators.Full).RevokeByExchangePurposeAsync(
@@ -203,7 +216,7 @@ public class RevokeByExchangePurposeTests
         return ca.Id;
     }
 
-    private async Task<string> SeedIssuedAsync(int caId, string sanUri, bool revoked = false)
+    private async Task<string> SeedIssuedAsync(int caId, string sanUri, bool revoked = false, bool throughRa = true)
     {
         using var rsa = RSA.Create(2048);
         var req = new CertificateRequest("CN=client", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -227,6 +240,7 @@ public class RevokeByExchangePurposeTests
             IsRevoked = revoked,
             RevokedAt = revoked ? DateTime.UtcNow : null,
             RevocationReason = revoked ? 1 : 0,
+            IssuedThroughRa = throughRa,
         });
         await db.SaveChangesAsync();
         return cert.SerialNumber;

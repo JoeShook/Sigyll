@@ -110,5 +110,6 @@ public class CaCertificate
     public ICollection<CaCertificate> Children { get; set; } = new List<CaCertificate>();
     public ICollection<IssuedCertificate> IssuedCertificates { get; set; } = new List<IssuedCertificate>();
     public ICollection<Crl> Crls { get; set; } = new List<Crl>();
+    public ICollection<SupersededCaCertificate> SupersededCertificates { get; set; } = new List<SupersededCaCertificate>();
     public ICollection<CaPublishedAddress> PublishedAddresses { get; set; } = new List<CaPublishedAddress>();
 }

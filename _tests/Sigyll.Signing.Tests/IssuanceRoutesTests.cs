@@ -207,6 +207,8 @@ public partial class IssuanceRoutesTests
         {
             var noClient = await RunRecipeAsync(PlainName, change: r => r.ClientRef = client!);
             (noClient.Success, noClient.Refused, noClient.Error).ShouldBe((false, false, "The run does not say which API client it is for (clientRef)."));
+            var noClientId = await RunRecipeAsync(PlainName, change: r => r.ClientId = client!);
+            (noClientId.Success, noClientId.Refused, noClientId.Error).ShouldBe((false, false, "The run does not say which API client it is for (clientId)."));
         }
         var noPurposes = await RunRecipeAsync(PlainName, change: r => r.AuthorizedExchangePurposes = null);
         (noPurposes.Success, noPurposes.Refused).ShouldBe((false, false));
@@ -298,6 +300,9 @@ public partial class IssuanceRoutesTests
             var noClient = Order(PlainName, renewal);
             noClient.ClientRef = " ";
             ToOutcome(await Orders().IssueAsync(noClient)).ShouldBe(new Outcome(false, false, "The order does not say which API client it is for (clientRef)."));
+            var noClientId = Order(PlainName, renewal);
+            noClientId.ClientId = " ";
+            ToOutcome(await Orders().IssueAsync(noClientId)).ShouldBe(new Outcome(false, false, "The order does not say which API client it is for (clientId)."));
 
             var noPurposes = Order(PlainName, renewal);
             noPurposes.AuthorizedExchangePurposes = null;
@@ -556,7 +561,7 @@ public partial class IssuanceRoutesTests
         // Nothing an app or the portal can put in an order names a recipe, dates or an issuer.
         typeof(ClientIssuanceApiRequest).GetProperties().Select(p => p.Name).ShouldBe(
         [
-            nameof(ClientIssuanceApiRequest.TrustDomainId), nameof(ClientIssuanceApiRequest.ProfileId), nameof(ClientIssuanceApiRequest.ClientRef),
+            nameof(ClientIssuanceApiRequest.TrustDomainId), nameof(ClientIssuanceApiRequest.ProfileId), nameof(ClientIssuanceApiRequest.ClientId), nameof(ClientIssuanceApiRequest.ClientRef),
             nameof(ClientIssuanceApiRequest.RequesterRef), nameof(ClientIssuanceApiRequest.CsrPem), nameof(ClientIssuanceApiRequest.KeyAlgorithm),
             nameof(ClientIssuanceApiRequest.P12Password), nameof(ClientIssuanceApiRequest.Subject), nameof(ClientIssuanceApiRequest.RequestedSans),
             nameof(ClientIssuanceApiRequest.ValidityDays), nameof(ClientIssuanceApiRequest.Renewal), nameof(ClientIssuanceApiRequest.AuthorizedExchangePurposes),
@@ -664,7 +669,7 @@ public partial class IssuanceRoutesTests
 
     private ClientIssuanceApiRequest Order(string uri, bool renewal = false) => new()
     {
-        TrustDomainId = _trustDomainPublicId, ProfileId = ProfileId, ClientRef = "client-1", RequesterRef = "someone@example.test",
+        TrustDomainId = _trustDomainPublicId, ProfileId = ProfileId, ClientId = "client-1", ClientRef = "client-1", RequesterRef = "someone@example.test",
         KeyAlgorithm = "ECDSA-P256", P12Password = Password, Renewal = renewal, AuthorizedExchangePurposes = [],
         RequestedSans = [new ApiSanEntry { Type = "uri", Value = uri }],
     };
@@ -716,7 +721,7 @@ public partial class IssuanceRoutesTests
                 new CrlGenerationService(_dbFactory, Portal, NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider())));
         var request = new RecipeRunApiRequest
         {
-            TrustDomainId = _trustDomainPublicId, RecipeId = recipeId, ClientRef = "client-1", P12Password = Password,
+            TrustDomainId = _trustDomainPublicId, RecipeId = recipeId, ClientId = "client-1", ClientRef = "client-1", P12Password = Password,
             AuthorizedExchangePurposes = [], RequestedSans = [new ApiSanEntry { Type = "uri", Value = uri }],
         };
         change(request);

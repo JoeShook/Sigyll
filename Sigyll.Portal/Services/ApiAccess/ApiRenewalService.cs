@@ -201,6 +201,7 @@ public class ApiRenewalService(
                 {
                     TrustDomainId = old.RecipeRun!.TrustDomainId,
                     RecipeId = old.RecipeRun.RecipeId,
+                    ClientId = client.ClientId,
                     ClientRef = clientRef,
                     RequesterRef = record.Requester,
                     AuthorizedExchangePurposes = await ApiClientService.AuthorizedExchangePurposesAsync(db, client.OrganizationId, CancellationToken.None),
@@ -234,6 +235,7 @@ public class ApiRenewalService(
                 {
                     TrustDomainId = record.TrustDomainId,
                     ProfileId = record.ProfileId,
+                    ClientId = client.ClientId,
                     ClientRef = clientRef,
                     RequesterRef = record.Requester,
                     Renewal = true,

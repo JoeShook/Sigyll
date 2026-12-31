@@ -25,7 +25,13 @@ public class ClientIssuanceApiRequest
     /// another means the one that stayed.</summary>
     public string? ProfileId { get; set; }
 
-    /// <summary>The API client's identifier, for the CA's audit trail.</summary>
+    /// <summary>
+    /// The API client's client id. Required: the CA keeps it with the certificate, and revokes the certificate only
+    /// for that client.
+    /// </summary>
+    public string ClientId { get; set; } = string.Empty;
+
+    /// <summary>The API client as the CA's audit trail names it.</summary>
     public string ClientRef { get; set; } = string.Empty;
 
     /// <summary>Who the client says asked for the certificate (free text from the client), for the audit trail.</summary>
@@ -126,7 +132,7 @@ public class ClientIssuanceApiResult
 
 /// <summary>
 /// Sent by the portal to the CA core (<c>POST /api/ra/revoke-for-client</c>) to revoke one end-entity certificate
-/// an API client was issued. The portal has already checked that the certificate is that client's.
+/// an API client was issued. The CA refuses it when the certificate was not issued to that client.
 /// </summary>
 public class ClientRevocationApiRequest
 {
@@ -136,7 +142,10 @@ public class ClientRevocationApiRequest
     /// <summary>RFC 5280 reason code. Null: unspecified (0).</summary>
     public int? Reason { get; set; }
 
-    /// <summary>The API client the certificate was issued to, for the audit trail.</summary>
+    /// <summary>The client id of the API client the certificate was issued to. Required.</summary>
+    public string ClientId { get; set; } = string.Empty;
+
+    /// <summary>The API client as the CA's audit trail names it.</summary>
     public string ClientRef { get; set; } = string.Empty;
 
     /// <summary>Who ordered it: the client itself or a staff account, for the audit trail.</summary>

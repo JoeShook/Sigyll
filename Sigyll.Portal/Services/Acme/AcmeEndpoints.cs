@@ -90,9 +90,9 @@ public static class AcmeEndpoints
         var options = app.Services.GetRequiredService<IOptions<AcmeOptions>>().Value;
         if (!options.Enabled)
             return;
-        if (string.IsNullOrWhiteSpace(options.BaseUrl))
-            app.Logger.LogWarning("ACME is on without Acme:BaseUrl: its URLs follow each request's scheme and host. "
-                + "Set Acme:BaseUrl to the portal's public address.");
+        if (string.IsNullOrWhiteSpace(options.BaseUrl) && PublicAddress.Configured(app.Configuration) is null)
+            app.Logger.LogWarning("ACME is on without the portal's public address: its URLs follow each request's scheme "
+                + "and host. Set {Setting}.", PublicAddress.Setting);
         if (!options.RequireExternalAccountBinding)
             app.Logger.LogWarning("ACME accepts new accounts without an external account binding "
                 + "(Acme:RequireExternalAccountBinding is false). Anyone who can reach the portal can create one.");
@@ -189,8 +189,9 @@ public static class AcmeEndpoints
 
     private static AcmeUrls Urls(HttpContext http, AcmeOptions options) => new(Origin(http, options));
 
-    // The configured public base URL, or the request's own scheme, host and path base when none is configured.
-    private static string Origin(HttpContext http, AcmeOptions options) => string.IsNullOrWhiteSpace(options.BaseUrl)
-        ? $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}"
-        : options.BaseUrl.TrimEnd('/');
+    // Acme:BaseUrl, or else the portal's public address; the request's own only when neither is configured.
+    private static string Origin(HttpContext http, AcmeOptions options) =>
+        !string.IsNullOrWhiteSpace(options.BaseUrl) ? options.BaseUrl.TrimEnd('/')
+        : PublicAddress.Configured(http.RequestServices.GetRequiredService<IConfiguration>()) is { } address ? address.AbsoluteUri.TrimEnd('/')
+        : $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}";
 }

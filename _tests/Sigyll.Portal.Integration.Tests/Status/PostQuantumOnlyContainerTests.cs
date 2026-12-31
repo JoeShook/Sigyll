@@ -22,6 +22,7 @@ public class PostQuantumOnlyContainerTests(PortalApp app)
     /// <summary>Another instance of the shared portal, over the same database.</summary>
     private static IContainer Portal(string image, string postQuantumOnly) =>
         LinuxContainer.Create(image, "Sigyll.Portal.dll", "PortalDb", Environment.GetEnvironmentVariable("ConnectionStrings__PortalDb")!,
+            ("Portal__PublicUrl", "https://localhost"),
             ("Tls__PostQuantumOnly", postQuantumOnly));
 
     private async Task<(string Email, string Key)> AdminAsync()

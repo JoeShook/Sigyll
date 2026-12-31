@@ -84,10 +84,11 @@
 - Confirm import dialog with parsed cert preview
 - **Chain matching** via AKI/SKI, with DN + BouncyCastle signature verification fallback
 - **CA selection dialog** for unmatched/untrusted certs (for test harness scenarios)
-- Duplicate detection and merge (public-only → PFX upgrade)
+- Duplicate detection and merge (public-only → PFX upgrade; a certificate whose key is in Vault Transit, KMS or an HSM keeps only that key)
+- A CA's key in a file is refused where the trust domain requires CA keys held in an HSM; its certificate alone can come in
 
 ### CRL Handling
-- CRL import with signature validation against issuing CA
+- CRL import, only for the CA whose key signed the CRL: that CA's next CRL continues from its number and keeps its revocations. A CRL that merely names the CA is refused
 - CRL number tracking and next update dates
 - A new CRL is numbered after the highest one already out: before signing, Sigyll reads the CRL at each place the
   CA publishes. When that CRL is signed by the same CA and is ahead of the stored one (a CA brought in from another
@@ -205,10 +206,10 @@
 
 ### Certificate Management
 - **Rename**: Inline rename of certificate display name (pencil icon, Enter to save, Escape to cancel)
-- **Archive** (soft-delete): Hides certificate/CRL from tree, preserves in database with `IsArchived` + `ArchivedAt` timestamp
+- **Archive** (soft-delete): Hides certificate/CRL from tree, preserves in database with `IsArchived` + `ArchivedAt` timestamp. A revoked certificate stays on its CA's CRL when it is archived
 - **Permanent delete**: Full removal from database with cascade cleanup (CRLs, revocations)
   - Safety check: CAs with children or issued certs cannot be deleted until dependents are removed/moved
-- **Move**: Relocate certificates between communities with AKI/SKI chain re-linking
+- **Move**: Relocate certificates between trust domains. A CA takes what it issued along; an end-entity certificate moves only to a trust domain that has a CA whose name and key issued it
 
 ### Pre-issuance Validation
 - **CDP/AIA URL validation**: HEAD requests to verify endpoints are reachable (5s timeout)
@@ -437,9 +438,9 @@ included. Some can be wrong on purpose, to show software that should refuse them
   older CA reads, so the older CA stops working once it has run, and going back needs that column put back
 - **The RA API says what stands behind an order**: `POST /api/ra/issue` requires `route` (`request` or `acme`),
   `requesterRef` and `authorizedExchangePurposes` (an empty list for none), and `POST /api/ra/issue-for-client`
-  requires `clientRef` and `authorizedExchangePurposes`; a request without them is refused. A Subject Alternative
+  requires `clientId`, `clientRef` and `authorizedExchangePurposes`; a request without them is refused. A Subject Alternative
   Name of a type the CA does not know is refused on every route (it used to be read as a DNS name on one).
-  `POST /api/ra/run-recipe-for-client` requires the same two: a recipe says which certificates are made, but
+  `POST /api/ra/run-recipe-for-client` requires the same three: a recipe says which certificates are made, but
   their names are the client's, so they are held to the same rule as an order's
 - **An app acts for an organization** (portal, API clients page, "Organization it acts for"; staff only, audited
   as `api-client.organization-changed`; `ApiClients.OrganizationId`, `V23__api_client_organization.sql`). On an
@@ -527,6 +528,9 @@ included. Some can be wrong on purpose, to show software that should refuse them
 - Copies all extensions from original cert (preserves SKI, AKI, BasicConstraints, etc.)
 - Signs with parent CA (or self-signs for roots)
 - New serial number + new validity period
+- The certificate it replaces keeps working until it expires, so it is kept (`SupersededCaCertificates`): revoking the
+  CA puts the serial numbers of its unexpired earlier certificates on the issuer's CRL too, and an export takes them along
+- Refused for a revoked CA, and when the parent CA is revoked, archived, disabled or expired
 - Downstream certs continue to validate (AKI→SKI match unchanged)
 - Validity clamped to parent CA's NotAfter
 
@@ -593,11 +597,17 @@ included. Some can be wrong on purpose, to show software that should refuse them
   recent passkey or authenticator confirmation. Each key file is encrypted with AES-256-GCM under a key derived
   from a password the operator types (PBKDF2-HMAC-SHA256, 600,000 iterations; the dialog warns under 12 characters) and is bound
   to its certificate's thumbprint. Sigyll does not keep the password; the manifest and certificates stay readable
-- Keys held in Vault Transit, KMS or an HSM can't be exported. The manifest records which store and key each uses,
-  so the other Sigyll can use them only if it reaches the same store
+- Keys held in Vault Transit, KMS or an HSM can't be exported. The manifest records which store and key each uses.
+  The other Sigyll uses such a key only when it signs with that kind of store, finds the key there and the key is the
+  certificate's; how well the key is protected comes from the store, not from the file. A key that isn't the
+  certificate's stops the import. A certificate whose key is in a store the other Sigyll does not sign with comes
+  without a key, and the import says so
+- Deleting a certificate leaves its key in the key store while another certificate uses the same key
 - A **trust domain** export is imported as a new trust domain (Admin role) and refused when one of that name exists.
   A **CA** export is added to a trust domain the operator picks; the CAs above it come as certificates only, and
-  one that is already in that trust domain is used as it is
+  one that is already in that trust domain is used as it is. An operator may do that, but a file that creates
+  certificate profiles or names keys in the key store needs the Admin role. A profile the profile editor would not
+  accept stops the import
 - An imported trust domain offers the certificate profiles its file names. A name with no profile here is left out
   and the import says so, without stopping. A file from before trust domains had their own lists names none, and
   the trust domain then offers every profile, like a new one
@@ -750,6 +760,10 @@ included. Some can be wrong on purpose, to show software that should refuse them
 The portal sends its account mail (confirm an email address, reset a password) through any mail server that takes
 authenticated SMTP: a mail provider's or one's own (`Sigyll.Portal/Services/Email`, MailKit).
 
+- **The portal's own address is a setting, `Portal:PublicUrl`** (such as `https://portal.example.org`), and outside
+  Development the portal does not start without it. Links in mail, the token issuer, the address of a DPoP proof and the
+  ACME server's URLs are built from it, never from the host name a request carries, which its sender chooses. Where only
+  `ApiAccess:Issuer` is set, that address is used (`PublicAddress`). In Development it may be left out
 - Settings are under `Portal:Email`: `Host`, `Port` (587), `Security` (`StartTls`, `Tls`, or `None` in Development
   only), `Username`, `Password` (from the deployment's secret store), `FromAddress`, `FromName`. They are checked at
   start-up, so a mistake stops the portal there instead of at the first message
@@ -796,7 +810,7 @@ key: a finalized order is issued by the CA through the RA API, like a request ma
 - `jwk` on newAccount only, `kid` (the account URL) everywhere else; the protected `url` must be the URL posted to
 - Nonces are random, stored in the database, expire (`Acme:NonceLifetimeMinutes`, 15) and work once, also across
   several portal instances. A missing, unknown, expired or reused nonce gets `badNonce` with a fresh nonce
-- Set `Acme:BaseUrl` to the portal's public address; without it, URLs follow each request's scheme and host
+- URLs are on the portal's public address (`Portal:PublicUrl`); `Acme:BaseUrl` sets another for ACME alone
 
 ### External Account Binding
 - Required by default (`Acme:RequireExternalAccountBinding`): a new ACME account must carry a binding (RFC 8555
@@ -1069,7 +1083,7 @@ The assertion:
   key; `kid` is the key identifier shown on the API Access page
 - `iss` and `sub` are both the `client_id`
 - `aud` is the portal's address (the issuer), for example `https://portal.example.org/`, not the token endpoint's
-  address. Behind a proxy that changes the host name, set `ApiAccess:Issuer` to the public address
+  address. The issuer is the portal's public address (`Portal:PublicUrl`), or `ApiAccess:Issuer` where that is set
 - `exp` is at most 5 minutes ahead; `jti` is required and each assertion works once
 
 The request also carries a DPoP proof (below). The answer is a standard token response: `access_token`, `token_type` `DPoP` and `expires_in` (10 minutes). There
@@ -1105,7 +1119,7 @@ that key (`Sigyll.Portal/Services/ApiAccess/Dpop.cs`).
 - **Required**: a token request without a proof is refused, and so is a token that is not bound to a key. A portal
   that must still serve apps without DPoP sets `ApiAccess:RequireDpop` to `false`; it then gives a plain `Bearer`
   token to a request without a proof and takes it as `Authorization: Bearer`
-- Behind a proxy `htu` is checked against the public address in `ApiAccess:Issuer`
+- `htu` is checked against the issuer's address, not against the host the request names
 - A request the portal never finished answering (it was cut off, for example by a restart) is given up after 10
   minutes: it is marked failed, stops counting toward the limits, and its `Idempotency-Key` works again. Staff see it
   with a note that the CA may still have issued
@@ -1397,7 +1411,15 @@ configuration; 0 turns one off:
 ### The CA's side
 - The portal holds no CA key. It asks the CA host over the internal RA API: `POST /api/ra/issue-for-client` and
   `POST /api/ra/revoke-for-client` (`Sigyll/Program.cs`, contracts in `Sigyll.Contracts/ClientIssuanceApi.cs`,
-  `ClientIssuanceService`). The catalog now also carries each trust domain's two API settings and each profile's
+  `ClientIssuanceService`).
+- The CA keeps with each certificate that the portal asked for it (`IssuedCertificates.IssuedThroughRa`) and which API
+  client it is for (`ApiClientId`, from the order's `clientId`). `revoke-for-client` names the client and is refused
+  for a certificate that is not that client's, and `revoke-by-exchange-purpose` skips one the portal did not ask for;
+  an operator can revoke either. `V39__issued_through_portal.sql` marks the certificates issued before from the audit
+  trail, and a certificate an older CA issues while the upgrade takes over is marked the same way when the portal asks
+  to revoke it. **Upgrade the portal first**: an older CA takes what the new portal sends, but the new CA refuses the
+  orders, renewals, recipe runs and revocations for API clients of a portal that sends no `clientId`
+- The catalog now also carries each trust domain's two API settings and each profile's
   validity
 - An order names a trust domain and a profile, not a CA, so `OrderIssuer` picks the CA an operator would have picked
   on the admin page. The CRL and issuer addresses are built by the issuance core, as for every other request. The CA that signs is the one chosen in the trust domain's settings ("CA that signs orders from

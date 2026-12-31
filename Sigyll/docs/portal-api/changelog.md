@@ -4,6 +4,13 @@ Changes to the API that an app can see, newest first. The number is the portal's
 page. Within `/api/v1` changes are additive, with the one exception marked **Breaking** below: see
 [Versioning](README.md#versioning).
 
+## 1.85.0
+
+- **Changed:** the `issuer` (an assertion's `aud`), the token endpoint discovery gives and the address a DPoP proof's `htu` must be on are the portal's
+  configured public address. On a portal that had none configured they followed the host the request was sent to.
+- **What to change in an app:** nothing when it reaches the portal at its public address and takes `aud` from
+  discovery's `issuer`. An app that reaches the portal by another name signs for the public address.
+
 ## 1.83.0
 
 In a trust domain that follows the TEFCA framework only. Nothing changed anywhere else.

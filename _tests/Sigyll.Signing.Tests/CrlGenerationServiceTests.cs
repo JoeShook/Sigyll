@@ -124,6 +124,48 @@ public class CrlGenerationServiceTests
     }
 
     [Fact]
+    public async Task ARevokedCertificateThatWasArchived_IsStillOnTheCrl()
+    {
+        var (caId, _) = await SeedImportedSubCaAsync("RSA");
+        var serial = await SeedRevokedIssuedCertificateAsync(caId, reason: 1);
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.IssuedCertificates.SingleAsync(c => c.SerialNumber == serial)).IsArchived = true;
+            await db.SaveChangesAsync();
+        }
+
+        (await _service.GenerateCrlAsync(caId)).RevokedCount.ShouldBe(1);
+
+        (await LoadLatestCrlAsync(caId)).GetRevokedCertificate(new BigInteger(serial, 16)).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task ACrlIsStoredTogetherWithWhatItLists()
+    {
+        var (caId, _) = await SeedImportedSubCaAsync("RSA");
+        await SeedRevokedIssuedCertificateAsync(caId, reason: 1);
+        // Whoever asked stops waiting the moment the CRL is stored.
+        using var stop = new CancellationTokenSource();
+        var service = new CrlGenerationService(new StopsAfterTheCrl(_dbFactory, stop), TestOperators.Full,
+            NullLogger<CrlGenerationService>.Instance, new LocalSigningProvider());
+
+        await Should.ThrowAsync<OperationCanceledException>(() => service.GenerateCrlAsync(caId, ct: stop.Token));
+
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.Crls.Include(c => c.Revocations).SingleAsync()).Revocations.Count.ShouldBe(1);
+    }
+
+    private sealed class StopsAfterTheCrl(IDbContextFactory<SigyllDbContext> inner, CancellationTokenSource stop) : IDbContextFactory<SigyllDbContext>
+    {
+        public SigyllDbContext CreateDbContext()
+        {
+            var db = inner.CreateDbContext();
+            db.SavedChanges += (_, _) => stop.Cancel();
+            return db;
+        }
+    }
+
+    [Fact]
     public async Task ATrustDomainThatPublishesToABucket_GetsEachNewCrlThere_AndTheScheduledJobKeepsItThere()
     {
         var (caId, subCaCert) = await SeedImportedSubCaAsync("RSA");

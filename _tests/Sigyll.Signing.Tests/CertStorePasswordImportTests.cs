@@ -14,7 +14,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Sigyll.Common.Data;
+using Sigyll.Common.Security;
 using Sigyll.Common.Services;
+using Sigyll.Common.Services.Audit;
 using Xunit;
 
 namespace Sigyll.Signing.Tests;
@@ -91,6 +93,23 @@ public sealed class CertStorePasswordImportTests : IDisposable
         var issued = await db.IssuedCertificates.SingleAsync();
         issued.Name.ShouldBe("leaf");
         issued.PfxPassword.ShouldBe(LeafPassword);
+        var recorded = await db.AuditEvents.SingleAsync(e => e.Action == AuditActions.TreeImported);
+        recorded.EntityName.ShouldBe("Password Test");
+        recorded.Detail!.ShouldEndWith(": 1 CAs and 1 certificates with their private keys, 0 CRLs.");
+    }
+
+    [Fact]
+    public async Task OnlyAnAdmin_MakesATrustDomainFromAFolder_OrLooksIntoOne()
+    {
+        var service = new CertificateImportService(_dbFactory, TestOperators.With(Permission.View, Permission.Operate),
+            NullLogger<CertificateImportService>.Instance);
+
+        await Should.ThrowAsync<OperatorAccessDeniedException>(() => service.ScanCertStoreAsync(_certstores, DefaultPassword));
+        await Should.ThrowAsync<OperatorAccessDeniedException>(() =>
+            service.ImportTrustDomainAsync(Path.Combine(_certstores, "Password Test"), DefaultPassword));
+
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.TrustDomains.AnyAsync()).ShouldBeFalse();
     }
 
     [Fact]

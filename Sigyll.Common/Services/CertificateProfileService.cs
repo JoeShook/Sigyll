@@ -47,32 +47,42 @@ public class CertificateProfileService
             .ToListAsync(ct);
     }
 
-    /// <exception cref="ArgumentException">A certificate policy entry is not a dotted-decimal OID.</exception>
-    public async Task<CertificateProfile> SaveAsync(CertificateProfile entity, CancellationToken ct = default)
+    /// <summary>
+    /// Writes a profile's certificate policies and allowed keys the one way they are stored, and says why the
+    /// profile can't be stored; null when it can. Every profile goes through here, saved from the editor or
+    /// brought by an import.
+    /// </summary>
+    internal static string? Settle(CertificateProfile entity)
     {
-        await _operator.DemandAsync(Permission.Administer);
-
         var invalidPolicies = CertificatePolicyExtension.FindInvalid(entity.CertificatePolicyOids);
         if (invalidPolicies.Count > 0)
-            throw new ArgumentException(
-                $"Certificate policies must be dotted-decimal OIDs such as 2.23.140.1.2.1; not valid:{string.Join(", ", invalidPolicies)}",
-                nameof(entity));
+            return $"Certificate policies must be dotted-decimal OIDs such as 2.23.140.1.2.1; not valid:{string.Join(", ", invalidPolicies)}";
         entity.CertificatePolicyOids = CertificatePolicyExtension.Normalize(entity.CertificatePolicyOids);
 
         if (ProfileAuthority.Problem(entity) is { } signsOthers)
-            throw new ArgumentException(signsOthers, nameof(entity));
+            return signsOthers;
 
         // Written one way, and without the default: the default is always allowed.
         var defaultKey = ProfileKeys.DefaultOf(entity);
         var listed = (entity.AllowedKeys ?? string.Empty)
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (listed.FirstOrDefault(k => ProfileKeys.Parse(k) is null) is { } unknownKey)
-            throw new ArgumentException($"'{unknownKey}' is not a key Sigyll knows.", nameof(entity));
+            return $"'{unknownKey}' is not a key Sigyll knows.";
         entity.AllowedKeys = ProfileKeys.Join(listed, defaultKey);
-        if (entity.AllowedKeys != null && ProfileKeys.ListProblem(
+        return entity.AllowedKeys != null && ProfileKeys.ListProblem(
                 ProfileKeys.AllowedBy(entity), (System.Security.Cryptography.X509Certificates.X509KeyUsageFlags)entity.KeyUsageFlags,
-                entity.CertificateType is CertificateType.RootCa or CertificateType.IntermediateCa) is { } keyProblem)
-            throw new ArgumentException($"The profile's keys do not fit together. {keyProblem}", nameof(entity));
+                entity.CertificateType is CertificateType.RootCa or CertificateType.IntermediateCa) is { } keyProblem
+            ? $"The profile's keys do not fit together. {keyProblem}"
+            : null;
+    }
+
+    /// <exception cref="ArgumentException">A certificate policy entry is not a dotted-decimal OID.</exception>
+    public async Task<CertificateProfile> SaveAsync(CertificateProfile entity, CancellationToken ct = default)
+    {
+        await _operator.DemandAsync(Permission.Administer);
+
+        if (Settle(entity) is { } problem)
+            throw new ArgumentException(problem, nameof(entity));
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
 

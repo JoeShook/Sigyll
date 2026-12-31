@@ -10,6 +10,7 @@
 
 using System.Linq.Expressions;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Sigyll.Contracts;
@@ -54,7 +55,7 @@ public class TrustDomainTreeData
     public Dictionary<string, ChainValidationResult> Validations { get; set; } = new();
 }
 
-public class CertificateManagementService
+public partial class CertificateManagementService
 {
     private readonly IDbContextFactory<SigyllDbContext> _dbFactory;
     private readonly IOperatorContext _operator;
@@ -325,7 +326,13 @@ public class CertificateManagementService
         await db.SaveChangesAsync(ct);
 
         var keyDetail = hadKey ? "Its private key, held by Sigyll, was deleted." : null;
-        if (_remoteKeys != null && !string.IsNullOrEmpty(remoteKeyHint))
+        if (_remoteKeys != null && !string.IsNullOrEmpty(remoteKeyHint)
+            && (await db.CaCertificates.AnyAsync(c => c.StoreProviderHint == remoteKeyHint, ct)
+                || await db.IssuedCertificates.AnyAsync(c => c.StoreProviderHint == remoteKeyHint, ct)))
+        {
+            keyDetail = $"Its remote key {remoteKeyHint} was kept: another certificate uses it.";
+        }
+        else if (_remoteKeys != null && !string.IsNullOrEmpty(remoteKeyHint))
         {
             try
             {
@@ -379,19 +386,11 @@ public class CertificateManagementService
                     .FirstOrDefaultAsync(i => i.Id == id, ct);
                 if (issued == null) return new MoveResult(false, "Certificate not found.");
 
-                var newIssuingCaId = await FindMatchingCaInTrustDomainAsync(db, issued.X509CertificatePem, targetTrustDomainId, ct);
+                var newIssuingCaId = await FindIssuerInTrustDomainAsync(db, issued.X509CertificatePem, targetTrustDomainId, ct);
 
+                // Under a CA that did not issue it, its revocation would go on that CA's CRL, where nobody looks for it.
                 if (newIssuingCaId == null)
-                {
-                    var fallbackCa = await db.CaCertificates
-                        .Where(c => c.TrustDomainId == targetTrustDomainId)
-                        .OrderByDescending(c => c.ParentId)
-                        .FirstOrDefaultAsync(ct);
-                    newIssuingCaId = fallbackCa?.Id;
-                }
-
-                if (newIssuingCaId == null)
-                    return new MoveResult(false, "Target trust domain has no CA certificates.");
+                    return new MoveResult(false, "The target trust domain has no CA that issued this certificate. Move its issuing CA instead.");
 
                 target = AuditTarget.Of(issued, targetTrustDomainId);
                 fromTrustDomainId = issued.IssuingCaCertificate.TrustDomainId;
@@ -504,6 +503,8 @@ public class CertificateManagementService
             .Where(c => wanted.Contains(c.SerialNumber.ToUpper()))
             .ToListAsync(ct);
 
+        await MarkPortalIssuedAsync(db, candidates, ct);
+
         // Each certificate is read by the TEFCA settings of its own trust domain.
         var frameworksOf = new Dictionary<int, AdoptedFrameworks>();
         foreach (var trustDomainId in candidates.Select(c => c.IssuingCaCertificate.TrustDomainId).Distinct())
@@ -515,6 +516,7 @@ public class CertificateManagementService
         {
             var issued = candidates.FirstOrDefault(c => string.Equals(c.SerialNumber, serial, StringComparison.OrdinalIgnoreCase));
             if (issued is null) { result.Skipped[serial] = "No certificate with this serial number."; continue; }
+            if (!issued.IssuedThroughRa) { result.Skipped[serial] = "It was not issued through the portal; an operator can revoke it."; continue; }
             if (issued.IsRevoked) { result.Skipped[serial] = "Already revoked."; continue; }
             var frameworks = frameworksOf[issued.IssuingCaCertificate.TrustDomainId];
             if (frameworks.SettingsOf<TefcaFrameworkSettings>(TefcaFramework.FrameworkId) is not { } tefca)
@@ -553,6 +555,8 @@ public class CertificateManagementService
         }
 
         await db.SaveChangesAsync(ct);
+        // They are revoked: the record of it and the CRLs are made also when whoever asked has stopped waiting.
+        ct = CancellationToken.None;
 
         var detail = $"Exchange purpose {code} withdrawn for {subscriberRef}; ordered by {requestedBy}.";
         foreach (var issued in revoked)
@@ -579,11 +583,11 @@ public class CertificateManagementService
 
     /// <summary>
     /// Revokes one end-entity certificate, found by serial number, that an API client of the portal was issued, and
-    /// publishes a new CRL for its issuing CA. Never a CA certificate. The portal has checked whose it is;
-    /// <paramref name="clientRef"/> and <paramref name="requestedBy"/> go to the audit trail.
+    /// publishes a new CRL for its issuing CA. Never a CA certificate, and never one that was not issued to the client
+    /// <paramref name="clientId"/> names. <paramref name="clientRef"/> and <paramref name="requestedBy"/> go to the audit trail.
     /// </summary>
     public async Task<ClientRevocationApiResult> RevokeForClientAsync(
-        string serialNumber, int? reasonCode, string clientRef, string requestedBy, CancellationToken ct = default)
+        string serialNumber, int? reasonCode, string clientId, string clientRef, string requestedBy, CancellationToken ct = default)
     {
         var identity = await _operator.DemandAsync(Permission.Operate, Permission.RevokeFromRa);
 
@@ -595,6 +599,8 @@ public class CertificateManagementService
         var serial = (serialNumber ?? "").Trim().ToUpperInvariant();
         if (serial.Length == 0)
             return ClientRevocationApiResult.Failure("A serial number is required.");
+        if (string.IsNullOrWhiteSpace(clientId))
+            return ClientRevocationApiResult.Failure("The revocation does not say which API client it is for (clientId).");
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var matches = await db.IssuedCertificates.Where(c => c.SerialNumber.ToUpper() == serial).ToListAsync(ct);
@@ -604,13 +610,28 @@ public class CertificateManagementService
                 : "More than one certificate has this serial number.");
 
         var issued = matches[0];
+        await MarkPortalIssuedAsync(db, matches, ct);
+        if (!string.Equals(issued.ApiClientId, clientId.Trim(), StringComparison.Ordinal))
+            return ClientRevocationApiResult.Failure("The certificate with this serial number was not issued to this API client.");
         if (issued.IsRevoked)
-            return new ClientRevocationApiResult { Success = true, AlreadyRevoked = true, RevokedAt = issued.RevokedAt };
+        {
+            // Asked again, perhaps because the CRL failed the first time: relying parties only see the CRL.
+            var again = new ClientRevocationApiResult { Success = true, AlreadyRevoked = true, RevokedAt = issued.RevokedAt };
+            if (!await IsOnCurrentCrlAsync(db, issued, ct))
+            {
+                var missed = await _crlGenService.GenerateCrlAsync(issued.IssuingCaCertificateId, ct: ct);
+                if (!missed.IsSuccess)
+                    again.CrlError = $"CRL for CA {issued.IssuingCaCertificateId} failed: {missed.Error}";
+            }
+            return again;
+        }
 
         issued.IsRevoked = true;
         issued.RevokedAt = DateTime.UtcNow;
         issued.RevocationReason = reason;
         await db.SaveChangesAsync(ct);
+        // It is revoked: the record of it and the CRL are made also when whoever asked has stopped waiting.
+        ct = CancellationToken.None;
 
         await _audit.RecordAsync(identity, AuditActions.CertificateRevoked,
             AuditTarget.Of(issued, await db.CaCertificates
@@ -622,6 +643,45 @@ public class CertificateManagementService
         if (!crl.IsSuccess)
             result.CrlError = $"CRL for CA {issued.IssuingCaCertificateId} failed: {crl.Error}";
         return result;
+    }
+
+    /// <summary>
+    /// Marks those among the certificates that the portal asked for and that do not say so, from the audit trail, as
+    /// V39__issued_through_portal.sql did for the ones issued before it ran. A Sigyll from before the marks can still
+    /// issue after that: while an upgrade takes over from it, or when an upgrade is taken back for a while.
+    /// </summary>
+    private static async Task MarkPortalIssuedAsync(
+        SigyllDbContext db, IEnumerable<IssuedCertificate> certificates, CancellationToken ct)
+    {
+        var unmarked = certificates.Where(c => !c.IssuedThroughRa).ToDictionary(c => c.Id);
+        if (unmarked.Count == 0) return;
+
+        var ids = unmarked.Keys.Select(id => (int?)id).ToList();
+        var asked = await db.AuditEvents.AsNoTracking()
+            .Where(e => e.EntityType == "IssuedCertificate" && ids.Contains(e.EntityId)
+                && e.Action == AuditActions.CertificateIssued && e.Succeeded && e.ActorIsSystem && e.Actor == "ra-client")
+            .Select(e => new { e.EntityId, e.Thumbprint, e.Detail })
+            .ToListAsync(ct);
+        foreach (var order in asked)
+        {
+            var certificate = unmarked[order.EntityId!.Value];
+            if (certificate.Thumbprint != order.Thumbprint) continue;
+            certificate.IssuedThroughRa = true;
+            certificate.ApiClientId = ApiClientInAudit().Match(order.Detail ?? "") is { Success: true } client ? client.Groups[1].Value : null;
+        }
+    }
+
+    [GeneratedRegex(@"\AIssued from a CSR by CA #[0-9]+ for API client ([^ ,]{1,64})")]
+    private static partial Regex ApiClientInAudit();
+
+    /// <summary>Whether the latest CRL of the certificate's issuing CA lists it.</summary>
+    private static async Task<bool> IsOnCurrentCrlAsync(SigyllDbContext db, IssuedCertificate issued, CancellationToken ct)
+    {
+        var currentCrlId = await db.Crls
+            .Where(c => c.CaCertificateId == issued.IssuingCaCertificateId && !c.IsArchived && c.SignatureValid)
+            .OrderByDescending(c => c.CrlNumber).Select(c => (int?)c.Id).FirstOrDefaultAsync(ct);
+        return currentCrlId != null && await db.CertificateRevocations
+            .AnyAsync(r => r.CrlId == currentCrlId && r.RevokedCertSerialNumber.ToUpper() == issued.SerialNumber.ToUpper(), ct);
     }
 
     public async Task<int?> FindCaBySkiAsync(int trustDomainId, string authorityKeyIdentifier, CancellationToken ct = default)
@@ -695,35 +755,23 @@ public class CertificateManagementService
         return null;
     }
 
-    private static async Task<int?> FindMatchingCaInTrustDomainAsync(
-        SigyllDbContext db, string? certPem, int targetTrustDomainId, CancellationToken ct)
+    /// <summary>The CA in a trust domain whose name and key issued the certificate, the newest if there are several.</summary>
+    private static async Task<int?> FindIssuerInTrustDomainAsync(
+        SigyllDbContext db, string certPem, int targetTrustDomainId, CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(certPem)) return null;
-
-        try
+        using var cert = X509Certificate2.CreateFromPem(certPem);
+        var cas = await db.CaCertificates.AsNoTracking()
+            .Where(ca => ca.TrustDomainId == targetTrustDomainId)
+            .OrderBy(ca => ca.IsArchived).ThenByDescending(ca => ca.Id)
+            .Select(ca => new { ca.Id, ca.X509CertificatePem })
+            .ToListAsync(ct);
+        foreach (var ca in cas)
         {
-            using var cert = X509Certificate2.CreateFromPem(certPem);
-            var akiExt = cert.Extensions["2.5.29.35"];
-            if (akiExt?.RawData != null && akiExt.RawData.Length >= 6)
-            {
-                var data = akiExt.RawData;
-                if (data[2] == 0x80)
-                {
-                    var len = data[3];
-                    var keyId = new byte[len];
-                    Array.Copy(data, 4, keyId, 0, len);
-                    var aki = Convert.ToHexString(keyId);
-
-                    return await FindCaBySkiInternalAsync(db, targetTrustDomainId, aki, ct);
-                }
-            }
-
-            return await FindCaByDnAndSignatureInternalAsync(db, targetTrustDomainId, cert, ct);
+            using var caCert = X509Certificate2.CreateFromPem(ca.X509CertificatePem);
+            if (CertificateIssuanceService.VerifyIssuedBy(cert, caCert) == null)
+                return ca.Id;
         }
-        catch
-        {
-            return null;
-        }
+        return null;
     }
 
     private static CertificateChainNodeViewModel BuildTreeNode(

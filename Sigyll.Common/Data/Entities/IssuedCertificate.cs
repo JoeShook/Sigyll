@@ -59,4 +59,13 @@ public class IssuedCertificate
     public bool IsArchived { get; set; }
     public DateTime? ArchivedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>The portal (the registration authority) asked for the certificate. The portal can revoke no other.</summary>
+    public bool IssuedThroughRa { get; set; }
+
+    /// <summary>
+    /// The portal's API client the certificate was issued to, by its client id; null when it was not issued to one.
+    /// Only a revocation for that client is carried out.
+    /// </summary>
+    public string? ApiClientId { get; set; }
 }

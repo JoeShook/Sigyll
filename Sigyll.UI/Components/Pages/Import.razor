@@ -23,10 +23,15 @@
         <FluentButton Appearance="ButtonAppearance.Primary"
                       OnClick="ScanAsync"
                       Loading="@isScanning"
-                      Disabled="@(string.IsNullOrWhiteSpace(certstorePath) || !Access.CanOperate)">
+                      Disabled="@(string.IsNullOrWhiteSpace(certstorePath) || !Access.CanAdminister)"
+                      title="@(Access.CanAdminister ? "Look at what the folder holds" : "Importing trust domains from a folder requires the Admin role.")">
             Scan
         </FluentButton>
     </FluentStack>
+    @if (!Access.CanAdminister)
+    {
+        <p style="font-size: 0.85rem; opacity: 0.7; margin: 0.5rem 0 0 0;">Each folder becomes a new trust domain, so this page requires the Admin role.</p>
+    }
 </FluentCard>
 
 @if (previews.Count > 0)
@@ -38,7 +43,7 @@
             <FluentButton Appearance="ButtonAppearance.Primary"
                           OnClick="ImportAllAsync"
                           Loading="@isImporting"
-                          Disabled="@(!previews.Any(p => p.IsValid) || !Access.CanOperate)">
+                          Disabled="@(!previews.Any(p => p.IsValid) || !Access.CanAdminister)">
                 Import All
             </FluentButton>
         </FluentStack>
@@ -73,7 +78,7 @@
                 <FluentButton Size="ButtonSize.Small"
                               Appearance="ButtonAppearance.Outline"
                               OnClick="@(() => ImportSingleAsync(context))"
-                              Disabled="@(!context.IsValid || isImporting || !Access.CanOperate)">
+                              Disabled="@(!context.IsValid || isImporting || !Access.CanAdminister)">
                     Import
                 </FluentButton>
             </TemplateColumn>

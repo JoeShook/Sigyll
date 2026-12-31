@@ -1,7 +1,6 @@
 @* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
 @* What every app needs to know to ask for a token: where, and how it proves itself. *@
-@using Sigyll.Portal.Services.ApiAccess
-@inject NavigationManager Nav
+@inject Sigyll.Portal.Services.PublicAddress PublicAddress
 
 <section class="panel app-panel">
     <dl class="app-facts" style="margin-top: 0;">
@@ -17,5 +16,5 @@
 </section>
 
 @code {
-    private string TokenEndpoint => Nav.ToAbsoluteUri(ApiAccess.TokenPath).ToString();
+    private string TokenEndpoint => PublicAddress.TokenEndpoint;
 }

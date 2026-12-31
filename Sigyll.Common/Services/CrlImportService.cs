@@ -77,63 +77,20 @@ public class CrlImportService
             .Where(ca => ca.TrustDomainId == trustDomainId)
             .ToListAsync(ct);
 
-        CaCertificate? issuingCa = null;
-
-        // Try DN matching first
-        foreach (var ca in cas)
-        {
-            if (DnMatch(ca.Subject, issuerDn))
-            {
-                issuingCa = ca;
-                break;
-            }
-        }
-
-        // Fallback: try signature verification against each CA
+        // The CA whose key signed it, looked for first among those named as its issuer. The name alone says nothing:
+        // this CA's next CRL takes over the number and the revocations of the one imported here.
+        var issuingCa = cas.OrderByDescending(ca => DnMatch(ca.Subject, issuerDn))
+            .FirstOrDefault(ca => CrlSignature.IsBy(ca.X509CertificatePem, crl));
         if (issuingCa == null)
         {
-            var bcCertParser = new X509CertificateParser();
-            foreach (var ca in cas)
-            {
-                try
-                {
-                    var bcCaCert = bcCertParser.ReadCertificate(
-                        System.Text.Encoding.UTF8.GetBytes(ca.X509CertificatePem));
-                    crl.Verify(bcCaCert.GetPublicKey());
-                    issuingCa = ca;
-                    _logger.LogInformation("Matched CRL to CA '{Name}' via signature verification (DN match failed)", ca.Name);
-                    break;
-                }
-                catch { }
-            }
+            return CrlImportResult.Failed(cas.Any(ca => DnMatch(ca.Subject, issuerDn))
+                ? $"The CRL names {issuerDn} as its issuer, but no CA of that name in this trust domain signed it."
+                : $"No CA in this trust domain matches CRL issuer: {issuerDn}");
         }
 
-        if (issuingCa == null)
-        {
-            return CrlImportResult.Failed($"No CA in this trust domain matches CRL issuer: {issuerDn}");
-        }
-
-        // Extract CRL number
-        long crlNumber = 0;
-        var crlNumExt = crl.GetExtensionValue(
-            Org.BouncyCastle.Asn1.X509.X509Extensions.CrlNumber);
-        if (crlNumExt != null)
-        {
-            var asn1Num = X509ExtensionUtilities.FromExtensionValue(crlNumExt);
-            crlNumber = DerInteger.GetInstance(asn1Num).LongValueExact;
-        }
-
-        // Validate CRL signature against the issuing CA
-        bool signatureValid = false;
-        try
-        {
-            var bcCertParser = new X509CertificateParser();
-            var bcCaCert = bcCertParser.ReadCertificate(
-                System.Text.Encoding.UTF8.GetBytes(issuingCa.X509CertificatePem));
-            crl.Verify(bcCaCert.GetPublicKey());
-            signatureValid = true;
-        }
-        catch { }
+        if (CrlSignature.NumberOf(crl) is not { } crlNumber)
+            return CrlImportResult.Failed("The CRL's number is too large for Sigyll to continue from.");
+        const bool signatureValid = true;
 
         // Create the CRL entity
         var crlEntity = new Crl

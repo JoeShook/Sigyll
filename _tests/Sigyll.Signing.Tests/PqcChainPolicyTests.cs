@@ -448,6 +448,31 @@ public class PqcChainPolicyTests
         await Should.ThrowAsync<InvalidOperationException>(() => Admin().SetRequireHardwareKeysAsync(seed.TrustDomainId, true));
     }
 
+    [Fact]
+    public async Task ACrlAPostQuantumCaSigned_IsImported_AndTheNextOneContinuesFromIt()
+    {
+        if (!PqcAvailable) return;
+        var seed = await SeedAsync(PqcChainPolicy.Warn);
+        var rootId = await RootAsync(seed, seed.MlDsaRootProfileId, "ML-DSA Root");
+        await CrlAsync(rootId);
+        await CrlAsync(rootId);
+        byte[] second;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            second = (await db.Crls.SingleAsync(c => c.CrlNumber == 2)).RawBytes;
+            db.Crls.RemoveRange(db.Crls);
+            await db.SaveChangesAsync();
+        }
+
+        var imported = await new CrlImportService(_dbFactory, TestOperators.Full, NullLogger<CrlImportService>.Instance)
+            .ImportCrlAsync(second, "root.crl", seed.TrustDomainId);
+
+        imported.IsSuccess.ShouldBeTrue(imported.Error);
+        await CrlAsync(rootId);
+        await using var after = _dbFactory.CreateDbContext();
+        (await after.Crls.MaxAsync(c => c.CrlNumber)).ShouldBe(3);
+    }
+
     // ---- Helpers ----
 
     /// <summary>

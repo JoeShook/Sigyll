@@ -47,9 +47,18 @@
                 @if (preview.KeysHeldElsewhere.Count > 0)
                 {
                     <details style="margin-top: 0.25rem;">
-                        <summary>@Count(preview.KeysHeldElsewhere.Count, "key") held in Vault Transit, KMS or an HSM did not come with the file</summary>
+                        <summary>@Count(preview.KeysHeldElsewhere.Count, "key") will be used in the key store this Sigyll signs with</summary>
                         <div style="opacity: 0.8;">
-                            This Sigyll can use them only if it reaches the same store. @string.Join(", ", preview.KeysHeldElsewhere)
+                            Each is looked up there and must be the key of its certificate. @string.Join(", ", preview.KeysHeldElsewhere)
+                        </div>
+                    </details>
+                }
+                @if (preview.KeysLeftOut.Count > 0)
+                {
+                    <details style="margin-top: 0.25rem;">
+                        <summary>@Count(preview.KeysLeftOut.Count, "certificate") will come without a key</summary>
+                        <div style="opacity: 0.8;">
+                            The key is in a key store this Sigyll does not sign with. @string.Join(", ", preview.KeysLeftOut)
                         </div>
                     </details>
                 }
@@ -67,10 +76,10 @@
                     </ul>
                 </FluentMessageBar>
             }
-            else if (preview.IsTrustDomain && !CanAdminister)
+            else if (NeedsAnotherOperator)
             {
                 <FluentMessageBar Intent="MessageBarIntent.Warning" AllowDismiss="false" Style="margin-top: 0.75rem;">
-                    Importing a trust domain creates one, which needs the Admin role.
+                    Importing this file needs the Admin role: @string.Join(", and ", preview.NeedsAdministratorBecause).
                 </FluentMessageBar>
             }
             else if (preview.HasKeys)
@@ -91,7 +100,7 @@
         @if (preview != null)
         {
             <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ImportAsync" Loading="@isBusy"
-                          Disabled="@(isBusy || !preview.CanImport || (preview.HasKeys && string.IsNullOrEmpty(password)) || (preview.IsTrustDomain && !CanAdminister))">
+                          Disabled="@(isBusy || !preview.CanImport || (preview.HasKeys && string.IsNullOrEmpty(password)) || NeedsAnotherOperator)">
                 Import
             </FluentButton>
         }
@@ -111,8 +120,10 @@
     private bool isBusy;
     private string? error;
 
-    /// <summary>Whether the operator may create a trust domain (the Admin role), which a trust domain export does.</summary>
+    /// <summary>Whether the operator has the Admin role, which some files need.</summary>
     [Parameter] public bool CanAdminister { get; set; }
+
+    private bool NeedsAnotherOperator => preview is { NeedsAdministratorBecause.Count: > 0 } && !CanAdminister;
 
     /// <summary>Raised with the result once a file has been imported.</summary>
     [Parameter] public EventCallback<TreeImportResult> OnImported { get; set; }

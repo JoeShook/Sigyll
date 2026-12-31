@@ -132,6 +132,9 @@ public class TreeExportService
         var issuedThumbprintById = tree.Certificates.ToDictionary(c => c.Id, c => c.Thumbprint);
         var keysWritten = 0;
         var caIds = tree.Cas.Select(c => c.Id).ToList();
+        var supersededByCa = (await db.SupersededCaCertificates.AsNoTracking()
+                .Where(s => caIds.Contains(s.CaCertificateId)).OrderBy(s => s.SupersededAt).ToListAsync(ct))
+            .ToLookup(s => s.CaCertificateId, s => s.X509CertificatePem);
         var addressesByCa = (await db.CaPublishedAddresses.AsNoTracking()
                 .Where(a => caIds.Contains(a.CaCertificateId))
                 .OrderBy(a => a.Kind).ThenBy(a => a.SortOrder).ThenBy(a => a.Id)
@@ -163,6 +166,7 @@ public class TreeExportService
                 CrlDistributionPoint = ca.CrlDistributionPoint,
                 AuthorityInfoAccessUri = ca.AuthorityInfoAccessUri,
                 PublishedAddresses = issuerOnly || ca.AddressesSetAt == null ? null : addressesByCa[ca.Id].ToList(),
+                SupersededCertificates = issuerOnly ? null : supersededByCa[ca.Id].ToList(),
                 SignatureHash = CaSignatureHash.NameOf(ca),
                 CertSecurityLevel = issuerOnly ? CertSecurityLevel.Software : ca.CertSecurityLevel,
                 StoreProviderHint = issuerOnly ? null : ca.StoreProviderHint,

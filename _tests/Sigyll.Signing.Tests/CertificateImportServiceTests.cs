@@ -254,6 +254,75 @@ public class CertificateImportServiceTests
         parsed.Certificate.Dispose();
     }
 
+    [Fact]
+    public async Task ACertificateWhoseKeyIsInAKeyStore_DoesNotGetTheFilesKeyAsWell()
+    {
+        var trustDomainId = await SeedTrustDomainAsync();
+        var parsed = CreateParsedRootCa(hasPrivateKey: false);
+        await CreateService().ImportParsedCertificateAsync(parsed, trustDomainId);
+        await SetAsync(ca => (ca.StoreProviderHint, ca.CertSecurityLevel) = ("vault-transit:sigyll-ca-1", CertSecurityLevel.Fips1403));
+
+        var result = await ImportKeyAsync(parsed, trustDomainId);
+
+        result.Success.ShouldBeFalse();
+        result.Error.ShouldBe("'test-root' has its key in vault-transit, so the file's key was not added to it.");
+        await using var db = _dbFactory.CreateDbContext();
+        var ca = await db.CaCertificates.SingleAsync();
+        (ca.EncryptedPfxBytes, ca.CertSecurityLevel).ShouldBe((null, CertSecurityLevel.Fips1403));
+        parsed.Certificate.Dispose();
+    }
+
+    [Fact]
+    public async Task AKeyAddedFromAFile_IsRecordedAsHeldInSoftware()
+    {
+        var trustDomainId = await SeedTrustDomainAsync();
+        var parsed = CreateParsedRootCa(hasPrivateKey: false);
+        await CreateService().ImportParsedCertificateAsync(parsed, trustDomainId);
+        await SetAsync(ca => ca.CertSecurityLevel = CertSecurityLevel.CloudHsm);
+
+        (await ImportKeyAsync(parsed, trustDomainId)).KeyAdded.ShouldBeTrue();
+
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.CaCertificates.SingleAsync()).CertSecurityLevel.ShouldBe(CertSecurityLevel.Software);
+        parsed.Certificate.Dispose();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACaKeyInAFile_IsRefused_WhereCaKeysMustBeInAnHsm(bool certificateIsThere)
+    {
+        var trustDomainId = await SeedTrustDomainAsync();
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.TrustDomains.SingleAsync()).RequireHardwareKeys = true;
+            await db.SaveChangesAsync();
+        }
+        // The certificate without its key is welcome.
+        var parsed = CreateParsedRootCa(hasPrivateKey: false);
+        if (certificateIsThere)
+            (await CreateService().ImportParsedCertificateAsync(parsed, trustDomainId)).Success.ShouldBeTrue();
+
+        var result = await ImportKeyAsync(parsed, trustDomainId);
+
+        result.Success.ShouldBeFalse();
+        result.Error!.ShouldStartWith("Trust domain 'Import Test' requires CA keys held in an HSM, and the file holds the key of CA '");
+        await using var after = _dbFactory.CreateDbContext();
+        (await after.CaCertificates.CountAsync(c => c.EncryptedPfxBytes != null)).ShouldBe(0);
+        parsed.Certificate.Dispose();
+    }
+
+    private Task<SingleImportResult> ImportKeyAsync(ParsedCertificate parsed, int trustDomainId) =>
+        CreateService().ImportParsedCertificateAsync(CreateParsedRootCaFrom(parsed.Certificate, hasPrivateKey: true), trustDomainId,
+            password: "pass", rawFileOverride: parsed.Certificate.Export(X509ContentType.Pkcs12, "pass"));
+
+    private async Task SetAsync(Action<CaCertificate> change)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        change(await db.CaCertificates.SingleAsync());
+        await db.SaveChangesAsync();
+    }
+
     #region Helpers
 
     private async Task<int> SeedTrustDomainAsync()
