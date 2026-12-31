@@ -25,6 +25,7 @@ using Sigyll.Common.Services.Signing;
 using Sigyll.Common.Services.Tefca;
 using Sigyll.Common.Validators;
 using Sigyll.Common.ViewModels;
+using Sigyll.Contracts;
 
 namespace Sigyll.Common.Services;
 
@@ -831,7 +832,7 @@ public class CertificateIssuanceService
             return CsrIssuanceResult.Failure("Trust domain not found.");
 
         if (string.IsNullOrWhiteSpace(request.CsrPem))
-            return CsrIssuanceResult.Failure("CSR is required.");
+            return CsrIssuanceResult.Failure("CSR is required.", IssuanceRefusals.Csr);
 
         // Parse the CSR. SHA-256/384/512 cover RSA and ECDSA. ML-DSA, SLH-DSA and composite
         // ML-DSA ignore the hash and verify the pure signature (empty context).
@@ -842,7 +843,7 @@ public class CertificateIssuanceService
         }
         catch (Exception ex)
         {
-            return CsrIssuanceResult.Failure($"Failed to parse CSR: {ex.Message}");
+            return CsrIssuanceResult.Failure($"Failed to parse CSR: {ex.Message}", IssuanceRefusals.Csr);
         }
 
         // The subject is the CSR's unless the caller sets another (an API client's subject fields).
@@ -855,23 +856,23 @@ public class CertificateIssuanceService
             }
             catch (CryptographicException ex)
             {
-                return CsrIssuanceResult.Failure($"The subject is not a valid X.500 name: {ex.Message}");
+                return CsrIssuanceResult.Failure($"The subject is not a valid X.500 name: {ex.Message}", IssuanceRefusals.Csr);
             }
         }
 
         var badSanUri = request.SubjectAltNames
             .FirstOrDefault(s => s.Type == SanType.Uri && !Uri.TryCreate(s.Value, UriKind.Absolute, out _));
         if (badSanUri != null)
-            return CsrIssuanceResult.Failure($"SAN URI is not a valid absolute URI: '{badSanUri.Value}'.");
+            return CsrIssuanceResult.Failure($"SAN URI is not a valid absolute URI: '{badSanUri.Value}'.", IssuanceRefusals.Names);
 
         var badSanValue = _validator.ValidateSanValues(request.SubjectAltNames);
         if (badSanValue != null)
-            return CsrIssuanceResult.Failure(badSanValue);
+            return CsrIssuanceResult.Failure(badSanValue, IssuanceRefusals.Names);
 
         // SAN types declared on the profile are mandatory, not hints
         var missingSanError = _validator.ValidateRequiredSanTypes(profile, request.SubjectAltNames);
         if (missingSanError != null)
-            return CsrIssuanceResult.Failure(missingSanError);
+            return CsrIssuanceResult.Failure(missingSanError, IssuanceRefusals.Names);
 
         var badPolicyError = InvalidPolicyError(profile);
         if (badPolicyError != null)
@@ -918,12 +919,12 @@ public class CertificateIssuanceService
         {
             if (requestedRsa is { KeySize: < MinimumRsaKeySize })
                 return CsrIssuanceResult.Failure(
-                    $"The CSR's RSA key is {requestedRsa.KeySize} bits. The smallest accepted is {MinimumRsaKeySize}.");
+                    $"The CSR's RSA key is {requestedRsa.KeySize} bits. The smallest accepted is {MinimumRsaKeySize}.", IssuanceRefusals.Key);
         }
 
         // The requester's key is held to the profile's list, like a key Sigyll makes.
         if (ProfileKeys.Refusal(profile, ProfileKeys.NameOf(csr.PublicKey)) is { } keyNotAllowed)
-            return CsrIssuanceResult.Failure(keyNotAllowed);
+            return CsrIssuanceResult.Failure(keyNotAllowed, IssuanceRefusals.Key);
 
         // The trust domain's rules about its CA's key and about chains say nothing of a CA that is not its own.
         string? pqcChainWarning = null;
@@ -937,7 +938,7 @@ public class CertificateIssuanceService
             (var pqcChainError, pqcChainWarning) = await CheckPqcChainPolicyAsync(db, trustDomain, issuingCaEntity,
                 DescribeRequestKey(csr));
             if (pqcChainError != null)
-                return CsrIssuanceResult.Failure(pqcChainError);
+                return CsrIssuanceResult.Failure(pqcChainError, IssuanceRefusals.Key);
         }
 
         // The issuer's certificate and CRL are where this certificate will say they are before it is signed.
@@ -993,7 +994,8 @@ public class CertificateIssuanceService
                 if (subjectPublicKey == null)
                 {
                     return CsrIssuanceResult.Failure(
-                        "The CSR public key is post-quantum. Vault Transit and GCP KMS can only sign RSA and ECDSA requests; use a local issuing CA.");
+                        "The CSR public key is post-quantum. Vault Transit and GCP KMS can only sign RSA and ECDSA requests; use a local issuing CA.",
+                        IssuanceRefusals.Key);
                 }
 
                 using (subjectPublicKey)

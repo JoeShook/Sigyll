@@ -11,6 +11,10 @@ What changed for apps that call the portal's API is in the API's own
 
 ## 1.87.5
 
+- **An ACME client gets a fixed sentence and an ACME error type for each kind of refusal**, no longer the CA's own
+  words; those are in the portal's audit trail as `acme.certificate-refused`. Until the CA is upgraded too, every
+  order it refuses is `serverInternal` to the client. Orders refused before the upgrade keep the error they have. See
+  [the ACME server](guide/acme.md#what-a-client-is-told-and-what-staff-see)
 - **Two setup forms sent at the same moment on a new install create one operator, not two.** Nothing to do. If an
   install was set up by more than one person at once, look on the Operators page for a first operator nobody knows
 

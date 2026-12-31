@@ -198,6 +198,46 @@ public class IssuanceGatePostgresTests(SigyllApp app)
         }
     }
 
+    /// <summary>The portal tells an ACME client the kind of refusal and nothing of the CA's own words, so the CA says the kind.</summary>
+    [Fact]
+    public async Task ARefusal_SaysWhatKindItIs()
+    {
+        var lab = await Lab.CreateAsync(app);
+        using var ra = app.RaClient();
+        const string name = "a.example.test";
+        JsonObject Order() => lab.Reviewed(route: IssuanceApiRoutes.Acme, name: name, type: "Dns").Without("raApprovalRef").Without("approvedSubject")
+            .With("validatedIdentifiers", new JsonArray(name)).With("csrPem", Lab.Csr($"CN={name}"));
+        async Task<string?> KindAsync(JsonObject order)
+        {
+            var reply = await ra.PostAsJsonAsync(Issue, order);
+            var result = (await reply.Content.ReadFromJsonAsync<IssuanceApiResult>())!;
+            result.Success.ShouldBeFalse();
+            result.Error.ShouldNotBeNullOrEmpty();
+            return result.RefusalKind;
+        }
+
+        (await KindAsync(Order().With("csrPem", "not a CSR"))).ShouldBe(IssuanceRefusals.Csr);
+        (await KindAsync(Order().With("csrPem", Lab.Csr("CN=b.example.test")))).ShouldBe(IssuanceRefusals.Csr);
+        (await KindAsync(Order().With("validatedIdentifiers", new JsonArray()))).ShouldBe(IssuanceRefusals.Names);
+        await lab.ChangeProfileAsync(p => p.SubjectAltNameTypes = "URI");
+        (await KindAsync(Order())).ShouldBe(IssuanceRefusals.Names);
+        await lab.ChangeProfileAsync(p => (p.SubjectAltNameTypes, p.AllowAutoIssue) = (null, false));
+        (await KindAsync(Order())).ShouldBe(IssuanceRefusals.Policy);
+        await lab.ChangeProfileAsync(p => p.AllowAutoIssue = true);
+        using (var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP384))
+            (await KindAsync(Order().With("csrPem", new CertificateRequest($"CN={name}", otherKey, HashAlgorithmName.SHA384).CreateSigningRequestPem())))
+                .ShouldBe(IssuanceRefusals.Key);
+
+        // What only the CA's own operators can put right is no refusal of the order.
+        await lab.ChangeProfileAsync(p => p.IncludeCdp = true);
+        (await KindAsync(Order())).ShouldBeNull();
+        (await KindAsync(Order().With("trustDomainId", "td_none"))).ShouldBeNull();
+
+        await lab.ChangeProfileAsync(p => p.IncludeCdp = false);
+        var issued = await AskAsync(ra, Issue, Order());
+        issued.Status.ShouldBe(HttpStatusCode.OK, issued.Error);
+    }
+
     /// <summary>The kinds of certificate a new Sigyll offers without review are ones domain validation can carry.</summary>
     [Fact]
     public async Task ThePresetsIssuedWithoutReview_AreForServers_WithDnsNamesOnly()

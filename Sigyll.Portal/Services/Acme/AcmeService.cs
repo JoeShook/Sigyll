@@ -234,15 +234,19 @@ public partial class AcmeService(
             throw problem;
         }
 
-        var (trustDomain, profile) = await ResolveIssuanceAsync(settings, ct);
+        var (trustDomain, profile) = await ResolveIssuanceAsync(account, settings, ct);
         var sans = names.Select(n => new ApiSanEntry { Type = "Dns", Value = n }).ToList();
         // There is no CSR yet. CheckCsr takes one at finalize only when its subject is empty or is one of these names,
         // so the subject never says more than the names do: as good as empty here.
         var decision = policy.Evaluate(profile, sans, await IsAuthorizedForTrustDomainAsync(account, scope, trustDomain.Id!, ct),
             subjectCommonNameOnly: null, subjectIsEmpty: true);
         if (decision.Kind != PolicyDecisionKind.AutoIssue || decision.ValidationMethod != Http01)
+        {
+            await RecordRefusalAsync(account, $"A new ACME order for {string.Join(", ", names)} was not taken: {decision.Reason}", ct);
             throw new AcmeProblemException("rejectedIdentifier",
-                $"These names cannot be issued automatically: {decision.Reason}", StatusCodes.Status403Forbidden);
+                "A certificate for these names is not issued through ACME: a person has to review it. "
+                + "Ask for it on the registration authority's portal.", StatusCodes.Status403Forbidden);
+        }
 
         var now = DateTime.UtcNow;
         var open = await db.AcmeOrders.CountAsync(o => o.AccountId == account.Id
@@ -378,17 +382,49 @@ public partial class AcmeService(
         }
         else
         {
-            var error = (result is null or { Success: true }
-                ? AcmeProblem.Json("serverInternal", "The CA could not be reached or returned no certificate. Place a new order.")
-                : AcmeProblem.Json("badCSR", $"The CA did not issue the certificate: {result.Error}")).ToJsonString();
+            var error = WhatTheClientIsTold(result).ToJsonString();
             await db.AcmeOrders.Where(o => o.Id == order.Id && o.Status == AcmeOrderStatus.Processing)
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(o => o.Status, AcmeOrderStatus.Invalid)
                     .SetProperty(o => o.ErrorJson, error), ct);
+            await RecordRefusalAsync(account,
+                $"ACME order {order.Id:N} for {string.Join(", ", names)} was not issued with profile '{order.ProfileName}' under "
+                + $"'{order.TrustDomainName}': " + result switch
+                {
+                    null => "the CA could not be asked; the portal's log says why.",
+                    { Success: true } => "the CA returned no certificate.",
+                    _ => result.Error ?? "the CA gave no reason.",
+                }, ct);
         }
 
         var finished = await LoadOrderAsync(account.Id, id, ct) ?? throw AcmeProblem.NotFound("order");
         return new AcmeResponse(StatusCodes.Status200OK, OrderJson(finished, urls)) { Location = urls.Order(order.Id) };
+    }
+
+    /// <summary>
+    /// The problem an order the CA did not issue carries: a fixed sentence for each kind of refusal. The CA's own
+    /// words are never passed on: they can name its CAs, its files and its settings. A kind this portal does not
+    /// know, and none, is the CA's own trouble as far as the client is concerned.
+    /// </summary>
+    private static JsonObject WhatTheClientIsTold(IssuanceApiResult? result) => (result is { Success: false } ? result.RefusalKind : null) switch
+    {
+        IssuanceRefusals.Key => AcmeProblem.Json("badCSR", "The certificate authority does not accept the key in the CSR. "
+            + "Place a new order and finalize it with a key of another type or size."),
+        IssuanceRefusals.Csr => AcmeProblem.Json("badCSR", "The certificate authority does not accept the CSR. "
+            + "Place a new order and finalize it with a CSR whose subject is empty or one of the order's names."),
+        IssuanceRefusals.Names => AcmeProblem.Json("rejectedIdentifier", "The certificate authority does not issue a certificate for these names."),
+        IssuanceRefusals.Policy => AcmeProblem.Json("unauthorized", "The certificate authority does not allow this certificate to be issued "
+            + "through ACME. The registration authority's staff can say why."),
+        _ => AcmeProblem.Json("serverInternal", "The certificate authority could not issue the certificate. "
+            + "Place a new order later; if that fails too, ask the registration authority's staff."),
+    };
+
+    /// <summary>Puts what the client is not told where staff find it: the log and the audit trail.</summary>
+    private async Task RecordRefusalAsync(AcmeAccount account, string detail, CancellationToken ct)
+    {
+        logger.LogWarning("ACME account {AccountId}: {Detail}", account.Id, detail);
+        await audit.RecordAsync($"acme:{account.Id:N}", PortalAuditActions.AcmeCertificateRefused,
+            await EmailOfAsync(account.UserId, ct), detail, succeeded: false);
     }
 
     /// <summary>The certificate of a valid order, followed by its issuing CA certificates, as PEM (POST-as-GET).</summary>
@@ -616,16 +652,26 @@ public partial class AcmeService(
         return await organizations.AnyAuthorizedForAsync(trustDomainId, ct);
     }
 
-    private async Task<(CatalogTrustDomain TrustDomain, CatalogProfile Profile)> ResolveIssuanceAsync(AcmeOptions settings, CancellationToken ct)
+    private async Task<(CatalogTrustDomain TrustDomain, CatalogProfile Profile)> ResolveIssuanceAsync(
+        AcmeAccount account, AcmeOptions settings, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(settings.TrustDomainId) || string.IsNullOrWhiteSpace(settings.ProfileId))
-            throw AcmeProblem.ServerInternal("ACME issuance is not configured (Acme:TrustDomainId, Acme:ProfileId).");
+            throw await CannotTakeOrdersAsync("ACME issuance is not configured (Acme:TrustDomainId, Acme:ProfileId).");
 
         var available = await catalog.GetCatalogAsync(ct);
         if (available.FindById(settings.TrustDomainId.Trim(), settings.ProfileId.Trim()) is not var (trustDomain, profile))
-            throw AcmeProblem.ServerInternal("The CA does not currently offer the certificate profile ACME is configured "
-                + "to issue with in the trust domain it is configured for.");
+            throw await CannotTakeOrdersAsync(available.IsEmpty
+                ? "The portal could not read what the CA offers."
+                : $"The CA does not offer the certificate profile ACME is configured to issue with ({settings.ProfileId.Trim()}) "
+                  + $"in the trust domain it is configured for ({settings.TrustDomainId.Trim()}).");
         return (trustDomain, profile);
+
+        async Task<AcmeProblemException> CannotTakeOrdersAsync(string why)
+        {
+            await RecordRefusalAsync(account, $"A new ACME order was not taken: {why}", ct);
+            return AcmeProblem.ServerInternal("This server cannot take orders at the moment. "
+                + "Try again later; if it goes on, tell the registration authority's staff.");
+        }
     }
 
     // ── Reading requests ─────────────────────────────────────────────────────────

@@ -149,6 +149,9 @@ hold in every trust domain, and then the rules of each framework the trust domai
 - **A refusal is told apart from a fault.** A rule's refusal comes back with `Refused` set and the rule's id
   (`RefusedByRule`), and the RA API answers 403 for it and 400 for a request it could not carry out. An API
   client's answer also says when the rule was `name-types-listed`, so the portal gives it a problem code of its own.
+  The answer to a person's request and an ACME order says what kind of refusal it is (`RefusalKind`, one of
+  `IssuanceRefusals`: the CSR, its key, the names, or policy; none for a fault of the CA's own). An ACME client is
+  told by the kind and never in the CA's words.
 - **To add a rule** every trust domain is held to, add it to `IssuanceGate.Rules`. A rule for only some trust
   domains belongs to a framework. To add a route, add it to `IssuanceRoute` and say in `evidence-fits-route` what
   may vouch for it; there is no other place to put either.

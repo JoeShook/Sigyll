@@ -704,7 +704,7 @@ try
 
         var result = await issuanceService.IssueCertificateFromCsrAsync(csrRequest);
         if (!result.Success)
-            return Results.Json(IssuanceApiResult.Failure(result.Error ?? "Issuance failed."),
+            return Results.Json(IssuanceApiResult.Failure(result.Error ?? "Issuance failed.", result.RefusalKind),
                 statusCode: result.Refused ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest);
 
         return Results.Ok(new IssuanceApiResult
@@ -717,8 +717,6 @@ try
         });
     });
 
-    // Revokes the listed certificates whose exchange purpose authorization the RA withdrew (reason privilegeWithdrawn),
-    // each only if a URI SAN carries that exchange purpose, and publishes new CRLs. Audit-logged by the service.
     // An approved API client of the portal asks for a certificate: with its own CSR, or, where the trust domain
     // allows it, with a key made here and returned once as a P12 under the client's password.
     app.MapPost("/api/ra/issue-for-client", async (
@@ -769,6 +767,8 @@ try
         return result.Success ? Results.Ok(result) : Results.BadRequest(result);
     });
 
+    // Revokes the listed certificates whose exchange purpose authorization the RA withdrew (reason privilegeWithdrawn),
+    // each only if a URI SAN carries that exchange purpose, and publishes new CRLs. Audit-logged by the service.
     app.MapPost("/api/ra/revoke-by-exchange-purpose", async (
         HttpContext http,
         RevocationApiRequest apiRequest,

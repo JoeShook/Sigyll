@@ -33,7 +33,8 @@ public class AcmeExternalAccountService(
     PortalDbContext db,
     IDataProtectionProvider dataProtection,
     PortalAuditTrail audit,
-    IOptionsMonitor<AcmeOptions> options)
+    IOptionsMonitor<AcmeOptions> options,
+    ILogger<AcmeExternalAccountService> logger)
 {
     private const string Purpose = "Sigyll.Portal.Acme.ExternalAccountKey.v1";
     private static readonly string[] MacAlgorithms = ["HS256", "HS384", "HS512"];
@@ -167,7 +168,10 @@ public class AcmeExternalAccountService(
         }
         catch (Exception ex) when (ex is CryptographicException or FormatException)
         {
-            throw AcmeProblem.ServerInternal("The stored external account key could not be read.");
+            // Nothing sent so far proves the client holds the key, so it is not told that the key exists.
+            logger.LogError(ex, "The MAC key of ACME external account key {KeyId} could not be read, so nothing can be bound with it. "
+                + "Create another for the portal account", credential.KeyId);
+            throw refused;
         }
 
         try
