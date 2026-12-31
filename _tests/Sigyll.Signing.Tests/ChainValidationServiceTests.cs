@@ -11,6 +11,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using Shouldly;
@@ -66,6 +67,30 @@ public class ChainValidationServiceTests
         await ListAsSafeAsync("https://crl.example.test/");
         await _service.ValidateTrustDomainAsync(trustDomainId);
         _http.Requests.Count(r => r.StartsWith(crlUrl.Replace("http://", "https://"))).ShouldBe(1);
+    }
+    [Fact]
+    public async Task ARootWithTheStoredRootsNameAndAnotherKey_IsNotTheTrustAnchor()
+    {
+        var trustDomainId = await SeedRootWithLeavesAsync("http://crl.example.test/none.crl", leaves: 0);
+        await using var db = _dbFactory.CreateDbContext();
+        var stored = await db.CaCertificates.SingleAsync(c => c.TrustDomainId == trustDomainId);
+        using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var other = new CertificateRequest(stored.Subject, otherKey, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+
+        foreach (var (pem, isAnchor) in new[] { (other.ExportCertificatePem(), false), (stored.X509CertificatePem, true) })
+        {
+            foreach (var result in new[]
+                     {
+                         await _service.ValidateChainAsync(pem, "root", [stored], []),
+                         await _service.ValidateOnlineAsync(pem, "root", trustDomainId),
+                     })
+            {
+                result.ReachedTrustAnchor.ShouldBe(isAnchor);
+                result.IsValid.ShouldBe(isAnchor);
+                result.ChainLinks.Single().Problems.Contains("Root CA not found in trust domain trust store").ShouldBe(!isAnchor);
+            }
+        }
     }
 
     private async Task ListAsSafeAsync(string url)
