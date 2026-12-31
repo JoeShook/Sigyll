@@ -29,7 +29,6 @@ public partial class CsrTool : IDisposable
 {
     [Inject] private Services.TimeDisplayService TimeDisplay { get; set; } = null!;
     [Inject] private CsrGenerationService CsrGenService { get; set; } = null!;
-    [Inject] private ServerFileReader ServerFiles { get; set; } = null!;
     [Inject] private Pkcs12BundleService BundleService { get; set; } = null!;
     [Inject] private CertificateParsingService ParsingService { get; set; } = null!;
     [Inject] private CertificateImportService ImportService { get; set; } = null!;
@@ -279,9 +278,7 @@ public partial class CsrTool : IDisposable
     // --- Step 1: CSR from file ---
     private byte[]? uploadedBytes;
     private string? uploadedName;
-    private string serverPath = string.Empty;
     private string password = string.Empty;
-    private bool isLoading;
     private string? loadError;
 
     private X509Certificate2? loadedCert;
@@ -309,35 +306,19 @@ public partial class CsrTool : IDisposable
         }
     }
 
-    private async Task LoadAsync()
+    private void Load()
     {
+        if (uploadedBytes == null) return;
+
         loadError = null;
-        isLoading = true;
-        StateHasChanged();
 
         try
         {
-            byte[] bytes;
-            string name;
-
-            if (uploadedBytes != null)
-            {
-                bytes = uploadedBytes;
-                name = uploadedName ?? "certificate";
-            }
-            else
-            {
-                (bytes, name) = await ServerFiles.ReadAsync(serverPath);
-            }
-
-            var cert = LoadCertificate(bytes, name, password);
+            var name = uploadedName ?? "certificate";
+            var cert = LoadCertificate(uploadedBytes, name, password);
             Clear();
             loadedCert = cert;
             loadedName = Path.GetFileNameWithoutExtension(name);
-        }
-        catch (Exception ex) when (ex is OperatorAccessDeniedException or FileNotFoundException or InvalidDataException)
-        {
-            loadError = ex.Message;
         }
         catch (Exception ex)
         {
@@ -345,10 +326,6 @@ public partial class CsrTool : IDisposable
                 || ex.Message.Contains("MAC", StringComparison.OrdinalIgnoreCase)
                 ? "Could not open the PKCS#12 file — check the password."
                 : $"Could not read the certificate: {ex.Message}";
-        }
-        finally
-        {
-            isLoading = false;
         }
     }
 

@@ -212,7 +212,8 @@ try
 
     builder.Services.AddScoped<CrlGenerationService>();
     builder.Services.AddScoped<CsrGenerationService>();
-    builder.Services.AddScoped<ServerFileReader>();
+    // Folder import reads from this one folder of the server and is off without it.
+    builder.Services.AddSingleton(new ImportFolder(builder.Configuration[ImportFolder.SettingName]));
     builder.Services.AddScoped<Pkcs12BundleService>();
     builder.Services.AddScoped<ExternalCertificateRequestService>();
     builder.Services.AddScoped<DirectPqcPairService>();

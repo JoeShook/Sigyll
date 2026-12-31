@@ -9,6 +9,16 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.87.7
+
+- The CA and the portal can be upgraded in either order; the database does not change
+- **Folder import is off until the CA is given an import folder.** To keep using the Import page, set `Import__Folder`
+  on the CA to the full path of one folder kept for imports, move what is to be imported there, and restart. A path
+  outside that folder is refused. Dropping files on the Trust Domains page needs no setting
+- **CSR from File takes an upload only.** The box for a file path on the server is gone
+- Under the AppHost, for folder import, set `Sigyll:ImportFolder` in the AppHost's
+  user secrets
+
 ## 1.87.4
 
 - The CA and the portal can be upgraded in either order; the database does not change. Before starting the new

@@ -53,7 +53,7 @@ public sealed class CertStorePasswordImportTests : IDisposable
     }
 
     private CertificateImportService CreateService() =>
-        new(_dbFactory, TestOperators.Full, NullLogger<CertificateImportService>.Instance);
+        new(_dbFactory, TestOperators.Full, NullLogger<CertificateImportService>.Instance, importFolder: new ImportFolder(_certstores));
 
     [Fact]
     public async Task Scan_ListsTheFileTheDefaultPasswordDoesNotOpen()
@@ -102,7 +102,7 @@ public sealed class CertStorePasswordImportTests : IDisposable
     public async Task OnlyAnAdmin_MakesATrustDomainFromAFolder_OrLooksIntoOne()
     {
         var service = new CertificateImportService(_dbFactory, TestOperators.With(Permission.View, Permission.Operate),
-            NullLogger<CertificateImportService>.Instance);
+            NullLogger<CertificateImportService>.Instance, importFolder: new ImportFolder(_certstores));
 
         await Should.ThrowAsync<OperatorAccessDeniedException>(() => service.ScanCertStoreAsync(_certstores, DefaultPassword));
         await Should.ThrowAsync<OperatorAccessDeniedException>(() =>
@@ -113,10 +113,10 @@ public sealed class CertStorePasswordImportTests : IDisposable
     }
 
     [Fact]
-    public void Pkcs12Opens_TellsARightPasswordFromAWrongOne()
+    public async Task FileOpens_TellsARightPasswordFromAWrongOne()
     {
-        CertificateImportService.Pkcs12Opens(_leafFile, LeafPassword).ShouldBeTrue();
-        CertificateImportService.Pkcs12Opens(_leafFile, DefaultPassword).ShouldBeFalse();
+        (await CreateService().FileOpensAsync(_leafFile, LeafPassword)).ShouldBeTrue();
+        (await CreateService().FileOpensAsync(_leafFile, DefaultPassword)).ShouldBeFalse();
     }
 
     public void Dispose() => Directory.Delete(_certstores, recursive: true);

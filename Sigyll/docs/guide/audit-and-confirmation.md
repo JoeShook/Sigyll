@@ -7,7 +7,7 @@ private key leaves or is destroyed. This page covers both. Operator accounts and
 
 ## Audit trail
 
-- Every issuance (including re-sign and issuance from a CSR), import, revocation, archive, move and deletion of a
+- Every issuance (including re-sign and issuance from a CSR), import, scan of the import folder, revocation, archive, move and deletion of a
   certificate or CRL, every CRL generated or imported, every private-key export, every Vault export, backup, update
   and secret removal, a change to where Vault exports go, external CA request creation, fulfilment and deletion, trust domain deletion, a change to
   the certificate profiles a trust domain offers, and every operator account change (created, deleted, roles

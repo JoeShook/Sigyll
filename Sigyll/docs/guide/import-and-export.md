@@ -24,6 +24,28 @@ own page: [Export to Vault](export-to-vault.md).
   can come in
 - Importing a CRL is covered in [CRLs and publishing](crls-and-publishing.md#crls)
 
+## Importing from a folder on the server
+
+The **Import** page makes trust domains from folders that are already on the server, one for each folder. It needs the
+Admin role.
+
+- It reads from one folder only, the **import folder**, which the deployment names in `Import:Folder` (environment
+  variable `Import__Folder`): the full path of a folder kept for imports, not a whole drive. Unset, folder import is
+  off and the page says how to turn it on. Sigyll only reads there, so mount or share it read-only
+- An Admin scans the whole import folder, or names a folder in it. A path that ends up anywhere else, through `..` or
+  a link, is refused, in the same words whether or not anything is there. A link inside a trust domain's folder that
+  leads out of the import folder is left out, and the page names it
+- Each folder found holds a trust domain's root CAs as `.p12` or `.pfx` files, and in `intermediates`, `issued` and
+  `crl` folders the rest. A file the common password doesn't open is asked for by itself
+- Every scan is in the audit trail as `import-folder.scanned`: who, which folder and how many items were found, also
+  when it was refused or nothing is imported after it. Each import is there as `tree.imported`, with how many items
+  were found and how many came in; one that was turned away is recorded as failed
+
+Under the AppHost, name a folder on your own machine in `Sigyll:ImportFolder`; see the
+[README](../../../README.md#sigyll-in-a-linux-container-the-default).
+
+CSR from File, like every other page that takes a file, takes an upload from the browser and no path on the server.
+
 ## Downloads
 
 | Address | What it returns |

@@ -73,15 +73,18 @@ public class CertificateImportService
         IDbContextFactory<SigyllDbContext> dbFactory,
         IOperatorContext operatorContext,
         ILogger<CertificateImportService> logger,
-        AuditTrail? audit = null)
+        AuditTrail? audit = null,
+        ImportFolder? importFolder = null)
     {
         _dbFactory = dbFactory;
         _operator = operatorContext;
         _logger = logger;
         _audit = audit ?? new AuditTrail(dbFactory, operatorContext);
+        _importFolder = importFolder ?? ImportFolder.Off;
     }
 
     private readonly AuditTrail _audit;
+    private readonly ImportFolder _importFolder;
 
     /// <summary>
     /// Imports a single parsed certificate into the database.
@@ -557,69 +560,123 @@ public class CertificateImportService
     }
 
     /// <summary>
-    /// Scans a certstores directory and returns a preview of what can be imported.
+    /// Looks into the import folder, or a folder in it, and returns a preview of what can be imported: each folder
+    /// there is one trust domain. Nothing is imported. Every scan is in the audit trail, a refused one included.
     /// </summary>
+    /// <param name="folder">A path in the import folder; empty for the import folder itself.</param>
     /// <param name="passwords">Passwords for single files, by full path; any other file is opened with
     /// <paramref name="pfxPassword"/>. A file that opens with neither is listed in
     /// <see cref="ImportPreviewViewModel.FilesNeedingPassword"/>.</param>
+    /// <exception cref="ImportFolderException">Folder import is off, the path is not in the import folder, or it can't be read.</exception>
     public async Task<List<ImportPreviewViewModel>> ScanCertStoreAsync(
-        string certstoresPath, string pfxPassword, IReadOnlyDictionary<string, string>? passwords = null)
+        string? folder, string pfxPassword, IReadOnlyDictionary<string, string>? passwords = null)
     {
         // What it finds can only be imported by an Admin, and it reads folders of the server.
-        await _operator.DemandAsync(Permission.Administer);
+        var identity = await _operator.DemandAsync(Permission.Administer);
 
         var results = new List<ImportPreviewViewModel>();
-
-        if (!Directory.Exists(certstoresPath))
+        string scanned;
+        try
         {
-            results.Add(new ImportPreviewViewModel
-            {
-                TrustDomainName = "(error)",
-                Errors = { $"Directory not found: {certstoresPath}" }
-            });
-            return results;
+            scanned = _importFolder.Resolve(folder);
+            if (!Directory.Exists(scanned))
+                throw new ImportFolderException($"There is no folder \"{folder?.Trim()}\" in the import folder.");
+            foreach (var trustDomainDir in Directory.GetDirectories(scanned).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+                results.Add(Preview(trustDomainDir, pfxPassword, passwords));
+        }
+        catch (Exception ex) when (ex is ImportFolderException or IOException or UnauthorizedAccessException)
+        {
+            var refusal = ex as ImportFolderException ?? new ImportFolderException($"The folder could not be read: {ex.Message}");
+            await _audit.RecordAsync(identity, AuditActions.ImportFolderScanned, null,
+                $"Scan of \"{Named(folder)}\" refused: 0 items found, 0 imported. {refusal.Message}", succeeded: false);
+            throw refusal;
         }
 
-        foreach (var trustDomainDir in Directory.GetDirectories(certstoresPath))
-        {
-            var trustDomainName = Path.GetFileName(trustDomainDir);
-            var preview = new ImportPreviewViewModel
-            {
-                TrustDomainName = trustDomainName,
-                DirectoryPath = trustDomainDir
-            };
+        var items = results.Sum(p => p.RootCaCount + p.IntermediateCount + p.IssuedCertCount + p.CrlCount);
+        await _audit.RecordAsync(identity, AuditActions.ImportFolderScanned, null,
+            $"Scanned {scanned}: {items} items found, 0 imported."
+            + (results.Count > 0 ? $" Folders: {string.Join(", ", results.Select(p => p.TrustDomainName))}." : ""));
+        return results;
+    }
 
-            var rootPfxFiles = Pkcs12Files(trustDomainDir);
-            var intermediatePfxFiles = Pkcs12Files(Path.Combine(trustDomainDir, "intermediates"));
-            var issuedPfxFiles = Pkcs12Files(Path.Combine(trustDomainDir, "issued"));
-            preview.RootCaCount = rootPfxFiles.Length;
-            preview.IntermediateCount = intermediatePfxFiles.Length;
-            preview.IssuedCertCount = issuedPfxFiles.Length;
+    /// <summary>What an operator typed, as the audit trail keeps it: not without end.</summary>
+    private static string Named(string? path) => path is { Length: > 500 } ? path[..500] + "..." : path ?? "";
+
+    /// <summary>What one trust domain's folder holds.</summary>
+    private ImportPreviewViewModel Preview(string trustDomainDir, string pfxPassword, IReadOnlyDictionary<string, string>? passwords)
+    {
+        var preview = new ImportPreviewViewModel
+        {
+            TrustDomainName = Path.GetFileName(trustDomainDir),
+            DirectoryPath = trustDomainDir
+        };
+
+        try
+        {
+            var files = FilesOf(trustDomainDir, preview.Errors);
+            preview.RootCaCount = files.Roots.Length;
+            preview.IntermediateCount = files.Intermediates.Length;
+            preview.IssuedCertCount = files.Issued.Length;
+            preview.CrlCount = files.Crls.Length;
 
             // Every PKCS #12 file must open with its password, or the operator is asked for one.
-            foreach (var pfxFile in rootPfxFiles.Concat(intermediatePfxFiles).Concat(issuedPfxFiles))
+            foreach (var pfxFile in files.Roots.Concat(files.Intermediates).Concat(files.Issued))
             {
                 if (!Pkcs12Opens(pfxFile, PasswordFor(pfxFile, pfxPassword, passwords)))
                     preview.FilesNeedingPassword.Add(Path.GetFullPath(pfxFile));
             }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            preview.Errors.Add($"The folder could not be read: {ex.Message}");
+        }
+        return preview;
+    }
 
-            // Count CRL files
-            var crlDir = Path.Combine(trustDomainDir, "crl");
-            if (Directory.Exists(crlDir))
-            {
-                preview.CrlCount = Directory.GetFiles(crlDir, "*.crl").Length;
-            }
+    /// <summary>The files a folder import takes from one trust domain's folder.</summary>
+    private sealed record TrustDomainFiles(string[] Roots, string[] Intermediates, string[] Issued, string[] Crls)
+    {
+        public int Count => Roots.Length + Intermediates.Length + Issued.Length + Crls.Length;
+    }
 
-            results.Add(preview);
+    /// <summary>
+    /// The files of one trust domain's folder: the root CAs in it, and what is in its <c>intermediates</c>,
+    /// <c>issued</c> and <c>crl</c> folders. One that is a link out of the import folder is left out and named in
+    /// <paramref name="errors"/>.
+    /// </summary>
+    private TrustDomainFiles FilesOf(string trustDomainDir, List<string> errors)
+    {
+        return new TrustDomainFiles(
+            FilesIn("", ".pfx", ".p12"), FilesIn("intermediates", ".pfx", ".p12"), FilesIn("issued", ".pfx", ".p12"), FilesIn("crl", ".crl"));
+
+        string[] FilesIn(string part, params string[] extensions)
+        {
+            var dir = Path.Combine(trustDomainDir, part);
+            if (!Directory.Exists(dir))
+                return [];
+            if (!StaysInside(dir))
+                return [];
+            return Directory.GetFiles(dir)
+                .Where(f => extensions.Contains(Path.GetExtension(f).ToLowerInvariant()))
+                .Where(StaysInside)
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
         }
 
-        return results;
+        bool StaysInside(string path)
+        {
+            if (_importFolder.Contains(Path.TrimEndingDirectorySeparator(path)))
+                return true;
+            errors.Add($"{Path.GetFileName(Path.TrimEndingDirectorySeparator(path))} is a link to somewhere outside the import folder, so it was not read.");
+            return false;
+        }
     }
 
     /// <summary>
     /// Imports all certificates from a trustDomain directory into the database, as a new trust domain. Like adding
-    /// one, that is for an Admin.
+    /// one, that is for an Admin. An import that is turned away is in the audit trail too.
     /// </summary>
+    /// <param name="trustDomainDir">The trust domain's folder: a path in the import folder.</param>
     /// <param name="passwords">Passwords for single files, by full path; any other file is opened with
     /// <paramref name="pfxPassword"/>.</param>
     public async Task<(int imported, List<string> errors)> ImportTrustDomainAsync(
@@ -630,10 +687,26 @@ public class CertificateImportService
     {
         var identity = await _operator.DemandAsync(Permission.Administer);
 
-        var trustDomainName = Path.GetFileName(trustDomainDir);
         var errors = new List<string>();
         int imported = 0;
+        TrustDomainFiles files;
+        try
+        {
+            var named = trustDomainDir;
+            trustDomainDir = _importFolder.Resolve(named);
+            if (!Directory.Exists(trustDomainDir))
+                throw new ImportFolderException($"There is no folder \"{named.Trim()}\" in the import folder.");
+            files = FilesOf(trustDomainDir, errors);
+        }
+        catch (Exception ex) when (ex is ImportFolderException or IOException or UnauthorizedAccessException)
+        {
+            var refusal = ex is ImportFolderException ? ex.Message : $"The folder could not be read: {ex.Message}";
+            await _audit.RecordAsync(identity, AuditActions.TreeImported, null,
+                $"Import of the folder \"{Named(trustDomainDir)}\" refused: 0 items found, 0 imported. {refusal}", succeeded: false, ct: ct);
+            return (0, [refusal]);
+        }
 
+        var trustDomainName = Path.GetFileName(trustDomainDir);
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         // Check if trustDomain already exists
@@ -642,8 +715,10 @@ public class CertificateImportService
 
         if (existingTrustDomain != null)
         {
-            errors.Add($"Trust domain '{trustDomainName}' already exists. Delete it first to re-import.");
-            return (0, errors);
+            var refusal = $"Trust domain '{trustDomainName}' already exists. Delete it first to re-import.";
+            await _audit.RecordAsync(identity, AuditActions.TreeImported, AuditTarget.Of(existingTrustDomain),
+                $"Import of the folder {trustDomainDir} refused: {files.Count} items found, 0 imported. {refusal}", succeeded: false, ct: ct);
+            return (0, [refusal]);
         }
 
         var trustDomain = new TrustDomain
@@ -657,9 +732,7 @@ public class CertificateImportService
 
         // Import root CAs
         var rootCas = new Dictionary<string, CaCertificate>(); // SKI -> entity
-        var rootPfxFiles = Pkcs12Files(trustDomainDir);
-
-        foreach (var pfxFile in rootPfxFiles)
+        foreach (var pfxFile in files.Roots)
         {
             try
             {
@@ -679,123 +752,108 @@ public class CertificateImportService
         }
 
         // Import intermediates
-        var intermediatesDir = Path.Combine(trustDomainDir, "intermediates");
         var intermediates = new Dictionary<string, CaCertificate>(); // SKI -> entity
 
-        if (Directory.Exists(intermediatesDir))
+        foreach (var pfxFile in files.Intermediates)
         {
-            var intermediatePfxFiles = Pkcs12Files(intermediatesDir);
-            foreach (var pfxFile in intermediatePfxFiles)
+            try
             {
-                try
-                {
-                    using var cert = X509CertificateLoader.LoadPkcs12FromFile(pfxFile,
-                        PasswordFor(pfxFile, pfxPassword, passwords), X509KeyStorageFlags.Exportable);
-                    var aki = GetAuthorityKeyIdentifier(cert);
-                    int? parentId = null;
+                using var cert = X509CertificateLoader.LoadPkcs12FromFile(pfxFile,
+                    PasswordFor(pfxFile, pfxPassword, passwords), X509KeyStorageFlags.Exportable);
+                var aki = GetAuthorityKeyIdentifier(cert);
+                int? parentId = null;
 
-                    if (aki != null && rootCas.TryGetValue(aki, out var parentCa))
-                    {
-                        parentId = parentCa.Id;
-                    }
-                    else if (rootCas.Count == 1)
-                    {
-                        // Fallback: if there's only one root CA, use it
-                        parentId = rootCas.Values.First().Id;
-                    }
-
-                    var (entity, ski) = await ImportCaCertificateAsync(db, pfxFile, PasswordFor(pfxFile, pfxPassword, passwords), trustDomain.Id, parentId, ct);
-                    if (ski != null)
-                    {
-                        intermediates[ski] = entity;
-                    }
-                    imported++;
-                    _logger.LogInformation("Imported intermediate: {Name}", entity.Name);
-                }
-                catch (Exception ex)
+                if (aki != null && rootCas.TryGetValue(aki, out var parentCa))
                 {
-                    errors.Add($"Error importing {Path.GetFileName(pfxFile)}: {ex.Message}");
-                    _logger.LogError(ex, "Error importing intermediate {File}", pfxFile);
+                    parentId = parentCa.Id;
                 }
+                else if (rootCas.Count == 1)
+                {
+                    // Fallback: if there's only one root CA, use it
+                    parentId = rootCas.Values.First().Id;
+                }
+
+                var (entity, ski) = await ImportCaCertificateAsync(db, pfxFile, PasswordFor(pfxFile, pfxPassword, passwords), trustDomain.Id, parentId, ct);
+                if (ski != null)
+                {
+                    intermediates[ski] = entity;
+                }
+                imported++;
+                _logger.LogInformation("Imported intermediate: {Name}", entity.Name);
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"Error importing {Path.GetFileName(pfxFile)}: {ex.Message}");
+                _logger.LogError(ex, "Error importing intermediate {File}", pfxFile);
             }
         }
 
         // Import issued certs
-        var issuedDir = Path.Combine(trustDomainDir, "issued");
-        if (Directory.Exists(issuedDir))
+        foreach (var pfxFile in files.Issued)
         {
-            var issuedPfxFiles = Pkcs12Files(issuedDir);
-            foreach (var pfxFile in issuedPfxFiles)
+            try
             {
-                try
+                using var cert = X509CertificateLoader.LoadPkcs12FromFile(pfxFile,
+                    PasswordFor(pfxFile, pfxPassword, passwords), X509KeyStorageFlags.Exportable);
+                var aki = GetAuthorityKeyIdentifier(cert);
+                int? issuingCaId = null;
+
+                // Try to match to intermediate first, then root
+                if (aki != null)
                 {
-                    using var cert = X509CertificateLoader.LoadPkcs12FromFile(pfxFile,
-                        PasswordFor(pfxFile, pfxPassword, passwords), X509KeyStorageFlags.Exportable);
-                    var aki = GetAuthorityKeyIdentifier(cert);
-                    int? issuingCaId = null;
-
-                    // Try to match to intermediate first, then root
-                    if (aki != null)
+                    if (intermediates.TryGetValue(aki, out var issuingIntermediate))
                     {
-                        if (intermediates.TryGetValue(aki, out var issuingIntermediate))
-                        {
-                            issuingCaId = issuingIntermediate.Id;
-                        }
-                        else if (rootCas.TryGetValue(aki, out var issuingRoot))
-                        {
-                            issuingCaId = issuingRoot.Id;
-                        }
+                        issuingCaId = issuingIntermediate.Id;
                     }
-
-                    if (issuingCaId == null)
+                    else if (rootCas.TryGetValue(aki, out var issuingRoot))
                     {
-                        // Fallback: if there's one intermediate, use it
-                        if (intermediates.Count == 1)
-                        {
-                            issuingCaId = intermediates.Values.First().Id;
-                        }
-                        else if (rootCas.Count == 1 && intermediates.Count == 0)
-                        {
-                            issuingCaId = rootCas.Values.First().Id;
-                        }
-                        else
-                        {
-                            errors.Add($"Cannot determine issuer for {Path.GetFileName(pfxFile)}");
-                            continue;
-                        }
+                        issuingCaId = issuingRoot.Id;
                     }
-
-                    var entity = ImportIssuedCertificate(cert, pfxFile, PasswordFor(pfxFile, pfxPassword, passwords), issuingCaId.Value);
-                    db.IssuedCertificates.Add(entity);
-                    await db.SaveChangesAsync(ct);
-                    imported++;
-                    _logger.LogInformation("Imported issued cert: {Name}", entity.Name);
                 }
-                catch (Exception ex)
+
+                if (issuingCaId == null)
                 {
-                    errors.Add($"Error importing {Path.GetFileName(pfxFile)}: {ex.Message}");
-                    _logger.LogError(ex, "Error importing issued cert {File}", pfxFile);
+                    // Fallback: if there's one intermediate, use it
+                    if (intermediates.Count == 1)
+                    {
+                        issuingCaId = intermediates.Values.First().Id;
+                    }
+                    else if (rootCas.Count == 1 && intermediates.Count == 0)
+                    {
+                        issuingCaId = rootCas.Values.First().Id;
+                    }
+                    else
+                    {
+                        errors.Add($"Cannot determine issuer for {Path.GetFileName(pfxFile)}");
+                        continue;
+                    }
                 }
+
+                var entity = ImportIssuedCertificate(cert, pfxFile, PasswordFor(pfxFile, pfxPassword, passwords), issuingCaId.Value);
+                db.IssuedCertificates.Add(entity);
+                await db.SaveChangesAsync(ct);
+                imported++;
+                _logger.LogInformation("Imported issued cert: {Name}", entity.Name);
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"Error importing {Path.GetFileName(pfxFile)}: {ex.Message}");
+                _logger.LogError(ex, "Error importing issued cert {File}", pfxFile);
             }
         }
 
         // Import CRLs
-        var crlDir = Path.Combine(trustDomainDir, "crl");
-        if (Directory.Exists(crlDir))
+        foreach (var crlFile in files.Crls)
         {
-            var crlFiles = Directory.GetFiles(crlDir, "*.crl");
-            foreach (var crlFile in crlFiles)
+            try
             {
-                try
-                {
-                    var crlImported = await ImportCrlAsync(db, crlFile, rootCas, intermediates, ct);
-                    imported += crlImported;
-                }
-                catch (Exception ex)
-                {
-                    errors.Add($"Error importing CRL {Path.GetFileName(crlFile)}: {ex.Message}");
-                    _logger.LogError(ex, "Error importing CRL {File}", crlFile);
-                }
+                var crlImported = await ImportCrlAsync(db, crlFile, rootCas, intermediates, ct);
+                imported += crlImported;
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"Error importing CRL {Path.GetFileName(crlFile)}: {ex.Message}");
+                _logger.LogError(ex, "Error importing CRL {File}", crlFile);
             }
         }
 
@@ -803,25 +861,23 @@ public class CertificateImportService
         var issuedCount = await db.IssuedCertificates.CountAsync(c => c.IssuingCaCertificate.TrustDomainId == trustDomain.Id, ct);
         var crlCount = await db.Crls.CountAsync(c => c.CaCertificate.TrustDomainId == trustDomain.Id, ct);
         await _audit.RecordAsync(identity, AuditActions.TreeImported, AuditTarget.Of(trustDomain),
-            $"Created from the folder {trustDomainDir}: {caCount} CAs and {issuedCount} certificates with their private keys, {crlCount} CRLs." +
+            $"Created from the folder {trustDomainDir}, {files.Count} items found, {caCount + issuedCount + crlCount} imported: {caCount} CAs and {issuedCount} certificates with their private keys, {crlCount} CRLs." +
             (errors.Count > 0 ? $" {errors.Count} file(s) could not be imported." : ""), ct: ct);
         return (imported, errors);
     }
 
-    /// <summary>The PKCS #12 files (.pfx and .p12) directly in a folder; none when it doesn't exist.</summary>
-    private static string[] Pkcs12Files(string dir) =>
-        Directory.Exists(dir)
-            ? Directory.GetFiles(dir, "*.*", SearchOption.TopDirectoryOnly)
-                .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".pfx" or ".p12")
-                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-                .ToArray()
-            : [];
-
     private static string PasswordFor(string file, string defaultPassword, IReadOnlyDictionary<string, string>? passwords) =>
         passwords != null && passwords.TryGetValue(Path.GetFullPath(file), out var password) ? password : defaultPassword;
 
-    /// <summary>Whether a PKCS #12 file opens with this password.</summary>
-    public static bool Pkcs12Opens(string file, string? password)
+    /// <summary>Whether a PKCS #12 file a scan found opens with this password.</summary>
+    /// <exception cref="ImportFolderException">The file is not in the import folder.</exception>
+    public async Task<bool> FileOpensAsync(string file, string? password)
+    {
+        await _operator.DemandAsync(Permission.Administer);
+        return Pkcs12Opens(_importFolder.Resolve(file), password);
+    }
+
+    private static bool Pkcs12Opens(string file, string? password)
     {
         try
         {

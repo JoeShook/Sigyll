@@ -239,7 +239,7 @@ email address is proven (`EmailProof.cs`):
 ## Audit trail
 
 Every CA operation and operator change is recorded in the `AuditEvents` table: issuance (with success or failure),
-import, revocation with its reason, deletion, archiving, moves, CRL generation and import, private-key export,
+import, scans of the import folder, revocation with its reason, deletion, archiving, moves, CRL generation and import, private-key export,
 Vault writes, request lifecycle, trust-domain deletion, and operator creation, role changes, password resets and
 deletion. Each record holds the actor, whether it was a person or a scheduled job, the target (type, id, name,
 subject, thumbprint, trust domain) and a detail line.
@@ -248,6 +248,19 @@ The table is **append-only in the database**, not just in the application: a tri
 database clock and rejects every UPDATE, DELETE and TRUNCATE, and where the deployment has a separate write role,
 that role has those privileges revoked (`dist/AlloyDB/sigil/sigil/tables/V8__audit_trail.sql`). The table has no foreign keys, so records outlive the certificates they describe. Auditors
 read them on the Audit Trail page, filtered by action, actor or certificate.
+
+## Files on the server
+
+No page takes a path to a single file on the server: files come in as uploads. Folder import (Admin) is the one place
+an operator names a folder to read, and it is held to one import folder that the deployment names (`Import:Folder`;
+off when unset). `ImportFolder` (`Sigyll.Common/Services`) makes the path full, compares its spelling with the import
+folder before touching the file system, then follows every symbolic link and junction in it and compares again. The
+service checks the path at the scan, at the import and for each folder and file inside, so nothing depends on the page.
+What is outside is refused in the same words whether or not it exists. Every scan is recorded
+(`import-folder.scanned`), a refused one included, and so is every import and every import that is turned away
+(`tree.imported`). Whoever can write in the import folder decides what is in it, so give that right to nobody else.
+
+The folders a trust domain publishes to are a separate setting; see [Publication](#publication).
 
 ## Certificate lifecycle integrity
 

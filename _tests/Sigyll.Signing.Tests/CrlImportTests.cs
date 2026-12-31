@@ -129,7 +129,8 @@ public sealed class CrlImportTests : IDisposable
             File.WriteAllBytes(Path.Combine(crls, "forged.crl"), Crl(_otherKey, BigInteger.ValueOf(5000)));
             File.WriteAllBytes(Path.Combine(crls, "ours.crl"), Crl(_key, BigInteger.ValueOf(3)));
 
-            var (_, errors) = await new CertificateImportService(_dbFactory, TestOperators.Full, NullLogger<CertificateImportService>.Instance)
+            var (_, errors) = await new CertificateImportService(_dbFactory, TestOperators.Full, NullLogger<CertificateImportService>.Instance,
+                    importFolder: new ImportFolder(folder.FullName))
                 .ImportTrustDomainAsync(folder.FullName, Password);
 
             errors.ShouldBe(["Error importing CRL forged.crl: No CA named CN=CRL CA here signed it."]);
