@@ -15,7 +15,7 @@ held to, the hash a CA signs with, and renewal by re-key and re-sign.
   - Validity date pickers (worked out from the profile, clamped to the issuer)
   - The CRL and issuer addresses the certificate will carry (shown when the profile includes them), for reading
     only: they are the issuing CA's [published addresses](crls-and-publishing.md#published-addresses)
-  - SAN entries that can be added and removed, each with a type (URI/DNS/Email/IP)
+  - SAN entries that can be added and removed, each with a type (URI/DNS/Email/IP/NPI)
   - PFX password
   - A summary of the profile's key parameters
   - A **Key** picker when the profile allows more than one key
@@ -60,7 +60,10 @@ More rules are decided in the core, whoever asks (the drawing and the reasons ar
 - An issuing CA that is revoked, archived, disabled or expired cannot issue
 - A request with a CSR cannot ask for more days than the profile's validity, or for an end before its start, and
   an RSA key in a CSR must be at least 2048 bits
-- A Subject Alternative Name of a type the CA does not know is refused on every route
+- A Subject Alternative Name of a type the CA does not know is refused on every route, and so is one of a type the
+  profile does not list, where it lists any. The Issue dialog says which name it is before anything is sent
+- A profile that needs Registration Authority approval, or does not allow issuing without review, is not issued
+  from on domain validation alone. The CA goes by its own copy of the profile, whatever the portal sends
 - The finished certificate is compared with its profile (basic constraints, key usage, extended key usage,
   policies, kinds of name, validity, CRL and issuer addresses, issuer) before it is stored or returned; a
   difference refuses issuance. The [Profile check](certificate-profiles.md#profile-check) page runs the same check

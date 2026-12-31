@@ -131,6 +131,7 @@ hold in every trust domain, and then the rules of each framework the trust domai
   | `requester-named` | Who asked is named; it goes into the audit entry with the route and both authorities |
   | `trust-domain-enabled` | The trust domain is enabled |
   | `validity-within-profile` | The certificate is valid for no longer than the profile's days |
+  | `name-types-listed` | Every name is of a type the profile lists (`SubjectAltNameTypes`), where it lists any, or one an adopted framework makes optional (`TrustFramework.OptionalSanTypes`). A listed type is also required, which the core checks before the gate |
   | `review-honoured` | A certificate is issued on domain validation alone only from a profile that allows it: one flagged to allow issuing without review, and not flagged as needing Registration Authority approval |
   | `names-validated` | Where names stand on domain validation, every name is a DNS name and was validated |
   | `subject-vouched-for` | The subject is the one staff were shown and approved or, on domain validation, empty or one common name that is a validated DNS name. Two subjects are compared part by part, not as text. A subject with two attributes in one part (`CN=a + O=b`) is approved as text and may not read back the same on every platform; it is then refused |
@@ -145,14 +146,19 @@ hold in every trust domain, and then the rules of each framework the trust domai
   | `tefca` | `exchange-purposes` | A name never carries two exchange purposes that conflict and, where a subscriber is behind the order, only a code that subscriber is authorized for |
   | `tefca` | `exchange-purpose-required` | A client certificate carries at least one exchange purpose in a URI name, whoever asks. A server certificate's name is its address and needs none |
 
-- **A refusal is told apart from a fault.** A rule's refusal comes back with `Refused` set, and the RA API answers
-  403 for it and 400 for a request it could not carry out.
+- **A refusal is told apart from a fault.** A rule's refusal comes back with `Refused` set and the rule's id
+  (`RefusedByRule`), and the RA API answers 403 for it and 400 for a request it could not carry out. An API
+  client's answer also says when the rule was `name-types-listed`, so the portal gives it a problem code of its own.
 - **To add a rule** every trust domain is held to, add it to `IssuanceGate.Rules`. A rule for only some trust
   domains belongs to a framework. To add a route, add it to `IssuanceRoute` and say in `evidence-fits-route` what
   may vouch for it; there is no other place to put either.
 
 What the gate does not hold yet: re-signing an existing certificate with its own key, and CA certificates, which
-only an operator makes.
+only an operator makes. A new CA certificate's names are held to its profile's types all the same, by the core.
+
+**What the CA takes on the portal's word.** The gate decides from the CA's own profile whether a review is needed,
+and compares the subject with the one the portal says staff approved. That staff did approve is the portal's word:
+`RaApprovalRef` is the portal's own reference, kept for the audit trail, and the CA has nothing to check it against.
 
 ### Trust frameworks
 
@@ -165,7 +171,7 @@ The classes and tables are drawn in [Object model](#object-model-the-gate-framew
 
 - **A framework is code.** `TrustFramework` (`Sigyll.Common/Services/Frameworks`) has an id that never changes
   (lowercase, such as `tefca`), a name and description for the editor, the ids of frameworks it cannot be adopted
-  with, its settings type and its issuance rules. `TrustFrameworks.All` is the list of them, and its order is the
+  with, the types of name it makes optional (TEFCA: an NPI), its settings type and its issuance rules. `TrustFrameworks.All` is the list of them, and its order is the
   order their rules run in.
 - **Adoption is a row.** `TrustDomainFrameworks` (`V37__trust_domain_frameworks.sql`) holds one row for each
   framework a trust domain adopted, unique on the pair, with the framework's settings as JSON, when it was adopted
@@ -281,6 +287,7 @@ classDiagram
         Id : string
         Name, Description
         ConflictsWith : string[]
+        OptionalSanTypes : SanType[]
         ReadSettings(json)
         Rules(settings) IssuanceRule[]
     }

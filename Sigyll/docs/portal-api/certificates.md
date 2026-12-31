@@ -72,7 +72,7 @@ from these and no others.
 | `trustDomainId`, `profileId` | The pair to send in an order. An id never changes and is never given to another trust domain or profile: keep the ids, not the names |
 | `trustDomain`, `profile` | What they are called now, for people to read. Either can be renamed at the CA |
 | `certificateType` | `EndEntityClient` or `EndEntityServer` |
-| `sanTypes` | The types of name the profile expects, lowercase |
+| `sanTypes` | The types of name the profile lists, lowercase. An order carries at least one of each and no other type, except that a trust domain that follows TEFCA also takes an `npi`. Empty: any type is taken |
 | `maxValidityDays` | The longest `validityDays` an order may ask for, and what it gets when it asks for none |
 | `serverMadeKey` | Whether this trust domain lets the CA make the key. When false, send a CSR |
 | `p12IncludesRoot` | Whether a P12 made here holds the root certificate too |
@@ -146,7 +146,7 @@ the issuing CAs, and the root too when `pkcs12IncludesRoot` is true.
 **This is the only time the P12 exists.** Neither the portal nor the CA keeps the key, the P12 or the password.
 If it is lost, revoke the certificate and ask for another.
 
-Common refusals: `not-granted`, `name-not-allowed`, `key-not-allowed`, `server-made-key-not-allowed`,
+Common refusals: `not-granted`, `name-not-allowed`, `key-not-allowed`, `name-type-not-allowed`, `server-made-key-not-allowed`,
 `issuance-refused` (the CA's own reason is in `detail`), `rate-limited`. See [Errors](errors.md).
 
 ## List certificates
@@ -247,6 +247,7 @@ request** towards the app's limits, also for a certificate of a recipe's set.
 |---|---|---|
 | 400 | `invalid-request` | `p12Password` missing for a key the CA makes, `csr` missing for a certificate issued from one, or the wrong one of the two sent |
 | 400 | `key-not-allowed` | A certificate asked for on its own: its profile no longer allows its key algorithm. Ask for a new certificate with another |
+| 400 | `name-type-not-allowed` | A certificate asked for on its own: it has a name of a type its profile does not list. Ask for a new certificate without it |
 | 400 | `issuance-refused` | The CA would not issue it; its reason is in `detail`. Also when the CA behind the portal is too old to renew one certificate of a recipe |
 | 403 | `not-granted` | The app may no longer run that recipe, or use that profile, in that trust domain |
 | 403 | `recipe-not-offered` | The trust domain no longer offers the recipe |

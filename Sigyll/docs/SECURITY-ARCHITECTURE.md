@@ -89,7 +89,7 @@ issues the certificate or asks for it ([AUDIT-READINESS.md](AUDIT-READINESS.md))
 |---|---|---|
 | Auditor | View | Read everything, change nothing |
 | CaOperator | View, Operate | Issue, renew, revoke, import, publish CRLs, run jobs |
-| Admin | View, Operate, Administer | Configuration, trust domains, profiles, operators, destructive actions |
+| Admin | View, Operate, Administer | Configuration, trust domains, moving CAs between them, profiles, operators, destructive actions |
 | KeyCustodian | View, ExportKeys | Export private keys; Admin does **not** include this |
 
 **Every service call checks the caller.** Each public method on a service that touches the CA database demands a
@@ -183,8 +183,15 @@ read them on the Audit Trail page, filtered by action, actor or certificate.
 - **Revocation** records the RFC 5280 reason code, regenerates the issuing CA's CRL, and keeps the serial in
   `CertificateRevocations`.
 - **CRLs** carry monotonically increasing CRL numbers and are renewed by a scheduled job before `nextUpdate`.
-- **Archive** retires a certificate and keeps it; hard delete is limited to Admins and recorded with whether Sigyll
-  held its private key and where a remote key lived.
+- **Archive** retires a certificate and keeps it, and a revoked one stays on the CRL; hard delete is limited to
+  Admins and recorded with whether Sigyll held its private key and where a remote key lived.
+- **Revoke before delete.** An issued certificate that is neither revoked nor expired is not deleted, since its
+  serial could not be revoked afterwards. A revoked one is deleted only once the CA's current CRL lists it (where
+  the CA has a key here to sign one), and the newest CRL is not deleted while it alone records a revocation
+  (`CertificateManagementService.DeleteAsync`). Deleting a childless CA, or a whole trust domain, is not held to this.
+- **Moves between trust domains** are for Admins: a trust domain's rules decide what its CAs may issue. A CA moves
+  with everything under it and never away from its issuer, so its own revocation always has a CRL to go on
+  (`CertificateManagementService.MoveAsync`).
 - **Renewal lineage** (`Version`, `RenewalOfId`) is kept across re-key and re-sign, and is only recorded when the
   subject is unchanged.
 

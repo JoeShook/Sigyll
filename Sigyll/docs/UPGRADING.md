@@ -9,6 +9,24 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.87.2
+
+- The CA and the portal can be upgraded in either order; the database does not change. Until the portal is upgraded
+  too, an app is told `issuance-refused` where the new portal says `name-type-not-allowed`
+- **Only an Admin moves a CA or a certificate between trust domains.** A CaOperator could before. A CA takes every
+  CA under it along, and a CA that another CA issued moves only to a trust domain that has its issuer. Before, it
+  moved alone and was cut off from its issuer; moving such a CA to the trust domain its issuer is in joins them again
+- **A certificate carries only the types of name its profile lists**, on every route. A profile that lists none
+  still takes any type. Before upgrading, look at what is issued from each profile that lists types: one whose
+  certificates carry another type as well needs that type checked (each checked type is then required), or a
+  profile of its own. After upgrading, the Profile check page lists the certificates already issued that carry a
+  type their profile does not list; those stay valid, and renewing one is refused until its profile takes the type
+- An NPI beside the URI names, which TEFCA makes optional, is taken without being listed only in a trust domain that
+  adopted the TEFCA framework. Where certificates with an NPI are issued from a TEFCA profile and the trust domain
+  has not adopted TEFCA, adopt it, or use a profile that lists NPI
+- **A certificate that is neither revoked nor expired cannot be deleted.** Revoke it first, or archive it to take
+  it out of the tree
+
 ## 1.86.1
 
 - The CA and the portal can be upgraded in either order. Each has one database change, a new column on its accounts
