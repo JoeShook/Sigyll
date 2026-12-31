@@ -8,8 +8,6 @@
 #endregion
 
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
@@ -106,7 +104,7 @@ public class OrganizationIdsUpgradeTests(PortalApp app)
     /// <summary>A database of its own beside the shared one: <paramref name="before"/> goes in before the upgrade.</summary>
     private async Task WithUpgradedAsync(string before, Func<PortalDbContext, string, Task> check)
     {
-        var shared = app.Factory.Services.GetRequiredService<IConfiguration>().GetConnectionString("PortalDb")!;
+        var shared = app.OwnerConnectionString;
         var name = $"upgrade_{Guid.NewGuid():N}";
         await FlywaySchema.ExecuteAsync(shared, $"CREATE DATABASE {name}");
         var connection = new NpgsqlConnectionStringBuilder(shared) { Database = name, Pooling = false }.ConnectionString;
