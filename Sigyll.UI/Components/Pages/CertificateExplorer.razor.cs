@@ -1693,7 +1693,13 @@ public partial class CertificateExplorer : IDisposable
 
     // --- Drag & drop import ---
 
-    private async Task OnFilesCompleted(IEnumerable<FluentInputFileEventArgs> files)
+    private Task OnFilesCompleted(IEnumerable<FluentInputFileEventArgs> files)
+    {
+        var uploaded = files.ToList();
+        return UploadedFiles.UseAsync(uploaded.Select(f => f.LocalFile), () => ImportUploadedFilesAsync(uploaded));
+    }
+
+    private async Task ImportUploadedFilesAsync(List<FluentInputFileEventArgs> files)
     {
         importError = null;
         importErrors.Clear();
@@ -1736,36 +1742,33 @@ public partial class CertificateExplorer : IDisposable
 
         var filesToProcess = new List<(string TempPath, string FileName)>();
 
-        foreach (var file in e.GetMultipleFiles(500))
+        var tempFiles = new List<FileInfo?>();
+        await UploadedFiles.UseAsync(tempFiles, async () =>
         {
-            var ext = Path.GetExtension(file.Name).ToLowerInvariant();
-            if (!validExtensions.Contains(ext)) continue;
-
-            // Save browser file to temp
-            var tempPath = Path.GetTempFileName();
-            try
+            foreach (var file in e.GetMultipleFiles(500))
             {
-                await using var stream = file.OpenReadStream(10 * 1024 * 1024);
-                await using var fs = File.Create(tempPath);
-                await stream.CopyToAsync(fs);
-                filesToProcess.Add((tempPath, file.Name));
-            }
-            catch (Exception ex)
-            {
-                importErrors.Add($"Failed to read '{file.Name}': {ex.Message}");
-            }
-        }
+                var ext = Path.GetExtension(file.Name).ToLowerInvariant();
+                if (!validExtensions.Contains(ext)) continue;
 
-        if (filesToProcess.Count > 0)
-        {
-            await BatchImportFiles(filesToProcess);
-
-            // Cleanup temp files
-            foreach (var (tempPath, _) in filesToProcess)
-            {
-                try { File.Delete(tempPath); } catch { }
+                // Save browser file to temp
+                var tempPath = Path.GetTempFileName();
+                tempFiles.Add(new FileInfo(tempPath));
+                try
+                {
+                    await using var stream = file.OpenReadStream(10 * 1024 * 1024);
+                    await using var fs = File.Create(tempPath);
+                    await stream.CopyToAsync(fs);
+                    filesToProcess.Add((tempPath, file.Name));
+                }
+                catch (Exception ex)
+                {
+                    importErrors.Add($"Failed to read '{file.Name}': {ex.Message}");
+                }
             }
-        }
+
+            if (filesToProcess.Count > 0)
+                await BatchImportFiles(filesToProcess);
+        });
     }
 
     private async Task BatchImportFiles(List<(string FilePath, string FileName)> files)
