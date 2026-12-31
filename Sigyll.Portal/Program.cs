@@ -137,6 +137,7 @@ builder.Services.AddOptions<SecurityStampValidatorOptions>().Configure<IOptions<
     };
 });
 builder.Services.AddScoped<EmailCodes>();
+builder.Services.AddScoped<EmailProof>();
 
 builder.Services.AddAuthorization();
 
