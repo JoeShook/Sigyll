@@ -23,6 +23,8 @@ audits CAs are held to (WebTrust for CAs, ETSI EN 319 411, and healthcare framew
 |---|---|
 | [Architecture](Sigyll/docs/ARCHITECTURE.md) | A map of who reaches Sigyll, through which door, and what relying parties read |
 | [Security architecture](Sigyll/docs/SECURITY-ARCHITECTURE.md) | How Sigyll protects keys, issuance, revocation and the audit record |
+| [Operator guide](Sigyll/docs/guide/README.md) | What Sigyll does, one page per subject, for the people who run the CA and the portal |
+| [Upgrading](Sigyll/docs/UPGRADING.md) | Upgrade notes by version: deploy order, settings that must exist, what old data becomes |
 | [Portal API](Sigyll/docs/portal-api/README.md) | The reference for apps that call the portal: tokens, certificates, recipes, errors and limits |
 | [Audit readiness](Sigyll/docs/AUDIT-READINESS.md) | The controls CA audits examine, what is in place, and the plan for the rest |
 | [Security policy](SECURITY.md) | How to report a vulnerability |
@@ -44,7 +46,7 @@ audits CAs are held to (WebTrust for CAs, ETSI EN 319 411, and healthcare framew
 - **Trust Domains** — Independent PKI hierarchies (communities, tenants, environments) — see [docs/NAMING.md](Sigyll/docs/NAMING.md)
 - **Download API** — REST endpoints for .cer, .pfx, .pem, and .crl downloads, with key export limited to Key Custodians
 
-See [FEATURES.md](Sigyll/docs/FEATURES.md) for the complete feature list and [ROADMAP.md](ROADMAP.md) for planned phases.
+See the [operator guide](Sigyll/docs/guide/README.md) for what Sigyll does, subject by subject, [UPGRADING.md](Sigyll/docs/UPGRADING.md) for upgrade notes, and [ROADMAP.md](ROADMAP.md) for planned phases.
 
 ## Architecture
 

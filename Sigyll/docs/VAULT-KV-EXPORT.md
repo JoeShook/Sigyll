@@ -2,7 +2,7 @@
 
 Status: proposed (2026-10-23). **Per-file export shipped first** (2026-10-24): each `.cer`/`.p12`/`.crl` button can
 export to Vault KV, one secret per certificate at `<mount>/<namespace>/<trust domain>/<root>/…/<certificate>`, with
-the operator's own token (see FEATURES.md, "Export to Vault KV"). **Full backup of a trust domain** shipped next
+the operator's own token (see [Export to Vault](guide/export-to-vault.md)). **Full backup of a trust domain** shipped next
 (every certificate, latest CRLs and optionally P12 files, to those same paths). Export sets below are not started; they should
 reuse `IVaultKvClient`, the Settings page's Vault address and mount, and the per-trust-domain namespace.
 
@@ -84,7 +84,7 @@ One KV v2 secret per export set, at `<mount>/data/<path>`:
 4. Audit rows (lands with, or stubs ahead of, Phase 13 item 2).
 5. UI page + detail-panel links.
 6. Optional re-export-after-renewal job.
-7. A ROADMAP entry and a FEATURES.md section once it ships.
+7. A ROADMAP entry and a section in the operator guide (`guide/export-to-vault.md`) once it ships.
 
 ## Open questions
 

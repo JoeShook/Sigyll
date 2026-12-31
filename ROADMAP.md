@@ -169,7 +169,7 @@ and Vault. *Changes how operators sign in — design to be agreed with Joe befor
 - [x] **Signed calls.** The portal signs every call to the RA API with its own key, EC P-256 (ES256) or ML-DSA-65,
       each key under its one algorithm and the CA's list of algorithms a setting (one token for one request: method, path, body hash, 60 seconds, taken once); the CA holds only public keys, registered on its
       Portal Keys page or named in `Ra:CallerKeys`, with expiry, overlap for replacing a key, and revocation. The same
-      in every environment: the AppHost makes a key pair for each run. See FEATURES.md, "Portal to CA: signed calls"
+      in every environment: the AppHost makes a key pair for each run. See `Sigyll/docs/guide/portal-ca-connection.md`
 - [ ] Delete the shared key (`X-RA-ApiKey`, `Ra:ApiKey`, `Portal:RaApiKey`, `RaApiKey.cs`) once every deployment has
       moved over; until then it is taken only where `Ra:ApiKey` is still set
 - [ ] One memory of used token ids for all CA instances (today each instance keeps its own)
@@ -190,7 +190,7 @@ certificate. *Changes where a private key is held — design to be agreed with J
 - [ ] Tests: no certificate, wrong CA, expired, revoked and wrong-EKU callers are refused; the portal's calls succeed
 
 ### 12b: ACME Server (RFC 8555)
-The first slice runs in the portal (`Sigyll.Portal/Services/Acme`, off unless `Acme:Enabled`) and issues through the RA API. See FEATURES.md, "ACME Server".
+The first slice runs in the portal (`Sigyll.Portal/Services/Acme`, off unless `Acme:Enabled`) and issues through the RA API. See `Sigyll/docs/guide/acme.md`.
 - [x] ACME directory + newNonce endpoints
 - [ ] Account management (newAccount, JWS-signed requests, key rollover)
   - [x] newAccount, account lookup, contact update and deactivation; requests signed with ES256, ES384 or RS256
