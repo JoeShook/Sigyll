@@ -9,7 +9,7 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
-## 1.87.1
+## 1.87.3
 
 - The CA and the portal can be upgraded in either order; the database does not change
 - **Operators confirm it's them before changing their own second factors** (passkeys, authenticator app, recovery
