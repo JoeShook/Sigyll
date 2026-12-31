@@ -31,6 +31,9 @@ public class SigyllAuthDbContext(DbContextOptions<SigyllAuthDbContext> options)
     /// <summary>Confirmations made from an open page and not yet collected by it (<c>ConfirmationTickets</c>).</summary>
     public DbSet<OperatorConfirmationRecord> OperatorConfirmations => Set<OperatorConfirmationRecord>();
 
+    /// <summary>The Admins who could sign in as an account, for <c>OperatorAccountService</c>.</summary>
+    public DbSet<OperatorCredentialSetter> OperatorCredentialSetters => Set<OperatorCredentialSetter>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         builder.HasDefaultSchema(Schema);
@@ -40,6 +43,9 @@ public class SigyllAuthDbContext(DbContextOptions<SigyllAuthDbContext> options)
         // step and make a used code usable again.
         builder.Entity<SigyllUser>().Property(u => u.LastAuthenticatorStep)
             .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
+
+        builder.Entity<OperatorCredentialSetter>()
+            .HasOne<SigyllUser>().WithMany().HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);
 
         // Sign-in for apps: the four OpenIddict tables, in this schema (V15__app_sign_in.sql).
         builder.UseOpenIddict();

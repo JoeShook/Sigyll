@@ -16,8 +16,10 @@ namespace Sigyll.Common.Security;
 /// <param name="VerifiedAt">
 /// When the operator last confirmed it's them during this session (<see cref="RecentVerification"/>); null if never.
 /// </param>
+/// <param name="AccountId">The id of the operator's account; null for work that has none (system actors).</param>
 public sealed record OperatorIdentity(
-    string Name, IReadOnlySet<Permission> Permissions, bool IsSystem = false, DateTimeOffset? VerifiedAt = null)
+    string Name, IReadOnlySet<Permission> Permissions, bool IsSystem = false, DateTimeOffset? VerifiedAt = null,
+    string? AccountId = null)
 {
     /// <summary>No one: holds no permissions. The identity of any scope nobody has claimed.</summary>
     public static readonly OperatorIdentity Anonymous = new("(anonymous)", new HashSet<Permission>());
@@ -36,7 +38,8 @@ public sealed record OperatorIdentity(
         return new OperatorIdentity(
             principal.Identity.Name ?? "(unnamed)",
             RolePermissions.For(roles).ToHashSet(),
-            VerifiedAt: RecentVerification.ReadClaim(principal));
+            VerifiedAt: RecentVerification.ReadClaim(principal),
+            AccountId: principal.FindFirst(ClaimTypes.NameIdentifier)?.Value);
     }
 
     public bool Has(Permission permission) => Permissions.Contains(permission);
