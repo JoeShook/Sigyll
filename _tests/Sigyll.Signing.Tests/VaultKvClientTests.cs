@@ -44,6 +44,21 @@ public class VaultKvClientTests
     }
 
     [Fact]
+    public async Task NothingIsSent_ToAnAddressThatIsNotHttps()
+    {
+        var vault = new FakeVault();
+        var plain = new Uri("http://vault.example.org:8200");
+
+        await Should.ThrowAsync<InvalidOperationException>(() => Client(vault).MergeAsync(plain, "hvs.t", "secret", "a/b",
+            new Dictionary<string, string> { ["x"] = "1" }));
+        await Should.ThrowAsync<InvalidOperationException>(() => Client(vault).ListAsync(plain, "hvs.t", "secret", ""));
+        await Should.ThrowAsync<InvalidOperationException>(() => Client(vault).ReadFieldsAsync(plain, "hvs.t", "secret", "a/b"));
+        await Should.ThrowAsync<InvalidOperationException>(() => Client(vault).DeleteAsync(plain, "hvs.t", "secret", "a/b"));
+
+        vault.Tokens.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task Merge_CreatesAMissingSecret_WithCheckAndSetZero()
     {
         var vault = new FakeVault();

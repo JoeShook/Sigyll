@@ -19,15 +19,17 @@ namespace Sigyll.Vault.Hosting;
 
 public static class VaultResourceBuilderExtensions
 {
-    private const string PersistentConfigJson = """
-        {
-          "storage": { "file": { "path": "/vault/file" } },
-          "listener": { "tcp": { "address": "0.0.0.0:8200", "tls_disable": "true" } },
-          "ui": true,
-          "disable_mlock": true,
-          "api_addr": "http://0.0.0.0:8200"
-        }
-        """;
+    // Vault answers over TLS only, with the certificate Aspire hands the container (the development certificate,
+    // which this machine and the other containers of the run already trust).
+    // Server mode keeps its data on a volume. Dev mode keeps everything in memory; its own listener has no TLS, so
+    // it is moved to a port only the container itself can reach, and the listener the endpoint maps to is this one.
+    private const string PersistentConfigStart =
+        """{ "storage": { "file": { "path": "/vault/file" } }, "ui": true, "disable_mlock": true, "api_addr": "https://0.0.0.0:8200", """;
+    private const string DevConfigStart = "{ ";
+    private const string TlsListenerStart = """ "listener": { "tcp": { "address": "0.0.0.0:8200", "tls_min_version": "tls13", "tls_cert_file": " """;
+    private const string TlsListenerKey = """ ", "tls_key_file": " """;
+    private const string TlsListenerEnd = """ " } } }""";
+    private const string DevLoopbackListener = "127.0.0.1:8210";
 
     /// <summary>
     /// Adds a HashiCorp Vault container.
@@ -75,8 +77,23 @@ public static class VaultResourceBuilderExtensions
             .WithEndpoint(
                 port ?? VaultResource.DefaultPort,
                 VaultResource.DefaultPort,
-                name: VaultResource.HttpEndpointName,
-                scheme: "http");
+                name: VaultResource.HttpsEndpointName,
+                scheme: "https")
+            .WithHttpsCertificateConfiguration(ctx =>
+            {
+                // The entrypoint of the Vault image writes this variable to /vault/config/local.json. Without a
+                // development certificate this is never called, and Vault does not start listening to the outside:
+                // there is no plain listener to fall back to.
+                var config = new ReferenceExpressionBuilder();
+                config.AppendLiteral(persistent ? PersistentConfigStart : DevConfigStart);
+                config.AppendLiteral(TlsListenerStart.Trim());
+                config.AppendFormatted(ctx.CertificatePath);
+                config.AppendLiteral(TlsListenerKey.Trim());
+                config.AppendFormatted(ctx.KeyPath);
+                config.AppendLiteral(TlsListenerEnd.Trim());
+                ctx.EnvironmentVariables["VAULT_LOCAL_CONFIG"] = config.Build();
+                return Task.CompletedTask;
+            });
 
         if (persistent)
         {
@@ -86,7 +103,6 @@ public static class VaultResourceBuilderExtensions
             // container removed with each run is left behind when the AppHost stops uncleanly, and the next run
             // then can't create one with the same name until it is started by hand.
             resourceBuilder
-                .WithEnvironment("VAULT_LOCAL_CONFIG", PersistentConfigJson)
                 .WithArgs("server")
                 .WithVolume($"vault-{name}-data", "/vault/file")
                 .WithLifetime(ContainerLifetime.Persistent);
@@ -95,10 +111,10 @@ public static class VaultResourceBuilderExtensions
         {
             resourceBuilder
                 .WithEnvironment("VAULT_DEV_ROOT_TOKEN_ID", rootToken)
-                .WithEnvironment("VAULT_DEV_LISTEN_ADDRESS", "0.0.0.0:8200");
+                .WithEnvironment("VAULT_DEV_LISTEN_ADDRESS", DevLoopbackListener);
         }
 
-        return resourceBuilder.WithHealthCheck(health, name, persistent);
+        return resourceBuilder.WithHealthCheck(health, name, port ?? VaultResource.DefaultPort, persistent);
     }
 
     /// <summary>
@@ -179,8 +195,8 @@ public static class VaultResourceBuilderExtensions
 
         try
         {
-            var endpoint = vault.GetEndpoint(VaultResource.HttpEndpointName);
-            var vaultAddress = $"http://localhost:{endpoint.Port}";
+            var endpoint = vault.GetEndpoint(VaultResource.HttpsEndpointName);
+            var vaultAddress = $"https://localhost:{endpoint.Port}";
 
             if (vault.IsPersistent && vault.HostInitStatePath != null)
             {
@@ -223,6 +239,7 @@ public static class VaultResourceBuilderExtensions
         this IResourceBuilder<VaultResource> builder,
         IHealthChecksBuilder health,
         string name,
+        int hostPort,
         bool persistent)
     {
         // In persistent mode, Vault starts uninitialized (501) then sealed (503). We pass
@@ -234,7 +251,7 @@ public static class VaultResourceBuilderExtensions
             : string.Empty;
 
         health.AddUrlGroup(
-            _ => new Uri($"http://localhost:{VaultResource.DefaultPort}/v1/sys/health{healthQuery}"),
+            _ => new Uri($"https://localhost:{hostPort}/v1/sys/health{healthQuery}"),
             $"{name}-vault-health",
             HealthStatus.Unhealthy);
 

@@ -17,9 +17,9 @@ namespace Sigyll.Vault;
 public class VaultTransitOptions
 {
     /// <summary>
-    /// Vault HTTP address, e.g. "http://localhost:8200".
+    /// Vault address, e.g. "https://localhost:8200".
     /// </summary>
-    public string Address { get; set; } = "http://localhost:8200";
+    public string Address { get; set; } = "https://localhost:8200";
 
     /// <summary>
     /// Static token for Vault API calls. Ignored when <see cref="RoleId"/> and <see cref="SecretId"/> are set.
