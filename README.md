@@ -147,7 +147,8 @@ That is the default because the container has every algorithm Sigyll offers, and
 can't put a composite ML-DSA key in a certificate, and macOS has none of the post-quantum algorithms. The
 **System** panel in the header shows what the running host supports.
 
-- It runs as Development, like the project, and reads the Sigyll project's user secrets (mounted read-only).
+- It runs as Development, like the project, and reads the Sigyll project's `appsettings.Development.json` and user
+  secrets (both mounted read-only; neither is in the image).
 - Trust domains that publish to a folder on your machine need that folder mounted. List the folders in the AppHost's
   user secrets, and a publishing path under one keeps working as it is written in the database:
 

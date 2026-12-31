@@ -8,11 +8,13 @@
 // */
 #endregion
 
+using System.Diagnostics;
+using System.Text.Json;
 using Shouldly;
 
 namespace Sigyll.Signing.Tests;
 
-/// <summary>What the settings files in the repository hold.</summary>
+/// <summary>What the settings files in the repository hold, and which of them leave it in a published app.</summary>
 public class CommittedSettingsTests
 {
     private static readonly string Root = FindRepositoryRoot();
@@ -27,6 +29,26 @@ public class CommittedSettingsTests
 
         files.Where(file => File.ReadAllText(file).Contains("Password=", StringComparison.OrdinalIgnoreCase))
             .Select(file => Path.GetRelativePath(Root, file)).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Sigyll")]
+    [InlineData("Sigyll.Portal")]
+    public async Task TheDevelopmentSettings_AreNotPublished(string project)
+    {
+        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, UseShellExecute = false };
+        foreach (var argument in new[] { "msbuild", Path.Combine(Root, project, $"{project}.csproj"), "-getItem:Content" })
+            start.ArgumentList.Add(argument);
+        using var msbuild = Process.Start(start)!;
+        var output = await msbuild.StandardOutput.ReadToEndAsync();
+        await msbuild.WaitForExitAsync();
+        msbuild.ExitCode.ShouldBe(0, output);
+
+        using var items = JsonDocument.Parse(output);
+        var development = items.RootElement.GetProperty("Items").GetProperty("Content").EnumerateArray()
+            .Single(item => item.GetProperty("Identity").GetString() == "appsettings.Development.json");
+        development.TryGetProperty("CopyToPublishDirectory", out var copy).ShouldBeTrue();
+        copy.GetString().ShouldBe("Never");
     }
 
     private static string FindRepositoryRoot()

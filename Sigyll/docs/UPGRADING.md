@@ -23,6 +23,8 @@ What changed for apps that call the portal's API is in the API's own
      same machine, such as a database proxy that signs in with a service account, may go without
 - **Running from source without the AppHost**: set the connection string once in user secrets, as the
   [README](../../README.md#3-run-sigyll-standalone) shows. Under the AppHost nothing changes
+- The images and `dotnet publish` no longer include `appsettings.Development.json`. An image run as Development by
+  hand needs that file mounted at `/app/appsettings.Development.json`, as the AppHost does
 
 ## 1.87.3
 

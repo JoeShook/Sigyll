@@ -150,6 +150,9 @@ password of earlier releases (compared by hash), or has no way to sign in to a s
 password, `Passfile` or `SSL Certificate`. A server on the same machine may go without, because that is how a database
 proxy beside the app is reached, which signs in as the app's own service account (`DatabaseConnection.cs`).
 
+The settings for Development (`appsettings.Development.json`), with the demo sign-ins of a developer's machine, are
+not published and so are in no image; the AppHost mounts the file into the container it runs.
+
 ## Operator authentication
 
 Operators sign in with ASP.NET Core Identity: a password plus an authenticator app (time-based codes, RFC 6238, from
