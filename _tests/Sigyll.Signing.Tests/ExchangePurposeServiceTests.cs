@@ -90,6 +90,8 @@ public class ExchangePurposeServiceTests
 
         await Should.ThrowAsync<ArgumentException>(() => service.AuthorizeAsync(orgId, "treatment", "ra"));
         await Should.ThrowAsync<ArgumentException>(() => service.AuthorizeAsync(orgId, "t-trtmnt", "ra"));
+        // Shaped like a code, and not one TEFCA lists: the CA would never issue for it.
+        (await Should.ThrowAsync<ArgumentException>(() => service.AuthorizeAsync(orgId, "T-NOTONE", "ra"))).Message.ShouldStartWith("'T-NOTONE' is not one of TEFCA's exchange purposes.");
     }
 
     [Fact]
