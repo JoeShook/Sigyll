@@ -220,8 +220,8 @@ internal static class VaultServerConfigurator
             var body = await createResponse.Content.ReadAsStringAsync(ct);
             logger.LogWarning(
                 "Failed to create root token alias '{Alias}' ({Status}): {Body}. " +
-                "Sigyll will need to use the actual root token ({ActualToken})",
-                knownAlias, (int)createResponse.StatusCode, body, actualRootToken);
+                "Sigyll will need to use the actual root token, which is in the init state file",
+                knownAlias, (int)createResponse.StatusCode, body);
             return;
         }
         logger.LogInformation("Created Vault root token alias '{Alias}'", knownAlias);
