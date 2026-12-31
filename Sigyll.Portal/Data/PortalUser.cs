@@ -30,6 +30,10 @@ public class PortalUser : IdentityUser
     /// the requester is a real, vetted person/org — this gate is separate. Placeholder for now;
     /// third-party proofing integration is a later sub-phase.</summary>
     public ProofingStatus ProofingStatus { get; set; } = ProofingStatus.Unverified;
+
+    /// <summary>The 30-second step of the last authenticator code accepted, so that no code is accepted twice.
+    /// Written only by <c>PortalAuthenticatorTokenProvider</c>.</summary>
+    public long? LastAuthenticatorStep { get; private set; }
 }
 
 /// <summary>Identity-proofing assurance state for a portal user.</summary>

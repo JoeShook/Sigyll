@@ -83,8 +83,9 @@ public class ConfirmBeforeKeyActionsFlowTests(SigyllApp app)
         }
 
         // Refused without the anti-forgery token, with a ticket of the wrong shape, and with a wrong code.
-        (await PostAsync(new { ticket, code = Totp.Code(key!) }, withToken: false)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await PostAsync(new { ticket = "short", code = Totp.Code(key!) })).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var code = Totp.Code(key!);
+        (await PostAsync(new { ticket, code }, withToken: false)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await PostAsync(new { ticket = "short", code })).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         var wrong = await (await PostAsync(new { ticket, code = "000000" })).Content.ReadFromJsonAsync<JsonElement>();
         wrong.GetProperty("succeeded").GetBoolean().ShouldBeFalse();
         wrong.GetProperty("error").GetString().ShouldBe("Wrong code.");
@@ -92,8 +93,8 @@ public class ConfirmBeforeKeyActionsFlowTests(SigyllApp app)
         var tickets = await app.WithServicesAsync(services => Task.FromResult(services.GetRequiredService<IConfirmationTickets>()));
         (await tickets.RedeemAsync(ticket, email)).ShouldBeNull();
 
-        // The right code stamps the session, so a download goes through...
-        var done = await (await PostAsync(new { ticket, code = Totp.Code(key!) })).Content.ReadFromJsonAsync<JsonElement>();
+        // The right code, not used up by the requests refused before it was checked, stamps the session, so a download goes through...
+        var done = await (await PostAsync(new { ticket, code })).Content.ReadFromJsonAsync<JsonElement>();
         done.GetProperty("succeeded").GetBoolean().ShouldBeTrue();
         (await browser.GetAsync(P12Download)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
 

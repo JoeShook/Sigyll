@@ -104,7 +104,9 @@ builder.Services.AddIdentityCore<PortalUser>(options =>
     // trail.
     .AddUserManager<PortalUserManager>()
     .AddSignInManager<PortalSignInManager>()
-    .AddDefaultTokenProviders();
+    .AddDefaultTokenProviders()
+    // In place of Identity's own, which takes the same code again while its time lasts.
+    .AddTokenProvider<PortalAuthenticatorTokenProvider>(TokenOptions.DefaultAuthenticatorProvider);
 builder.Services.AddScoped<PortalAuditTrail>();
 builder.Services.AddScoped<Sigyll.Portal.Services.Staff.StaffService>();
 builder.Services.AddScoped<Sigyll.Portal.Services.Status.PortalStatusService>();

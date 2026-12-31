@@ -33,6 +33,8 @@ Each guide page names the audit actions of its own subject, such as `trust-domai
 - The browser sends the passkey or code with a one-time ticket the open page made. The session cookie is stamped,
   so downloads see it, and the confirmation is recorded against the ticket in the database for that page to collect
   once: only the page that asked learns of it, and it works across instances
+- An authenticator code is accepted once, wherever it is used: the code that signed the operator in can't also
+  confirm it's them. A used code is refused like a wrong one; the app shows the next within 30 seconds
 - Every attempt is in the audit trail (`operator.verified`), and wrong codes count towards lockout
 - A page with no prompt falls back to the confirm page (`/Account/Confirm`), which returns to where the operator
   was
