@@ -173,9 +173,19 @@ Vault writes, request lifecycle, trust-domain deletion, and operator creation, r
 deletion. Each record holds the actor, whether it was a person or a scheduled job, the target (type, id, name,
 subject, thumbprint, trust domain) and a detail line.
 
-The table is **append-only in the database**, not just in the application: a trigger stamps the time from the
-database clock and rejects every UPDATE, DELETE and TRUNCATE, and where the deployment has a separate write role,
-that role has those privileges revoked (`dist/AlloyDB/sigil/sigil/tables/V8__audit_trail.sql`). The table has no foreign keys, so records outlive the certificates they describe. Auditors
+The table is **append-only in the database**, not just in the application: the database numbers each row, a trigger
+stamps the time from the database clock and rejects every UPDATE, DELETE and TRUNCATE, and the application's write
+role has those privileges revoked (`V8__audit_trail.sql` and `V42__audit_trail_identity.sql` in
+`dist/AlloyDB/sigil/sigil/tables`; `V3` and `V27` for the portal's own trail).
+
+The table's owner, or a superuser, could disable those triggers. So the schema belongs to the role that runs the
+migrations, and the CA and the portal sign in as roles that own nothing. Each checks its role when it starts
+(`Sigyll.ServiceDefaults/AuditTrailOwnership.cs`) and, outside Development, refuses to run as a superuser or as an
+owner of the audit table, its schema or its trigger function. What this does not cover is a database administrator:
+whoever holds the owner's or a superuser's account can change the record, and access to those is the deployment's to
+control.
+
+The table has no foreign keys, so records outlive the certificates they describe. Auditors
 read them on the Audit Trail page, filtered by action, actor or certificate.
 
 ## Certificate lifecycle integrity

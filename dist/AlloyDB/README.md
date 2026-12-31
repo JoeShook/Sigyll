@@ -31,6 +31,29 @@ Every migration follows these rules; `python tools/sql-lint/check_sql.py` checks
 
 DML (`INSERT`, `UPDATE`, ...), string literals and `DO $$ ... $$` bodies are not checked.
 
+## The app's database role
+
+Two roles, always: **Flyway** signs in as the role that owns the schema, and **the app** signs in as a role that
+owns nothing. The audit trail (`"AuditEvents"`, in both databases) is append-only because of triggers and withheld
+privileges, and a table's owner or a superuser can switch both off. So:
+
+- Outside Development, Sigyll and the portal **refuse to start** when their role is a superuser, or owns (itself or
+  through a role it is a member of) the audit table, its schema or its trigger function. In Development they log a
+  warning and start.
+- [`app_role.sql`](app_role.sql) gives an existing login role what an app needs and no more: it makes the group role
+  `role_<schema>_write` when there is none, puts the login role in it, and grants it rows to read and write in the
+  tables there are and those later migrations create. It never sets a password, stops when the login role is a
+  superuser or still owns tables, and can be run again.
+
+| Setup | Flyway | Sigyll | Portal |
+|---|---|---|---|
+| Aspire AppHost | `postgres` | `sigyll_app` | `sigyll_portal_app` |
+| Without the AppHost (below) | `postgres` | `sigil` | `sigil` |
+| Hosted | a migration account that owns the schemas | its own account in `role_sigil_write` | its own account in `role_portal_write` |
+
+A superuser of the database server can still change anything in it. Who holds that account is for the deployment to
+control.
+
 ## Adding a migration
 
 1. Change the entity and its configuration in the `DbContext` as usual.
@@ -49,6 +72,12 @@ DML (`INSERT`, `UPDATE`, ...), string literals and `DO $$ ... $$` bodies are not
 `Sigyll.AppHost` runs PostgreSQL as a persistent container (`sigyll-postgres`, volume `sigyll-postgres-data-18`,
 image `postgres:18.7`), creates the `sigil` and `portal` databases, runs `sigil-flyway` and `portal-flyway`,
 and only then starts the apps, handing them their connection strings. Nothing to install or configure.
+
+Flyway signs in as `postgres`; each app signs in as its own role (`sigyll_app`, `sigyll_portal_app`), made in the
+running server before Flyway starts ([`AppDatabaseRole.cs`](../../Sigyll.AppHost/AppDatabaseRole.cs)). Aspire makes
+their passwords on the first run and keeps them in the AppHost's user secrets, as it does the `postgres` one
+(`Parameters:sigyll-app-password`, `Parameters:sigyll-portal-app-password`). The container's description does not
+change, so a shared container is not recreated.
 
 ### Postgres major versions
 
@@ -98,21 +127,32 @@ Flyway adopts the copies.
 
 ## Running without the AppHost
 
-Create the databases once (as a PostgreSQL superuser), then run Flyway before starting the app:
+Create the databases and the apps' role once, as a PostgreSQL superuser (here `postgres`), and give the role its
+rights in each database:
 
 ```
 CREATE ROLE sigil LOGIN PASSWORD 'sigil_pass';
-CREATE DATABASE sigil OWNER sigil;
-CREATE DATABASE portal OWNER sigil;
+CREATE DATABASE sigil;
+CREATE DATABASE portal;
 ```
 
 ```
-docker run --rm -v "$PWD/dist/AlloyDB/sigil/sigil:/flyway/sql:ro" flyway/flyway:10 \
-  -url=jdbc:postgresql://host.docker.internal:5432/sigil -user=sigil -password=sigil_pass \
+psql -h localhost -U postgres -d sigil -v ON_ERROR_STOP=1 -c "SET sigyll.app_role = 'sigil'" -f dist/AlloyDB/app_role.sql
+psql -h localhost -U postgres -d portal -v ON_ERROR_STOP=1 -c "SET sigyll.app_role = 'sigil'" -f dist/AlloyDB/app_role.sql
+```
+
+Then run Flyway before starting the app, as `postgres` and not as `sigil`: whoever runs it owns the tables. It reads
+the `postgres` password from the environment, so type it rather than write it down:
+
+```
+read -rsp "postgres password: " FLYWAY_PASSWORD && export FLYWAY_PASSWORD
+docker run --rm -e FLYWAY_PASSWORD -v "$PWD/dist/AlloyDB/sigil/sigil:/flyway/sql:ro" flyway/flyway:10 \
+  -url=jdbc:postgresql://host.docker.internal:5432/sigil -user=postgres \
   -schemas=sigil -defaultSchema=sigil -locations=filesystem:/flyway/sql migrate
 ```
 
-Use `portal` in place of `sigil` for the portal database.
+Use `portal` in place of `sigil` for the portal database. A database where `sigil` ran Flyway is handed over as
+[UPGRADING.md](../../Sigyll/docs/UPGRADING.md#1874) says.
 
 ## Upgrading a database created by EF Core migrations
 

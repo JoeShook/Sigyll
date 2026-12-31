@@ -13,10 +13,12 @@ are described in [SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md#operator
   changed, password set) adds a row to the audit trail: who (operator or system job), what, which record (name,
   subject and thumbprint as they were), whether it worked, and details such as the revocation reason, export format
   or roles granted
-- Append-only: the database stamps each row's time and refuses updates, deletes and truncation, whoever is
-  connected; hosted databases also revoke UPDATE/DELETE/TRUNCATE from the write role. The database role that owns the
-  table could still switch that protection off, so where the record must stand up to that, let Sigyll connect with a
-  role that does not own its tables. The record outlives what it describes
+- Append-only for the role Sigyll signs in to the database as: the database numbers each row, stamps its time and
+  refuses updates, deletes and truncation, and that role has no right to any of them. The table's owner and a
+  database superuser could still switch the protection off, so Sigyll and the portal must sign in as neither;
+  outside Development they refuse to start as one, and in Development they log a warning. Setting the roles up is in
+  [dist/AlloyDB/README.md](../../../dist/AlloyDB/README.md#the-apps-database-role). The record outlives what it
+  describes
 - A private key is never handed over unrecorded: exports write their audit row first and fail if they can't
 - **Audit Trail** page (`/audit`), readable by every role: filter by action, actor and certificate name, subject,
   thumbprint or detail; certificates still on the Trust Domains page link to it

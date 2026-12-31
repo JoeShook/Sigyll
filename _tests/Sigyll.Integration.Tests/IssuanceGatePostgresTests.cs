@@ -317,7 +317,8 @@ public class IssuanceGatePostgresTests(SigyllApp app)
             new TrustDomainService(dbFactory, operatorContext, NullLogger<TrustDomainService>.Instance)
                 .SetFrameworksAsync(lab.TrustDomainId, [new WantedFramework("tefca")]));
         var trigger = $"refuse_{Guid.NewGuid():N}";
-        Task RunAsync(string sql) => lab.WithDbAsync(db => db.Database.ExecuteSqlRawAsync(sql));
+        // As the owner of the tables: the role Sigyll signs in as can put no trigger on one.
+        Task RunAsync(string sql) => app.ExecuteSqlAsync(sql);
 
         // The database takes the entry for the framework dropped, and not the one for the framework adopted.
         await RunAsync($"""

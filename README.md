@@ -89,18 +89,28 @@ use a PostgreSQL container you already run for other projects, see
 
 ```sql
 CREATE USER sigil WITH PASSWORD 'sigil_pass';
-CREATE DATABASE sigil OWNER sigil;
-CREATE DATABASE portal OWNER sigil;
+CREATE DATABASE sigil;
+CREATE DATABASE portal;
+```
+
+Run this as a superuser such as `postgres`, which keeps the databases. `sigil` is the role the apps sign in as; it
+gets to read and write rows, and owns nothing, so an app can't switch off its own audit trail
+([The app's database role](dist/AlloyDB/README.md#the-apps-database-role)):
+
+```bash
+psql -h localhost -U postgres -d sigil -v ON_ERROR_STOP=1 -c "SET sigyll.app_role = 'sigil'" -f dist/AlloyDB/app_role.sql
+psql -h localhost -U postgres -d portal -v ON_ERROR_STOP=1 -c "SET sigyll.app_role = 'sigil'" -f dist/AlloyDB/app_role.sql
 ```
 
 ### 2. Apply the Schema (Flyway)
 
 The schemas live in [`dist/AlloyDB`](dist/AlloyDB) as Flyway migrations; the apps never create tables.
-The Aspire AppHost runs them automatically before the apps start. Without it:
+The Aspire AppHost runs them automatically before the apps start. Without it, run them as the owner, not as `sigil`:
 
 ```bash
-docker run --rm -v "$PWD/dist/AlloyDB/sigil/sigil:/flyway/sql:ro" flyway/flyway:10 \
-  -url=jdbc:postgresql://host.docker.internal:5432/sigil -user=sigil -password=sigil_pass \
+read -rsp "postgres password: " FLYWAY_PASSWORD && export FLYWAY_PASSWORD
+docker run --rm -e FLYWAY_PASSWORD -v "$PWD/dist/AlloyDB/sigil/sigil:/flyway/sql:ro" flyway/flyway:10 \
+  -url=jdbc:postgresql://host.docker.internal:5432/sigil -user=postgres \
   -schemas=sigil -defaultSchema=sigil -locations=filesystem:/flyway/sql migrate
 ```
 
