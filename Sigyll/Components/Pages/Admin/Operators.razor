@@ -75,14 +75,14 @@
                     {
                     <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.PeopleTeam())"
-                                  OnClick="@(() => ShowEditRolesDialog(row))"
+                                  OnClick="@(() => ShowEditRolesDialogAsync(row.User.Id))"
                                   Disabled="@(row.User.Id == currentUserId)"
                                   title="@(row.User.Id == currentUserId ? "Another Admin must change your roles" : "Change this operator's roles")">
                         Roles
                     </FluentButton>
                     <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.Key())"
-                                  OnClick="@(() => ShowSetPasswordDialog(row.User))"
+                                  OnClick="@(() => ShowSetPasswordDialogAsync(row.User.Id))"
                                   title="Set a new password for this operator">
                         Set Password
                     </FluentButton>
@@ -97,7 +97,7 @@
                     }
                     <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small"
                                   IconStart="@(new Icons.Regular.Size16.ShieldDismiss())"
-                                  OnClick="@(() => ResetSecondFactorAsync(row.User))"
+                                  OnClick="@(() => ResetSecondFactorAsync(row.User.Id))"
                                   Disabled="@(row.User.Id == currentUserId || row.SecondFactor == "None")"
                                   title="@(row.User.Id == currentUserId ? "Another Admin must reset your second factor" : "Remove this operator's authenticator app and passkeys; they set up a new one at next sign-in")">
                         Reset 2nd factor
@@ -131,6 +131,11 @@
         An operator can hold several roles. Nobody changes their own roles or resets their own second factor: another
         Admin does. Every operator must have a passkey or an authenticator app.
     </p>
+    <p style="font-size: 0.8rem; opacity: 0.7; margin: 0.5rem 0 0;">
+        KeyCustodian takes two Admins: whoever creates an account, sets its password or resets its second factor cannot
+        be the one who grants it KeyCustodian. An operator who holds it loses it when an Admin sets their password or
+        resets their second factor, until another Admin grants it again.
+    </p>
 </FluentCard>
 
 @* Create operator dialog *@
@@ -143,12 +148,15 @@
             <FluentTextInput @bind-Value="newPassword" Label="Initial password"
                              TextInputType="TextInputType.Password" Style="width: 100%;" />
             <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Roles</FluentText>
-            @foreach (var role in SigyllRoles.All)
+            @foreach (var role in SigyllRoles.All.Where(r => r != SigyllRoles.KeyCustodian))
             {
                 <FluentCheckbox Value="@newRoles.Contains(role)"
                                 ValueChanged="@(v => ToggleNewRole(role, v))"
                                 Label="@role" title="@SigyllRoles.Describe(role)" />
             }
+            <span style="font-size: 0.8rem; opacity: 0.7;">
+                KeyCustodian can't be given here: another Admin grants it once the account exists.
+            </span>
         </FluentStack>
     </Body>
     <Footer>
@@ -174,7 +182,8 @@
             }
         </FluentStack>
         <p style="font-size: 0.8rem; opacity: 0.7; margin-top: 0.75rem;">
-            KeyCustodian is the only role that can export private keys; Admin does not include it.
+            KeyCustodian is the only role that can export private keys; Admin does not include it. You can't grant it to
+            an account you created, or whose password or second factor you set.
         </p>
     </Body>
     <Footer>
@@ -193,6 +202,12 @@
         <p style="font-size: 0.9rem;">Set a new password for <code>@setPasswordTarget?.Email</code>.</p>
         <FluentTextInput @bind-Value="setPasswordValue" Label="New password"
                          TextInputType="TextInputType.Password" Style="width: 100%;" />
+        @if (setPasswordRemovesKeyCustodian)
+        {
+            <p id="set-password-key-custodian" style="font-size: 0.9rem; margin-top: 0.75rem;">
+                @LosesKeyCustodian
+            </p>
+        }
     </Body>
     <Footer>
         <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SetPasswordAsync"
@@ -218,10 +233,15 @@
     private bool editRolesDialogHidden = true;
     private SigyllUser? editRolesTarget;
     private readonly HashSet<string> editRoles = new();
+    private string[] editRolesShown = [];
 
     private bool setPasswordDialogHidden = true;
     private SigyllUser? setPasswordTarget;
     private string setPasswordValue = string.Empty;
+    private bool setPasswordRemovesKeyCustodian;
+
+    private const string LosesKeyCustodian =
+        "This operator holds KeyCustodian and will lose it now. Another Admin, not you, must grant it again.";
 
     [CascadingParameter]
     private Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>? AuthState { get; set; }
@@ -261,27 +281,15 @@
 
     private async Task CreateOperatorAsync()
     {
-        var user = new SigyllUser
-        {
-            UserName = newEmail.Trim(),
-            Email = newEmail.Trim(),
-            EmailConfirmed = true,
-            DisplayName = string.IsNullOrWhiteSpace(newDisplayName) ? null : newDisplayName.Trim()
-        };
-
-        var result = await UserManager.CreateAsync(user, newPassword);
+        var email = newEmail.Trim();
+        var result = await OperatorAccounts.CreateAsync(email, newDisplayName, newPassword, newRoles);
         if (!result.Succeeded)
         {
-            ToastService.ShowCopyableError(string.Join("; ", result.Errors.Select(e => e.Description)));
+            ShowRefusal(result);
             return;
         }
 
-        foreach (var role in newRoles)
-            await UserManager.AddToRoleAsync(user, role);
-        await RecordAsync(AuditActions.OperatorCreated, user,
-            $"Roles: {(newRoles.Count > 0 ? string.Join(", ", newRoles.Order()) : "none")}.");
-
-        ToastService.ShowSuccess($"Operator '{user.Email}' created");
+        ToastService.ShowSuccess($"Operator '{email}' created");
         createDialogHidden = true;
         newEmail = newDisplayName = newPassword = string.Empty;
         newRoles.Clear();
@@ -289,9 +297,12 @@
         await LoadOperatorsAsync();
     }
 
-    private void ShowEditRolesDialog(OperatorRow row)
+    private async Task ShowEditRolesDialogAsync(string userId)
     {
+        if (await CurrentRowAsync(userId) is not { } row) return;
+
         editRolesTarget = row.User;
+        editRolesShown = [.. row.Roles];
         editRoles.Clear();
         editRoles.UnionWith(row.Roles);
         editRolesDialogHidden = false;
@@ -307,48 +318,38 @@
     {
         if (editRolesTarget == null) return;
 
-        // An operator never changes their own roles: granting yourself KeyCustodian, or dropping
-        // your own Admin, takes a second Admin.
-        if (editRolesTarget.Id == currentUserId)
+        var result = await OperatorAccounts.SetRolesAsync(editRolesTarget.Id, editRoles, editRolesShown);
+        if (!result.Succeeded)
         {
-            ToastService.ShowWarning("Another Admin must change your roles.");
+            ShowRefusal(result);
             return;
         }
 
-        var current = await UserManager.GetRolesAsync(editRolesTarget);
-        var toRemove = current.Except(editRoles).ToList();
-        var toAdd = editRoles.Except(current).ToList();
+        ToastService.ShowSuccess($"Roles updated for '{editRolesTarget.Email}'");
+        editRolesDialogHidden = true;
+        await LoadOperatorsAsync();
+    }
 
-        var result = IdentityResult.Success;
-        if (toRemove.Count > 0)
-            result = await UserManager.RemoveFromRolesAsync(editRolesTarget, toRemove);
-        if (result.Succeeded && toAdd.Count > 0)
-            result = await UserManager.AddToRolesAsync(editRolesTarget, toAdd);
+    private void ShowRefusal(IdentityResult result) =>
+        ToastService.ShowCopyableError(string.Join("; ", result.Errors.Select(e => e.Description)));
 
-        if (result.Succeeded)
-        {
-            // Rotate the security stamp so the operator's open sessions pick up the change.
-            await UserManager.UpdateSecurityStampAsync(editRolesTarget);
-            await RecordAsync(AuditActions.OperatorRolesChanged, editRolesTarget,
-                $"Granted: {(toAdd.Count > 0 ? string.Join(", ", toAdd) : "none")}; " +
-                $"removed: {(toRemove.Count > 0 ? string.Join(", ", toRemove) : "none")}.");
-            ToastService.ShowSuccess($"Roles updated for '{editRolesTarget.Email}'");
-            editRolesDialogHidden = true;
-            await LoadOperatorsAsync();
-        }
-        else
-        {
-            ToastService.ShowCopyableError(string.Join("; ", result.Errors.Select(e => e.Description)));
-        }
+    /// <summary>The operator as they are now, not as they were when the page loaded; null if since deleted.</summary>
+    private async Task<OperatorRow?> CurrentRowAsync(string userId)
+    {
+        await LoadOperatorsAsync();
+        return operators.FirstOrDefault(o => o.User.Id == userId);
     }
 
     private async Task RecordAsync(string action, SigyllUser user, string detail) =>
         await Audit.RecordAsync(await OperatorContext.GetCurrentAsync(), action,
             AuditTarget.Operator(user.Email ?? user.UserName ?? user.Id), detail);
 
-    private void ShowSetPasswordDialog(SigyllUser user)
+    private async Task ShowSetPasswordDialogAsync(string userId)
     {
-        setPasswordTarget = user;
+        if (await CurrentRowAsync(userId) is not { } row) return;
+
+        setPasswordTarget = row.User;
+        setPasswordRemovesKeyCustodian = userId != currentUserId && row.Roles.Contains(SigyllRoles.KeyCustodian);
         setPasswordValue = string.Empty;
         setPasswordDialogHidden = false;
     }
@@ -357,19 +358,16 @@
     {
         if (setPasswordTarget == null) return;
 
-        var token = await UserManager.GeneratePasswordResetTokenAsync(setPasswordTarget);
-        var result = await UserManager.ResetPasswordAsync(setPasswordTarget, token, setPasswordValue);
+        var result = await OperatorAccounts.SetPasswordAsync(setPasswordTarget.Id, setPasswordValue);
+        if (!result.Succeeded)
+        {
+            ShowRefusal(result);
+            return;
+        }
 
-        if (result.Succeeded)
-        {
-            await RecordAsync(AuditActions.OperatorPasswordSet, setPasswordTarget, "Set by an Admin.");
-            ToastService.ShowSuccess($"Password updated for '{setPasswordTarget.Email}'");
-            setPasswordDialogHidden = true;
-        }
-        else
-        {
-            ToastService.ShowCopyableError(string.Join("; ", result.Errors.Select(e => e.Description)));
-        }
+        ToastService.ShowSuccess($"Password updated for '{setPasswordTarget.Email}'");
+        setPasswordDialogHidden = true;
+        await LoadOperatorsAsync();
     }
 
     private async Task UnlockAsync(SigyllUser user)
@@ -380,15 +378,25 @@
     }
 
     /// <summary>For an operator who lost their authenticator or passkeys: they set up a new factor at next sign-in.</summary>
-    private async Task ResetSecondFactorAsync(SigyllUser user)
+    private async Task ResetSecondFactorAsync(string userId)
     {
+        if (await CurrentRowAsync(userId) is not { } row) return;
+
+        var email = row.User.Email;
         var confirmed = await DialogService.ShowConfirmationAsync(
-            $"Remove the authenticator app, recovery codes and passkeys of '{user.Email}'? They are signed out now and must set up a new second factor when they next sign in.",
+            $"Remove the authenticator app, recovery codes and passkeys of '{email}'? They are signed out now and must set up a new second factor when they next sign in." +
+            (row.Roles.Contains(SigyllRoles.KeyCustodian) ? " " + LosesKeyCustodian : ""),
             "Reset second factor", "Reset", "Cancel");
         if (confirmed.Cancelled) return;
 
-        await OperatorAccounts.ResetSecondFactorAsync(user);
-        ToastService.ShowSuccess($"Second factor reset for '{user.Email}'");
+        var result = await OperatorAccounts.ResetSecondFactorAsync(userId);
+        if (!result.Succeeded)
+        {
+            ShowRefusal(result);
+            return;
+        }
+
+        ToastService.ShowSuccess($"Second factor reset for '{email}'");
         await LoadOperatorsAsync();
     }
 

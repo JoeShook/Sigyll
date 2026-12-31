@@ -111,6 +111,24 @@ internal sealed class TestIdentity : IAsyncDisposable
         return user;
     }
 
+    /// <summary>An operator with these roles, put there directly as the first operator is, and who they are to a service.</summary>
+    public async Task<OperatorIdentity> CreateAdminAsync(string email, params string[] otherRoles)
+    {
+        var user = await CreateOperatorAsync(email);
+        using var request = Request();
+        await request.SeedRolesAsync();
+        (await request.Users.AddToRolesAsync((await request.Users.FindByIdAsync(user.Id))!, [SigyllRoles.Admin, .. otherRoles]))
+            .Succeeded.ShouldBeTrue();
+        return await ActorAsync(email);
+    }
+
+    /// <summary>The operator as they are when signed in now.</summary>
+    public async Task<OperatorIdentity> ActorAsync(string email)
+    {
+        using var request = Request();
+        return OperatorIdentity.FromPrincipal(await request.SignIn.CreateUserPrincipalAsync(await request.UserAsync(email)));
+    }
+
     public static UserPasskeyInfo Passkey() => new(
         credentialId: Guid.NewGuid().ToByteArray(),
         publicKey: [1, 2, 3],
@@ -162,7 +180,19 @@ internal sealed class TestRequest : IDisposable
     public HttpContext Http { get; }
     public UserManager<SigyllUser> Users => _scope.ServiceProvider.GetRequiredService<UserManager<SigyllUser>>();
     public SignInManager<SigyllUser> SignIn => _scope.ServiceProvider.GetRequiredService<SignInManager<SigyllUser>>();
+    public SigyllAuthDbContext Db => _scope.ServiceProvider.GetRequiredService<SigyllAuthDbContext>();
     public OperatorSignIn OperatorSignIn => _scope.ServiceProvider.GetRequiredService<OperatorSignIn>();
+
+    /// <summary>The roles, as the host adds them at start-up.</summary>
+    public async Task SeedRolesAsync()
+    {
+        var roles = _scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
+        foreach (var role in SigyllRoles.All)
+        {
+            if (!await roles.RoleExistsAsync(role))
+                (await roles.CreateAsync(new IdentityRole(role))).Succeeded.ShouldBeTrue();
+        }
+    }
 
     public async Task<SigyllUser> UserAsync(string email) => (await Users.FindByEmailAsync(email))!;
 

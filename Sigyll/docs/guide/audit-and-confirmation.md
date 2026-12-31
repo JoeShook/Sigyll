@@ -1,8 +1,9 @@
 # The audit trail and confirming it's you
 
 Sigyll records who did what in an append-only audit trail, and asks an operator to prove it is still them before a
-private key leaves or is destroyed. This page covers both. Operator accounts, roles, sign-in and session limits
-are described in [SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md#operator-authentication).
+private key leaves or is destroyed. This page covers both. Operator accounts and roles are in
+[Operators and roles](operators.md); sign-in and session limits are described in
+[SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md#operator-authentication).
 
 ## Audit trail
 

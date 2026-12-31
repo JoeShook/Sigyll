@@ -64,6 +64,7 @@ public class OperatorAccountServiceTests
     public async Task ResetSecondFactor_RemovesTheAuthenticatorAndPasskeys_AndEndsSessions()
     {
         await using var identity = new TestIdentity();
+        var admin = await identity.CreateAdminAsync("admin@sigyll.test");
         await identity.CreateOperatorAsync(Email, authenticator: true, passkeys: 2);
         string stamp, key;
         using (var request = identity.Request())
@@ -74,7 +75,7 @@ public class OperatorAccountServiceTests
         }
 
         using (var request = identity.Request())
-            await Service(request, Admin).ResetSecondFactorAsync(await request.UserAsync(Email));
+            (await Service(request, admin).ResetSecondFactorAsync((await request.UserAsync(Email)).Id)).Succeeded.ShouldBeTrue();
 
         using var check = identity.Request();
         var reset = await check.UserAsync(Email);
@@ -93,13 +94,14 @@ public class OperatorAccountServiceTests
     public async Task ResetSecondFactor_RevokesTheOldRecoveryCodes()
     {
         await using var identity = new TestIdentity();
+        var admin = await identity.CreateAdminAsync("admin@sigyll.test");
         await identity.CreateOperatorAsync(Email, authenticator: true);
         string oldCode;
         using (var request = identity.Request())
             oldCode = (await request.Users.GenerateNewTwoFactorRecoveryCodesAsync(await request.UserAsync(Email), 10))!.First();
 
         using (var request = identity.Request())
-            await Service(request, Admin).ResetSecondFactorAsync(await request.UserAsync(Email));
+            (await Service(request, admin).ResetSecondFactorAsync((await request.UserAsync(Email)).Id)).Succeeded.ShouldBeTrue();
 
         // The operator sets up a new authenticator app; setup only issues new codes when none are left.
         using var check = identity.Request();
@@ -124,7 +126,7 @@ public class OperatorAccountServiceTests
             var service = Service(request, CaOperator);
             var user = await request.UserAsync(Email);
             await Should.ThrowAsync<OperatorAccessDeniedException>(() => service.UnlockAsync(user));
-            await Should.ThrowAsync<OperatorAccessDeniedException>(() => service.ResetSecondFactorAsync(user));
+            await Should.ThrowAsync<OperatorAccessDeniedException>(() => service.ResetSecondFactorAsync(user.Id));
         }
 
         using var check = identity.Request();
@@ -138,7 +140,7 @@ public class OperatorAccountServiceTests
     {
         var context = new OperatorContext();
         context.RunAs(actor);
-        return new OperatorAccountService(request.Users, new AuditTrail(new AuditDbFactory(_auditDb), context), context);
+        return new OperatorAccountService(request.Users, request.Db, new AuditTrail(new AuditDbFactory(_auditDb), context), context);
     }
 
     private async Task<List<Sigyll.Common.Data.Entities.AuditEvent>> AuditEventsAsync()
