@@ -301,6 +301,10 @@ Every push and pull request runs ([`.github/workflows`](../../.github/workflows)
 | Licences | Fails on a package without a permissive licence, and writes `THIRD-PARTY-NOTICES.txt` (each shipped package's licence, copyright and notice files) from what the applications publish; fails if a licence text can't be found. The image must contain it |
 | SQL style | Every schema migration follows the Flyway style rules |
 
+A release needs a person as well as a tag: the job that publishes runs in the GitHub environment `release`, which must
+have a required reviewer, and pushes the very image the checks and the scan passed, attested by its digest
+(`release.yml`; [Making a release](../../README.md#making-a-release)).
+
 Every GitHub Action is pinned to a commit, workflow tokens are read-only except where CodeQL uploads results, and
 Dependabot proposes
 updates to NuGet packages, the Actions and the container base images every week.

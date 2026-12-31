@@ -238,6 +238,20 @@ gh attestation verify oci://ghcr.io/joeshook/sigyll:<tag> --repo JoeShook/Sigyll
 gh attestation verify Sigyll.cdx.json --repo JoeShook/Sigyll
 ```
 
+## Making a release
+
+Pushing a `v*` tag starts [`release.yml`](.github/workflows/release.yml), and a tag alone publishes nothing:
+
+1. The image is built once, checked and scanned, and the BOMs and notices are written. These jobs can't publish.
+2. The **Publish** job waits for a reviewer of the GitHub environment named `release`. Look at the run, then approve or
+   reject it there. A run nobody approves within 30 days fails.
+3. Once approved, the image that passed is pushed (compared by SHA-256, never rebuilt), attested by its digest, and the
+   GitHub release is made.
+
+**Set up once, by the repository's owner:** in *Settings > Environments*, add an environment named `release`, add at
+least one *required reviewer*, and under *Deployment branches and tags* allow only tags matching `v*`. Until it has a
+reviewer, every release run stops at its first job.
+
 ## License
 
 See [LICENSE](LICENSE).
