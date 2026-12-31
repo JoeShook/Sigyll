@@ -30,7 +30,7 @@ public class OrganizationTrustDomainUpgradeTests(PortalApp app)
     public async Task EachNameInAnOrganizationsOldList_BecomesARow_ThatThenGetsItsId()
     {
         // A database of its own beside the shared one, which has every upgrade already.
-        var shared = app.Factory.Services.GetRequiredService<IConfiguration>().GetConnectionString("PortalDb")!;
+        var shared = app.OwnerConnectionString;
         var name = $"upgrade_{Guid.NewGuid():N}";
         await FlywaySchema.ExecuteAsync(shared, $"CREATE DATABASE {name}");
         var before = new NpgsqlConnectionStringBuilder(shared) { Database = name, Pooling = false }.ConnectionString;

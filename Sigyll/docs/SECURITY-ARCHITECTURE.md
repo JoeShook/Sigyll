@@ -244,9 +244,19 @@ Vault writes, request lifecycle, trust-domain deletion, and operator creation, r
 deletion. Each record holds the actor, whether it was a person or a scheduled job, the target (type, id, name,
 subject, thumbprint, trust domain) and a detail line.
 
-The table is **append-only in the database**, not just in the application: a trigger stamps the time from the
-database clock and rejects every UPDATE, DELETE and TRUNCATE, and where the deployment has a separate write role,
-that role has those privileges revoked (`dist/AlloyDB/sigil/sigil/tables/V8__audit_trail.sql`). The table has no foreign keys, so records outlive the certificates they describe. Auditors
+The table is **append-only in the database**, not just in the application: the database numbers each row, a trigger
+stamps the time from the database clock and rejects every UPDATE, DELETE and TRUNCATE, and the application's write
+role has those privileges revoked (`V8__audit_trail.sql` and `V42__audit_trail_identity.sql` in
+`dist/AlloyDB/sigil/sigil/tables`; `V3` and `V27` for the portal's own trail).
+
+The table's owner, or a superuser, could disable those triggers. So the schema belongs to the role that runs the
+migrations, and the CA and the portal sign in as roles that own nothing. Each checks its role when it starts
+(`Sigyll.ServiceDefaults/AuditTrailOwnership.cs`) and, outside Development, refuses to run as a superuser or as an
+owner of the audit table, its schema or its trigger function. What this does not cover is a database administrator:
+whoever holds the owner's or a superuser's account can change the record, and access to those is the deployment's to
+control.
+
+The table has no foreign keys, so records outlive the certificates they describe. Auditors
 read them on the Audit Trail page, filtered by action, actor or certificate.
 
 ## Certificate lifecycle integrity
@@ -368,6 +378,10 @@ Every push and pull request runs ([`.github/workflows`](../../.github/workflows)
 | SBOM | A CycloneDX software bill of materials for each deployable application |
 | Licences | Fails on a package without a permissive licence, and writes `THIRD-PARTY-NOTICES.txt` (each shipped package's licence, copyright and notice files) from what the applications publish; fails if a licence text can't be found. The image must contain it |
 | SQL style | Every schema migration follows the Flyway style rules |
+
+A release needs a person as well as a tag: the job that publishes runs in the GitHub environment `release`, which must
+have a required reviewer, and pushes the very image the checks and the scan passed, attested by its digest
+(`release.yml`; [Making a release](../../README.md#making-a-release)).
 
 Every GitHub Action is pinned to a commit, workflow tokens are read-only except where CodeQL uploads results, and
 Dependabot proposes

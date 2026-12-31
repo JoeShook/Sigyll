@@ -238,6 +238,9 @@ if (app.Services.GetRequiredService<Sigyll.Portal.Services.CaCall.CaCallSigner>(
 // Seed data. The schema is Flyway's (dist/AlloyDB/portal), applied before the portal starts.
 using (var scope = app.Services.CreateScope())
 {
+    // Before anything is written: the role the portal signs in as must not be able to undo the audit trail.
+    await AuditTrailOwnership.EnforceAsync(scope.ServiceProvider.GetRequiredService<PortalDbContext>().Database.GetDbConnection(),
+        "portal", app.Environment.IsDevelopment(), app.Logger);
 
     // Seed roles and, in Development, demo accounts. Requesters only need to be authenticated (no role);
     // RA/PortalAdmin gate the RA queue. Passkeys can be enrolled after first sign-in under Account → Manage.

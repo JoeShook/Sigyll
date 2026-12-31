@@ -37,9 +37,9 @@ public static class VaultResourceBuilderExtensions
     /// <param name="builder">The Aspire app host builder.</param>
     /// <param name="name">Resource name.</param>
     /// <param name="rootToken">
-    /// Well-known root token Sigyll uses to authenticate.
-    /// In dev mode this is Vault's actual root token.
-    /// In persistent mode this is created as an alias of Vault's randomly-generated root token after init.
+    /// In dev mode, Vault's root token.
+    /// In persistent mode, the fixed token earlier versions made beside the random one Vault generates: it is no
+    /// longer made or used, and is revoked where one is left.
     /// </param>
     /// <param name="port">Optional host port override; defaults to 8200.</param>
     /// <param name="persistent">
@@ -59,6 +59,7 @@ public static class VaultResourceBuilderExtensions
         var resource = new VaultResource(name)
         {
             RootToken = rootToken,
+            FormerRootTokenAlias = rootToken,
             IsPersistent = persistent,
             HostInitStatePath = persistent ? VaultInitStateStore.GetDefaultPath(name) : null
         };
@@ -121,7 +122,7 @@ public static class VaultResourceBuilderExtensions
     /// Mounts the Transit secrets engine, with any signing keys to create up front (an application that makes
     /// its own keys needs none).
     /// In dev mode, keys are recreated on every Vault start (Vault dev mode is in-memory).
-    /// In persistent mode, also runs init + unseal + well-known root token alias before
+    /// In persistent mode, also runs init + unseal before
     /// configuring Transit so the engine + keys are always available after a restart.
     /// </summary>
     public static IResourceBuilder<VaultResource> WithTransitEngine(
@@ -203,8 +204,8 @@ public static class VaultResourceBuilderExtensions
                 logger.LogInformation(
                     "Vault '{Name}' is reachable — ensuring init + unseal (persistent mode)",
                     vault.Name);
-                await VaultServerConfigurator.EnsureVaultUsableAsync(
-                    vaultAddress, vault.HostInitStatePath, vault.RootToken, logger, ct);
+                vault.RootToken = await VaultServerConfigurator.EnsureVaultUsableAsync(
+                    vaultAddress, vault.HostInitStatePath, vault.FormerRootTokenAlias, logger, ct);
             }
 
             if (vault.TransitEnabled)

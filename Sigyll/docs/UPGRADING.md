@@ -9,6 +9,42 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.87.5
+
+- **Sigyll and the portal must sign in to PostgreSQL as a role that does not own their tables.** Outside Development
+  neither starts as the owner of the audit trail's table, schema or trigger function, or as a superuser; the log
+  names the role and why. In Development it is a warning. Why, and which role is which:
+  [The app's database role](../../dist/AlloyDB/README.md#the-apps-database-role)
+- **Where the migrations already run under an account of their own**, and each app's account is in `role_sigil_write`
+  or `role_portal_write`, there is nothing to do but deploy. To check before deploying, connect as the app's account:
+  this must answer `f`, `f`, `f`
+
+  ```sql
+  SELECT rolsuper, pg_has_role(session_user, c.relowner, 'MEMBER'), pg_has_role(session_user, n.nspowner, 'MEMBER')
+  FROM pg_roles, pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE rolname = session_user AND n.nspname = 'sigil' AND c.relname = 'AuditEvents';   -- 'portal' for the portal
+  ```
+
+- **Where one role runs both Flyway and the apps**, as the standalone instructions had it (`sigil`), hand the tables
+  over before starting the new version. In this order, in the `sigil` database and then in `portal`:
+  1. Stop the CA and the portal
+  2. As a superuser, connected to that database, give what the role owns to the role that will run Flyway from now
+     on (here `postgres`): `REASSIGN OWNED BY sigil TO postgres;`
+  3. As that role, grant the app's role what it needs. Its password stays as it is:
+     `psql -h localhost -U postgres -d sigil -v ON_ERROR_STOP=1 -c "SET sigyll.app_role = 'sigil'" -f dist/AlloyDB/app_role.sql`
+  4. Run Flyway as that role (`-user=postgres`), never again as `sigil`
+  5. Start the CA and the portal, each with its own connection string, which still signs in as `sigil`. If that role
+     still has the default password of earlier releases, change it first, as [1.87.4](#1874) says
+- The database change of each (`V42` for the CA, `V27` for the portal) makes the database number the audit trail's
+  rows, so an `INSERT` that names an `Id` is refused. The CA and the portal can be upgraded in either order
+- **Under the AppHost** nothing is needed: on the next start it makes the roles `sigyll_app` and `sigyll_portal_app`,
+  with passwords Aspire makes and keeps in the AppHost's user secrets, and leaves the PostgreSQL container as it is
+- **The AppHost's Vault no longer has the root token `root-token`.** The next start revokes it; the container, its
+  data and its init file are reused as they are. To sign in to that Vault yourself, use the `rootToken` in
+  `%LOCALAPPDATA%\Sigyll\vault-vault-init.json`
+  ([The Vault the AppHost runs](guide/signing-keys.md#the-vault-the-apphost-runs)). An AppHost of an earlier version
+  running at the same time against the same Vault has to be restarted, and makes the old token again
+
 ## 1.87.4
 
 - The CA and the portal can be upgraded in either order; the database does not change. Before starting the new

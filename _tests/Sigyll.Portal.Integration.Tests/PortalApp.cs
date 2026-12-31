@@ -51,12 +51,13 @@ public sealed class PortalApp : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await _postgres.StartAsync();
+        var appDatabase = await FlywaySchema.CreateAppRoleAsync(_postgres.GetConnectionString(), "portal");
         await FlywaySchema.ApplyAsync(_postgres.GetConnectionString(), "portal");
 
         // Program reads its configuration while registering services, so the settings go in as environment
         // variables, as a deployment's would.
         Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Production");
-        Environment.SetEnvironmentVariable("ConnectionStrings__PortalDb", _postgres.GetConnectionString());
+        Environment.SetEnvironmentVariable("ConnectionStrings__PortalDb", appDatabase);
         Environment.SetEnvironmentVariable("KeyProtection__MasterKey", MasterKey);
         Environment.SetEnvironmentVariable("Portal__PublicUrl", "https://localhost");
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", BootstrapAdmin);
@@ -137,6 +138,9 @@ public sealed class PortalApp : IAsyncLifetime
         using var scope = _factory.Services.CreateScope();
         return await scope.ServiceProvider.GetRequiredService<UserManager<PortalUser>>().FindByEmailAsync(email);
     }
+
+    /// <summary>The database as the role that owns the schema, as Flyway sees it; the app signs in as another role.</summary>
+    public string OwnerConnectionString => _postgres.GetConnectionString();
 
     /// <summary>Runs SQL against the database directly, as someone with database access could.</summary>
     public Task ExecuteSqlAsync(string sql) => FlywaySchema.ExecuteAsync(_postgres.GetConnectionString(), sql);
