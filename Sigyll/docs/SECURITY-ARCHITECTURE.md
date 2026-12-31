@@ -163,7 +163,30 @@ accounts.
   Every session is checked against its account once a minute (`Auth:Session:AccountCheckInterval`), so these, a
   changed password and a removed account take effect within that long on every request, downloads included.
 
+- **An app is signed in only when the operator allows it.** Sigyll's status app signs in through the browser and
+  gets a token that reads the status report and nothing else. An app on a device has no way to prove which program
+  it is, so `/Account/AllowApp` shows the receiver's address and asks, every time: the answer is not remembered,
+  since what would be stored names the client and not the receiver. The answer needs the page's anti-forgery token,
+  and the page's content security policy lets its form end at that one receiver (`AppSignIn.cs`).
+
 Download endpoints that return private keys require the KeyCustodian policy.
+
+## Portal accounts
+
+The portal takes registrations from anyone when it signs people in itself, so an account is not trusted until its
+email address is proven (`EmailProof.cs`):
+
+- An account with an unconfirmed address can't sign in with a password, a passkey or a provider, so it can't add
+  anything to itself either, and it can't be given a staff role (`StaffService.cs`).
+- Registering sets no password. Whatever credentials an unconfirmed account holds are removed before the address is
+  marked confirmed; the owner of the address then sets a password through the password-reset page and token. Nothing
+  makes a confirmed address unconfirmed, so "unconfirmed" also means "has never signed in" and no separate record
+  is kept.
+- An account that came from a provider that does not vouch for the address is confirmed only when the browser that
+  opens the link has just signed in at that provider as the same person.
+- A changed address needs both the link mailed to it and a session of the account that asked.
+- A password reset removes a requester's passkeys. Staff keep theirs: a passkey is their second factor, and removing
+  it would let whoever reads their mail set up a new one.
 
 ## Audit trail
 

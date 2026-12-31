@@ -9,6 +9,20 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.87.3
+
+- The CA and the portal can be upgraded in either order; the database does not change
+- **Registering on the portal asks for an email address only.** The person chooses a password after following the
+  mailed link. An account registered before and not confirmed yet loses its password when it is confirmed, and its
+  owner chooses a new one
+- Accounts confirmed before keep what they have. Someone who doubts theirs resets the password, which now removes a
+  requester's passkeys too; staff keep theirs and are shown them
+- A staff role can no longer be given to an account whose address is not confirmed. A role given to one before stays:
+  look through the Staff page
+- The link that confirms a changed address works only in a browser signed in to the account that asked for it
+- **The status app's sign-in asks the operator first**, each time the app is signed in. An app signed in already
+  stays signed in. The app itself needs no new version
+
 ## 1.86.1
 
 - The CA and the portal can be upgraded in either order. Each has one database change, a new column on its accounts
