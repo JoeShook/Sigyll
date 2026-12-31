@@ -191,7 +191,7 @@ public class ExchangePurposeServiceTests
         var (service, _) = Create();
         var found = await service.FindIssuedCarryingAsync(orgId, "T-TRTMNT");
 
-        found.Select(r => r.Id).ShouldBe([inTefca.Id, unlisted.Id]);
+        found.Select(c => c.Request!.Id).ShouldBe([inTefca.Id, unlisted.Id]);
     }
 
     [Fact]

@@ -435,6 +435,7 @@ public class ApiRecipeService(
             var record = new ApiCertificate
             {
                 ApiClientId = client.Id,
+                OrganizationId = client.OrganizationId,
                 TrustDomainId = run.TrustDomainId,
                 TrustDomainName = run.TrustDomainName,
                 Requester = run.Requester,

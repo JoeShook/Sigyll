@@ -228,6 +228,8 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
             await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(["other.example.org"])),
             await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(names, moreNames: san => san.AddEmailAddress("a@example.org"))),
             await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(names, moreNames: san => san.AddIpAddress(IPAddress.Loopback))),
+            // So no ACME certificate carries an exchange purpose, and withdrawing one has none to find.
+            await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(names, moreNames: san => san.AddUri(new Uri("https://fhir.example.org/T-TRTMNT")))),
             await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(names, "CN=csr.example.org, O=Somebody Else")),
             await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(names, "CN=unrelated.example.org")),
             await client.FinalizeAsync(finalizeUrl, TestAcmeClient.Csr(names, key: (ECDsa)client.Key)),

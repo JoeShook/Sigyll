@@ -48,6 +48,18 @@ Exchange purposes belong to the TEFCA framework a trust domain can adopt
   from TEFCA's list, less the ones the organization already has, and the service refuses any other. The CA
   issues for no other code, so such an authorization could never be used. A code recorded before can still be
   withdrawn
+- **Withdrawing a purpose finds every certificate of the organization that carries it**, whichever way it was asked
+  for: a person's request on the web pages, an order or renewal by an app, or a recipe an app ran. The page says how
+  many there are by each route and lists them, and **Revoke** revokes them all with reason `privilegeWithdrawn`,
+  then says how many were revoked by each route. ACME certificates are not among them: their names are DNS names,
+  and an exchange purpose is carried by a URI name. A recipe's `untrusted` certificate is left out, as no CA can
+  revoke it
+- Withdrawing alone revokes nothing: it stops new certificates. Neither the people nor the apps whose certificates
+  are revoked are notified by the portal
+- An app's certificate counts for the organization the app acted for when it asked for it. Where the portal has no
+  record of that (some from before 1.87.5), it counts for the one the app acts for now
+- The CA checks every certificate again and leaves out one it has on record for another organization. The page and
+  the audit trail (`certificate.bulk-revoked`) say which were left out and why
 - Which organization an app acts for is set on the API Clients page: see
   [API clients](portal-api-clients.md#the-organization-an-app-acts-for)
 

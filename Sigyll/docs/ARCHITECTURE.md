@@ -206,6 +206,10 @@ The classes and tables are drawn in [Object model](#object-model-the-gate-framew
   portal neither fails nor guesses at its rules, and the CA applies them. The portal's Exchange Purposes page, its
   menu item, and the exchange purposes shown on organizations and apps appear only while a trust domain in the
   catalogue follows TEFCA; what was recorded stays stored either way.
+- **A withdrawn purpose is looked for on every route that can carry one.** `ExchangePurposeService` reads
+  `CertificateRequests` and `ApiCertificates` (orders, renewals and recipe runs; `OrganizationId` there is the
+  organization the app acted for when it asked). An ACME order has DNS names only. A new route that issues
+  certificates with URI names has to be added to `FindIssuedCarryingAsync` and `CertificateRoute`.
 - **Every rule is tested on every route.** `IssuanceRuleByRouteTests` crosses `IssuanceGate.AllRules` with
   `IssuanceRoute` and sends an order that breaks the rule through the services that issue. A new rule or route
   fails there until it says how an order breaks it, or why the rule cannot apply.

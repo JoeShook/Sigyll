@@ -19,6 +19,12 @@ What changed for apps that call the portal's API is in the API's own
   organization is given (`org_...`), and an exchange purpose withdrawn from one organization no longer revokes a
   certificate the CA has on record for another. Certificates issued before both apps are upgraded have none on
   record: they are revoked on the portal's word, as before, and the answer and both audit trails say which they were
+- **Revoking for a withdrawn exchange purpose now covers the certificates of the organization's apps**, by order,
+  renewal and recipe; before, it covered only what people had asked for on the web pages. **After upgrading, look at
+  the purposes withdrawn before**: enter each code again under "Revoke certificates carrying" on the Exchange
+  Purposes page and revoke what is found
+- The portal's script fills in which organization each app's certificate is for from the audit trail. Where that does
+  not say, the certificate counts for the organization its app acts for now
 - **An ACME client gets a fixed sentence and an ACME error type for each kind of refusal**, no longer the CA's own
   words; those are in the portal's audit trail as `acme.certificate-refused`. Until the CA is upgraded too, every
   order it refuses is `serverInternal` to the client. Orders refused before the upgrade keep the error they have. See

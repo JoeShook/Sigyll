@@ -18,7 +18,8 @@ using Sigyll.Tests;
 namespace Sigyll.Portal.Integration.Tests;
 
 /// <summary>
-/// The upgrade that gives each organization the id the CA knows it by, over a database as it was before.
+/// The upgrade that gives each organization the id the CA knows it by and each app's certificate the organization it
+/// is for, over a database as it was before.
 /// </summary>
 [Collection(PortalAppCollection.Name)]
 public class OrganizationIdsUpgradeTests(PortalApp app)
@@ -48,6 +49,57 @@ public class OrganizationIdsUpgradeTests(PortalApp app)
                 db.ChangeTracker.Clear();
                 clinic = await db.Organizations.SingleAsync(o => o.Id == clinic.Id);
                 (clinic.Name, clinic.PublicId).ShouldBe(("Clinic, renamed", id));
+            });
+    }
+
+    /// <summary>
+    /// An app's certificate from before is of the organization its app acted for then, which only the audit trail
+    /// knows. An app or an organization can be called anything, also what the audit trail says of another.
+    /// </summary>
+    [Fact]
+    public async Task AnAppsCertificateFromBefore_IsOfTheOrganizationTheAuditTrailSays()
+    {
+        static string Actor(string clientId, string name) => $"API client {clientId} (''{name}'')";
+        static string Changed(string detail) =>
+            $"""INSERT INTO portal."AuditEvents" ("OccurredAt", "Actor", "Action", "Succeeded", "Detail") VALUES (now(), 'ra', 'api-client.organization-changed', TRUE, '{detail}');""";
+        static string ActsFor(string who, string organization, int id) =>
+            Changed($"{who} now acts for organization ''{organization}'' (#{id}) and is authorized for its exchange purposes.");
+        static string Ordered(string clientId, string serial, string at = "clock_timestamp()") =>
+            $"""
+             INSERT INTO portal."ApiCertificates" ("ApiClientId", "TrustDomainName", "ProfileName", "ServerMadeKey", "SubjectAltNames", "Status", "SerialNumber", "CreatedAt")
+                 SELECT "Id", 'td', 'p', TRUE, '[]', 1, '{serial}', {at} FROM portal."ApiClients" WHERE "ClientId" = '{clientId}';
+             """;
+        const string tricky = "x'') now acts for organization ''Clinic'' (#1) and is authorized for its exchange purposes.";
+        await WithUpgradedAsync(
+            $"""
+            INSERT INTO portal."AspNetUsers" ("Id", "ProofingStatus", "EmailConfirmed", "PhoneNumberConfirmed", "TwoFactorEnabled", "LockoutEnabled", "AccessFailedCount")
+                VALUES ('owner', 0, TRUE, FALSE, FALSE, FALSE, 0);
+            INSERT INTO portal."Organizations" ("Id", "Name", "Enabled", "CreatedAt") OVERRIDING SYSTEM VALUE VALUES
+                (1, 'Clinic', TRUE, now()), (2, 'Hospital', TRUE, now());
+            INSERT INTO portal."ApiClients" ("ClientId", "Name", "OwnerUserId", "Status", "CreatedAt", "UpdatedAt") VALUES
+                ('api-one', 'One', 'owner', 1, now(), now()), ('api-one_2', '{tricky}', 'owner', 1, now(), now());
+            {Ordered("api-one", "BEFORE", "'2026-01-02T03:04:05Z'")}
+            {ActsFor(Actor("api-one", "One"), "Clinic", 1)}
+            {Ordered("api-one", "FIRST")}
+            {ActsFor(Actor("api-one", "One"), "Hospital", 2)}
+            {Ordered("api-one", "SECOND")}
+            {Changed($"{Actor("api-one", "One")} no longer acts for an organization and is authorized for no exchange purpose.")}
+            {Ordered("api-one", "NONE")}
+            {ActsFor(Actor("api-one", "One"), "Deleted since", 7)}
+            {Ordered("api-one", "GONE")}
+            {ActsFor(Actor("api-one_2", tricky), "Hospital", 2)}
+            {Ordered("api-one_2", "TRICKY")}
+            """,
+            async (db, _) =>
+            {
+                var of = await db.ApiCertificates.AsNoTracking().ToDictionaryAsync(c => c.SerialNumber!, c => c.OrganizationId);
+                of.ShouldBe(new Dictionary<string, int?>
+                {
+                    ["BEFORE"] = null, ["FIRST"] = 1, ["SECOND"] = 2, ["NONE"] = null, ["GONE"] = null, ["TRICKY"] = 2,
+                }, ignoreOrder: true);
+
+                await db.Organizations.Where(o => o.Id == 1).ExecuteDeleteAsync();
+                (await db.ApiCertificates.AsNoTracking().SingleAsync(c => c.SerialNumber == "FIRST")).OrganizationId.ShouldBeNull();
             });
     }
 

@@ -195,6 +195,11 @@ The CA revokes the certificate and publishes a new CRL. The answer is `200 OK` w
 
 A certificate with `"revocable": false` cannot be revoked: `409` `not-revocable`.
 
+The portal's staff can revoke an app's certificate too: one of them, or, when an exchange purpose is withdrawn from
+the organization the app acts for, every certificate of that organization that carries it. The app is not notified.
+Such a certificate reads `"status": "revoked"`, for a withdrawn purpose with
+`"revocationReason": "privilegeWithdrawn"`, and is on its CA's CRL.
+
 ## Renew a certificate
 
 `POST /api/v1/certificates/{serialNumber}/renew`

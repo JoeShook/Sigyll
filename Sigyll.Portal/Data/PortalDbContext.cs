@@ -345,6 +345,8 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
             e.Property(c => c.RequestHash).HasMaxLength(64);
             e.Property(c => c.RevokedBy).HasMaxLength(256);
             e.HasOne(c => c.ApiClient).WithMany().HasForeignKey(c => c.ApiClientId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Organization>().WithMany().HasForeignKey(c => c.OrganizationId).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(c => c.OrganizationId);
         });
 
         builder.Entity<AcmeNonce>(e =>

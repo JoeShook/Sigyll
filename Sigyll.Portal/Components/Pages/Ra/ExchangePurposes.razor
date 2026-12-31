@@ -116,16 +116,24 @@ else
 
                 @if (_found.TryGetValue(org.Id, out var found))
                 {
-                    @if (found.Requests.Count == 0)
+                    @if (found.Certificates.Count == 0)
                     {
                         <p style="opacity: .8;">No issued certificates of @org.Name carry @found.Code.</p>
                     }
                     else
                     {
+                        <p data-testid="carrying-by-route">@found.Certificates.Count issued certificate(s) carry @found.Code: @OrganizationCertificate.CountByRoute(found.Certificates).</p>
                         <ul>
-                            @foreach (var r in found.Requests)
+                            @foreach (var c in found.Certificates)
                             {
-                                <li><a href="@($"requests/{r.Id}")">#@r.Id</a> @RequestWording.Subject(r.SubjectDn), serial <code>@r.SerialNumber</code></li>
+                                @if (c.Request is { } r)
+                                {
+                                    <li><a href="@($"requests/{r.Id}")">Request #@r.Id</a> @RequestWording.Subject(r.SubjectDn), serial <code>@c.SerialNumber</code></li>
+                                }
+                                else if (c.ApiCertificate is { } a)
+                                {
+                                    <li><a href="ra/api-certificates">@(c.Route == CertificateRoute.Recipe ? "Recipe" : "API app") #@a.Id</a>, app @a.ApiClient.Name (<code>@a.ApiClient.ClientId</code>), @RequestWording.Subject(a.Subject), serial <code>@c.SerialNumber</code></li>
+                                }
                             }
                         </ul>
                         @if (AuthorizedCodes(org).Contains(found.Code))
@@ -133,7 +141,7 @@ else
                             <p style="color: #ff9800;">@org.Name is still authorized for @found.Code; withdraw it first unless these certificates must go regardless.</p>
                         }
                         <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy"
-                                      OnClick="@(() => Revoke(org.Id, found.Code))">Revoke @found.Requests.Count certificate(s)</FluentButton>
+                                      OnClick="@(() => Revoke(org.Id, found.Code))">Revoke @found.Certificates.Count certificate(s)</FluentButton>
                     }
                 }
             </FluentCard>
@@ -147,7 +155,7 @@ else
     private List<Organization>? _orgs;
     private readonly Dictionary<int, string> _newCode = new();
     private readonly Dictionary<int, string> _revokeCode = new();
-    private readonly Dictionary<int, (string Code, List<CertificateRequest> Requests)> _found = new();
+    private readonly Dictionary<int, (string Code, List<OrganizationCertificate> Certificates)> _found = new();
     private bool _busy;
     private string? _message;
 
@@ -212,7 +220,7 @@ else
             await ExchangePurposeService.WithdrawAsync(orgId, code, await Actor());
             _revokeCode[orgId] = code;
             _found[orgId] = (code, await ExchangePurposeService.FindIssuedCarryingAsync(orgId, code));
-            _message = $"Withdrew {code}. {_found[orgId].Requests.Count} issued certificate(s) carry it; revoke them below.";
+            _message = $"Withdrew {code}. {_found[orgId].Certificates.Count} issued certificate(s) carry it; revoke them below.";
         });
     }
 
@@ -240,7 +248,7 @@ else
             _found.Remove(orgId);
             _message = !outcome.Success
                 ? $"Revocation failed: {outcome.Error}"
-                : $"Revoked {outcome.Revoked.Count} certificate(s) carrying {code}. {outcome.DescribeWithoutOrganization()}" +
+                : $"Revoked {outcome.Revoked.Count} certificate(s) carrying {code}{(outcome.ByRoute == "" ? "" : $" ({outcome.ByRoute})")}. {outcome.DescribeWithoutOrganization()}" +
                   (outcome.Skipped.Count > 0 ? $" Skipped {outcome.Skipped.Count}: {string.Join("; ", outcome.Skipped.Select(s => $"{s.Key} ({s.Value})"))}." : "") +
                   (outcome.CrlErrors.Count > 0 ? $" CRL problems: {string.Join("; ", outcome.CrlErrors)}." : " New CRLs published.");
         });

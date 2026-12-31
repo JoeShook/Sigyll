@@ -288,6 +288,7 @@ public class ApiIssuanceService(
         var record = new ApiCertificate
         {
             ApiClientId = client.Id,
+            OrganizationId = client.OrganizationId,
             TrustDomainId = trustDomain.Id,
             ProfileId = profile.Id,
             TrustDomainName = trustDomain.Name,

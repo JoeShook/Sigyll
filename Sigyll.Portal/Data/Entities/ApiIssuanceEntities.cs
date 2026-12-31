@@ -69,6 +69,13 @@ public class ApiCertificate
     public ApiClient ApiClient { get; set; } = null!;
 
     /// <summary>
+    /// The organization the client acted for when it asked, whatever it acts for now: an exchange purpose withdrawn
+    /// from it revokes this certificate too. Null when it acted for none, and on a record from before this was kept
+    /// for which the audit trail does not say.
+    /// </summary>
+    public int? OrganizationId { get; set; }
+
+    /// <summary>
     /// The trust domain and the profile asked for, by the CA's ids for them. Null only on a record from before ids
     /// whose trust domain or profile the CA no longer has.
     /// </summary>

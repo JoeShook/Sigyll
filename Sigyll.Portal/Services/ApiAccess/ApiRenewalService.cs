@@ -157,6 +157,7 @@ public class ApiRenewalService(
         var record = new ApiCertificate
         {
             ApiClientId = client.Id,
+            OrganizationId = client.OrganizationId,
             TrustDomainId = old.TrustDomainId,
             ProfileId = entry?.ProfileId ?? profile?.Id ?? old.ProfileId,
             TrustDomainName = trustDomain?.Name ?? old.TrustDomainName,
