@@ -129,7 +129,7 @@ A trust domain can require HSM-held CA keys (an Admin setting, audited). New roo
 an HSM key, checked against the signing provider's configuration before the key is made and against the key service's
 answer after; CAs whose keys are held elsewhere can't issue or re-sign, though they still sign CRLs so existing
 certificates keep a revocation status.
-| **Local (PKCS #12 in the database)** | Each key's password is wrapped with a 256-bit master key (AES-GCM envelope encryption). The master key is read at startup from Vault KV through an AppRole with a read-only policy; it is never stored in the database or in configuration |
+| **Local (PKCS #12 in the database)** | Each key's password is wrapped with a 256-bit master key (AES-GCM envelope encryption). The master key is read at startup from Vault KV through an AppRole with a read-only policy or, without Vault, from the deployment's secret store (`KeyProtection:MasterKey`); it is never stored in the database or in a settings file. Outside Development the CA does not start without one |
 
 Keys signed remotely can't be exported at all. Exporting a local private key requires the KeyCustodian role, and
 the export is written to the audit trail *before* the key is released: if the audit record can't be stored, the
@@ -138,8 +138,9 @@ key isn't returned.
 The keys that protect sign-in cookies and anti-forgery tokens are not CA keys, but they decide who is signed in.
 Both the CA and the portal keep them in their own database (`DataProtectionKeys`), so a restart or a second
 instance reads the same keys and nobody is signed out. They are encrypted with the master key (AES-256-GCM); the
-portal takes its own in `KeyProtection:MasterKey`. Without a master key they are stored as they are, and the app
-says so at start-up.
+portal takes its own in `KeyProtection:MasterKey`, and encrypts its own signing keys (for its calls to the CA and to
+a sign-in provider) with the keys it protects. Outside Development neither app starts without a master key. In
+Development they start, store these keys as they are and say so in the log.
 
 ## Database sign-in
 

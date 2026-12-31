@@ -39,4 +39,33 @@ public class StartupSettingsTests
         exitCode.ShouldNotBe(0);
         log.ShouldContain("ConnectionStrings:SigyllDb has no password");
     }
+
+    [Fact]
+    public async Task OutsideDevelopment_WithNoMasterKey_SigyllStops_AndSaysWhatToSet()
+    {
+        var (exitCode, log) = await AppProcess.RunToEndAsync(App, "Production", ("ConnectionStrings__SigyllDb", AppProcess.NoDatabase));
+
+        exitCode.ShouldNotBe(0);
+        log.ShouldContain("No master key is configured, so the passwords of private keys and the keys behind sign-in cookies would be stored in plain text.");
+        log.ShouldContain("KeyProtection__MasterKey");
+    }
+
+    [Fact]
+    public async Task InDevelopment_WithNoMasterKey_SigyllOnlyWarns()
+    {
+        var (_, log) = await AppProcess.RunToEndAsync(App, "Development", ("ConnectionStrings__SigyllDb", AppProcess.NoDatabase));
+
+        log.ShouldContain("No master key is configured, so the passwords of private keys and the keys behind sign-in cookies are stored in plain text");
+        log.ShouldNotContain("would be stored in plain text");
+    }
+
+    [Fact]
+    public async Task OutsideDevelopment_WithAMasterKey_SigyllGoesOnToItsDatabase()
+    {
+        var (_, log) = await AppProcess.RunToEndAsync(App, "Production", ("ConnectionStrings__SigyllDb", AppProcess.NoDatabase),
+            ("KeyProtection__MasterKey", Convert.ToBase64String(new byte[32])));
+
+        log.ShouldNotContain("No master key is configured");
+        log.ShouldContain("127.0.0.1:1");
+    }
 }

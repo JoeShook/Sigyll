@@ -39,4 +39,33 @@ public class StartupSettingsTests
         exitCode.ShouldNotBe(0);
         log.ShouldContain("ConnectionStrings:PortalDb has no password");
     }
+
+    [Fact]
+    public async Task OutsideDevelopment_WithNoMasterKey_ThePortalStops_AndSaysWhatToSet()
+    {
+        var (exitCode, log) = await AppProcess.RunToEndAsync(App, "Production", ("ConnectionStrings__PortalDb", AppProcess.NoDatabase), ("Portal__PublicUrl", "https://localhost"));
+
+        exitCode.ShouldNotBe(0);
+        log.ShouldContain("No master key is configured, so the keys behind sign-in cookies and the portal's own signing keys would be stored in plain text.");
+        log.ShouldContain("KeyProtection__MasterKey");
+    }
+
+    [Fact]
+    public async Task InDevelopment_WithNoMasterKey_ThePortalOnlyWarns()
+    {
+        var (_, log) = await AppProcess.RunToEndAsync(App, "Development", ("ConnectionStrings__PortalDb", AppProcess.NoDatabase));
+
+        log.ShouldContain("No master key is configured, so the keys behind sign-in cookies and the portal's own signing keys are stored in plain text");
+        log.ShouldNotContain("would be stored in plain text");
+    }
+
+    [Fact]
+    public async Task OutsideDevelopment_WithAMasterKey_ThePortalGoesOnToItsDatabase()
+    {
+        var (_, log) = await AppProcess.RunToEndAsync(App, "Production", ("ConnectionStrings__PortalDb", AppProcess.NoDatabase),
+            ("KeyProtection__MasterKey", Convert.ToBase64String(new byte[32])), ("Portal__PublicUrl", "https://localhost"));
+
+        log.ShouldNotContain("No master key is configured");
+        log.ShouldContain("127.0.0.1:1");
+    }
 }

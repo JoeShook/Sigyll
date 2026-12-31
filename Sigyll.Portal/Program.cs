@@ -80,11 +80,17 @@ builder.Services.AddDbContext<PortalDbContext>(options =>
     options.UseNpgsql(connectionString));
 
 // The keys behind sign-in cookies and anti-forgery tokens live in the database, so a restart or a second
-// instance doesn't sign everyone out. They are encrypted with KeyProtection:MasterKey (base64 of 32 bytes) when
-// it is set.
+// instance doesn't sign everyone out. The portal's own signing keys (its calls to the CA, a sign-in provider) are
+// encrypted with them. They are encrypted themselves with KeyProtection:MasterKey (base64 of 32 bytes); only in
+// Development does the portal start without it.
 if (builder.Configuration["KeyProtection:MasterKey"] is { Length: > 0 } signInMasterKey)
     Sigyll.ServiceDefaults.SignInKeyProtection.UseMasterKey(
         Sigyll.ServiceDefaults.SignInKeyProtection.ParseMasterKey(signInMasterKey));
+else if (!builder.Environment.IsDevelopment())
+    throw new InvalidOperationException(
+        "No master key is configured, so the keys behind sign-in cookies and the portal's own signing keys would be stored " +
+        "in plain text. Set KeyProtection__MasterKey from the deployment's secret store (base64 of 32 random bytes; the " +
+        "portal's own, not the CA's). Keep a copy of the key: what it encrypts can't be read without it.");
 builder.Services.AddDataProtection()
     .SetApplicationName("Sigyll.Portal")
     .PersistKeysToDbContext<PortalDbContext>();
@@ -220,6 +226,10 @@ else
 builder.Services.AddHsts(options => options.MaxAge = TimeSpan.FromDays(365));
 
 var app = builder.Build();
+
+if (!SignInKeyProtection.IsEnabled)
+    app.Logger.LogWarning("No master key is configured, so the keys behind sign-in cookies and the portal's own signing keys "
+        + "are stored in plain text (KeyProtection:MasterKey). Outside Development the portal does not start like this");
 
 // A key handed over in the settings is read now, so one that does not read stops the portal here and not at its first call.
 if (app.Services.GetRequiredService<Sigyll.Portal.Services.CaCall.CaCallSigner>().SetByDeployment)

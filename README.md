@@ -189,6 +189,7 @@ secret store, as environment variables.
 | Variable | Description |
 |----------|-------------|
 | `ConnectionStrings__SigyllDb` (CA), `ConnectionStrings__PortalDb` (portal) | The PostgreSQL connection string. Outside Development it needs a password, a `Passfile` or an `SSL Certificate`, unless the server is on the same machine (a database proxy beside the app that signs in for it) |
+| `KeyProtection__MasterKey` | Base64 of 32 random bytes, a different one for each app. The CA encrypts the passwords of its private keys and its sign-in keys with it, the portal its sign-in keys. Outside Development neither starts without one; the CA can take its key from Vault instead (`Vault__KeyProtectionPath`) |
 
 ### Vault Transit (via environment variables or appsettings)
 

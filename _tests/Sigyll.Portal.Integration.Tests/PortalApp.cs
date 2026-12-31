@@ -36,6 +36,9 @@ public sealed class PortalApp : IAsyncLifetime
     /// <summary>The first PortalAdmin, created at startup from configuration.</summary>
     public const string BootstrapAdmin = "portal-admin@example.test";
 
+    /// <summary>What the portal encrypts its sign-in keys with; every instance over the shared database needs the same.</summary>
+    public static readonly string MasterKey = Convert.ToBase64String(new byte[32]);
+
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18.7")
         .WithDatabase("portal")
         .Build();
@@ -54,6 +57,7 @@ public sealed class PortalApp : IAsyncLifetime
         // variables, as a deployment's would.
         Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Production");
         Environment.SetEnvironmentVariable("ConnectionStrings__PortalDb", _postgres.GetConnectionString());
+        Environment.SetEnvironmentVariable("KeyProtection__MasterKey", MasterKey);
         Environment.SetEnvironmentVariable("Portal__PublicUrl", "https://localhost");
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Email", BootstrapAdmin);
         Environment.SetEnvironmentVariable("Auth__BootstrapAdmin__Password", Password);

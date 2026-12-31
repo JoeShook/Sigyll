@@ -21,6 +21,13 @@ What changed for apps that call the portal's API is in the API's own
   3. A connection string to a server on another machine needs a password, a `Passfile` or an `SSL Certificate` in it;
      a password in the `PGPASSWORD` variable or a default password file alone is not looked at. One to a server on the
      same machine, such as a database proxy that signs in with a service account, may go without
+  4. **Give each app a master key**, where it has none: base64 of 32 random bytes (`openssl rand -base64 32`), a
+     different one for each app, in the deployment's secret store and handed over as `KeyProtection__MasterKey`. The CA
+     can take its key from Vault instead (`Vault__KeyProtectionPath`). Outside Development neither app starts without
+     one. Never replace a key that is already set: what it encrypted could not be read again
+- **An app that had no master key before** stored these in plain text. At its first start with one, the CA encrypts the
+  passwords of its private keys. The keys behind sign-in cookies that either app already has stay as they are and keep
+  working; those made from then on are encrypted. Database backups from before still hold the plain text
 - **Running from source without the AppHost**: set the connection string once in user secrets, as the
   [README](../../README.md#3-run-sigyll-standalone) shows. Under the AppHost nothing changes
 - The images and `dotnet publish` no longer include `appsettings.Development.json`. An image run as Development by

@@ -279,7 +279,7 @@ try
             Log.Warning("Publishing:AllowedRoots is empty: publishing to trust-domain folders and buckets is refused until it is set");
     }
 
-    await UseKeyPasswordMasterKeyAsync(app.Services, builder.Configuration);
+    await UseKeyPasswordMasterKeyAsync(app.Services, builder.Configuration, app.Environment);
 
     // Seed data. The schema is Flyway's (dist/AlloyDB/sigil), applied before the app starts.
     using (var scope = app.Services.CreateScope())
@@ -800,8 +800,9 @@ finally
 
 // Key passwords (PfxPassword, KeyPassword) are encrypted with a master key from Vault KV (Vault:KeyProtectionPath,
 // read with the Vault credentials) or, without Vault, from configuration (KeyProtection:MasterKey, base64 of 32
-// bytes). With neither, they are stored in plain text. A configured source that cannot be read stops startup.
-static async Task UseKeyPasswordMasterKeyAsync(IServiceProvider services, IConfiguration config)
+// bytes). With neither, Sigyll does not start; only in Development does it go on, storing them in plain text. A
+// configured source that cannot be read stops startup everywhere.
+static async Task UseKeyPasswordMasterKeyAsync(IServiceProvider services, IConfiguration config, IHostEnvironment environment)
 {
     var masterKey = await services.GetRequiredService<VaultKeyProtectionLoader>().LoadAsync();
     var source = "Vault";
@@ -813,9 +814,15 @@ static async Task UseKeyPasswordMasterKeyAsync(IServiceProvider services, IConfi
 
     if (masterKey is null)
     {
+        if (!environment.IsDevelopment())
+            throw new InvalidOperationException(
+                "No master key is configured, so the passwords of private keys and the keys behind sign-in cookies would be " +
+                "stored in plain text. Set KeyProtection__MasterKey from the deployment's secret store (base64 of 32 random " +
+                "bytes), or keep the key in Vault and set Vault__KeyProtectionPath. Keep a copy of the key: what it encrypts " +
+                "can't be read without it.");
         Log.Warning(
-            "No key-password master key is configured (Vault:KeyProtectionPath or KeyProtection:MasterKey): " +
-            "private-key passwords and the keys behind sign-in cookies are stored in plain text.");
+            "No master key is configured, so the passwords of private keys and the keys behind sign-in cookies are stored in " +
+            "plain text (Vault:KeyProtectionPath or KeyProtection:MasterKey). Outside Development Sigyll does not start like this");
         return;
     }
 

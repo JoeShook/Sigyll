@@ -18,8 +18,8 @@ namespace Sigyll.ServiceDefaults;
 
 /// <summary>
 /// Encrypts the keys that protect sign-in cookies and anti-forgery tokens before they are stored in the database,
-/// with a 32-byte master key the deployment supplies (AES-256-GCM). Without a master key they are stored as they
-/// are, and the app says so at start-up. The key is process-wide: ASP.NET Core creates the decryptor itself, by
+/// with a 32-byte master key the deployment supplies (AES-256-GCM). An app starts without a master key only in
+/// Development: they are then stored as they are, and the app says so at start-up. The key is process-wide: ASP.NET Core creates the decryptor itself, by
 /// type, so it can't be handed one.
 /// </summary>
 public static class SignInKeyProtection
