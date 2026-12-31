@@ -106,8 +106,11 @@ public class AcmeHttp01Validator(
             catch (Exception ex) when (ex is HttpRequestException or IOException or OutboundFetchBlockedException)
             {
                 logger.LogInformation(ex, "http-01 fetch of {Url} failed", url);
-                var blocked = ex as OutboundFetchBlockedException ?? ex.InnerException as OutboundFetchBlockedException;
-                return AcmeValidationResult.Fail("connection", blocked is not null
+                // One answer for a name that does not resolve and one that resolves to an address not connected to:
+                // the difference would tell the client which names exist on this server's own network.
+                var noPublicAddress = ex is OutboundFetchBlockedException or { InnerException: OutboundFetchBlockedException }
+                    or HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError };
+                return AcmeValidationResult.Fail("connection", noPublicAddress
                     ? $"{url.Host} does not resolve to a public address this server will connect to."
                     : $"Could not fetch {url}: {(ex as HttpRequestException)?.HttpRequestError.ToString() ?? "connection failed"}.");
             }
