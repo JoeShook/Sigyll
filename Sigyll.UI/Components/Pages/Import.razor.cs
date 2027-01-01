@@ -9,20 +9,28 @@
 #endregion
 
 using Microsoft.AspNetCore.Components;
+using Microsoft.JSInterop;
 using Sigyll.Common.Services;
 using Sigyll.Common.ViewModels;
 using Sigyll.UI.Security;
+using Sigyll.UI.Services;
 
 namespace Sigyll.UI.Components.Pages;
 
 public partial class Import
 {
     [Inject] private CertificateImportService ImportService { get; set; } = null!;
+    [Inject] private ImportFolder ImportFolder { get; set; } = null!;
     [Inject] private OperatorAccess Access { get; set; } = null!;
+    [Inject] private IToastService ToastService { get; set; } = null!;
+    [Inject] private IJSRuntime JS { get; set; } = null!;
 
     protected override async Task OnInitializedAsync() => await Access.LoadAsync();
 
-    private string certstorePath = string.Empty;
+    // A folder in the import folder; empty for all of it.
+    private string folder = string.Empty;
+    private string? scanError;
+    private bool scanned;
     private string pfxPassword = string.Empty;
     private bool isScanning;
     private bool isImporting;
@@ -38,34 +46,40 @@ public partial class Import
     private string filePassword = string.Empty;
     private string? passwordError;
 
-    protected override void OnInitialized()
-    {
-        // Default path to the PKI generator certstores
-        var basePath = Path.GetFullPath(
-            Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-                "_tests", "Udap.PKI.Generator", "certstores"));
-
-        if (Directory.Exists(basePath))
-        {
-            certstorePath = basePath;
-        }
-    }
-
     private async Task ScanAsync()
     {
-        isScanning = true;
         importResults.Clear();
+        await LookAsync();
+        AskForPasswords(previews.SelectMany(p => p.FilesNeedingPassword));
+    }
 
+    private async Task LookAsync()
+    {
+        isScanning = true;
+        scanError = null;
+        scanned = false;
+        previews = [];
         try
         {
-            previews = await Task.Run(() => ImportService.ScanCertStoreAsync(certstorePath, pfxPassword, filePasswords));
+            previews = await Task.Run(() => ImportService.ScanCertStoreAsync(folder, pfxPassword, filePasswords));
+            scanned = true;
+        }
+        catch (ImportFolderException ex)
+        {
+            scanError = ex.Message;
         }
         finally
         {
             isScanning = false;
         }
+    }
 
-        AskForPasswords(previews.SelectMany(p => p.FilesNeedingPassword));
+    private async Task CopySettingAsync()
+    {
+        if (await JS.InvokeAsync<bool>("sigilCopyText", ImportFolder.VariableName))
+            ToastService.ShowSuccess("Setting name copied");
+        else
+            ToastService.ShowError("The browser would not copy it. Select the text and copy it by hand.");
     }
 
     /// <summary>Asks, one file at a time, for the password of each file the default password doesn't open.</summary>
@@ -97,9 +111,19 @@ public partial class Import
     {
         if (passwordFile == null) return;
 
-        if (!CertificateImportService.Pkcs12Opens(passwordFile, filePassword))
+        string? refused = null;
+        try
         {
-            passwordError = "Incorrect password. Try again.";
+            if (!await ImportService.FileOpensAsync(passwordFile, filePassword))
+                refused = "Incorrect password. Try again.";
+        }
+        catch (Exception ex) when (ex is ImportFolderException or IOException or UnauthorizedAccessException)
+        {
+            refused = ex.Message;
+        }
+        if (refused != null)
+        {
+            passwordError = refused;
             filePassword = string.Empty;
             return;
         }
@@ -127,20 +151,12 @@ public partial class Import
 
         passwordDialogHidden = true;
         passwordFile = null;
-        isScanning = true;
-        try
-        {
-            previews = await Task.Run(() => ImportService.ScanCertStoreAsync(certstorePath, pfxPassword, filePasswords));
-        }
-        finally
-        {
-            isScanning = false;
-        }
+        await LookAsync();
     }
 
-    /// <summary>A file's path below the scanned folder, for the password prompt.</summary>
+    /// <summary>A file's path in the import folder, for the password prompt.</summary>
     private string DisplayPath(string? file) =>
-        file == null ? string.Empty : Path.GetRelativePath(certstorePath, file);
+        file == null || ImportFolder.Folder is not { } root ? string.Empty : Path.GetRelativePath(root, file);
 
     private async Task ImportSingleAsync(ImportPreviewViewModel preview)
     {

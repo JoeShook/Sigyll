@@ -167,6 +167,13 @@ can't put a composite ML-DSA key in a certificate, and macOS has none of the pos
   dotnet user-secrets set "Sigyll:PublishFolders:0" "C:\Source\certs\wwwroot" --project Sigyll.AppHost
   ```
 
+- The Import page reads from one folder on your machine, and only when you name it, with its full path. It is mounted
+  read-only, as `/import`:
+
+  ```bash
+  dotnet user-secrets set "Sigyll:ImportFolder" "C:\Source\certs\import" --project Sigyll.AppHost
+  ```
+
 - A code change needs the image rebuilt (the resource's Rebuild command, or restart the AppHost); there is no hot
   reload and no debugger.
 
@@ -177,7 +184,8 @@ dotnet run --project Sigyll.AppHost --launch-profile https-native
 ```
 
 This runs Sigyll as a project, at the same address and against the same database and Vault, with a debugger and
-hot reload. It publishes to folders on your machine with nothing to mount. The algorithms are the ones your own
+hot reload. It publishes to folders on your machine with nothing to mount, and `Sigyll:ImportFolder` is read where it
+is. The algorithms are the ones your own
 system has, so on Windows and macOS some post-quantum choices are refused.
 
 ## Configuration

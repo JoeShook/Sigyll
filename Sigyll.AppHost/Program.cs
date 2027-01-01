@@ -216,6 +216,8 @@ switch (hostMode)
             .WithReferenceRelationship(sigilDb);
         WithSigyllVault(projectResource, signingProvider);
         WithPortalCallKey(projectResource);
+        if (ContainerDevSettings.ImportFolder(builder.Configuration) is { } importFolder)
+            projectResource.WithEnvironment("Import__Folder", importFolder);
 
         // GCP KMS configuration for project mode
         if (signingProvider == "gcp-kms")

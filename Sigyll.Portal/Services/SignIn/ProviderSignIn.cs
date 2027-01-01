@@ -21,6 +21,7 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Sigyll.Portal.Components.Account.Pages;
 using Sigyll.Portal.Data;
+using Sigyll.ServiceDefaults;
 
 namespace Sigyll.Portal.Services.SignIn;
 
@@ -219,8 +220,12 @@ public static class ProviderSignIn
         services.AddScoped<SignInProviderService>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, OpenIdConnectPostConfigureOptions>());
         services.TryAddTransient<OpenIdConnectHandler>();
-        services.AddOptions<OpenIdConnectOptions>(Scheme).Configure<IOptions<ProviderOptions>>((options, configured) =>
+        services.AddOptions<OpenIdConnectOptions>(Scheme).Configure<IOptions<ProviderOptions>, IConfiguration>((options, configured, configuration) =>
         {
+            // Everything the portal asks a provider for goes over this: its discovery document and keys, the code it
+            // redeems, and an admin's check of an address, which is why it is set with no provider in force too.
+            options.BackchannelHttpHandler = OutboundFetch.CreateHandler(configuration);
+
             var provider = configured.Value;
             if (!provider.IsEnabled)
                 return;
@@ -299,6 +304,29 @@ public static class ProviderSignIn
             };
         });
         return services;
+    }
+
+    /// <summary>
+    /// What to tell a portal admin when the portal would not connect to an address because of where it is: which host,
+    /// and the setting that lists it. Null when <paramref name="failure"/> is something else.
+    /// </summary>
+    /// <param name="address">The provider's address the portal started from; it may have led on to the refused one.</param>
+    public static string? RefusedAddress(Exception failure, string address)
+    {
+        for (Exception? cause = failure; cause is not null; cause = cause.InnerException)
+        {
+            if (cause is not OutboundFetchBlockedException blocked)
+                continue;
+            var ledOn = Uri.TryCreate(address, UriKind.Absolute, out var start)
+                && !string.Equals(start.IdnHost.Trim('[', ']'), blocked.Host, StringComparison.OrdinalIgnoreCase);
+            var refused = (ledOn ? $"The provider at {address} leads on to {blocked.Host}, and the portal" : "The portal")
+                + $" did not connect to {blocked.Host} because that is not a public address.";
+            return refused + (blocked.CanBeAllowed
+                ? $" If it is the one you mean, whoever runs this deployment adds {blocked.Host} to the setting "
+                  + $"{OutboundFetch.SectionName}:{nameof(OutboundFetchOptions.AllowedHosts)} and restarts the portal."
+                : " Addresses of its kind are always refused; no setting allows them.");
+        }
+        return null;
     }
 
     // The portal's own ways of signing in and of holding credentials. Confirming an email, the profile, the email

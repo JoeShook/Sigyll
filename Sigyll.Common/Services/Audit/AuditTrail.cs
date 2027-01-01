@@ -40,6 +40,8 @@ public static class AuditActions
     public const string RequestDeleted = "request.deleted";
     public const string TreeExported = "tree.exported";
     public const string TreeImported = "tree.imported";
+    /// <summary>A look into the server's import folder, which imports nothing by itself.</summary>
+    public const string ImportFolderScanned = "import-folder.scanned";
     public const string TrustDomainDeleted = "trust-domain.deleted";
     public const string TrustDomainKeyPolicyChanged = "trust-domain.key-policy-changed";
     public const string TrustDomainPqcPolicyChanged = "trust-domain.pqc-policy-changed";
@@ -86,7 +88,7 @@ public static class AuditActions
     public static readonly string[] All =
     [
         CertificateIssued, UntrustedCertificateMade, CertificateImported, CertificateRevoked, CertificatesRevokedByExchangePurpose, CertificateDeleted, CertificateArchived,
-        CertificateMoved, CrlGenerated, CrlImported, CrlDeleted, KeyExported, TreeExported, TreeImported, VaultExported, VaultBackedUp, VaultUpdated,
+        CertificateMoved, CrlGenerated, CrlImported, CrlDeleted, KeyExported, TreeExported, TreeImported, ImportFolderScanned, VaultExported, VaultBackedUp, VaultUpdated,
         VaultSecretsRemoved, VaultSettingsChanged, RequestCreated, RequestFulfilled, RequestDeleted, TrustDomainDeleted, TrustDomainKeyPolicyChanged, TrustDomainExchangePurposesChanged, TrustDomainFrameworkAdopted, TrustDomainFrameworkSettingsChanged, TrustDomainFrameworkDropped, TrustDomainPqcPolicyChanged, TrustDomainOrderIssuerChanged, TrustDomainProfilesChanged, TrustDomainRecipesChanged,
         RecipeCreated, RecipeChanged, RecipeDeleted, RecipeRun, OperatorCreated,
         OperatorDeleted, OperatorRolesChanged, OperatorPasswordSet, OperatorUnlocked, OperatorSecondFactorReset,

@@ -16,8 +16,9 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Sigyll.ServiceDefaults;
 
 /// <summary>
-/// Limits on fetching URLs that come from untrusted input: AIA and CRL URLs written in certificates, and the
-/// domains requesters ask to validate. Configuration section <c>OutboundFetch</c>.
+/// Limits on fetching URLs that come from people or certificates and not from the deployment: AIA and CRL URLs written
+/// in certificates, the domains requesters ask to validate, and the sign-in provider a portal admin enters.
+/// Configuration section <c>OutboundFetch</c>.
 /// </summary>
 public sealed class OutboundFetchOptions
 {
@@ -35,7 +36,15 @@ public sealed class OutboundFetchOptions
 }
 
 /// <summary>Thrown when a fetch target resolves only to addresses the policy refuses.</summary>
-public sealed class OutboundFetchBlockedException(string message) : Exception(message);
+/// <param name="host">The host that was refused, as the address named it.</param>
+/// <param name="canBeAllowed">Whether listing the host in <see cref="OutboundFetchOptions.AllowedHosts"/> lifts the
+/// refusal; false for addresses that are always refused.</param>
+public sealed class OutboundFetchBlockedException(string message, string host, bool canBeAllowed) : Exception(message)
+{
+    public string Host { get; } = host;
+
+    public bool CanBeAllowed { get; } = canBeAllowed;
+}
 
 /// <summary>
 /// HTTP clients for untrusted URLs. The address check runs when each connection is made, after DNS resolution and
@@ -59,6 +68,10 @@ public static class OutboundFetch
             .ConfigurePrimaryHttpMessageHandler(() => CreateHandler(options));
     }
 
+    /// <summary>A handler that connects under the <c>OutboundFetch</c> configuration, for a client made elsewhere.</summary>
+    public static SocketsHttpHandler CreateHandler(IConfiguration configuration) =>
+        CreateHandler(configuration.GetSection(SectionName).Get<OutboundFetchOptions>() ?? new OutboundFetchOptions());
+
     public static SocketsHttpHandler CreateHandler(OutboundFetchOptions options) => new()
     {
         // A proxy would make the connection, so the address check would only ever see the proxy.
@@ -79,7 +92,8 @@ public static class OutboundFetch
             throw new OutboundFetchBlockedException(
                 $"Refused to fetch from {host}: it resolves only to addresses Sigyll won't connect to "
                 + $"({string.Join(", ", addresses.Select(a => a.ToString()))}). "
-                + "A private or loopback host can be allowed in OutboundFetch:AllowedHosts.");
+                + "A private or loopback host can be allowed in OutboundFetch:AllowedHosts.",
+                host, canBeAllowed: addresses.Any(a => !IsRefused(a, blockPrivate: false)));
 
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try

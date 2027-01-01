@@ -9,6 +9,23 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.87.7
+
+- The CA and the portal can be upgraded in either order; the database does not change
+- **Folder import is off until the CA is given an import folder.** To keep using the Import page, set `Import__Folder`
+  on the CA to the full path of one folder kept for imports, move what is to be imported there, and restart. A path
+  outside that folder is refused. Dropping files on the Trust Domains page needs no setting
+- **CSR from File takes an upload only.** The box for a file path on the server is gone
+- **A portal whose sign-in provider is at a private or loopback address** must list the provider's host before the
+  upgrade, or nobody can sign in through it: `OutboundFetch__AllowedHosts__0` = `accounts.internal.example`, and
+  the next number for each further host (one that serves its keys or tokens under another name, say). A number already
+  used in that list must not be used again. If it was missed, set it and restart the portal; until then the
+  emergency sign-in is the way in, opened with `Auth__Provider__EmergencyAdminSignIn` = `true`
+- A portal whose provider is at a public address has nothing to do, with one exception: the portal now connects to the
+  provider directly and no longer uses a proxy set with `HTTPS_PROXY`. Its network must let it reach the provider
+- Under the AppHost there is nothing to do for sign-in. For folder import, set `Sigyll:ImportFolder` in the AppHost's
+  user secrets
+
 ## 1.87.6
 
 - **Upgrade the portal first, then the CA**, each after its own database script (portal `V28`, CA `V43`). An older CA

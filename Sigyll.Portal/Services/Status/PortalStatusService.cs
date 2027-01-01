@@ -204,7 +204,7 @@ public class PortalStatusService(
             logger.LogWarning(ex, "System status: the sign-in provider did not answer");
             return new PortalStatusCheck(false, ex is TimeoutException
                 ? "This portal could not reach it within 10 seconds. If its address opens in a browser, the portal's own network has no way out to it."
-                : "Not answering at its issuer address. The details are in the log.");
+                : ProviderSignIn.RefusedAddress(ex, settings.Issuer!) ?? "Not answering at its issuer address. The details are in the log.");
         }
     }
 

@@ -14,7 +14,7 @@ namespace Sigyll.AppHost;
 
 /// <summary>
 /// What Sigyll in a container needs from the developer's machine, which a project run has without asking: its
-/// Development settings, its user secrets, and the folders its trust domains publish to.
+/// Development settings, its user secrets, the folders its trust domains publish to, and the folder it imports from.
 /// </summary>
 internal static class ContainerDevSettings
 {
@@ -56,6 +56,26 @@ internal static class ContainerDevSettings
                 .WithEnvironment($"Publishing__FolderMap__{index}__To", mount);
             index++;
         }
+
+        if (ImportFolder(configuration) is { } importFolder)
+        {
+            sigyll.WithBindMount(importFolder, "/import", isReadOnly: true)
+                .WithEnvironment("Import__Folder", "/import");
+        }
+    }
+
+    /// <summary>
+    /// Sigyll:ImportFolder, the one folder on this machine that folder import may read (appsettings.json or user
+    /// secrets); null when none is set, and folder import is then off unless Sigyll's own settings turn it on.
+    /// </summary>
+    public static string? ImportFolder(IConfiguration configuration)
+    {
+        if (configuration["Sigyll:ImportFolder"]?.Trim() is not { Length: > 0 } folder)
+            return null;
+        // Not made here: a mistyped folder would come up empty instead of being noticed.
+        if (!Path.IsPathFullyQualified(folder) || !Directory.Exists(folder))
+            throw new InvalidOperationException($"Sigyll:ImportFolder is \"{folder}\", which is not the full path of a folder on this machine.");
+        return folder;
     }
 
     private static string UserSecretsFolder() => OperatingSystem.IsWindows()

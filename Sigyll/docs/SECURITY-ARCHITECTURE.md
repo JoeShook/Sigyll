@@ -250,7 +250,7 @@ email address is proven (`EmailProof.cs`):
 ## Audit trail
 
 Every CA operation and operator change is recorded in the `AuditEvents` table: issuance (with success or failure),
-import, revocation with its reason, deletion, archiving, moves, CRL generation and import, private-key export,
+import, scans of the import folder, revocation with its reason, deletion, archiving, moves, CRL generation and import, private-key export,
 Vault writes, request lifecycle, trust-domain deletion, and operator creation, role changes, password resets and
 deletion. Each record holds the actor, whether it was a person or a scheduled job, the target (type, id, name,
 subject, thumbprint, trust domain) and a detail line.
@@ -269,6 +269,19 @@ control.
 
 The table has no foreign keys, so records outlive the certificates they describe. Auditors
 read them on the Audit Trail page, filtered by action, actor or certificate.
+
+## Files on the server
+
+No page takes a path to a single file on the server: files come in as uploads. Folder import (Admin) is the one place
+an operator names a folder to read, and it is held to one import folder that the deployment names (`Import:Folder`;
+off when unset). `ImportFolder` (`Sigyll.Common/Services`) makes the path full, compares its spelling with the import
+folder before touching the file system, then follows every symbolic link and junction in it and compares again. The
+service checks the path at the scan, at the import and for each folder and file inside, so nothing depends on the page.
+What is outside is refused in the same words whether or not it exists. Every scan is recorded
+(`import-folder.scanned`), a refused one included, and so is every import and every import that is turned away
+(`tree.imported`). Whoever can write in the import folder decides what is in it, so give that right to nobody else.
+
+The folders a trust domain publishes to are a separate setting; see [Publication](#publication).
 
 ## Certificate lifecycle integrity
 
@@ -329,7 +342,7 @@ before. It signs nobody in.
 ## Outbound requests
 
 The CA downloads AIA certificates and CRLs from URLs written in certificates, including imported ones, and the RA
-portal fetches http-01 challenges from requesters' hosts.
+portal fetches http-01 challenges from requesters' hosts and talks to the sign-in provider a portal admin enters.
 
 **Safe download URLs (CA).** The CA downloads a CRL or a CA certificate only from an address that lies under a safe
 download URL an Admin has listed (Safe download URLs in the menu, table `SafeDownloadUrls`). The list is empty
@@ -351,6 +364,14 @@ carrier-grade NAT addresses, and ranges kept for documentation and other special
 host is listed in `OutboundFetch:AllowedHosts`; an IPv6 address that stands for an IPv4 one (NAT64, 6to4) is judged
 by that IPv4 address; responses are capped in size and redirects in number. A safe download URL does not lift this: a listed host that resolves to a
 private address is still refused unless it is also an allowed host.
+
+**The sign-in provider (portal).** Everything the portal asks an OpenID Connect provider for goes through the
+connection policy: its discovery document, the keys and token address that document names, and any redirect, both when
+an admin verifies an address and at each sign-in. The OpenID Connect handler's own back channel is built on the policy's
+handler (`ProviderSignIn.AddProviderSignIn`), and the check on the Sign-in provider page and in System Status uses
+the same one. A provider inside the network is reached only with its host in `OutboundFetch:AllowedHosts`, a
+deployment setting no portal admin can change; the refusal names the host and the setting. The limits on response
+size here are the OpenID Connect handler's own (10 MB), not `OutboundFetch:MaxResponseBytes`.
 
 **Post-quantum key exchange on outbound connections (CA and portal).** With `Tls:PostQuantumOnly` set to true,
 every TLS connection the process opens uses TLS 1.3 with a hybrid ML-KEM key exchange (X25519MLKEM768,

@@ -10,27 +10,61 @@
 <FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">Import Certificates</FluentText>
 
 <FluentCard Style="margin-top: 1rem;">
-    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Source Directory</FluentText>
-    <FluentStack Orientation="Orientation.Horizontal" Style="margin-top: 0.5rem; gap: 0.5rem; align-items: flex-end;">
-        <FluentTextInput @bind-Value="certstorePath"
-                         Style="flex: 1;"
-                         Label="Certstores path"
-                         Placeholder="Path to certstores directory" />
-        <FluentTextInput @bind-Value="pfxPassword"
-                         Style="width: 200px;"
-                         Label="Password for every P12"
-                         TextInputType="TextInputType.Password" />
-        <FluentButton Appearance="ButtonAppearance.Primary"
-                      OnClick="ScanAsync"
-                      Loading="@isScanning"
-                      Disabled="@(string.IsNullOrWhiteSpace(certstorePath) || !Access.CanAdminister)"
-                      title="@(Access.CanAdminister ? "Look at what the folder holds" : "Importing trust domains from a folder requires the Admin role.")">
-            Scan
-        </FluentButton>
-    </FluentStack>
+    <FluentText As="TextTag.H6" Block="true" Class="sg-typo-subject">Import from a folder on the server</FluentText>
+    <p class="import-hint">
+        Each folder in the import folder becomes a new trust domain: the root CAs' P12 files in it, then
+        <code>intermediates</code>, <code>issued</code> and <code>crl</code> folders. For single files or a folder on
+        your own machine, use <a href="/trust-domains">Trust Domains</a>.
+    </p>
     @if (!Access.CanAdminister)
     {
-        <p style="font-size: 0.85rem; opacity: 0.7; margin: 0.5rem 0 0 0;">Each folder becomes a new trust domain, so this page requires the Admin role.</p>
+        <p class="import-hint">Making trust domains requires the Admin role.</p>
+    }
+    else if (!ImportFolder.IsOn)
+    {
+        <FluentMessageBar Id="import-off" Intent="MessageBarIntent.Info" AllowDismiss="false">
+            Folder import is off. To turn it on, whoever runs this Sigyll sets <code>@ImportFolder.VariableName</code> to
+            the full path of one folder on the server kept for imports, and restarts Sigyll. Nothing outside that folder
+            can be read.
+        </FluentMessageBar>
+        <FluentButton Appearance="ButtonAppearance.Outline" Size="ButtonSize.Small" Style="margin-top: 0.5rem;"
+                      IconStart="@(new Icons.Regular.Size16.Copy())" OnClick="CopySettingAsync">Copy the setting's name</FluentButton>
+    }
+    else if (ImportFolder.Problem() is { } problem)
+    {
+        <FluentMessageBar Id="import-problem" Intent="MessageBarIntent.Error" AllowDismiss="false">@problem</FluentMessageBar>
+    }
+    else
+    {
+        <p class="import-hint">Import folder: <code id="import-folder">@ImportFolder.Folder</code></p>
+        <FluentStack Orientation="Orientation.Horizontal" Wrap="true" Style="margin-top: 0.5rem; gap: 0.5rem; align-items: flex-end;">
+            <FluentTextInput @bind-Value="folder"
+                             Id="import-path"
+                             Style="flex: 1; min-width: 220px;"
+                             Label="Folder in it"
+                             Placeholder="Empty for the whole import folder" />
+            <FluentTextInput @bind-Value="pfxPassword"
+                             Style="width: 200px;"
+                             Label="Password for every P12"
+                             TextInputType="TextInputType.Password" />
+            <FluentButton Appearance="ButtonAppearance.Primary"
+                          Id="import-scan"
+                          OnClick="ScanAsync"
+                          Loading="@isScanning"
+                          title="Look at what the folder holds">
+                Scan
+            </FluentButton>
+        </FluentStack>
+        @if (scanError != null)
+        {
+            <FluentMessageBar Id="import-refused" Intent="MessageBarIntent.Error" AllowDismiss="false" Style="margin-top: 0.5rem;">@scanError</FluentMessageBar>
+        }
+        else if (scanned && previews.Count == 0 && importResults.Count == 0)
+        {
+            <FluentMessageBar Intent="MessageBarIntent.Info" AllowDismiss="false" Style="margin-top: 0.5rem;">
+                There are no folders there to import. Put one folder for each trust domain in it and scan again.
+            </FluentMessageBar>
+        }
     }
 </FluentCard>
 
@@ -83,6 +117,18 @@
                 </FluentButton>
             </TemplateColumn>
         </FluentDataGrid>
+        @foreach (var preview in previews.Where(p => p.Errors.Count > 0))
+        {
+            <div class="import-errors">
+                <strong>@preview.TrustDomainName</strong>
+                <ul>
+                    @foreach (var error in preview.Errors)
+                    {
+                        <li>@error</li>
+                    }
+                </ul>
+            </div>
+        }
     </FluentCard>
 }
 
@@ -140,3 +186,9 @@
         <FluentButton Appearance="ButtonAppearance.Outline" OnClick="CancelPasswordsAsync">Cancel</FluentButton>
     </Footer>
 </SgDialog>
+
+<style>
+    .import-hint { font-size: 0.88rem; opacity: 0.8; margin: 0.35rem 0 0.6rem; }
+    .import-errors { margin-top: 0.75rem; font-size: 0.85rem; }
+    .import-errors ul { color: var(--error); margin: 0.25rem 0 0; }
+</style>
