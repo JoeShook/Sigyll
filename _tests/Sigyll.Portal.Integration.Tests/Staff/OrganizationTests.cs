@@ -238,9 +238,48 @@ public sealed class OrganizationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ADomain_IsKeptAsDnsHasIt_Once_AndTakenBack()
+    {
+        var organization = await CreateAsync();
+
+        var added = await WithServiceAsync(s => s.AddDomainAsync(_staff, organization.Id, "  *.Clinic.Example.ORG. "));
+
+        (added.Domain, added.AddedBy).ShouldBe(("clinic.example.org", _staffEmail));
+        (await RefusalAsync(s => s.AddDomainAsync(_staff, organization.Id, "CLINIC.example.org"))).ShouldContain("already has 'clinic.example.org'");
+        foreach (var notOne in new[] { null, " ", "https://clinic.example.org", "clinic.example.org/path", "clinic_one.example.org", "-clinic.example.org", "a..example.org" })
+            (await RefusalAsync(s => s.AddDomainAsync(_staff, organization.Id, notOne))).ShouldMatch("Enter a domain|is not a domain name");
+        (await RefusalAsync(s => s.AddDomainAsync(_staff, organization.Id, "org"))).ShouldContain("whole top-level domain");
+        (await RefusalAsync(s => s.AddDomainAsync(_staff, organization.Id, "192.0.2.1"))).ShouldContain("not an IP address");
+        (await RefusalAsync(s => s.AddDomainAsync(_staff, int.MaxValue, "clinic.example.org"))).ShouldContain("no longer exists");
+        await WithServiceAsync(s => s.AddDomainAsync(_staff, organization.Id, "second.example.net"));
+
+        (await ListedAsync(organization.Id)).Organization.Domains.Select(d => d.Domain)
+            .ShouldBe(["clinic.example.org", "second.example.net"], ignoreOrder: true);
+
+        // Another organization may have the same domain, and a domain is taken back by the organization's own row.
+        var other = await CreateAsync();
+        await WithServiceAsync(s => s.AddDomainAsync(_staff, other.Id, "clinic.example.org"));
+        (await RefusalAsync(s => s.RemoveDomainAsync(_staff, other.Id, added.Id))).ShouldContain("no longer has that domain");
+        await WithServiceAsync(s => s.RemoveDomainAsync(_staff, organization.Id, added.Id));
+        (await ListedAsync(organization.Id)).Organization.Domains.Select(d => d.Domain).ShouldBe(["second.example.net"]);
+        (await RefusalAsync(s => s.RemoveDomainAsync(_staff, organization.Id, added.Id))).ShouldContain("no longer has that domain");
+
+        // What was refused left no trace.
+        var events = (await AuditedAsync()).Where(e => e.Action.StartsWith("organization.domain-")).ToList();
+        events.Select(e => e.Action).ShouldBe(
+        [
+            PortalAuditActions.OrganizationDomainAdded, PortalAuditActions.OrganizationDomainAdded,
+            PortalAuditActions.OrganizationDomainAdded, PortalAuditActions.OrganizationDomainRemoved,
+        ]);
+        events[0].Detail!.ShouldContain($"(organization {organization.Id}) controls the domain 'clinic.example.org'");
+        events[3].Detail!.ShouldContain("'clinic.example.org'");
+    }
+
+    [Fact]
     public async Task OnlyStaff_ManageOrganizations()
     {
         var organization = await CreateAsync();
+        var domain = await WithServiceAsync(s => s.AddDomainAsync(_staff, organization.Id, "clinic.example.org"));
         var held = await WithServiceAsync(s => s.AuthorizeTrustDomainAsync(_staff, organization.Id, CatalogueCa.TrustDomainId));
         var email = await PersonAsync();
         var member = await WithServiceAsync(s => s.AddMemberAsync(_staff, organization.Id, email));
@@ -256,6 +295,8 @@ public sealed class OrganizationTests : IAsyncLifetime
                 s => s.WithdrawTrustDomainAsync(actor, organization.Id, held.Id),
                 s => s.AddMemberAsync(actor, organization.Id, _staffEmail),
                 s => s.RemoveMemberAsync(actor, organization.Id, member.MembershipId),
+                s => s.AddDomainAsync(actor, organization.Id, "other.example.org"),
+                s => s.RemoveDomainAsync(actor, organization.Id, domain.Id),
             ];
             foreach (var work in everything)
                 await Should.ThrowAsync<UnauthorizedAccessException>(() => WithServiceAsync(work));
@@ -328,6 +369,7 @@ public sealed class OrganizationTests : IAsyncLifetime
         var email = await PersonAsync();
         await WithServiceAsync(s => s.AddMemberAsync(_staff, organization.Id, email));
         await WithServiceAsync(s => s.AuthorizeTrustDomainAsync(_staff, organization.Id, CatalogueCa.TrustDomainId));
+        await WithServiceAsync(s => s.AddDomainAsync(_staff, organization.Id, "clinic.example.org"));
         await WithDbAsync(db =>
         {
             foreach (var (id, name) in new[] { ("td_gone", "Gone Trust"), (CatalogueCa.RetiredId, "Retired then"), (null, "Old list name") })
@@ -341,6 +383,8 @@ public sealed class OrganizationTests : IAsyncLifetime
 
         var row = Row(html, organization.Name);
         row.ShouldContain(email);
+        row.ShouldContain("clinic.example.org");
+        row.ShouldContain("orders only these names");
         row.ShouldNotContain(CatalogueCa.TrustDomain);
         var held = Held(row);
         held.Length.ShouldBe(4);
@@ -357,6 +401,7 @@ public sealed class OrganizationTests : IAsyncLifetime
         var bare = Row(html, empty.Name);
         bare.ShouldContain("No trust domain yet.");
         bare.ShouldContain("Nobody yet.");
+        bare.ShouldContain("None listed, so an ACME credential that acts for it is not kept to any domain.");
         Held(bare).ShouldBeEmpty();
         bare.ShouldContain($"<option value=\"{CatalogueCa.TrustDomainId}\"");
     }

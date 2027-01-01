@@ -50,8 +50,9 @@ is not built yet.
   that needs RA approval cannot be issued through ACME
 - What an account may order is read from its portal account on every newOrder and finalize: the credential must
   not be revoked and the portal account must still exist; a credential that acts for an organization also needs the
-  organization enabled and the person still a member, and when the organization lists validated domains the names
-  must fall under them
+  organization enabled and the person still a member, and when the organization lists domains it controls (staff
+  keep them on the [Organizations page](portal-staff.md#organizations)) each name must be one of them or fall
+  under one
 - Each name gets one authorization with an `http-01` challenge. A failed challenge makes the authorization and the
   order invalid; when every authorization is valid the order is ready. Orders expire (`Acme:OrderLifetimeHours`,
   24)
