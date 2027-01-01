@@ -8,6 +8,9 @@
 #endregion
 
 using System.Net;
+using System.Reflection;
+using System.Security.Claims;
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Sigyll.Portal.Data;
 using Sigyll.Portal.Data.Entities;
@@ -20,289 +23,380 @@ using Sigyll.Tests;
 namespace Sigyll.Portal.Integration.Tests.ApiAccess;
 
 /// <summary>
-/// The organization an app acts for: who may say so, and that the app gets names with that organization's exchange
-/// purposes, and no others, for as long as the organization has them and the app acts for it.
+/// The organization an app acts for: its owner chooses it when registering the app, from the ones they belong to, it
+/// never changes afterwards, and the pages say what it is. What it lets the app be given is in
+/// <see cref="ApiClientOrganizationRuleTests"/>.
 /// </summary>
 [Collection(PortalAppCollection.Name)]
 public class ApiClientOrganizationTests(PortalApp app) : IAsyncLifetime
 {
-    private const string Password = "a-password-the-app-chose";
     private const string SoftwareId = FakeIssuingCa.SoftwareTrustId;
-    private const string TestSetId = FakeIssuingCa.TestSetId;
-    private const string Purpose = "T-TRTMNT";
-    private const string Name = "https://fhir.example.test/client/T-TRTMNT";
+    private const string NotAMember = "You are not a member of that organization.";
 
-    private readonly List<int> _organizations = [];
     private ApiIssuanceHost _host = null!;
 
-    public async Task InitializeAsync()
+    public Task InitializeAsync()
     {
         _host = new ApiIssuanceHost(app);
-        _host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).AdoptTefca();
-        await _host.CaOffersRecipesAsync(SoftwareId, TestSetId);
+        return Task.CompletedTask;
     }
 
-    public async Task DisposeAsync()
+    public async Task DisposeAsync() => await _host.DisposeAsync();
+
+    private async Task<ApiClient> RegisterAsync(ClaimsPrincipal owner, int? organizationId, string name = "Test app")
     {
-        await _host.WithAsync<PortalDbContext>(db => db.Organizations.Where(o => _organizations.Contains(o.Id)).ExecuteDeleteAsync());
-        await _host.DisposeAsync();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        return await _host.WithAsync<ApiClientService, ApiClient>(s => s.RegisterAsync(owner, name, TestKeys.Certificate(key), organizationId));
     }
 
-    private async Task<Organization> OrganizationAsync(params string[] codes)
+    private async Task<string> RefusalAsync(ClaimsPrincipal owner, int organizationId) =>
+        (await Should.ThrowAsync<ApiClientException>(() => RegisterAsync(owner, organizationId))).Message;
+
+    private Task<List<ApiClient>> StoredAsync(ClaimsPrincipal owner)
     {
-        var organization = await _host.WithAsync<OrganizationService, Organization>(s => s.CreateAsync(ApiIssuanceHost.Staff, $"Clinic {Guid.NewGuid():N}"));
-        _organizations.Add(organization.Id);
-        foreach (var code in codes)
-            await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(ApiIssuanceHost.Staff, organization.Id, code));
-        return organization;
+        var id = owner.FindFirstValue(ClaimTypes.NameIdentifier)!;
+        return _host.WithAsync<PortalDbContext, List<ApiClient>>(db => db.ApiClients.AsNoTracking().Where(c => c.OwnerUserId == id).ToListAsync());
     }
 
-    private Task ActForAsync(TestApiClient client, int? organizationId) =>
-        _host.WithAsync<ApiClientService>(s => s.SetOrganizationAsync(ApiIssuanceHost.Staff, client.Client.Id, organizationId));
-
-    private Task<ApiClient> StoredAsync(TestApiClient client) =>
-        _host.WithAsync<PortalDbContext, ApiClient>(db => db.ApiClients.AsNoTracking().SingleAsync(c => c.Id == client.Client.Id));
-
-    private async Task<string> RefusalAsync(TestApiClient client, int? organizationId) =>
-        (await Should.ThrowAsync<ApiClientException>(() => ActForAsync(client, organizationId))).Message;
-
-    // ---- who may say so ----
+    // ---- choosing it ----
 
     [Fact]
-    public async Task Staff_SayWhichOrganizationAnAppActsFor_AndEachChangeIsAudited()
+    public async Task AMember_RegistersAnAppForTheOrganization_AndTheAuditTrailSaysWhich()
     {
-        var client = await _host.ClientAsync();
-        var clinic = await OrganizationAsync(Purpose);
-        var other = await OrganizationAsync();
-        (await StoredAsync(client)).OrganizationId.ShouldBeNull();
-        (await RefusalAsync(client, null)).ShouldBe("That is what the app already has.");
+        var clinic = await _host.OrganizationAsync(null, "T-TRTMNT");
+        var (owner, email) = await _host.PersonAsync();
+        await _host.AddMemberAsync(clinic, email);
 
-        await ActForAsync(client, clinic.Id);
-        (await StoredAsync(client)).OrganizationId.ShouldBe(clinic.Id);
-        (await RefusalAsync(client, clinic.Id)).ShouldBe("That is what the app already has.");
+        var client = await RegisterAsync(owner, clinic.Id);
+
+        var stored = (await StoredAsync(owner)).ShouldHaveSingleItem();
+        (stored.Id, stored.OrganizationId, stored.Status).ShouldBe((client.Id, clinic.Id, ApiClientStatus.Pending));
+        var registered = (await app.AuditEventsAsync(email)).Single(e => e.Action == PortalAuditActions.ApiClientRegistered);
+        (registered.Actor, registered.Succeeded).ShouldBe((email, true));
+        registered.Detail!.ShouldStartWith($"API client {client.ClientId} ('Test app') registered with ");
+        registered.Detail!.ShouldEndWith($", for organization '{clinic.Name}' (#{clinic.Id}); waiting for approval.");
         // Staff see it, with what it is authorized for, on the list of apps.
         var listed = (await _host.WithAsync<ApiClientService, List<ApiClientListing>>(s => s.ListAllAsync(ApiIssuanceHost.Staff)))
-            .Single(l => l.Client.Id == client.Client.Id).Client.Organization.ShouldNotBeNull();
-        (listed.Name, listed.ExchangePurposes.Single().Code).ShouldBe((clinic.Name, Purpose));
-
-        await ActForAsync(client, other.Id);
-        await ActForAsync(client, null);
-        (await StoredAsync(client)).OrganizationId.ShouldBeNull();
-
-        var audited = (await app.AuditEventsAsync(client.OwnerEmail)).Where(e => e.Action == PortalAuditActions.ApiClientOrganizationChanged).ToList();
-        var who = $"API client {client.Client.ClientId} ('Test app')";
-        audited.Select(e => e.Detail).ShouldBe(
-        [
-            $"{who} now acts for organization '{clinic.Name}' (#{clinic.Id}) and is authorized for its exchange purposes.",
-            $"{who} now acts for organization '{other.Name}' (#{other.Id}) and is authorized for its exchange purposes.",
-            $"{who} no longer acts for an organization and is authorized for no exchange purpose.",
-        ]);
-        audited.ShouldAllBe(e => e.Actor == "ra@example.test" && e.Succeeded);
+            .Single(l => l.Client.Id == client.Id).Client.Organization.ShouldNotBeNull();
+        (listed.Name, listed.ExchangePurposes.Single().Code).ShouldBe((clinic.Name, "T-TRTMNT"));
     }
 
     [Fact]
-    public async Task AnOrganizationThatIsGoneOrDisabled_CannotBeChosen()
+    public async Task AnAppRegisteredForNone_ActsForNone_AndTheAuditTrailSaysSo()
     {
-        var client = await _host.ClientAsync();
-        var disabled = await OrganizationAsync(Purpose);
-        var enabled = await OrganizationAsync();
-        await _host.WithAsync<OrganizationService>(s => s.SetEnabledAsync(ApiIssuanceHost.Staff, disabled.Id, false));
+        // Also when its owner belongs to an organization: none is an answer too.
+        var (owner, email) = await _host.PersonAsync();
+        await _host.AddMemberAsync(await _host.OrganizationAsync(null), email);
 
-        (await RefusalAsync(client, disabled.Id)).ShouldBe($"Organization '{disabled.Name}' is disabled.");
-        (await RefusalAsync(client, int.MaxValue)).ShouldBe("That organization no longer exists.");
-        (await StoredAsync(client)).OrganizationId.ShouldBeNull();
-        (await Should.ThrowAsync<ApiClientException>(() => _host.WithAsync<ApiClientService>(s =>
-            s.SetOrganizationAsync(ApiIssuanceHost.Staff, int.MaxValue, enabled.Id)))).Message.ShouldBe("That app no longer exists.");
+        var client = await RegisterAsync(owner, null);
 
-        // The choices are the enabled ones.
-        var choices = (await _host.WithAsync<ApiClientService, List<Organization>>(s => s.ListOrganizationsAsync(ApiIssuanceHost.Staff))).Select(o => o.Id).ToList();
-        choices.ShouldContain(enabled.Id);
-        choices.ShouldNotContain(disabled.Id);
-        (await app.AuditEventsAsync(client.OwnerEmail)).ShouldNotContain(e => e.Action == PortalAuditActions.ApiClientOrganizationChanged);
+        (await StoredAsync(owner)).ShouldHaveSingleItem().OrganizationId.ShouldBeNull();
+        var registered = (await app.AuditEventsAsync(email)).Single(e => e.Action == PortalAuditActions.ApiClientRegistered);
+        registered.Detail!.ShouldStartWith($"API client {client.ClientId} ('Test app') registered with ");
+        registered.Detail!.ShouldEndWith(", for no organization; waiting for approval.");
     }
 
     [Fact]
-    public async Task TheAppsOwner_CannotSayWhichOrganizationItActsFor()
+    public async Task AnOrganizationTheOwnerIsNotIn_IsRefused_InTheSameWordsAsOneThatDoesNotExist()
     {
-        var client = await _host.ClientAsync();
-        var clinic = await OrganizationAsync(Purpose);
-        var owner = ApiIssuanceHost.Principal((await app.FindUserAsync(client.OwnerEmail))!.Id, client.OwnerEmail);
+        var clinic = await _host.OrganizationAsync(SoftwareId);
+        var disabled = await _host.OrganizationAsync(SoftwareId);
+        await _host.EnableAsync(disabled, false);
+        var (owner, email) = await _host.PersonAsync();
 
-        await Should.ThrowAsync<UnauthorizedAccessException>(() =>
-            _host.WithAsync<ApiClientService>(s => s.SetOrganizationAsync(owner, client.Client.Id, clinic.Id)));
-        await Should.ThrowAsync<UnauthorizedAccessException>(() => _host.WithAsync<ApiClientService>(s => s.ListOrganizationsAsync(owner)));
-        (await StoredAsync(client)).OrganizationId.ShouldBeNull();
+        (await RefusalAsync(owner, clinic.Id)).ShouldBe(NotAMember);
+        (await RefusalAsync(owner, int.MaxValue)).ShouldBe(NotAMember);
+        // Not that it is disabled, either: that would say there is one.
+        (await RefusalAsync(owner, disabled.Id)).ShouldBe(NotAMember);
+        // Once a member is not enough.
+        await _host.AddMemberAsync(clinic, email);
+        await _host.RemoveMemberAsync(clinic, email);
+        (await RefusalAsync(owner, clinic.Id)).ShouldBe(NotAMember);
+        // Nor is being staff.
+        (await RefusalAsync(ApiIssuanceHost.Staff, clinic.Id)).ShouldBe(NotAMember);
+
+        (await StoredAsync(owner)).ShouldBeEmpty();
+        (await app.AuditEventsAsync(email)).ShouldNotContain(e => e.Action == PortalAuditActions.ApiClientRegistered);
+    }
+
+    [Fact]
+    public async Task ADisabledOrganization_IsRefused_AlsoToAMember()
+    {
+        var clinic = await _host.OrganizationAsync(SoftwareId);
+        var (owner, email) = await _host.PersonAsync();
+        await _host.AddMemberAsync(clinic, email);
+        await _host.EnableAsync(clinic, false);
+
+        (await RefusalAsync(owner, clinic.Id)).ShouldBe($"Organization '{clinic.Name}' is disabled.");
+        (await StoredAsync(owner)).ShouldBeEmpty();
+
+        await _host.EnableAsync(clinic, true);
+        (await RegisterAsync(owner, clinic.Id)).OrganizationId.ShouldBe(clinic.Id);
+    }
+
+    [Fact]
+    public async Task TheOrganizationsToChooseFrom_AreTheEnabledOnesTheAccountIsIn_ByName()
+    {
+        var (owner, email) = await _host.PersonAsync();
+        Task<List<Organization>> ChoicesAsync(ClaimsPrincipal who) =>
+            _host.WithAsync<ApiClientService, List<Organization>>(s => s.ListMyOrganizationsAsync(who));
+        (await ChoicesAsync(owner)).ShouldBeEmpty();
+
+        var mine = new[] { await _host.OrganizationAsync(null), await _host.OrganizationAsync(null), await _host.OrganizationAsync(null) };
+        foreach (var organization in mine)
+            await _host.AddMemberAsync(organization, email);
+        await _host.EnableAsync(mine[1], false);
+        var (other, otherEmail) = await _host.PersonAsync();
+        var theirs = await _host.OrganizationAsync(null);
+        await _host.AddMemberAsync(theirs, otherEmail);
+
+        (await ChoicesAsync(owner)).Select(o => o.Name).ShouldBe(new[] { mine[0].Name, mine[2].Name }.Order(StringComparer.Ordinal));
+        (await ChoicesAsync(other)).Select(o => o.Id).ShouldBe([theirs.Id]);
+        await Should.ThrowAsync<UnauthorizedAccessException>(() => ChoicesAsync(new ClaimsPrincipal(new ClaimsIdentity())));
+    }
+
+    // ---- and it stays ----
+
+    [Fact]
+    public void NothingTheServiceOffers_ChangesTheOrganizationOfAnApp()
+    {
+        // Every way in that takes an organization: registering an app, and reading what an organization gives.
+        typeof(ApiClientService).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
+            .Where(m => m.GetParameters().Any(p => p.Name!.Contains("organization", StringComparison.OrdinalIgnoreCase)
+                || p.ParameterType == typeof(Organization) || p.ParameterType == typeof(ApiClient)))
+            .Select(m => m.Name).ShouldBe([nameof(ApiClientService.RegisterAsync), nameof(ApiClientService.AuthorizedExchangePurposesAsync)], ignoreOrder: true);
     }
 
     [Fact]
     public async Task WhatAnAppIsAuthorizedFor_IsItsEnabledOrganizationsCodes_AndNoOthers()
     {
-        var clinic = await OrganizationAsync("T-TRTMNT", "T-PYMNT");
-        await OrganizationAsync("T-IAS");
+        var clinic = await _host.OrganizationAsync(null, "T-TRTMNT", "T-PYMNT");
+        await _host.OrganizationAsync(null, "T-IAS");
         Task<List<string>> CodesAsync(int? id) => _host.WithAsync<PortalDbContext, List<string>>(db => ApiClientService.AuthorizedExchangePurposesAsync(db, id));
 
         (await CodesAsync(clinic.Id)).ShouldBe(["T-PYMNT", "T-TRTMNT"]);
         (await CodesAsync(null)).ShouldBeEmpty();
         (await CodesAsync(int.MaxValue)).ShouldBeEmpty();
-        await _host.WithAsync<OrganizationService>(s => s.SetEnabledAsync(ApiIssuanceHost.Staff, clinic.Id, false));
+        await _host.EnableAsync(clinic, false);
         (await CodesAsync(clinic.Id)).ShouldBeEmpty();
     }
 
-    // ---- what it gives ----
+    // ---- the pages ----
 
-    [Fact]
-    public async Task AnApp_GetsNamesWithItsOrganizationsPurpose_EveryWayItCanAsk_UntilAnyOfItIsTakenBack()
+    /// <summary>A browser signed in as the account, with its authenticator app's code when it has one.</summary>
+    private async Task<HttpClient> SignedInAsync(string email, string? authenticator = null)
     {
-        var client = await _host.ClientAsync((SoftwareId, FakeIssuingCa.ClientProfileId));
-        await _host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, TestSetId));
-        var clinic = await OrganizationAsync(Purpose);
-        await ActForAsync(client, clinic.Id);
-
-        // An order and a run first: they make the certificates the renewals are asked for.
-        var ordered = await client.OrderAsync(Order());
-        ordered.Status.ShouldBe(HttpStatusCode.Created, ordered.Body);
-        (await RunAsync()).ShouldBe(HttpStatusCode.OK);
-        var fromTheRecipe = await _host.WithAsync<PortalDbContext, string>(db => db.ApiCertificates
-            .Where(c => c.ApiClientId == client.Client.Id && c.RecipeLabel == "good-ec").Select(c => c.SerialNumber!).SingleAsync());
-
-        (string What, Func<Task<ApiReply>> AskAsync)[] ways =
-        [
-            ("an order", () => client.OrderAsync(Order())),
-            ("a renewal", () => client.PostAsync($"/api/v1/certificates/{ordered.Text("serialNumber")}/renew", new { p12Password = Password })),
-            ("a recipe run", () => client.PostAsync("/api/v1/recipes/run", RunOrder())),
-            ("a renewal of a recipe's certificate", () => client.PostAsync($"/api/v1/certificates/{fromTheRecipe}/renew", new { p12Password = Password })),
-        ];
-        async Task ShouldBeIssuedAsync(string when)
-        {
-            foreach (var (what, askAsync) in ways)
-            {
-                var reply = await askAsync();
-                ((int)reply.Status).ShouldBeInRange(200, 201, $"{what} {when}: {reply.Body}");
-                LastSent(what).ShouldBe(new[] { Purpose }, ignoreOrder: false, customMessage: $"{what} {when}");
-                // And whose they are, by the id the CA keeps with the certificate.
-                (what.Contains("recipe") ? _host.Ca.RecipeRuns.Last().OrganizationId : _host.Ca.Requests.Last().OrganizationId)
-                    .ShouldBe(clinic.PublicId, $"{what} {when}");
-            }
-        }
-        async Task ShouldBeRefusedAsync(string when, params string[] sent)
-        {
-            var before = await IssuedAsync();
-            foreach (var (what, askAsync) in ways)
-            {
-                var problem = (await askAsync()).ShouldBeProblem(HttpStatusCode.BadRequest, "issuance-refused");
-                problem.Text("detail").ShouldBe(FakePurposeRule.NotAuthorized(Purpose), $"{what} {when}");
-                LastSent(what).ShouldBe(sent, ignoreOrder: false, customMessage: $"{what} {when}");
-            }
-            (await IssuedAsync()).ShouldBe(before, when);
-        }
-        IEnumerable<string> LastSent(string what) => what.Contains("recipe")
-            ? _host.Ca.RecipeRuns.Last().AuthorizedExchangePurposes! : _host.Ca.Requests.Last().AuthorizedExchangePurposes!;
-
-        await ShouldBeIssuedAsync("for an organization that has the code");
-
-        await _host.WithAsync<OrganizationService>(s => s.SetEnabledAsync(ApiIssuanceHost.Staff, clinic.Id, false));
-        await ShouldBeRefusedAsync("after the organization is disabled");
-        await _host.WithAsync<OrganizationService>(s => s.SetEnabledAsync(ApiIssuanceHost.Staff, clinic.Id, true));
-        await ShouldBeIssuedAsync("after it is enabled again");
-
-        await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(ApiIssuanceHost.Staff, clinic.Id, "T-PYMNT"));
-        await _host.WithAsync<ExchangePurposeService>(s => s.WithdrawAsync(ApiIssuanceHost.Staff, clinic.Id, Purpose));
-        await ShouldBeRefusedAsync("after the code is withdrawn and another given", "T-PYMNT");
-        await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(ApiIssuanceHost.Staff, clinic.Id, Purpose));
-        await _host.WithAsync<ExchangePurposeService>(s => s.WithdrawAsync(ApiIssuanceHost.Staff, clinic.Id, "T-PYMNT"));
-        await ShouldBeIssuedAsync("after the code is given again");
-
-        await ActForAsync(client, null);
-        await ShouldBeRefusedAsync("after the organization is taken off the app");
-        await ActForAsync(client, clinic.Id);
-        await ShouldBeIssuedAsync("after the app acts for it again");
-
-        // Deleting the organization leaves the app, which then acts for none.
-        await _host.WithAsync<PortalDbContext>(db => db.Organizations.Where(o => o.Id == clinic.Id).ExecuteDeleteAsync());
-        (await StoredAsync(client)).OrganizationId.ShouldBeNull();
-        await ShouldBeRefusedAsync("after the organization is deleted");
-
-        async Task<HttpStatusCode> RunAsync() => (await client.PostAsync("/api/v1/recipes/run", RunOrder())).Status;
-        Task<int> IssuedAsync() => _host.WithAsync<PortalDbContext, int>(db =>
-            db.ApiCertificates.CountAsync(c => c.ApiClientId == client.Client.Id && c.SerialNumber != null));
-    }
-
-    [Fact]
-    public async Task ARefusedRun_IsOnRecordAsFailed_WithNoCertificate_AndCanBeSentAgain()
-    {
-        var client = await _host.ClientAsync();
-        await _host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, TestSetId));
-        var key = Guid.NewGuid().ToString("N");
-
-        var problem = (await client.PostAsync("/api/v1/recipes/run", RunOrder(), key)).ShouldBeProblem(HttpStatusCode.BadRequest, "issuance-refused");
-        problem.Text("title").ShouldBe("The CA did not issue the certificates.");
-
-        var run = await _host.WithAsync<PortalDbContext, ApiRecipeRun>(db => db.ApiRecipeRuns.AsNoTracking().Include(r => r.Certificates)
-            .SingleAsync(r => r.ApiClientId == client.Client.Id));
-        (run.Status, run.Error, run.Certificates.Count).ShouldBe((ApiRecipeRunStatus.Failed, FakePurposeRule.NotAuthorized(Purpose), 0));
-
-        await ActForAsync(client, (await OrganizationAsync(Purpose)).Id);
-        (await client.PostAsync("/api/v1/recipes/run", RunOrder(), key)).Status.ShouldBe(HttpStatusCode.OK);
-    }
-
-    // ---- the page ----
-
-    [Fact]
-    public async Task TheStaffPage_SaysWhichOrganizationAnAppActsFor_AndWhatThatGives()
-    {
-        var clients = new List<TestApiClient>();
-        foreach (var _ in Enumerable.Range(0, 4))
-            clients.Add(await _host.ClientAsync());
-        var authorized = await OrganizationAsync("T-TRTMNT", "T-PYMNT");
-        var bare = await OrganizationAsync();
-        var disabled = await OrganizationAsync(Purpose);
-        await ActForAsync(clients[1], authorized.Id);
-        await ActForAsync(clients[2], bare.Id);
-        await ActForAsync(clients[3], disabled.Id);
-        await _host.WithAsync<OrganizationService>(s => s.SetEnabledAsync(ApiIssuanceHost.Staff, disabled.Id, false));
-        var staff = $"ra-{Guid.NewGuid():N}@example.test";
-        var authenticator = (await app.CreateUserAsync(staff, authenticator: true, roles: StaffService.Ra))!;
-        using var browser = _host.Browser();
+        var browser = _host.Browser();
         var page = await Browser.SubmitAsync(browser, "/Account/Login", "login",
-            new Dictionary<string, string> { ["Input.Email"] = staff, ["Input.Password"] = PortalApp.Password });
-        await Browser.SubmitAsync(browser, page.PathAndQuery, "login-with-2fa",
-            new Dictionary<string, string> { ["Input.TwoFactorCode"] = Totp.Code(authenticator) });
+            new Dictionary<string, string> { ["Input.Email"] = email, ["Input.Password"] = PortalApp.Password });
+        if (authenticator is not null)
+            await Browser.SubmitAsync(browser, page.PathAndQuery, "login-with-2fa",
+                new Dictionary<string, string> { ["Input.TwoFactorCode"] = Totp.Code(authenticator) });
+        return browser;
+    }
 
-        var html = (await Browser.GetAsync(browser, "/ra/api-clients")).Html;
+    private async Task<HttpClient> StaffBrowserAsync()
+    {
+        var email = $"ra-{Guid.NewGuid():N}@example.test";
+        return await SignedInAsync(email, (await app.CreateUserAsync(email, authenticator: true, roles: StaffService.Ra))!);
+    }
 
-        Section(clients[0]).ShouldContain("data-testid=\"api-client-organization-none\"");
-        Section(clients[1]).ShouldContain(authorized.Name);
-        Section(clients[1]).ShouldContain("Authorized for T-PYMNT, T-TRTMNT.");
-        Section(clients[2]).ShouldContain("It is authorized for no exchange purpose, so neither is the app.");
-        Section(clients[3]).ShouldContain("While it is disabled the app is authorized for no exchange purpose.");
-        Section(clients[3]).ShouldNotContain(Purpose);
+    /// <summary>The page as a person reads it: entities decoded, and each run of white space one space.</summary>
+    private static async Task<string> PageAsync(HttpClient browser, string path)
+    {
+        var page = await Browser.GetAsync(browser, path);
+        page.Status.ShouldBe(HttpStatusCode.OK);
+        page.Url.AbsolutePath.ShouldBe(path);
+        return string.Join(' ', WebUtility.HtmlDecode(page.Html).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    }
 
-        // An organization gives an app its exchange purposes and nothing else, so without TEFCA there is nothing to choose.
+    /// <summary>What stands between <paramref name="from"/> and the next <paramref name="to"/>, looking only after <paramref name="after"/>.</summary>
+    private static string Between(string html, string from, string to, string? after = null)
+    {
+        var start = after is null ? 0 : html.IndexOf(after, StringComparison.Ordinal);
+        start.ShouldBeGreaterThanOrEqualTo(0, $"the page does not have {after}");
+        start = html.IndexOf(from, start, StringComparison.Ordinal);
+        start.ShouldBeGreaterThanOrEqualTo(0, $"the page does not have {from}");
+        var end = html.IndexOf(to, start, StringComparison.Ordinal);
+        end.ShouldBeGreaterThan(start, $"the page does not have {to} after {from}");
+        return html[start..end];
+    }
+
+    private static void ShouldHaveNoControl(string html)
+    {
+        foreach (var control in new[] { "<select", "<input", "<button", "<fluent-", "<form" })
+            html.ShouldNotContain(control);
+    }
+
+    [Fact]
+    public async Task TheRegisterPage_OffersTheOwnersEnabledOrganizations_AndSaysTheChoiceIsPermanent()
+    {
+        var (_, email) = await _host.PersonAsync();
+        var mine = new[] { await _host.OrganizationAsync(null), await _host.OrganizationAsync(null) };
+        var disabled = await _host.OrganizationAsync(null);
+        var theirs = await _host.OrganizationAsync(null);
+        using var browser = await SignedInAsync(email);
+        async Task<(string Choice, string Note)> ShownAsync()
+        {
+            var html = await PageAsync(browser, "/api-access/new");
+            return (Between(html, "data-testid=\"api-client-organization-choice\"", "</select>"),
+                Between(html, "data-testid=\"api-client-organization-note\"", "</span>"));
+        }
+
+        // In none: nothing to choose, and the page says what that means.
+        var (choice, note) = await ShownAsync();
+        choice.Split("<option").Length.ShouldBe(2);
+        choice.ShouldContain("No organization");
+        note.ShouldContain("You are not a member of any organization, so the app will act for none.");
+        note.ShouldContain("This cannot be changed once the app is registered, and an app registered for no organization never gains one.");
+
+        foreach (var organization in mine.Append(disabled))
+            await _host.AddMemberAsync(organization, email);
+        await _host.EnableAsync(disabled, false);
+
+        (choice, note) = await ShownAsync();
+        choice.Split("<option").Length.ShouldBe(4);
+        foreach (var organization in mine)
+        {
+            choice.ShouldContain($"value=\"{organization.Id}\"");
+            choice.ShouldContain(organization.Name);
+        }
+        choice.ShouldContain("No organization");
+        choice.ShouldNotContain(disabled.Name);
+        choice.ShouldNotContain(theirs.Name);
+        note.ShouldNotContain("You are not a member");
+        note.ShouldContain("This cannot be changed once the app is registered");
+    }
+
+    [Fact]
+    public async Task TheOwnersPage_SaysWhichOrganizationTheAppActsFor_AndHasNothingToChangeIt()
+    {
+        var clinic = await _host.OrganizationAsync(null);
+        var (owner, email) = await _host.PersonAsync();
+        await _host.AddMemberAsync(clinic, email);
+        var acting = await RegisterAsync(owner, clinic.Id);
+        var alone = await RegisterAsync(owner, null);
+        using var browser = await SignedInAsync(email);
+        async Task<string> FactAsync(ApiClient client) =>
+            Between(await PageAsync(browser, $"/api-access/{client.Id}"), "data-testid=\"api-client-organization\"", "data-testid=\"api-client-limits\"");
+
+        var fact = await FactAsync(acting);
+        fact.ShouldContain(clinic.Name);
+        fact.ShouldContain("Chosen when the app was registered, and not changed afterwards.");
+        fact.ShouldNotContain("Disabled");
+        ShouldHaveNoControl(fact);
+
+        var none = await FactAsync(alone);
+        none.ShouldContain("None");
+        none.ShouldContain("To act for one, register a new app.");
+        none.ShouldNotContain(clinic.Name);
+        ShouldHaveNoControl(none);
+
+        await _host.EnableAsync(clinic, false);
+        (await FactAsync(acting)).ShouldContain("Disabled");
+    }
+
+    [Fact]
+    public async Task TheStaffPage_SaysWhichOrganizationAnAppActsFor_WhatThatGives_AndWhatIsRefused_WithNothingToChangeIt()
+    {
+        _host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).AdoptTefca();
+        await _host.CatalogChangedAsync();
+        var grant = (SoftwareId, FakeIssuingCa.ClientProfileId);
+        var authorized = await _host.OrganizationAsync(SoftwareId, "T-TRTMNT", "T-PYMNT");
+        var bare = await _host.OrganizationAsync(null);
+        var disabled = await _host.OrganizationAsync(SoftwareId, "T-TRTMNT");
+        var left = await _host.OrganizationAsync(SoftwareId);
+
+        var none = await _host.ClientAsync();
+        var noneGranted = await _host.ClientAsync(grant);
+        var good = await _host.ClientAsync(authorized, grant);
+        // Granted only where no framework is followed: nothing of it is refused.
+        var elsewhere = await _host.ClientAsync(bare, (FakeIssuingCa.RootTrustId, FakeIssuingCa.ClientProfileId));
+        var notHeld = await _host.ClientAsync(bare, grant);
+        var ofDisabled = await _host.ClientAsync(disabled);
+        var ownerGone = await _host.ClientAsync(left, grant);
+        await _host.EnableAsync(disabled, false);
+        await _host.RemoveMemberAsync(left, ownerGone.OwnerEmail);
+        using var staff = await StaffBrowserAsync();
+
+        const string closed = "data-testid=\"api-client-organization-closed\"";
+        const string gone = "data-testid=\"api-client-organization-owner-gone\"";
+        const string noOrganization = "data-testid=\"api-client-organization-none\"";
+        var html = await PageAsync(staff, "/ra/api-clients");
+
+        foreach (var client in new[] { none, noneGranted, good, elsewhere, notHeld, ofDisabled, ownerGone })
+        {
+            ShouldHaveNoControl(Section(client));
+            Section(client).ShouldContain($"{client.OwnerEmail} chose this when registering the app. It is not changed afterwards");
+            Section(client).Contains(closed).ShouldBe(client == noneGranted || client == notHeld);
+            Section(client).Contains(gone).ShouldBe(client == ownerGone);
+            Section(client).Contains(noOrganization).ShouldBe(client == none || client == noneGranted);
+        }
+        html.ShouldNotContain("api-client-organization-edit");
+
+        Section(good).ShouldContain(authorized.Name);
+        Section(good).ShouldContain("It is enabled and the app's owner is one of its people.");
+        Section(good).ShouldContain("Authorized for T-PYMNT, T-TRTMNT.");
+
+        Section(elsewhere).ShouldContain("It is authorized for no exchange purpose, so neither is the app.");
+
+        Section(ofDisabled).ShouldContain("While it is disabled the app is given no certificate.");
+        Section(ofDisabled).ShouldNotContain("T-TRTMNT");
+
+        Section(ownerGone).ShouldContain("Owner is not a member");
+        Section(ownerGone).ShouldContain($"{ownerGone.OwnerEmail} is not one of its people, so the app is given no certificate.");
+
+        Section(notHeld).ShouldContain($"Granted above, and refused all the same: {FakeIssuingCa.SoftwareTrust}. It follows TEFCA, and {bare.Name} is not authorized for it.");
+        Section(noneGranted).ShouldContain($"Granted above, and refused all the same: {FakeIssuingCa.SoftwareTrust}. It follows TEFCA, and the app acts for no organization.");
+
+        // It decides what an app is given wherever it asks, so it is shown also where no trust domain follows TEFCA.
         _host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).StopUsingTefca();
         await _host.CatalogChangedAsync();
-        var without = (await Browser.GetAsync(browser, "/ra/api-clients")).Html;
-        without.ShouldContain(clients[1].Client.ClientId);
-        without.ShouldNotContain("data-testid=\"api-client-organization\"");
-        (await StoredAsync(clients[1])).OrganizationId.ShouldBe(authorized.Id);
+        html = await PageAsync(staff, "/ra/api-clients");
+        Section(good).ShouldContain(authorized.Name);
+        Section(ownerGone).ShouldContain(gone);
+        Section(notHeld).ShouldNotContain(closed);
+        Section(noneGranted).ShouldNotContain(closed);
 
-        string Section(TestApiClient client)
-        {
-            var start = html.IndexOf(client.Client.ClientId, StringComparison.Ordinal);
-            start.ShouldBeGreaterThan(0);
-            start = html.IndexOf("data-testid=\"api-client-organization\"", start, StringComparison.Ordinal);
-            start.ShouldBeGreaterThan(0);
-            return html[start..html.IndexOf("data-testid=\"api-client-organization-edit\"", start, StringComparison.Ordinal)];
-        }
+        string Section(TestApiClient client) =>
+            Between(html, "data-testid=\"api-client-organization\"", "data-testid=\"api-client-limits\"", after: client.Client.ClientId);
     }
 
-    private static object Order() => new
+    [Fact]
+    public async Task TheOrganizationsPage_ListsTheAppsRegisteredForEach_AndMarksOneWhoseOwnerLeft()
     {
-        trustDomainId = SoftwareId, profileId = FakeIssuingCa.ClientProfileId, keyAlgorithm = "ECDSA-P256", p12Password = Password,
-        subjectAltNames = new[] { new { type = "uri", value = Name } },
-    };
+        var clinic = await _host.OrganizationAsync(null);
+        var empty = await _host.OrganizationAsync(null);
+        var (first, firstEmail) = await _host.PersonAsync();
+        var (second, secondEmail) = await _host.PersonAsync();
+        foreach (var email in new[] { firstEmail, secondEmail })
+            await _host.AddMemberAsync(clinic, email);
+        var stays = await RegisterAsync(first, clinic.Id, "Stays");
+        var leaves = await RegisterAsync(second, clinic.Id, "Leaves");
+        var alone = await RegisterAsync(first, null, "Acts for none");
+        await _host.RemoveMemberAsync(clinic, secondEmail);
 
-    private static object RunOrder() => new
-    {
-        trustDomainId = SoftwareId, recipeId = TestSetId, p12Password = Password, subjectAltNames = new[] { new { type = "uri", value = Name } },
-    };
+        (await _host.ListedAsync(clinic)).Apps.ShouldBe(
+        [
+            new OrganizationApp(leaves.Id, "Leaves", leaves.ClientId, secondEmail, OwnerIsMember: false),
+            new OrganizationApp(stays.Id, "Stays", stays.ClientId, firstEmail, OwnerIsMember: true),
+        ]);
+        (await _host.ListedAsync(empty)).Apps.ShouldBeEmpty();
+
+        using var staff = await StaffBrowserAsync();
+        var html = await PageAsync(staff, "/ra/organizations");
+        string AppsOf(Organization organization) =>
+            Between(html, "data-testid=\"organization-apps\"", "</section>", after: $"aria-label=\"{organization.Name}\"");
+
+        var items = AppsOf(clinic).Split("data-testid=\"organization-app\"").Skip(1).ToList();
+        items.Count.ShouldBe(2);
+        items[0].ShouldContain(leaves.ClientId);
+        items[0].ShouldContain($"owned by {secondEmail}");
+        items[0].ShouldContain("data-testid=\"organization-app-owner-gone\"");
+        items[1].ShouldContain(stays.ClientId);
+        items[1].ShouldContain($"owned by {firstEmail}");
+        items[1].ShouldNotContain("organization-app-owner-gone");
+        html.ShouldNotContain(alone.ClientId);
+        AppsOf(empty).ShouldContain("None. One of its people chooses it when they register an app");
+    }
 }

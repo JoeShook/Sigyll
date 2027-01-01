@@ -150,6 +150,8 @@ public class ApiRenewalService(
                     $"Profile '{profile.Name}' allows: {string.Join(", ", profile.AllowedKeys!)}. Ask for a new certificate with one of them.");
         }
 
+        await ApiClientOrganizationRule.DemandAsync(db, client, trustDomain, ct);
+
         var nameRule = ApiNameRule.Of(client.UriPrefixes);
         if (nameRule.FirstRefused(sans.Select(s => (s.Type, s.Value))) is { } refused)
             throw new ApiProblemException(403, ApiNameRule.ProblemCode, "The client may no longer ask for this certificate's names.", nameRule.Refusal(refused));

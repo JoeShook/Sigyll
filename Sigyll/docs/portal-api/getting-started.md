@@ -26,6 +26,11 @@ works in place of the certificate.
 
 1. Sign in to the portal and open **API Access**.
 2. Choose **Register an app**, name it, and paste the contents of `app-cert.pem`.
+3. Choose the **organization the app acts for**, from the organizations your account is a member of. This is
+   permanent: it is not changed after the app is registered, and an app registered for no organization never gains
+   one. A trust domain that follows TEFCA issues only to an app that acts for an organization the portal's staff
+   have authorized for it. If your organization is not in the list, ask the portal's staff to add your account to
+   it before you register.
 3. The portal shows the app's **client ID** (`api-…`) and, under the key, its **key ID**. You need both.
 
 The app is now *Pending*. Ask the portal's staff to approve it and to grant it what it needs: a trust domain with

@@ -47,6 +47,31 @@ else
                 <dt>Registered</dt>
                 <dd>@Day(client.CreatedAt)</dd>
             </div>
+            <div data-testid="api-client-organization">
+                <dt>Organization</dt>
+                <dd>
+                    @if (client.Organization is { } organization)
+                    {
+                        <text>@organization.Name</text>
+                        @if (!organization.Enabled)
+                        {
+                            <span class="state state-bad" style="margin-left: .4rem;">Disabled</span>
+                        }
+                        <div class="key-dates">
+                            Chosen when the app was registered, and not changed afterwards. The app is given certificates
+                            while the organization is enabled and you are one of its members.
+                        </div>
+                    }
+                    else
+                    {
+                        <text>None</text>
+                        <div class="key-dates">
+                            An app's organization is chosen when it is registered. To act for one, register a new app.
+                            In a trust domain that follows TEFCA this app is given no certificate.
+                        </div>
+                    }
+                </dd>
+            </div>
             <div data-testid="api-client-limits">
                 <dt>Limits</dt>
                 <dd>

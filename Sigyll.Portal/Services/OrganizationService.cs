@@ -21,7 +21,13 @@ namespace Sigyll.Portal.Services;
 public sealed record OrganizationMember(int MembershipId, string UserId, string Account);
 
 /// <summary>An organization with its trust domains and domains, and its people by account name.</summary>
-public sealed record OrganizationListing(Organization Organization, List<OrganizationMember> Members);
+public sealed record OrganizationListing(Organization Organization, List<OrganizationMember> Members, List<OrganizationApp> Apps);
+
+/// <summary>
+/// An app registered for an organization: what it is called, the account that owns it, and whether that account is
+/// still one of the organization's people. An app whose owner is not is given no certificate.
+/// </summary>
+public sealed record OrganizationApp(int Id, string Name, string ClientId, string Owner, bool OwnerIsMember);
 
 /// <summary>A change to an organization the portal refuses, with the reason to show.</summary>
 public sealed class OrganizationException(string message) : Exception(message);
@@ -46,14 +52,22 @@ public class OrganizationService(IServiceScopeFactory scopes, StaffAuthority aut
         var organizations = await db.Organizations.AsNoTracking()
             .Include(o => o.TrustDomains).Include(o => o.Memberships).Include(o => o.ExchangePurposes).Include(o => o.Domains)
             .AsSplitQuery().OrderBy(o => o.Name).ToListAsync();
-        var userIds = organizations.SelectMany(o => o.Memberships).Select(m => m.UserId).Distinct().ToList();
+        var apps = await db.ApiClients.AsNoTracking().Where(c => c.OrganizationId != null)
+            .Select(c => new { c.Id, c.Name, c.ClientId, c.OwnerUserId, OrganizationId = c.OrganizationId!.Value })
+            .ToListAsync();
+        var userIds = organizations.SelectMany(o => o.Memberships).Select(m => m.UserId)
+            .Concat(apps.Select(a => a.OwnerUserId)).Distinct().ToList();
         var accounts = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
             .ToDictionaryAsync(u => u.Id, u => u.Email ?? u.UserName ?? u.Id);
 
         return [.. organizations.Select(o => new OrganizationListing(o,
             [.. o.Memberships
                 .Select(m => new OrganizationMember(m.Id, m.UserId, accounts.GetValueOrDefault(m.UserId) ?? "An account that no longer exists"))
-                .OrderBy(m => m.Account, StringComparer.OrdinalIgnoreCase)]))];
+                .OrderBy(m => m.Account, StringComparer.OrdinalIgnoreCase)],
+            [.. apps.Where(a => a.OrganizationId == o.Id)
+                .Select(a => new OrganizationApp(a.Id, a.Name, a.ClientId, accounts.GetValueOrDefault(a.OwnerUserId) ?? "An account that no longer exists",
+                    o.Memberships.Any(m => m.UserId == a.OwnerUserId)))
+                .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase)]))];
     }
 
     /// <summary>Adds an organization called <paramref name="name"/>. It starts enabled, with nobody in it and no trust domains.</summary>

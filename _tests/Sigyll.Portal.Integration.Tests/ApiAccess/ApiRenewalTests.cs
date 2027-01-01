@@ -402,7 +402,7 @@ public class ApiRenewalTests(PortalApp app)
     public async Task ACertificateWhoseNameCarriesAnExchangePurpose_IsNotRenewed_AndTheOldOneIsLeftAsItWas()
     {
         await using var host = new ApiIssuanceHost(app);
-        var client = await host.ClientAsync((SoftwareId, ClientProfileId));
+        var client = await host.ClientAsync(await host.OrganizationAsync(SoftwareId), (SoftwareId, ClientProfileId));
         var first = await client.OrderAsync(new
         {
             trustDomainId = SoftwareId, profileId = ClientProfileId, subjectAltNames = new[] { new { type = "uri", value = Name } },
@@ -415,6 +415,7 @@ public class ApiRenewalTests(PortalApp app)
             .ExecuteUpdateAsync(set => set.SetProperty(c => c.SubjectAltNames, $$"""[{"type":"uri","value":"{{Name}}/T-TRTMNT"}]""")));
 
         host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).AdoptTefca();
+        await host.CatalogChangedAsync();
         {
             var problem = (await client.PostAsync(Renew(serial), new { p12Password = Password, revokeReplaced = true }))
                 .ShouldBeProblem(HttpStatusCode.BadRequest, "issuance-refused");

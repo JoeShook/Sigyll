@@ -1,8 +1,29 @@
 # Changelog
 
 Changes to the API that an app can see, newest first. The number is the portal's version, shown on its System
-page. Within `/api/v1` changes are additive, with the one exception marked **Breaking** below: see
+page. Within `/api/v1` changes are additive, with the exceptions marked **Breaking** below: see
 [Versioning](README.md#versioning).
+
+## 1.90.0
+
+- **Changed (Breaking):** the organization an app acts for is chosen by the account that registers it, on the
+  Register an app page, from the organizations that account is a member of. It is not changed afterwards, by the
+  owner or by staff, and an app registered for no organization never gains one: to act for another organization,
+  register a new app. Before this version staff said which organization an app acted for, at any time.
+- **Changed:** what the organization must be is checked on every [order](certificates.md#ask-for-a-certificate),
+  [renewal](certificates.md#renew-a-certificate) and [recipe run](recipes.md), before the CA is asked. An app that
+  acts for an organization is given certificates only while that organization is enabled and the account that
+  registered the app is one of its members. In a trust domain that follows TEFCA the app must act for an
+  organization, and the portal's staff must have authorized that organization for the trust domain.
+- **Added:** the problem codes `organization-required`, `organization-disabled`, `owner-not-member` and
+  `organization-not-authorized` (all 403) for those refusals: see
+  [The app's organization](errors.md#the-apps-organization). Nothing is issued and the request does not count as
+  answered, so the same `Idempotency-Key` can be sent again once the cause is put right. Before this version a
+  disabled organization, and no organization in a trust domain that follows TEFCA, were refused by the CA as
+  `issuance-refused` only when a name carried an exchange purpose.
+- **What to change in an app:** nothing in the requests. An app registered before this version keeps the
+  organization it had, and its owner was made a member of it. Show the `detail` of these four codes to the person
+  who runs the app: each says who has to do what.
 
 ## 1.87.6
 

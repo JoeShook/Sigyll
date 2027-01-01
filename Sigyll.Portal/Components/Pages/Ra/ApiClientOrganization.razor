@@ -1,133 +1,81 @@
 @* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
-@* The organization an app acts for: it is authorized for that organization's exchange purposes and no others. *@
+@* The organization an app acts for. Its owner chose it when registering the app and nobody changes it afterwards,
+   so this only says what it is and whether it still lets the app be given certificates. *@
 @using Sigyll.Portal.Data.Entities
-@using Sigyll.Portal.Services.ApiAccess
-@inject ApiClientService Clients
-@inject AuthenticationStateProvider AuthState
 
 <div class="app-grants" data-testid="api-client-organization">
     <h3>Organization it acts for</h3>
-    @if (!_editing)
+    @if (Client.Organization is { } organization)
     {
-        @if (Client.Organization is { } organization)
-        {
-            <p style="margin: 0 0 .25rem;">
-                <strong data-testid="api-client-organization-name">@organization.Name</strong>
-                @if (!organization.Enabled)
-                {
-                    <span class="state state-bad" style="margin-left: .4rem;">Disabled</span>
-                }
-            </p>
-            <p class="key-dates" style="margin: 0 0 .5rem;" data-testid="api-client-organization-purposes">@PurposesOf(organization)</p>
-        }
-        else
-        {
-            <p class="panel-empty" data-testid="api-client-organization-none">
-                None. In a trust domain that follows TEFCA, a name that carries an exchange purpose (such as
-                T-TRTMNT) is refused for this app.
-            </p>
-        }
-        <FluentButton Appearance="ButtonAppearance.Subtle" OnClick="@Open" data-testid="api-client-organization-edit"
-                      IconStart="@(new Icons.Regular.Size16.Edit())">@(Client.Organization is null ? "Choose an organization" : "Change")</FluentButton>
+        <p style="margin: 0 0 .25rem;">
+            <a href="ra/organizations"><strong data-testid="api-client-organization-name">@organization.Name</strong></a>
+            @if (!organization.Enabled)
+            {
+                <span class="state state-bad" style="margin-left: .4rem;">Disabled</span>
+            }
+            @if (!OwnerIsMember(organization))
+            {
+                <span class="state state-bad" style="margin-left: .4rem;" data-testid="api-client-organization-owner-gone">Owner is not a member</span>
+            }
+        </p>
+        <p class="key-dates" style="margin: 0 0 .25rem;" data-testid="api-client-organization-standing">@StandingOf(organization)</p>
+        <p class="key-dates" style="margin: 0 0 .5rem;" data-testid="api-client-organization-purposes">@PurposesOf(organization)</p>
     }
     else
     {
-        <p class="key-dates" style="margin: 0 0 .5rem;">
-            The app may then ask for names that carry the exchange purposes the organization is authorized for, in a
-            trust domain that follows TEFCA. Organizations and their exchange purposes are set on their own pages.
+        <p class="panel-empty" data-testid="api-client-organization-none">
+            None. In a trust domain that follows TEFCA this app is given no certificate.
         </p>
-        @if (_organizations is null)
-        {
-            <p class="panel-empty">Loading organizations.</p>
-        }
-        else if (_organizations.Count == 0 && Client.OrganizationId is null)
-        {
-            <p class="panel-empty" data-testid="api-client-organization-no-choices">
-                There is no organization to choose. Add or enable one on the <a href="ra/organizations">Organizations</a> page.
-            </p>
-        }
-        <div class="grant-form">
-            @if (_organizations is { } choices && (choices.Count > 0 || Client.OrganizationId is not null))
-            {
-                <label>
-                    <span>Organization</span>
-                    <select value="@_chosen" @onchange="@(e => _chosen = e.Value?.ToString() ?? "")"
-                            aria-label="@($"Organization {Client.Name} acts for")" data-testid="api-client-organization-choice">
-                        <option value="">None</option>
-                        @if (Client.Organization is { } now && choices.All(o => o.Id != now.Id))
-                        {
-                            <option value="@now.Id">@now.Name (disabled)</option>
-                        }
-                        @foreach (var organization in choices)
-                        {
-                            <option value="@organization.Id">@organization.Name</option>
-                        }
-                    </select>
-                </label>
-            }
-            <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@(_busy || _organizations is null)" OnClick="@Save"
-                          data-testid="api-client-organization-save">Save</FluentButton>
-            <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => _editing = false)">Close</FluentButton>
-            @if (_error is not null)
-            {
-                <span role="alert" class="state state-bad" data-testid="api-client-organization-error">@_error</span>
-            }
-        </div>
     }
+    @if (Closed() is { Count: > 0 } closed)
+    {
+        <p class="form-note form-note-bad" style="margin: 0 0 .5rem;" data-testid="api-client-organization-closed">
+            Granted above, and refused all the same: @string.Join(", ", closed). @(closed.Count == 1 ? "It follows" : "They follow") TEFCA, and
+            @(Client.Organization is { } acted
+                ? $"{acted.Name} is not authorized for {(closed.Count == 1 ? "it" : "them")}. Authorize it on the Organizations page."
+                : "the app acts for no organization.")
+        </p>
+    }
+    <p class="key-dates" style="margin: 0;">
+        @Owner chose this when registering the app. It is not changed afterwards: to act for another organization
+        they register a new app.
+    </p>
 </div>
 
 @code {
+    /// <summary>The app, with its organization and that organization's members and exchange purposes loaded.</summary>
     [Parameter, EditorRequired] public ApiClient Client { get; set; } = null!;
 
-    /// <summary>Called after the organization is saved, with what to tell the person.</summary>
-    [Parameter] public EventCallback<string> Saved { get; set; }
+    /// <summary>The account that owns the app, as staff read it.</summary>
+    [Parameter, EditorRequired] public string Owner { get; set; } = "";
 
-    private bool _editing;
-    private bool _busy;
-    private string _chosen = "";
-    private string? _error;
-    private List<Organization>? _organizations;
+    /// <summary>What the CA offers now: it says which trust domains follow TEFCA.</summary>
+    [Parameter, EditorRequired] public Sigyll.Contracts.CatalogResponse CatalogNow { get; set; } = new();
+
+    /// <summary>
+    /// The trust domains the app holds a grant in and is refused in whatever the grant says: they follow TEFCA and
+    /// the app's organization is not authorized for them, or the app has no organization.
+    /// </summary>
+    private List<string> Closed() =>
+        [.. Client.Grants.Select(g => g.TrustDomainId).Concat(Client.RecipeGrants.Select(g => g.TrustDomainId)).Distinct()
+            .Select(id => id is null ? null : CatalogNow.TrustDomainById(id))
+            .Where(t => t?.TefcaSettings() is not null
+                && Client.Organization?.TrustDomains.Any(held => held.TrustDomainId == t.Id) != true)
+            .Select(t => t!.Name).Order(StringComparer.OrdinalIgnoreCase)];
+
+    private bool OwnerIsMember(Organization organization) => organization.Memberships.Any(m => m.UserId == Client.OwnerUserId);
+
+    private string StandingOf(Organization organization) =>
+        !organization.Enabled ? "While it is disabled the app is given no certificate."
+        : !OwnerIsMember(organization) ? $"{Owner} is not one of its people, so the app is given no certificate. Add them on the Organizations page to let it work again."
+        : "It is enabled and the app's owner is one of its people. In a trust domain that follows TEFCA it must also be authorized for that trust domain.";
 
     private static string PurposesOf(Organization organization)
     {
-        if (!organization.Enabled) return "While it is disabled the app is authorized for no exchange purpose.";
+        if (!organization.Enabled) return "";
         var codes = organization.ExchangePurposes.Select(x => x.Code).Order(StringComparer.Ordinal).ToList();
         return codes.Count == 0
             ? "It is authorized for no exchange purpose, so neither is the app."
             : $"Authorized for {string.Join(", ", codes)}.";
-    }
-
-    private async Task Open()
-    {
-        _chosen = Client.OrganizationId?.ToString() ?? "";
-        _error = null;
-        _editing = true;
-        var me = (await AuthState.GetAuthenticationStateAsync()).User;
-        _organizations = await Clients.ListOrganizationsAsync(me);
-    }
-
-    private async Task Save()
-    {
-        _busy = true;
-        _error = null;
-        try
-        {
-            var me = (await AuthState.GetAuthenticationStateAsync()).User;
-            int? organizationId = int.TryParse(_chosen, out var id) ? id : null;
-            await Clients.SetOrganizationAsync(me, Client.Id, organizationId);
-            _editing = false;
-            var name = _organizations?.FirstOrDefault(o => o.Id == organizationId)?.Name;
-            await Saved.InvokeAsync(name is null
-                ? $"'{Client.Name}' no longer acts for an organization."
-                : $"'{Client.Name}' now acts for '{name}'.");
-        }
-        catch (Exception ex) when (ex is ApiClientException or UnauthorizedAccessException)
-        {
-            _error = ex.Message;
-        }
-        finally
-        {
-            _busy = false;
-        }
     }
 }

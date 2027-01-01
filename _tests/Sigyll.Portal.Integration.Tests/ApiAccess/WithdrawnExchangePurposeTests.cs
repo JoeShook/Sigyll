@@ -51,30 +51,34 @@ public class WithdrawnExchangePurposeTests(PortalApp app) : IAsyncLifetime
     public async Task DisposeAsync()
     {
         await _host.WithAsync<PortalDbContext>(db => db.CertificateRequests.Where(r => _organizations.Contains(r.OrganizationId!.Value)).ExecuteDeleteAsync());
-        await _host.WithAsync<PortalDbContext>(db => db.Organizations.Where(o => _organizations.Contains(o.Id)).ExecuteDeleteAsync());
         await _host.DisposeAsync();
     }
 
     private async Task<Organization> OrganizationAsync()
     {
-        var organization = await _host.WithAsync<OrganizationService, Organization>(s => s.CreateAsync(ApiIssuanceHost.Staff, $"Clinic {Guid.NewGuid():N}"));
+        var organization = await _host.OrganizationAsync(SoftwareId, Purpose, "T-PYMNT");
         _organizations.Add(organization.Id);
-        await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(ApiIssuanceHost.Staff, organization.Id, Purpose));
-        await _host.WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(ApiIssuanceHost.Staff, organization.Id, "T-PYMNT"));
         return organization;
     }
 
     private async Task<TestApiClient> AppOfAsync(Organization organization)
     {
-        var client = await _host.ClientAsync((SoftwareId, FakeIssuingCa.ClientProfileId));
+        var client = await _host.ClientAsync(organization, (SoftwareId, FakeIssuingCa.ClientProfileId));
         foreach (var recipe in new[] { FakeIssuingCa.TestSetId, FakeIssuingCa.UntrustedSetId })
             await _host.WithAsync<ApiClientService>(s => s.GrantRecipeAsync(ApiIssuanceHost.Staff, client.Client.Id, SoftwareId, recipe));
-        await ActForAsync(client, organization);
         return client;
     }
 
-    private Task ActForAsync(TestApiClient client, Organization organization) =>
-        _host.WithAsync<ApiClientService>(s => s.SetOrganizationAsync(ApiIssuanceHost.Staff, client.Client.Id, organization.Id));
+    /// <summary>
+    /// The app acts for another organization than before. Nothing in the portal does this; a database from when staff
+    /// could has apps it was done to, whose certificates are of one organization and then of another.
+    /// </summary>
+    private async Task ActedForAnotherBeforeAsync(TestApiClient client, Organization now)
+    {
+        await _host.AddMemberAsync(now, client.OwnerEmail);
+        await _host.WithAsync<PortalDbContext>(db => db.ApiClients.Where(c => c.Id == client.Client.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(c => c.OrganizationId, now.Id)));
+    }
 
     private static async Task<string> OrderAsync(TestApiClient client, string name = Name)
     {
@@ -213,7 +217,7 @@ public class WithdrawnExchangePurposeTests(PortalApp app) : IAsyncLifetime
     {
         var other = await OrganizationAsync();
         var forClinic = await OrderAsync(_client);
-        await ActForAsync(_client, other);
+        await ActedForAnotherBeforeAsync(_client, other);
         var forOther = await OrderAsync(_client);
         var ofOthersApp = await OrderAsync(await AppOfAsync(other));
 

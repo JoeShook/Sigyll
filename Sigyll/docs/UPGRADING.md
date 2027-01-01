@@ -9,6 +9,23 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.90.0
+
+- Upgrade the portal's database and the portal together (portal V30). The CA is not affected
+- **The organization an app acts for is now chosen by its owner when the app is registered**, and not changed
+  afterwards. Staff no longer set it: the editor on the API Clients page is gone and shows what was chosen
+- An app that already acts for an organization keeps it, and **the account that owns it is made a member of that
+  organization** by the migration, unless it already is one. Look at the people of each organization afterwards:
+  a member can also ask for certificates for the organization on the web pages
+- An app is now refused when its organization is disabled or its owner is no longer one of the organization's
+  people, in every trust domain
+- **In a trust domain that follows TEFCA, check before upgrading** that each app that orders there acts for an
+  organization and that the organization is authorized for that trust domain on the Organizations page. Without
+  the first the app is refused (`organization-required`) and has to be registered again; without the second it is
+  refused (`organization-not-authorized`) until staff authorize the organization. The API Clients page marks such
+  apps after the upgrade
+- The audit action `api-client.organization-changed` is no longer written; entries from before stay
+
 ## 1.89.0
 
 - Upgrade the CA's database before the CA: a CA certificate now records the certificate profile it was made with

@@ -17,6 +17,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.JsonWebTokens;
@@ -39,6 +40,7 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
 {
     private readonly PortalApp _app;
     private readonly WebApplicationFactory<Program> _factory;
+    private readonly List<int> _organizations = [];
 
     public ApiIssuanceHost(PortalApp app, Action<ApiIssuanceLimits>? limits = null)
     {
@@ -169,11 +171,22 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
     /// A registered, approved app holding a token, granted each of <paramref name="grants"/>
     /// (trust domain, profile), both by id.
     /// </summary>
-    public async Task<TestApiClient> ClientAsync(params (string TrustDomainId, string ProfileId)[] grants)
+    public Task<TestApiClient> ClientAsync(params (string TrustDomainId, string ProfileId)[] grants) => ClientAsync(null, grants);
+
+    /// <summary>
+    /// The same, registered for <paramref name="organization"/>, whose staff-added member its owner is; with null,
+    /// for no organization.
+    /// </summary>
+    public async Task<TestApiClient> ClientAsync(Organization? organization, params (string TrustDomainId, string ProfileId)[] grants)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var (client, email) = await RegisterAsync(key, grants);
+        var (client, email) = await RegisterAsync(key, organization, grants);
+        return await TokenAsync(client, email, key);
+    }
 
+    /// <summary>An approved app gets a token with its <paramref name="key"/>, and holds it from then on.</summary>
+    public async Task<TestApiClient> TokenAsync(ApiClient client, string email, ECDsa key)
+    {
         // No cookies, no redirects; every request carries a DPoP proof, as the API asks.
         var dpop = new TestDpop.Handler(TestDpop.Key);
         var http = _factory.CreateDefaultClient(new Uri("https://localhost"), dpop);
@@ -194,17 +207,78 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
     /// An app registered with <paramref name="key"/> as a self-signed certificate, approved, and granted each of
     /// <paramref name="grants"/>. It holds no token: that is for whoever has the key to get.
     /// </summary>
-    public async Task<(ApiClient Client, string OwnerEmail)> RegisterAsync(ECDsa key, params (string TrustDomainId, string ProfileId)[] grants)
+    public Task<(ApiClient Client, string OwnerEmail)> RegisterAsync(ECDsa key, params (string TrustDomainId, string ProfileId)[] grants) =>
+        RegisterAsync(key, null, grants);
+
+    /// <summary>
+    /// The same, registered for <paramref name="organization"/> in the order people do it: staff add the owner to the
+    /// organization, and the owner then registers the app for it. With null, for no organization.
+    /// </summary>
+    public async Task<(ApiClient Client, string OwnerEmail)> RegisterAsync(
+        ECDsa key, Organization? organization, params (string TrustDomainId, string ProfileId)[] grants)
     {
-        var email = $"owner-{Guid.NewGuid():N}@example.test";
-        await _app.CreateUserAsync(email);
-        var owner = Principal((await _app.FindUserAsync(email))!.Id, email);
-        var client = await WithAsync<ApiClientService, ApiClient>(s => s.RegisterAsync(owner, "Test app", TestKeys.Certificate(key)));
+        var (owner, email) = await PersonAsync();
+        if (organization is not null)
+            await AddMemberAsync(organization, email);
+        var client = await WithAsync<ApiClientService, ApiClient>(s => s.RegisterAsync(owner, "Test app", TestKeys.Certificate(key), organization?.Id));
         await WithAsync<ApiClientService>(s => s.ApproveAsync(Staff, client.Id));
         foreach (var (trustDomainId, profileId) in grants)
             await WithAsync<ApiClientService>(s => s.GrantAsync(Staff, client.Id, trustDomainId, profileId));
         return (client, email);
     }
+
+    /// <summary>Someone with an account and no role, as they are when signed in.</summary>
+    public async Task<(ClaimsPrincipal Person, string Email)> PersonAsync()
+    {
+        var email = $"owner-{Guid.NewGuid():N}@example.test";
+        await _app.CreateUserAsync(email);
+        return (Principal((await _app.FindUserAsync(email))!.Id, email), email);
+    }
+
+    /// <summary>
+    /// A new organization as staff set one up, with nobody in it yet: authorized for the trust domain with this id,
+    /// or for none with null, and for each exchange purpose. It is deleted with this portal.
+    /// </summary>
+    public async Task<Organization> OrganizationAsync(string? trustDomainId, params string[] exchangePurposes)
+    {
+        var organization = await WithAsync<OrganizationService, Organization>(s => s.CreateAsync(Staff, $"Clinic {Guid.NewGuid():N}"));
+        _organizations.Add(organization.Id);
+        if (trustDomainId is not null)
+            await AuthorizeAsync(organization, trustDomainId);
+        foreach (var code in exchangePurposes)
+            await WithAsync<ExchangePurposeService>(s => s.AuthorizeAsync(Staff, organization.Id, code));
+        return organization;
+    }
+
+    /// <summary>Staff let the organization request from the trust domain with this id.</summary>
+    public Task AuthorizeAsync(Organization organization, string trustDomainId) =>
+        WithAsync<OrganizationService>(s => s.AuthorizeTrustDomainAsync(Staff, organization.Id, trustDomainId));
+
+    /// <summary>Staff take the trust domain with this id from the organization.</summary>
+    public async Task WithdrawAsync(Organization organization, string trustDomainId)
+    {
+        var held = (await ListedAsync(organization)).Organization.TrustDomains.Single(t => t.TrustDomainId == trustDomainId);
+        await WithAsync<OrganizationService>(s => s.WithdrawTrustDomainAsync(Staff, organization.Id, held.Id));
+    }
+
+    /// <summary>Staff enable or disable the organization.</summary>
+    public Task EnableAsync(Organization organization, bool enabled) =>
+        WithAsync<OrganizationService>(s => s.SetEnabledAsync(Staff, organization.Id, enabled));
+
+    /// <summary>Staff put the account in the organization.</summary>
+    public Task AddMemberAsync(Organization organization, string email) =>
+        WithAsync<OrganizationService>(s => s.AddMemberAsync(Staff, organization.Id, email));
+
+    /// <summary>Staff take the account out of the organization.</summary>
+    public async Task RemoveMemberAsync(Organization organization, string email)
+    {
+        var member = (await ListedAsync(organization)).Members.Single(m => m.Account == email);
+        await WithAsync<OrganizationService>(s => s.RemoveMemberAsync(Staff, organization.Id, member.MembershipId));
+    }
+
+    /// <summary>The organization as the staff page lists it.</summary>
+    public async Task<OrganizationListing> ListedAsync(Organization organization) =>
+        (await WithAsync<OrganizationService, List<OrganizationListing>>(s => s.ListAsync(Staff))).Single(l => l.Organization.Id == organization.Id);
 
     /// <summary>An HTTP client on this portal that adds nothing of its own: no cookies, no redirects, no proofs.</summary>
     public HttpClient Plain() => _factory.CreateDefaultClient(new Uri("https://localhost"));
@@ -227,7 +301,12 @@ public sealed class ApiIssuanceHost : IAsyncDisposable
         });
     }
 
-    public ValueTask DisposeAsync() => _factory.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        if (_organizations.Count > 0)
+            await WithAsync<PortalDbContext>(db => db.Organizations.Where(o => _organizations.Contains(o.Id)).ExecuteDeleteAsync());
+        await _factory.DisposeAsync();
+    }
 }
 
 /// <summary>An approved app with its token on <see cref="Http"/>.</summary>

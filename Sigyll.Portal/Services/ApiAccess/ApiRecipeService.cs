@@ -356,6 +356,8 @@ public class ApiRecipeService(
             throw new ApiProblemException(403, "server-made-key-not-allowed", "This trust domain does not make keys for API clients.",
                 "A recipe makes every key, so it cannot be run here.");
 
+        await ApiClientOrganizationRule.DemandAsync(db, client, trustDomain, ct);
+
         // The names of a certificate that is wrong on purpose are these with something added, so they stay inside the rule.
         var nameRule = ApiNameRule.Of(client.UriPrefixes);
         if (nameRule.FirstRefused(sans.Select(s => (s.Type, s.Value))) is { } refused)

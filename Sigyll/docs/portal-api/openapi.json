@@ -1629,7 +1629,7 @@
           },
           "code": {
             "type": "string",
-            "description": "What to branch on. It does not change between versions, and new codes may be added: treat one you do not know by its status. The codes: `invalid-request`, `issuance-refused`, `key-not-allowed`, `name-type-not-allowed`, `recipe-failed`, `revocation-refused` (400); `invalid-token`, `invalid-dpop-proof` (401); `client-not-approved`, `not-granted`, `server-made-key-not-allowed`, `recipe-not-offered`, `recipe-refused` (403); `not-found` (404); `request-in-progress`, `p12-not-retained`, `not-revocable`, `entry-gone` (409); `idempotency-key-reused` (422); `rate-limited` (429); `ca-unavailable` (502)."
+            "description": "What to branch on. It does not change between versions, and new codes may be added: treat one you do not know by its status. The codes: `invalid-request`, `issuance-refused`, `key-not-allowed`, `name-type-not-allowed`, `recipe-failed`, `revocation-refused` (400); `invalid-token`, `invalid-dpop-proof` (401); `client-not-approved`, `not-granted`, `server-made-key-not-allowed`, `recipe-not-offered`, `recipe-refused`, `organization-required`, `organization-disabled`, `owner-not-member`, `organization-not-authorized` (403); `not-found` (404); `request-in-progress`, `p12-not-retained`, `not-revocable`, `entry-gone` (409); `idempotency-key-reused` (422); `rate-limited` (429); `ca-unavailable` (502)."
           },
           "serialNumber": {
             "type": [

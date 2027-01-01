@@ -54,6 +54,7 @@ public class ApiClientService(IServiceScopeFactory scopes, StaffAuthority author
             .Include(c => c.Keys.OrderBy(k => k.Id))
             .Include(c => c.Grants.OrderBy(g => g.TrustDomainName).ThenBy(g => g.ProfileName))
             .Include(c => c.RecipeGrants.OrderBy(g => g.TrustDomainName).ThenBy(g => g.RecipeName))
+            .Include(c => c.Organization)
             .Where(c => c.OwnerUserId == userId)
             .OrderByDescending(c => c.Id)
             .ToListAsync(ct);
@@ -70,6 +71,9 @@ public class ApiClientService(IServiceScopeFactory scopes, StaffAuthority author
             .Include(c => c.Grants.OrderBy(g => g.TrustDomainName).ThenBy(g => g.ProfileName))
             .Include(c => c.RecipeGrants.OrderBy(g => g.TrustDomainName).ThenBy(g => g.RecipeName))
             .Include(c => c.Organization!).ThenInclude(o => o.ExchangePurposes)
+            .Include(c => c.Organization!).ThenInclude(o => o.Memberships)
+            .Include(c => c.Organization!).ThenInclude(o => o.TrustDomains)
+            .AsSplitQuery()
             .OrderBy(c => c.Status == ApiClientStatus.Pending ? 0 : 1).ThenByDescending(c => c.Id)
             .ToListAsync(ct);
         var ownerIds = clients.Select(c => c.OwnerUserId).Distinct().ToList();
@@ -83,7 +87,11 @@ public class ApiClientService(IServiceScopeFactory scopes, StaffAuthority author
     /// Registers an app for the signed-in account with its first public key. It waits for staff: until it is
     /// approved it cannot get a token.
     /// </summary>
-    public async Task<ApiClient> RegisterAsync(ClaimsPrincipal owner, string? name, string? keyText, CancellationToken ct = default)
+    /// <remarks>
+    /// The organization the app acts for is said here and nowhere else: one of the enabled organizations the owner
+    /// is a member of, or none. It is never changed afterwards, and an app registered for none never gains one.
+    /// </remarks>
+    public async Task<ApiClient> RegisterAsync(ClaimsPrincipal owner, string? name, string? keyText, int? organizationId = null, CancellationToken ct = default)
     {
         var (userId, actor) = DemandSignedIn(owner);
         name = name?.Trim();
@@ -100,12 +108,25 @@ public class ApiClientService(IServiceScopeFactory scopes, StaffAuthority author
         if (await db.ApiClients.CountAsync(c => c.OwnerUserId == userId, ct) >= MaxClientsPerAccount)
             throw new ApiClientException($"An account can register at most {MaxClientsPerAccount} apps.");
 
+        Organization? organization = null;
+        if (organizationId is { } wanted)
+        {
+            // Said the same way whether it does not exist or is someone else's: which organizations there are is
+            // not the asker's to learn.
+            organization = await db.Organizations.AsNoTracking()
+                .FirstOrDefaultAsync(o => o.Id == wanted && o.Memberships.Any(m => m.UserId == userId), ct)
+                ?? throw new ApiClientException("You are not a member of that organization.");
+            if (!organization.Enabled)
+                throw new ApiClientException($"Organization '{organization.Name}' is disabled.");
+        }
+
         var now = DateTime.UtcNow;
         var client = new ApiClient
         {
             ClientId = "api-" + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16)),
             Name = name,
             OwnerUserId = userId,
+            OrganizationId = organization?.Id,
             Status = ApiClientStatus.Pending,
             CreatedAt = now,
             UpdatedAt = now,
@@ -115,8 +136,23 @@ public class ApiClientService(IServiceScopeFactory scopes, StaffAuthority author
         await db.SaveChangesAsync(ct);
 
         await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientRegistered, actor,
-            $"API client {client.ClientId} ('{name}') registered with {Describe(keys)}; waiting for approval.");
+            $"API client {client.ClientId} ('{name}') registered with {Describe(keys)}, " +
+            (organization is null ? "for no organization" : $"for organization '{organization.Name}' (#{organization.Id})") +
+            "; waiting for approval.");
         return client;
+    }
+
+    /// <summary>
+    /// The organizations the signed-in account may register an app for: the enabled ones it is a member of, by name.
+    /// </summary>
+    public async Task<List<Organization>> ListMyOrganizationsAsync(ClaimsPrincipal owner, CancellationToken ct = default)
+    {
+        var (userId, _) = DemandSignedIn(owner);
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        return await db.Organizations.AsNoTracking()
+            .Where(o => o.Enabled && o.Memberships.Any(m => m.UserId == userId))
+            .OrderBy(o => o.Name).ToListAsync(ct);
     }
 
     /// <summary>
@@ -338,50 +374,6 @@ public class ApiClientService(IServiceScopeFactory scopes, StaffAuthority author
                 ? $"API client {client.ClientId} ('{client.Name}') may now ask only for uri names that start with {string.Join(" or ", rule.UriPrefixes)}."
                 : $"API client {client.ClientId} ('{client.Name}') no longer has a limit on the names it may ask for.");
         return rule;
-    }
-
-    /// <summary>
-    /// Says which organization a client acts for, or with null that it acts for none. The client is authorized for
-    /// that organization's exchange purposes and no others. Staff only.
-    /// </summary>
-    public async Task SetOrganizationAsync(ClaimsPrincipal staff, int id, int? organizationId, CancellationToken ct = default)
-    {
-        var actor = await DemandStaffAsync(staff);
-
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
-        var client = await db.ApiClients.FirstOrDefaultAsync(c => c.Id == id, ct)
-            ?? throw new ApiClientException("That app no longer exists.");
-        if (client.OrganizationId == organizationId)
-            throw new ApiClientException("That is what the app already has.");
-
-        Organization? organization = null;
-        if (organizationId is { } wanted)
-        {
-            organization = await db.Organizations.FirstOrDefaultAsync(o => o.Id == wanted, ct)
-                ?? throw new ApiClientException("That organization no longer exists.");
-            if (!organization.Enabled)
-                throw new ApiClientException($"Organization '{organization.Name}' is disabled.");
-        }
-
-        client.OrganizationId = organizationId;
-        client.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
-
-        await Audit(scope).RecordAsync(actor, PortalAuditActions.ApiClientOrganizationChanged, await OwnerAsync(db, client, ct),
-            organization is not null
-                ? $"API client {client.ClientId} ('{client.Name}') now acts for organization '{organization.Name}' (#{organization.Id}) and is authorized for its exchange purposes."
-                : $"API client {client.ClientId} ('{client.Name}') no longer acts for an organization and is authorized for no exchange purpose.");
-    }
-
-    /// <summary>The organizations staff may say a client acts for: the enabled ones, by name. Staff only.</summary>
-    public async Task<List<Organization>> ListOrganizationsAsync(ClaimsPrincipal staff, CancellationToken ct = default)
-    {
-        DemandStaff(staff);
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
-        return await db.Organizations.AsNoTracking().Include(o => o.ExchangePurposes)
-            .Where(o => o.Enabled).OrderBy(o => o.Name).ToListAsync(ct);
     }
 
     /// <summary>

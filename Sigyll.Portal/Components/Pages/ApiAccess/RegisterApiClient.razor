@@ -37,6 +37,28 @@
                                 Style="width: 100%; font-family: monospace; font-size: 12px;"
                                 Placeholder="@ApiClientWording.KeyPlaceholder" />
                 <span class="key-dates">Accepted: @ApiClientKeyParser.AcceptedKinds. Never paste a private key.</span>
+                <div class="grant-form" style="margin: 0;">
+                    <label>
+                        <span>Organization the app acts for</span>
+                        <select value="@_organization" @onchange="@(e => _organization = e.Value?.ToString() ?? "")"
+                                disabled="@(_organizations is null or { Count: 0 })" data-testid="api-client-organization-choice">
+                            <option value="">No organization</option>
+                            @foreach (var organization in _organizations ?? [])
+                            {
+                                <option value="@organization.Id">@organization.Name</option>
+                            }
+                        </select>
+                    </label>
+                </div>
+                <span class="key-dates" data-testid="api-client-organization-note">
+                    @if (_organizations is { Count: 0 })
+                    {
+                        <text>You are not a member of any organization, so the app will act for none. </text>
+                    }
+                    This cannot be changed once the app is registered, and an app registered for no organization never
+                    gains one. A trust domain that follows TEFCA issues only to an app that acts for an organization
+                    staff have authorized for it. Staff add people to an organization: ask them first if yours is missing.
+                </span>
                 <div>
                     <FluentButton Appearance="ButtonAppearance.Primary" Disabled="@_busy" OnClick="Register"
                                   data-testid="api-client-register">Request access</FluentButton>
@@ -67,8 +89,19 @@
 
     private string? _name;
     private string? _key;
+    private string _organization = "";
+    private List<Sigyll.Portal.Data.Entities.Organization>? _organizations;
     private string? _error;
     private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var me = (await AuthState.GetAuthenticationStateAsync()).User;
+        _organizations = await Clients.ListMyOrganizationsAsync(me);
+        // With one organization to choose, it is the likely answer; the person can still say none.
+        if (_organizations.Count == 1)
+            _organization = _organizations[0].Id.ToString();
+    }
 
     private async Task Register()
     {
@@ -77,7 +110,7 @@
         try
         {
             var me = (await AuthState.GetAuthenticationStateAsync()).User;
-            var client = await Clients.RegisterAsync(me, _name, _key);
+            var client = await Clients.RegisterAsync(me, _name, _key, int.TryParse(_organization, out var organizationId) ? organizationId : null);
             Nav.NavigateTo($"api-access/{client.Id}?registered=true");
         }
         catch (ApiClientException ex)
