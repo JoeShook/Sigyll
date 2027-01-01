@@ -444,6 +444,42 @@ public class CertificateManagementServiceTests
     }
 
     [Fact]
+    public async Task The_tree_and_the_details_name_the_profile_each_certificate_was_made_with()
+    {
+        var (caId, issuedId) = await SeedCaAndIssuedAsync();
+        int trustDomainId;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var ca = (await db.CaCertificates.FindAsync(caId))!;
+            var issued = (await db.IssuedCertificates.FindAsync(issuedId))!;
+            trustDomainId = ca.TrustDomainId;
+            ca.Profile = new CertificateProfile { Name = "Root CA (lab)", CertificateType = CertificateType.RootCa };
+            issued.Profile = new CertificateProfile { Name = "Lab client", CertificateType = CertificateType.EndEntityClient };
+            await db.SaveChangesAsync();
+        }
+        var service = CreateService();
+
+        var caNode = (await service.GetTrustDomainTreeAsync(trustDomainId)).TreeNodes.ShouldHaveSingleItem();
+        caNode.ProfileName.ShouldBe("Root CA (lab)");
+        caNode.Children.Single(c => c.EntityType == "IssuedCertificate").ProfileName.ShouldBe("Lab client");
+        (await service.GetNodeDetailsAsync(caId, "CaCertificate")).ProfileName.ShouldBe("Root CA (lab)");
+        (await service.GetNodeDetailsAsync(issuedId, "IssuedCertificate")).ProfileName.ShouldBe("Lab client");
+
+        // The name is the one the profile has now, and a certificate whose profile is gone has none on record.
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            (await db.CertificateProfiles.SingleAsync(p => p.Name == "Lab client")).Name = "Lab client, renamed";
+            (await db.CaCertificates.FindAsync(caId))!.ProfileId = null;
+            await db.SaveChangesAsync();
+        }
+        caNode = (await service.GetTrustDomainTreeAsync(trustDomainId)).TreeNodes.ShouldHaveSingleItem();
+        caNode.ProfileName.ShouldBeNull();
+        caNode.Children.Single(c => c.EntityType == "IssuedCertificate").ProfileName.ShouldBe("Lab client, renamed");
+        (await service.GetNodeDetailsAsync(caId, "CaCertificate")).ProfileName.ShouldBeNull();
+        (await service.GetNodeDetailsAsync(issuedId, "IssuedCertificate")).ProfileName.ShouldBe("Lab client, renamed");
+    }
+
+    [Fact]
     public async Task The_tree_says_which_certificates_are_left_to_expire()
     {
         var (caId, issuedId) = await SeedCaAndIssuedAsync();

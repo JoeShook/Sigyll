@@ -632,6 +632,10 @@ th[aria-sort="descending"] .sg-sort::after { content: " \2193"; }
 .sg-row-old .sg-row-open { color: inherit; opacity: 0.7; }
 .sg-row-note { font-size: 0.75rem; color: var(--colorNeutralForeground3); margin-left: 0.35rem; }
 .sg-row-date { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sg-col-profile { white-space: nowrap; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; color: var(--colorNeutralForeground2); }
+@media (max-width: 900px) {
+    .sg-table th.sg-col-profile, .sg-table td.sg-col-profile { display: none; }
+}
 .sg-path-step:focus-visible,
 .sg-crl:focus-visible,
 .sg-chip:focus-visible,

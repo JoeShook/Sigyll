@@ -159,6 +159,7 @@ public class TreeExportService
                 ParentThumbprint = ca.ParentId is int parentId ? thumbprintById.GetValueOrDefault(parentId) : null,
                 RenewalOfThumbprint = !issuerOnly && ca.RenewalOfId is int renewedId ? thumbprintById.GetValueOrDefault(renewedId) : null,
                 IssuerOnly = issuerOnly,
+                ProfileName = issuerOnly ? null : ca.Profile?.Name,
                 Name = ca.Name,
                 Subject = ca.Subject,
                 KeyAlgorithm = ca.KeyAlgorithm,
@@ -212,8 +213,8 @@ public class TreeExportService
             });
         }
 
-        manifest.Profiles = tree.Certificates
-            .Where(c => c.Profile != null).Select(c => c.Profile!).DistinctBy(p => p.Id).OrderBy(p => p.Name).ToList();
+        manifest.Profiles = tree.Certificates.Select(c => c.Profile).Concat(tree.Cas.Select(c => c.Profile))
+            .Where(p => p != null).Select(p => p!).DistinctBy(p => p.Id).OrderBy(p => p.Name).ToList();
 
         foreach (var crl in tree.Crls)
         {
@@ -271,7 +272,7 @@ public class TreeExportService
             .FirstOrDefaultAsync(t => t.Id == scope.TrustDomainId, ct)
             ?? throw new InvalidOperationException("The trust domain was not found.");
 
-        var all = await db.CaCertificates.AsNoTracking()
+        var all = await db.CaCertificates.AsNoTracking().Include(c => c.Profile)
             .Where(c => c.TrustDomainId == trustDomain.Id).OrderBy(c => c.Id).ToListAsync(ct);
         var byId = all.ToDictionary(c => c.Id);
 

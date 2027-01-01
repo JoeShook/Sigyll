@@ -424,6 +424,33 @@ public class CertificateProfileMergeTests
         (await after.IssuedCertificates.CountAsync(c => c.ProfileId == intoId)).ShouldBe(2);
     }
 
+    [Fact]
+    public async Task ACaCertificateMadeFromAProfile_CountsAsAUseOfIt_AndMovesWithTheMerge()
+    {
+        int fromId, intoId, caId;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var from = Profile("Intermediate (old)", "RSA", 4096, null, CertificateType.IntermediateCa);
+            var into = Profile("Intermediate", "RSA", 4096, null, CertificateType.IntermediateCa);
+            var ca = new CaCertificate
+            {
+                TrustDomain = new TrustDomain { Name = "Lab" }, Profile = from, Name = "CA", Subject = "CN=CA", Thumbprint = "AA",
+                SerialNumber = "01", NotBefore = DateTime.UtcNow, NotAfter = DateTime.UtcNow.AddYears(1),
+            };
+            db.AddRange(from, into, ca);
+            await db.SaveChangesAsync();
+            (fromId, intoId, caId) = (from.Id, into.Id, ca.Id);
+        }
+
+        (await Profiles().GetUsesAsync(fromId)).IssuedCertificates.ShouldBe(1);
+        await Should.ThrowAsync<InvalidOperationException>(() => Profiles().DeleteAsync(fromId));
+
+        (await Service().MergeAsync(fromId, intoId, addKeys: false, acceptValidity: false)).Merged.ShouldBeTrue();
+        await using var after = _dbFactory.CreateDbContext();
+        (await after.CertificateProfiles.Select(p => p.Name).ToListAsync()).ShouldBe(["Intermediate"]);
+        (await after.CaCertificates.SingleAsync(c => c.Id == caId)).ProfileId.ShouldBe(intoId);
+    }
+
     // ---- presets at start-up ----
 
     private static CertificateProfile[] Catalogue(params string[] names) =>

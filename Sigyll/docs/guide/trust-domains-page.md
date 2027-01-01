@@ -17,7 +17,8 @@ the details of a certificate, chain validation, and renaming, archiving, deletin
   needs attention; a row opens that trust domain
 - **Searching shows what was asked for**: the filter above the tree lists the matching certificates, CAs and CRLs
   themselves, each with the CA it is under, in place of the tree; text in a CA's table search hides that CA's own
-  details below the table until the box is cleared
+  details below the table until the box is cleared. Both searches also match the name of the certificate profile a
+  certificate was made with
 
 ## The details panel
 
@@ -25,9 +26,10 @@ the details of a certificate, chain validation, and renaming, archiving, deletin
   window made small) the tree moves above the details as the window is resized, no taller than half the screen, and
   the page scrolls
 - **A CA's details hold what it issued**: its CRLs in one line (the latest two, earlier ones behind "N earlier"),
-  then its certificates as a table with name, status and expiry. The table sorts by name or expiry, narrows to
-  expiring, expired or revoked with one click, and has a search box once there are more than six. A name opens the
-  certificate; right-click gives the menu
+  then its certificates as a table with name, status, expiry and the certificate profile each was made with (a dash
+  when none is on record; the profile column is left out in a window narrower than 900 pixels). The table sorts by
+  name, expiry or profile, narrows to expiring, expired or revoked with one click, and has a search box once there
+  are more than six. A name opens the certificate; right-click gives the menu
 - **A certificate or CRL shows the path to it** (trust domain / root / issuing CA) above its details; each step is
   a way back, and so is a click on the CA in the tree
 - Color-coded status badges: Valid, Expiring, Expired, Revoked, Untrusted
@@ -40,7 +42,10 @@ the details of a certificate, chain validation, and renaming, archiving, deletin
   CRL stand in the row; everything else opens from **More**, grouped as Issue and renew, CRL and AIA, Export,
   Organize and Permanent, with Revoke and Delete last and coloured. The trust domain and CRL panels use the same
   menu
-- General information: Subject, Issuer, Serial, Thumbprint, Validity, Algorithm, Key info, Private key status
+- General information: Subject, Issuer, Serial, Thumbprint, Validity, Algorithm, Key info, Private key status, and
+  the **Certificate Profile** it was made with, by the name the profile has now. "Not on record" means the
+  certificate was imported, its profile has been deleted, or it is a CA certificate made before 1.89.0, when the
+  profile of a CA certificate began to be kept
 - Subject Alternative Names
 - Chain validation with trust anchor detection
 - Extension table with resizable columns

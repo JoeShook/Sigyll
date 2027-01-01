@@ -985,7 +985,7 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                       @bind-Value:after="OnTreeFilterChanged"
                                       Immediate="true"
                                       ImmediateDelay="150"
-                                      Placeholder="Filter by CN, subject, thumbprint..."
+                                      Placeholder="Filter by CN, subject, thumbprint, profile..."
                                       Style="width: 100%;"><StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" Color="Color.Primary" /></StartTemplate></FluentTextInput>
                         <div style="display: flex; gap: 0.35rem; align-items: end;">
                             <FluentSelect TOption="TreeStatusFilterOption" TValue="TreeStatusFilterOption"
@@ -1601,6 +1601,17 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                                         Label="@(selectedNodeBackupExcluded ? "Left out of the trust domain backup" : "Included in the trust domain backup")" />
                                     </span>
                                 }
+                                <strong>Certificate Profile</strong>
+                                <span data-testid="certificate-profile">
+                                    @if (selectedNodeProfileName != null)
+                                    {
+                                        @selectedNodeProfileName
+                                    }
+                                    else
+                                    {
+                                        <span style="opacity: .7;" title="The certificate was imported, its profile has been deleted, or it is a CA certificate made before the profile was kept.">Not on record</span>
+                                    }
+                                </span>
                                 <strong>Version</strong>
                                 <span>@selectedNodeVersion</span>
                                 @if (selectedNodeRenewalOfName != null)
@@ -2172,6 +2183,9 @@ else if (TrustDomainId <= 0)
                             <th scope="col" aria-sort="@SortState("expires")">
                                 <button type="button" class="sg-sort" @onclick="@(() => SortIssuedBy("expires"))">Expires</button>
                             </th>
+                            <th scope="col" class="sg-col-profile" aria-sort="@SortState("profile")">
+                                <button type="button" class="sg-sort" @onclick="@(() => SortIssuedBy("profile"))">Profile</button>
+                            </th>
                         </tr>
                     </thead>
                     <tbody>
@@ -2190,6 +2204,7 @@ else if (TrustDomainId <= 0)
                                 </td>
                                 <td><CertBadge Status="@cert.Status" Quiet="@cert.LeftToExpire" /></td>
                                 <td class="sg-row-date">@cert.NotAfter.ToString("yyyy-MM-dd")</td>
+                                <td class="sg-col-profile" title="@(cert.ProfileName ?? "No certificate profile is on record for this certificate")">@(cert.ProfileName ?? "–")</td>
                             </tr>
                         }
                     </tbody>

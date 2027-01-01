@@ -269,6 +269,9 @@ public sealed class ManifestCa
     /// </summary>
     public bool IssuerOnly { get; set; }
 
+    /// <summary>The certificate profile the CA certificate was made with, by name. Null when none is on record.</summary>
+    public string? ProfileName { get; set; }
+
     public string Name { get; set; } = string.Empty;
     public string Subject { get; set; } = string.Empty;
     public string KeyAlgorithm { get; set; } = "RSA";

@@ -201,6 +201,9 @@ public class TreeExportImportTests
         intermediate.ParentId.ShouldBe(root.Id);
         intermediate.TrustDomainId.ShouldBe(trustDomain.Id);
         intermediate.PfxPassword.ShouldBe(StoredPassword);
+        // A CA certificate keeps the profile it was made with, like an issued one; the root had none.
+        (await db.CaCertificates.Where(c => c.Id == intermediate.Id).Select(c => c.Profile!.Name).SingleAsync()).ShouldBe("Lab client");
+        root.ProfileId.ShouldBeNull();
         using (var opened = X509CertificateLoader.LoadPkcs12(intermediate.EncryptedPfxBytes!, StoredPassword, Pkcs12KeyStorage.InMemory))
         {
             opened.HasPrivateKey.ShouldBeTrue();
@@ -870,6 +873,7 @@ public class TreeExportImportTests
         var profile = new CertificateProfile { Name = "Lab client", CertificateType = CertificateType.EndEntityClient, ValidityDays = 90 };
         var root = CaRow(trustDomain, null, "Root", rootCert, rootKey);
         var intermediate = CaRow(trustDomain, root, "Intermediate", intermediateCert, intermediateKey);
+        intermediate.Profile = profile;
         var good = LeafRow(intermediate, profile, "good leaf", intermediateCert, intermediateKey);
         var revoked = LeafRow(intermediate, profile, "revoked leaf", intermediateCert, intermediateKey);
         revoked.IsRevoked = true;

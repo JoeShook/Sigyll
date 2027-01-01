@@ -45,6 +45,13 @@ public class CertificateChainNodeViewModel
     /// </summary>
     public string? KeyIdentifier { get; set; }
 
+    /// <summary>
+    /// For certificate nodes: what the certificate profile it was made with is called now. Null when none is on
+    /// record: the certificate was imported, its profile was deleted, or it is a CA certificate from before that
+    /// was kept.
+    /// </summary>
+    public string? ProfileName { get; set; }
+
     public bool IsSuperseded { get; set; }
 
     /// <summary>

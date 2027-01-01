@@ -265,6 +265,11 @@ public class SigyllDbContext : DbContext
             entity.Property(e => e.SignatureHash).HasMaxLength(10);
             entity.Property(e => e.StoreProviderHint).HasMaxLength(200);
             entity.Ignore(e => e.IsRootCa);
+            entity.HasIndex(e => e.ProfileId);
+            entity.HasOne(e => e.Profile)
+                .WithMany()
+                .HasForeignKey(e => e.ProfileId)
+                .OnDelete(DeleteBehavior.SetNull);
 
             entity.HasOne(e => e.TrustDomain)
                 .WithMany(c => c.CaCertificates)
