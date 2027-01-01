@@ -233,6 +233,7 @@ public class TreeImportService
             var row = new CaCertificate
             {
                 TrustDomain = trustDomain!,
+                Profile = entry.ProfileName != null ? profiles.GetValueOrDefault(entry.ProfileName) : null,
                 Name = entry.Name,
                 Subject = entry.Subject,
                 X509CertificatePem = certificate.Pem,

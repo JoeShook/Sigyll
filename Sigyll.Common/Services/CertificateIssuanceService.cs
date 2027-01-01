@@ -492,6 +492,7 @@ public class CertificateIssuanceService
                     var caEntity = new CaCertificate
                     {
                         TrustDomainId = request.TrustDomainId,
+                        ProfileId = request.ProfileId,
                         ParentId = isSelfSigned ? null : request.IssuingCaCertificateId,
                         Name = certName,
                         Subject = cert.Subject,
@@ -1525,6 +1526,7 @@ public class CertificateIssuanceService
                     var caEntity = new CaCertificate
                     {
                         TrustDomainId = request.TrustDomainId,
+                        ProfileId = request.ProfileId,
                         ParentId = isSelfSigned ? null : request.IssuingCaCertificateId,
                         Name = certName,
                         Subject = cert.Subject,
@@ -1690,6 +1692,7 @@ public class CertificateIssuanceService
                     var caEntity = new CaCertificate
                     {
                         TrustDomainId = request.TrustDomainId,
+                        ProfileId = request.ProfileId,
                         ParentId = request.IssuingCaCertificateId,
                         Name = certName,
                         Subject = certWithKey.Subject,

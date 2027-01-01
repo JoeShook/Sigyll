@@ -47,6 +47,9 @@ public class CertificateNodeDetails
 
     /// <summary>Name of the certificate this one renewed, when lineage is recorded.</summary>
     public string? RenewalOfName { get; set; }
+
+    /// <summary>What the certificate profile it was made with is called now; null when none is on record.</summary>
+    public string? ProfileName { get; set; }
 }
 
 public class TrustDomainTreeData
@@ -105,10 +108,11 @@ public partial class CertificateManagementService
 
         var validations = await _chainValidator.ValidateTrustDomainAsync(trustDomainId);
         var supersededCaIds = _validator.FindSupersededCaIds(caCerts);
+        var profileNames = await db.CertificateProfiles.AsNoTracking().ToDictionaryAsync(p => p.Id, p => p.Name, ct);
 
         var treeNodes = caCerts
             .Where(ca => ca.ParentId == null)
-            .Select(rootCa => BuildTreeNode(rootCa, caCerts, validations, supersededCaIds))
+            .Select(rootCa => BuildTreeNode(rootCa, caCerts, validations, profileNames, supersededCaIds))
             .ToList();
 
         return new TrustDomainTreeData
@@ -137,6 +141,7 @@ public partial class CertificateManagementService
             details.Version = ca?.Version ?? 1;
             if (ca?.RenewalOfId != null)
                 details.RenewalOfName = (await db.CaCertificates.FindAsync([ca.RenewalOfId.Value], ct))?.Name;
+            details.ProfileName = await ProfileNameAsync(db, ca?.ProfileId, ct);
         }
         else
         {
@@ -148,10 +153,15 @@ public partial class CertificateManagementService
             details.Version = issued?.Version ?? 1;
             if (issued?.RenewalOfId != null)
                 details.RenewalOfName = (await db.IssuedCertificates.FindAsync([issued.RenewalOfId.Value], ct))?.Name;
+            details.ProfileName = await ProfileNameAsync(db, issued?.ProfileId, ct);
         }
 
         return details;
     }
+
+    private static async Task<string?> ProfileNameAsync(SigyllDbContext db, int? profileId, CancellationToken ct) =>
+        profileId is null ? null
+            : await db.CertificateProfiles.Where(p => p.Id == profileId).Select(p => p.Name).FirstOrDefaultAsync(ct);
 
     public async Task<RenameResult> RenameAsync(
         int id, string entityType, string newName, CancellationToken ct = default)
@@ -900,6 +910,7 @@ public partial class CertificateManagementService
         CaCertificate ca,
         List<CaCertificate> allCas,
         Dictionary<string, ChainValidationResult> validationResults,
+        IReadOnlyDictionary<int, string> profileNames,
         HashSet<int>? supersededCaIds = null,
         IReadOnlyList<PqcChainMember>? issuers = null)
     {
@@ -923,6 +934,7 @@ public partial class CertificateManagementService
             IsRevoked = ca.IsRevoked,
             LeftToExpire = !ca.AutoRenew,
             IsSuperseded = isSuperseded,
+            ProfileName = ca.ProfileId is { } caProfileId ? profileNames.GetValueOrDefault(caProfileId) : null,
             KeyStorage = !string.IsNullOrEmpty(ca.StoreProviderHint)
                     ? ca.StoreProviderHint[..ca.StoreProviderHint.IndexOf(':')]
                 : ca.EncryptedPfxBytes != null ? "local"
@@ -935,7 +947,7 @@ public partial class CertificateManagementService
 
         foreach (var child in ca.Children.OrderBy(c => c.Name))
         {
-            node.Children.Add(BuildTreeNode(child, allCas, validationResults, supersededCaIds, childIssuers));
+            node.Children.Add(BuildTreeNode(child, allCas, validationResults, profileNames, supersededCaIds, childIssuers));
         }
 
         foreach (var issued in ca.IssuedCertificates.OrderBy(i => i.Name))
@@ -956,6 +968,7 @@ public partial class CertificateManagementService
                 Status = issuedStatus,
                 IsRevoked = issued.IsRevoked,
                 LeftToExpire = !issued.AutoRenew,
+                ProfileName = issued.ProfileId is { } profileId ? profileNames.GetValueOrDefault(profileId) : null,
                 KeyStorage = !string.IsNullOrEmpty(issued.StoreProviderHint)
                         ? issued.StoreProviderHint[..issued.StoreProviderHint.IndexOf(':')]
                     : issued.EncryptedPfxBytes != null ? "local"

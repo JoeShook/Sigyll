@@ -37,12 +37,16 @@ public class IssuedThroughPortalUpgradeTests(SigyllApp app)
             await FlywaySchema.ApplyAsync(before, "sigil", to: 38);
             await using (var db = new SigyllDbContext(new DbContextOptionsBuilder<SigyllDbContext>().UseNpgsql(before).Options))
             {
-                db.CaCertificates.Add(new CaCertificate { Name = "CA", Subject = "CN=CA", Thumbprint = "CA", SerialNumber = "01", TrustDomain = new TrustDomain { Name = "Lab" } });
+                db.TrustDomains.Add(new TrustDomain { Name = "Lab" });
                 await db.SaveChangesAsync();
             }
             // In SQL: the model has the new columns already, and this database does not.
             await FlywaySchema.ExecuteAsync(before,
                 """
+                INSERT INTO sigil."CaCertificates" ("TrustDomainId", "Name", "Subject", "X509CertificatePem", "Thumbprint", "SerialNumber",
+                        "KeyAlgorithm", "KeySize", "NotBefore", "NotAfter", "CertSecurityLevel", "IsRevoked", "RevocationReason", "Version", "Enabled", "AutoRenew", "IsArchived", "CreatedAt")
+                    SELECT t."Id", 'CA', 'CN=CA', 'pem', 'CA', '01', 'RSA', 2048, now(), now(), 0, false, 0, 1, true, true, false, now()
+                    FROM sigil."TrustDomains" t;
                 INSERT INTO sigil."IssuedCertificates" ("IssuingCaCertificateId", "Name", "Subject", "X509CertificatePem", "Thumbprint", "SerialNumber",
                         "KeyAlgorithm", "KeySize", "NotBefore", "NotAfter", "CertSecurityLevel", "IsRevoked", "RevocationReason", "Version", "Enabled", "AutoRenew", "IsArchived", "CreatedAt")
                     SELECT c."Id", n, 'CN=x', 'pem', n, n, 'RSA', 2048, now(), now(), 0, false, 0, 1, true, true, false, now()

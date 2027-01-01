@@ -46,6 +46,13 @@ public class CaCertificate
     public int? ParentId { get; set; }
     public CaCertificate? Parent { get; set; }
 
+    /// <summary>
+    /// The certificate profile the CA certificate was made with. Null for one that was imported, and for one made
+    /// before this was kept.
+    /// </summary>
+    public int? ProfileId { get; set; }
+    public CertificateProfile? Profile { get; set; }
+
     public string Name { get; set; } = string.Empty;
     public string Subject { get; set; } = string.Empty;
     public string X509CertificatePem { get; set; } = string.Empty;

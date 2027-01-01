@@ -9,6 +9,17 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.89.0
+
+- Upgrade the CA's database before the CA: a CA certificate now records the certificate profile it was made with
+  (`CaCertificates.ProfileId`, sigil V44). The portal is not affected
+- CA certificates made before this show "Not on record" for their profile; issued certificates have always
+  recorded theirs and show it straight away
+- A CA certificate made from a profile now counts as a use of it: such a profile is moved to another, not deleted
+- An export carries each CA certificate's profile; an export made before imports as it did
+- "Confirm it's you" with a passkey kept in a password manager's browser extension now works from the prompt;
+  before, the extension's box could not be clicked until the prompt was cancelled
+
 ## 1.88.0
 
 - Upgrade the portal's database and the portal together: the list of an organization's domains moves from one

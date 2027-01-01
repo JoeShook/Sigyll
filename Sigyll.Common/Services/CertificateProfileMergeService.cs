@@ -124,6 +124,12 @@ public class CertificateProfileMergeService(
             db.Attach(new IssuedCertificate { Id = id, ProfileId = intoId }).Property(c => c.ProfileId).IsModified = true;
         }
 
+        // CA certificates the same way.
+        foreach (var id in await db.CaCertificates.Where(c => c.ProfileId == fromId).Select(c => c.Id).ToListAsync(ct))
+        {
+            db.Attach(new CaCertificate { Id = id, ProfileId = intoId }).Property(c => c.ProfileId).IsModified = true;
+        }
+
         // The id of the one that goes, and of any merged into it before, leads to the one that stays.
         var now = DateTime.UtcNow;
         foreach (var former in from.FormerNames.ToList())

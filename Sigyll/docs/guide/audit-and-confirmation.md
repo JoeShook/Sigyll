@@ -39,6 +39,8 @@ Each guide page names the audit actions of its own subject, such as `trust-domai
 - An authenticator code is accepted once, wherever it is used: the code that signed the operator in can't also
   confirm it's them. A used code is refused like a wrong one; the app shows the next within 30 seconds
 - Every attempt is in the audit trail (`operator.verified`), and wrong codes count towards lockout
+- While the browser asks for the passkey, the prompt and any dialog under it stay on screen over a dimmed page, so
+  a password manager that offers the passkey in a box of its own can be used. Cancel ends the request
 - Changing your own second factors needs it too: adding or removing a passkey, setting up, resetting or turning off
   the authenticator app, and making new recovery codes. An operator who has no second factor yet sets up the first
   one without it

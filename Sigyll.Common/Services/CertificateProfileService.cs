@@ -192,7 +192,8 @@ public class CertificateProfileService
     }
 
     private static async Task<ProfileUses> UsesAsync(SigyllDbContext db, int profileId, CancellationToken ct) =>
-        new(await db.IssuedCertificates.CountAsync(i => i.ProfileId == profileId, ct),
+        new(await db.IssuedCertificates.CountAsync(i => i.ProfileId == profileId, ct)
+                + await db.CaCertificates.CountAsync(c => c.ProfileId == profileId, ct),
             await RecipesUsingAsync(db, profileId, ct),
             await db.TrustDomainCertificateProfiles.Where(o => o.CertificateProfileId == profileId)
                 .Select(o => o.TrustDomain.Name).OrderBy(n => n).ToListAsync(ct));
@@ -208,7 +209,8 @@ public class CertificateProfileService
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var impacts = new List<ImpactItem>();
 
-        var issuedCount = await db.IssuedCertificates.CountAsync(i => i.ProfileId == profileId, ct);
+        var issuedCount = await db.IssuedCertificates.CountAsync(i => i.ProfileId == profileId, ct)
+            + await db.CaCertificates.CountAsync(c => c.ProfileId == profileId, ct);
         if (issuedCount > 0)
             impacts.Add(new ImpactItem(issuedCount,
                 "issued certificate(s) were made from this profile; it can't be deleted until they are moved to another",
@@ -225,7 +227,7 @@ public class CertificateProfileService
 }
 
 /// <summary>What uses a certificate profile.</summary>
-/// <param name="IssuedCertificates">Certificates made from it.</param>
+/// <param name="IssuedCertificates">Certificates made from it, CA certificates among them.</param>
 /// <param name="Recipes">Recipes with an entry made from it, by name.</param>
 /// <param name="TrustDomains">Trust domains that offer it, by name. Every trust domain offers a new profile, so this alone does not keep one.</param>
 public sealed record ProfileUses(int IssuedCertificates, IReadOnlyList<string> Recipes, IReadOnlyList<string> TrustDomains)

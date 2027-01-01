@@ -84,7 +84,7 @@ CSR from File, like every other page that takes a file, takes an upload from the
 ### What the file holds
 
 - The zip holds `manifest.json`, each certificate as PEM and each CA's current CRL. The manifest carries the
-  hierarchy, revocations, CRL numbers, the certificate profiles the certificates were issued from, and the trust
+  hierarchy, revocations, CRL numbers, the certificate profiles the certificates and CA certificates were issued from, and the trust
   domain's settings, with the names of the certificate profiles it offers. Certificates are tied together by
   thumbprint, never by row id
 - Left behind: where the trust domain publishes, its Vault settings, replaced CRLs, DIDs and credentials

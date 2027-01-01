@@ -256,6 +256,7 @@ public partial class CertificateExplorer : IDisposable
     private int? renewalOfCertificateId;
     private int selectedNodeVersion = 1;
     private string? selectedNodeRenewalOfName;
+    private string? selectedNodeProfileName;
     private List<IssuanceSanEntry> renewalSans = new();
     private string renewalSubjectDn = string.Empty;
     private List<string> renewalOriginalCdpUrls = new();
@@ -1049,6 +1050,7 @@ public partial class CertificateExplorer : IDisposable
         selectedNodeBackupExcluded = false;
         selectedNodeVersion = 1;
         selectedNodeRenewalOfName = null;
+        selectedNodeProfileName = null;
         chainValidation = null;
         tefcaResults = null;
         selectedFollowsTefca = false;
@@ -1109,6 +1111,7 @@ public partial class CertificateExplorer : IDisposable
             selectedNodeBackupExcluded = await VaultExport.IsBackupExcludedAsync(node.EntityType, node.Id);
         selectedNodeVersion = details.Version;
         selectedNodeRenewalOfName = details.RenewalOfName;
+        selectedNodeProfileName = details.ProfileName;
         selectedFollowsTefca = node.EntityType == "IssuedCertificate" && await TefcaConformance.IsFollowedForAsync(node.Id);
 
         if (!string.IsNullOrEmpty(details.Pem))
@@ -4001,12 +4004,18 @@ public partial class CertificateExplorer : IDisposable
             rows = rows.Where(c =>
                 c.Name.Contains(text, StringComparison.OrdinalIgnoreCase)
                 || c.Subject.Contains(text, StringComparison.OrdinalIgnoreCase)
-                || c.Thumbprint.Contains(text, StringComparison.OrdinalIgnoreCase));
+                || c.Thumbprint.Contains(text, StringComparison.OrdinalIgnoreCase)
+                || (c.ProfileName?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false));
         }
 
-        rows = issuedSort == "expires"
-            ? rows.OrderBy(c => c.NotAfter).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
-            : rows.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.NotAfter);
+        rows = issuedSort switch
+        {
+            "expires" => rows.OrderBy(c => c.NotAfter).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase),
+            // Those with no profile on record come last.
+            "profile" => rows.OrderBy(c => c.ProfileName == null).ThenBy(c => c.ProfileName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase),
+            _ => rows.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.NotAfter),
+        };
         var list = rows.ToList();
         if (issuedSortDescending)
             list.Reverse();
@@ -4143,7 +4152,8 @@ public partial class CertificateExplorer : IDisposable
             var needle = treeFilterText.Trim();
             return node.Name.Contains(needle, StringComparison.OrdinalIgnoreCase)
                 || node.Subject.Contains(needle, StringComparison.OrdinalIgnoreCase)
-                || node.Thumbprint.StartsWith(needle, StringComparison.OrdinalIgnoreCase);
+                || node.Thumbprint.StartsWith(needle, StringComparison.OrdinalIgnoreCase)
+                || (node.ProfileName?.Contains(needle, StringComparison.OrdinalIgnoreCase) ?? false);
         }
 
         return true;
