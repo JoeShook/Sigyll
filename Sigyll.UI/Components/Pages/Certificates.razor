@@ -1,0 +1,242 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+   See LICENSE in the project root for license information. *@
+
+@* Certificates: every end-entity certificate in every trust domain, found by what it is or by who asked for it
+   (the person, app or organization of the portal). A row opens the certificate in its trust domain. *@
+
+@page "/certificates"
+@using Sigyll.Common.Services
+@using Sigyll.Common.ViewModels
+@inject CertificateSearchService Search
+@inject NavigationManager Navigation
+
+<PageTitle>Sigyll - Certificates</PageTitle>
+
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title">Certificates</FluentText>
+<div class="sg-find-lede">
+    Every certificate issued in any trust domain. Search by name, subject, alternative name, serial number or
+    thumbprint, or by who asked for it: a person, an app or an organization of the portal.
+</div>
+
+<form class="sg-find" @onsubmit="ApplyAsync" @onsubmit:preventDefault="true">
+    <FluentTextInput @bind-Value="text" Id="certificate-search-text" Label="Search" AutoComplete="off"
+                     Placeholder="Name, serial, SAN, person, app or organization" Style="flex: 2 1 20rem; min-width: 0;">
+        <StartTemplate><FluentIcon Value="@(new Icons.Regular.Size16.Search())" Color="Color.Primary" /></StartTemplate>
+    </FluentTextInput>
+    <FluentButton Id="certificate-search-go" Type="ButtonType.Submit" Appearance="ButtonAppearance.Primary" Disabled="@busy">Search</FluentButton>
+    @if (IsNarrowed)
+    {
+        <FluentButton Id="certificate-search-clear" OnClick="ClearAsync" Disabled="@busy">Clear</FluentButton>
+    }
+</form>
+
+@if (choices is not null)
+{
+    <div class="sg-find sg-find-narrow">
+        <label>Trust domain
+            <select class="sg-native-select" id="certificate-search-trust-domain" value="@(trustDomain?.ToString() ?? "")" @onchange="@(e => SetAsync(() => trustDomain = int.TryParse(e.Value?.ToString(), out var id) ? id : null))">
+                <option value="">All trust domains</option>
+                @foreach (var choice in choices.TrustDomains)
+                {
+                    <option value="@choice.Id">@choice.Name</option>
+                }
+            </select>
+        </label>
+        <label>Issued by
+            <select class="sg-native-select" id="certificate-search-source" value="@source.ToString()" @onchange="@(e => SetAsync(() => source = Enum.Parse<CertificateSearchSource>(e.Value!.ToString()!)))">
+                <option value="@CertificateSearchSource.Any">Anyone</option>
+                <option value="@CertificateSearchSource.Portal">The portal</option>
+                <option value="@CertificateSearchSource.Operator">An operator, here</option>
+            </select>
+        </label>
+        <label>Status
+            <select class="sg-native-select" id="certificate-search-status" value="@status.ToString()" @onchange="@(e => SetAsync(() => status = Enum.Parse<CertificateSearchStatus>(e.Value!.ToString()!)))">
+                <option value="@CertificateSearchStatus.Any">Any</option>
+                <option value="@CertificateSearchStatus.Valid">Valid</option>
+                <option value="@CertificateSearchStatus.Expiring">Expiring</option>
+                <option value="@CertificateSearchStatus.Expired">Expired</option>
+                <option value="@CertificateSearchStatus.Revoked">Revoked</option>
+            </select>
+        </label>
+        @if (choices.Organizations.Count > 0)
+        {
+            <label>Organization
+                <select class="sg-native-select" id="certificate-search-organization" value="@(organization ?? "")" @onchange="@(e => SetAsync(() => organization = Blank(e.Value)))">
+                    <option value="">Any</option>
+                    @foreach (var choice in choices.Organizations)
+                    {
+                        <option value="@choice.Id">@choice.Label</option>
+                    }
+                </select>
+            </label>
+        }
+        @if (choices.Apps.Count > 0)
+        {
+            <label>App
+                <select class="sg-native-select" id="certificate-search-app" value="@(app ?? "")" @onchange="@(e => SetAsync(() => app = Blank(e.Value)))">
+                    <option value="">Any</option>
+                    @foreach (var choice in choices.Apps)
+                    {
+                        <option value="@choice.Id">@choice.Label</option>
+                    }
+                </select>
+            </label>
+        }
+        @if (choices.People.Count > 0)
+        {
+            <label>Person
+                <select class="sg-native-select" id="certificate-search-person" value="@(person ?? "")" @onchange="@(e => SetAsync(() => person = Blank(e.Value)))">
+                    <option value="">Anyone</option>
+                    @foreach (var choice in choices.People)
+                    {
+                        <option value="@choice.Id">@choice.Label</option>
+                    }
+                </select>
+            </label>
+        }
+    </div>
+}
+
+@if (result is null)
+{
+    <FluentSpinner />
+}
+else if (result.Total == 0)
+{
+    <p class="sg-issued-none" id="certificate-search-none">
+        @(IsNarrowed ? "No certificate matches." : "No certificate has been issued yet.")
+    </p>
+}
+else
+{
+    <div class="sg-find-count" id="certificate-search-count" aria-live="polite">
+        @if (result.Rows.Count < result.Total)
+        {
+            <span>The newest @result.Rows.Count of @result.Total certificates. Narrow the search to see the rest.</span>
+        }
+        else
+        {
+            <span>@result.Total @(result.Total == 1 ? "certificate" : "certificates"), newest first.</span>
+        }
+    </div>
+    <div class="sg-find-scroll">
+        <table class="sg-table sg-find-table">
+            <thead>
+                <tr>
+                    <th scope="col">Certificate</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Expires</th>
+                    <th scope="col">Trust domain</th>
+                    <th scope="col">Asked for by</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var row in result.Rows)
+                {
+                    <tr @key="@row.Id" data-testid="certificate-search-row">
+                        <td>
+                            <a class="sg-row-open" href="@($"/trust-domains/{row.TrustDomainId}?thumbprint={row.Thumbprint}")" title="@row.Subject">@row.Name</a>
+                            <div class="sg-find-sub">
+                                <span title="Serial number">@row.SerialNumber</span>
+                                <span>issued @row.CreatedAt.ToString("yyyy-MM-dd")</span>
+                                @if (row.ProfileName is not null)
+                                {
+                                    <span title="Certificate profile">@row.ProfileName</span>
+                                }
+                            </div>
+                        </td>
+                        <td><CertBadge Status="@row.Status" /></td>
+                        <td class="sg-row-date">@row.NotAfter.ToString("yyyy-MM-dd")</td>
+                        <td>
+                            <a href="@($"/trust-domains/{row.TrustDomainId}")">@row.TrustDomainName</a>
+                            <div class="sg-find-sub"><span title="Issuing CA">@row.IssuerName</span></div>
+                        </td>
+                        <td><CertificateOriginView Origin="@row.Origin" /></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "q")] public string? QueryText { get; set; }
+    [SupplyParameterFromQuery(Name = "td")] public int? QueryTrustDomain { get; set; }
+    [SupplyParameterFromQuery(Name = "org")] public string? QueryOrganization { get; set; }
+    [SupplyParameterFromQuery(Name = "app")] public string? QueryApp { get; set; }
+    [SupplyParameterFromQuery(Name = "person")] public string? QueryPerson { get; set; }
+    [SupplyParameterFromQuery(Name = "by")] public string? QuerySource { get; set; }
+    [SupplyParameterFromQuery(Name = "status")] public string? QueryStatus { get; set; }
+
+    private CertificateSearchChoices? choices;
+    private CertificateSearchResult? result;
+    private bool busy;
+
+    private string? text;
+    private int? trustDomain;
+    private string? organization;
+    private string? app;
+    private string? person;
+    private CertificateSearchSource source;
+    private CertificateSearchStatus status;
+
+    private bool IsNarrowed => !string.IsNullOrWhiteSpace(text) || trustDomain is not null || organization is not null
+        || app is not null || person is not null || source != CertificateSearchSource.Any || status != CertificateSearchStatus.Any;
+
+    private static string? Blank(object? value) => string.IsNullOrWhiteSpace(value?.ToString()) ? null : value!.ToString();
+
+    // The address holds the search, so a search can be linked to and the back button returns to the one before.
+    protected override async Task OnParametersSetAsync()
+    {
+        text = QueryText;
+        trustDomain = QueryTrustDomain;
+        organization = Blank(QueryOrganization);
+        app = Blank(QueryApp);
+        person = Blank(QueryPerson);
+        source = Enum.TryParse<CertificateSearchSource>(QuerySource, ignoreCase: true, out var by) ? by : CertificateSearchSource.Any;
+        status = Enum.TryParse<CertificateSearchStatus>(QueryStatus, ignoreCase: true, out var stands) ? stands : CertificateSearchStatus.Any;
+
+        busy = true;
+        try
+        {
+            choices ??= await Search.ChoicesAsync();
+            result = await Search.SearchAsync(new CertificateSearchQuery
+            {
+                Text = text, TrustDomainId = trustDomain, OrganizationId = organization, ClientId = app, PersonId = person,
+                Source = source, Status = status,
+            });
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private Task SetAsync(Action change)
+    {
+        change();
+        return ApplyAsync();
+    }
+
+    private Task ApplyAsync()
+    {
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters("/certificates", new Dictionary<string, object?>
+        {
+            ["q"] = string.IsNullOrWhiteSpace(text) ? null : text.Trim(),
+            ["td"] = trustDomain,
+            ["org"] = organization,
+            ["app"] = app,
+            ["person"] = person,
+            ["by"] = source == CertificateSearchSource.Any ? null : source.ToString().ToLowerInvariant(),
+            ["status"] = status == CertificateSearchStatus.Any ? null : status.ToString().ToLowerInvariant(),
+        }));
+        return Task.CompletedTask;
+    }
+
+    private Task ClearAsync()
+    {
+        Navigation.NavigateTo("/certificates");
+        return Task.CompletedTask;
+    }
+}

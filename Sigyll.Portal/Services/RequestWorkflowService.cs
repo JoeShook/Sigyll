@@ -315,6 +315,7 @@ public class RequestWorkflowService(
             AuthorizedExchangePurposes = (await exchangePurposes.AuthorizedCodesAsync(request.OrganizationId, ct))
                 .Order(StringComparer.Ordinal).ToList(),
             OrganizationId = await db.OrganizationPublicIdAsync(request.OrganizationId, ct),
+            Origin = await db.OrderOriginAsync(request.RequesterId, request.OrganizationId, clientName: null, ct),
         };
 
         IssuanceApiResult result;

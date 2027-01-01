@@ -167,7 +167,10 @@ public sealed class ClientIssuanceService(
             UntrustedIssuer = untrustedIssuer,
             ApiClientId = request.ClientId.Trim(),
             RaOrganizationId = request.OrganizationId,
+            RaRequesterId = request.Origin?.RequesterId,
+            RaRequestedFor = request.RequesterRef,
         };
+        await RaParties.NoteAsync(db, request.Origin, request.OrganizationId, request.ClientId, ct);
 
         if (wantsCsr)
         {

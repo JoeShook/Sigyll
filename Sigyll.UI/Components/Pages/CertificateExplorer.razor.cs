@@ -59,6 +59,7 @@ public partial class CertificateExplorer : IDisposable
     [Inject] private CertificateIssuanceService IssuanceService { get; set; } = null!;
     [Inject] private CertificateExportService ExportService { get; set; } = null!;
     [Inject] private CertificateManagementService ManagementService { get; set; } = null!;
+    [Inject] private CertificateSearchService CertificateSearch { get; set; } = null!;
     [Inject] private CertificatePublishingService PublishingService { get; set; } = null!;
     [Inject] private CertificateImportService ImportService { get; set; } = null!;
     [Inject] private ISigningProvider SigningProvider { get; set; } = null!;
@@ -257,6 +258,7 @@ public partial class CertificateExplorer : IDisposable
     private int selectedNodeVersion = 1;
     private string? selectedNodeRenewalOfName;
     private string? selectedNodeProfileName;
+    private CertificateOrigin? selectedNodeOrigin;
     private List<IssuanceSanEntry> renewalSans = new();
     private string renewalSubjectDn = string.Empty;
     private List<string> renewalOriginalCdpUrls = new();
@@ -1051,6 +1053,7 @@ public partial class CertificateExplorer : IDisposable
         selectedNodeVersion = 1;
         selectedNodeRenewalOfName = null;
         selectedNodeProfileName = null;
+        selectedNodeOrigin = null;
         chainValidation = null;
         tefcaResults = null;
         selectedFollowsTefca = false;
@@ -1112,6 +1115,7 @@ public partial class CertificateExplorer : IDisposable
         selectedNodeVersion = details.Version;
         selectedNodeRenewalOfName = details.RenewalOfName;
         selectedNodeProfileName = details.ProfileName;
+        selectedNodeOrigin = node.EntityType == "IssuedCertificate" ? await CertificateSearch.OriginAsync(node.Id) : null;
         selectedFollowsTefca = node.EntityType == "IssuedCertificate" && await TefcaConformance.IsFollowedForAsync(node.Id);
 
         if (!string.IsNullOrEmpty(details.Pem))

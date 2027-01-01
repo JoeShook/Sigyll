@@ -1,0 +1,66 @@
+@* (c) 2026 Joseph Shook. All rights reserved.
+   Authors: Joseph Shook   JoeShook@Gmail.com
+   See LICENSE in the project root for license information. *@
+
+@* Who stood behind a certificate: the person, the app and the organization of the portal, each a link to every
+   certificate of theirs. An id shows where the portal has not said what the thing is called. *@
+
+@using Sigyll.Common.Services
+
+@if (Origin is null)
+{
+}
+else if (!Origin.ThroughPortal)
+{
+    <span class="sg-origin-none" data-testid="certificate-origin-operator">An operator, here</span>
+}
+else if (Origin.Person is null && Origin.App is null && Origin.Organization is null && Origin.RequestedFor is null)
+{
+    <span class="sg-origin-none" data-testid="certificate-origin-unknown"
+          title="It came through the portal before the CA kept who asked. The audit trail has the order.">The portal; who is not on record</span>
+}
+else
+{
+    <div class="sg-origin" data-testid="certificate-origin">
+        @if (Origin.Person is { } person)
+        {
+            <div>
+                <a href="@Link("person", person.Id)" title="@($"Every certificate {person.Label} answers for. Account {person.Id}")"
+                   data-testid="certificate-origin-person">@person.Label</a>
+                @if (Origin.PersonIsAppOwner)
+                {
+                    <span class="sg-row-note" title="The certificate names no person; this is the owner of the app it was issued to.">owns the app</span>
+                }
+            </div>
+        }
+        @if (Origin.App is { } app)
+        {
+            <div>
+                <span class="sg-origin-how">through app</span>
+                <a href="@Link("app", app.Id)" title="@($"Every certificate issued to this app. Client id {app.Id}")"
+                   data-testid="certificate-origin-app">@app.Label</a>
+            </div>
+        }
+        @if (Origin.Organization is { } organization)
+        {
+            <div>
+                <span class="sg-origin-how">for organization</span>
+                <a href="@Link("org", organization.Id)" title="@($"Every certificate issued for this organization. Id {organization.Id}")"
+                   data-testid="certificate-origin-organization">@organization.Label</a>
+            </div>
+        }
+        @if (Origin.RequestedFor is { } requestedFor)
+        {
+            <div title="What the app wrote about whom it was asking for. The CA does not check it.">
+                <span class="sg-origin-how">the app said it asked for</span>
+                <span data-testid="certificate-origin-requested-for">@requestedFor</span>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public CertificateOrigin? Origin { get; set; }
+
+    private static string Link(string by, string id) => $"/certificates?{by}={Uri.EscapeDataString(id)}";
+}

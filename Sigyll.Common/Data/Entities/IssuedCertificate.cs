@@ -75,4 +75,17 @@ public class IssuedCertificate
     /// organization, and no other organization's certificate is revoked for it.
     /// </summary>
     public string? RaOrganizationId { get; set; }
+
+    /// <summary>
+    /// The id in the portal of the account answerable for the order: the person who made the request, or the owner
+    /// of the app that ordered. Null when the portal named none, and on a certificate from before this was kept.
+    /// What the account is called is in <see cref="RaParty"/>.
+    /// </summary>
+    public string? RaRequesterId { get; set; }
+
+    /// <summary>
+    /// Whom the app said it was asking for, as the app wrote it. A note for people to read: nothing is looked up
+    /// by it. Null when the app said nothing, or no app ordered.
+    /// </summary>
+    public string? RaRequestedFor { get; set; }
 }

@@ -46,6 +46,9 @@ the details of a certificate, chain validation, and renaming, archiving, deletin
   the **Certificate Profile** it was made with, by the name the profile has now. "Not on record" means the
   certificate was imported, its profile has been deleted, or it is a CA certificate made before 1.89.0, when the
   profile of a CA certificate began to be kept
+- **Asked for by**, on an end-entity certificate: the person, app and organization of the portal behind it, or that
+  an operator issued it here. The Revoke dialog shows the same beside the certificate's names. See
+  [Finding certificates and who asked for them](finding-certificates.md)
 - Subject Alternative Names
 - Chain validation with trust anchor detection
 - Extension table with resizable columns

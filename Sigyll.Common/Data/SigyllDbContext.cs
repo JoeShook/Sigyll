@@ -48,6 +48,7 @@ public class SigyllDbContext : DbContext
     public DbSet<SupersededCaCertificate> SupersededCaCertificates => Set<SupersededCaCertificate>();
     public DbSet<CaPublishedAddress> CaPublishedAddresses => Set<CaPublishedAddress>();
     public DbSet<SafeDownloadUrl> SafeDownloadUrls => Set<SafeDownloadUrl>();
+    public DbSet<RaParty> RaParties => Set<RaParty>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -325,6 +326,16 @@ public class SigyllDbContext : DbContext
             entity.HasIndex(e => e.Url).IsUnique();
         });
 
+        // RaParty: what the portal calls the organizations, apps and people certificates name by id
+        modelBuilder.Entity<RaParty>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.PartyId).HasMaxLength(64).IsRequired();
+            entity.Property(e => e.Name).HasMaxLength(256).IsRequired();
+            entity.Property(e => e.OwnerPartyId).HasMaxLength(64);
+            entity.HasIndex(e => new { e.Kind, e.PartyId }).IsUnique();
+        });
+
         // IssuedCertificate
         modelBuilder.Entity<IssuedCertificate>(entity =>
         {
@@ -339,6 +350,11 @@ public class SigyllDbContext : DbContext
             entity.Property(e => e.StoreProviderHint).HasMaxLength(200);
             entity.Property(e => e.ApiClientId).HasMaxLength(64);
             entity.Property(e => e.RaOrganizationId).HasMaxLength(PublicIds.MaxLength);
+            entity.Property(e => e.RaRequesterId).HasMaxLength(64);
+            entity.Property(e => e.RaRequestedFor).HasMaxLength(256);
+            entity.HasIndex(e => e.RaOrganizationId);
+            entity.HasIndex(e => e.ApiClientId);
+            entity.HasIndex(e => e.RaRequesterId);
 
             entity.HasOne(e => e.IssuingCaCertificate)
                 .WithMany(ca => ca.IssuedCertificates)

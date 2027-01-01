@@ -9,6 +9,21 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.91.0
+
+- Upgrade the CA's database and the CA first, then the portal (sigil V45). A portal deployed before its CA keeps
+  working: orders are issued, and the CA ignores the names until it is upgraded
+- **The CA now keeps who asked for each certificate the portal orders**: the person answerable, beside the app
+  and the organization it kept already, and what the app said of whom it asked for. See
+  [Finding certificates and who asked for them](guide/finding-certificates.md)
+- Certificates the portal asked for before this name no person. One issued to an app is shown with the app's
+  owner; one from a request on the portal's pages is shown as "who is not on record", and the audit trail's entry
+  for the order says who asked
+- The portal sends the CA the names of its organizations, its apps, and the people who own an app, made a request
+  or hold an ACME account, so the CA's database now holds those people's sign-in names
+- Certificates issued earlier show the organization's and the app's names once the upgraded portal has been
+  running for about a minute
+
 ## 1.90.0
 
 - Upgrade the portal's database and the portal together (portal V30). The CA is not affected

@@ -228,6 +228,7 @@ public sealed class RecipeRunService(
                 RequesterRef = request.RequesterRef,
                 AuthorizedExchangePurposes = request.AuthorizedExchangePurposes,
                 OrganizationId = request.OrganizationId,
+                Origin = request.Origin,
                 KeyAlgorithm = entry.KeyAlgorithm,
                 P12Password = request.P12Password,
                 Subject = request.Subject,
