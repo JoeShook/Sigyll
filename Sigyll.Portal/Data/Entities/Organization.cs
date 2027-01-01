@@ -27,8 +27,8 @@ public class Organization
 
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>Semicolon-delimited DNS domains this org has been validated to control.</summary>
-    public string? ValidatedDomains { get; set; }
+    /// <summary>The DNS domains staff have confirmed this org controls.</summary>
+    public ICollection<OrganizationDomain> Domains { get; set; } = new List<OrganizationDomain>();
 
     /// <summary>The trust domains this org is authorized to request under.</summary>
     public ICollection<OrganizationTrustDomain> TrustDomains { get; set; } = new List<OrganizationTrustDomain>();

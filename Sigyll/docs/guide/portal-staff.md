@@ -25,7 +25,8 @@ mail. Other staff pages have guide pages of their own: [sign-in](portal-sign-in.
 
 - **Organizations** page (`/ra/organizations`, RA and PortalAdmin): lists the organizations people request
   certificates for. Staff add an organization, enable or disable it, put registered accounts in it by email address
-  and take them out, and give it the trust domains it may request from or withdraw them
+  and take them out, give it the trust domains it may request from or withdraw them, and list the DNS domains it
+  controls
 - An organization holds a trust domain by the trust domain's id, so the authorization follows a rename on the CA;
   the page shows the name the CA has now. Only a trust domain the CA offers and has enabled can be given. A held
   trust domain the CA has disabled or no longer has is marked
@@ -33,11 +34,15 @@ mail. Other staff pages have guide pages of their own: [sign-in](portal-sign-in.
   requester belongs to an enabled organization that holds the request's trust domain. It decides nothing by itself:
   a request is not issued or refused because of it, and an ACME order is accepted or not regardless. A disabled
   organization authorizes nothing
-- An organization's validated domains and exchange purposes are not changed here (exchange purposes have their own
-  page)
+- **Domains it controls**: staff add a domain once they have confirmed the organization controls it; the portal
+  does not check DNS itself. A domain is kept as DNS has it (`*.Clinic.Example.ORG` becomes `clinic.example.org`);
+  an address, a path, an IP address or a whole top-level domain is refused. An ACME credential that acts for the
+  organization then orders only those names and names under them (see [ACME](acme.md)). With none listed, its ACME
+  credentials are not kept to any domain, so removing the last one lifts the limit; the page says so
+- An organization's exchange purposes are not changed here (they have their own page)
 - Audit actions `organization.created`, `organization.enabled`, `organization.disabled`,
-  `organization.trust-domain-authorized`, `organization.trust-domain-withdrawn`, `organization.member-added` and
-  `organization.member-removed`
+  `organization.trust-domain-authorized`, `organization.trust-domain-withdrawn`, `organization.member-added`,
+  `organization.member-removed`, `organization.domain-added` and `organization.domain-removed`
 
 ## Exchange purposes
 

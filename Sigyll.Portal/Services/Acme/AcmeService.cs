@@ -637,10 +637,8 @@ public partial class AcmeService(
             || !await db.OrganizationMemberships.AnyAsync(m => m.OrganizationId == organizationId && m.UserId == user.Id, ct))
             throw AcmeProblem.Unauthorized("The portal account behind this ACME account no longer acts for its organization.");
 
-        var domains = SplitList(organization.ValidatedDomains)
-            .Select(d => d.ToLowerInvariant().TrimStart('*').Trim('.'))
-            .Where(d => d.Length > 0)
-            .ToList();
+        var domains = await db.OrganizationDomains.AsNoTracking()
+            .Where(d => d.OrganizationId == organizationId).Select(d => d.Domain).ToListAsync(ct);
         return new AccountScope(organizationId, domains.Count == 0 ? null : domains);
     }
 
@@ -861,9 +859,6 @@ public partial class AcmeService(
 
     private static List<string> Identifiers(AcmeOrder order) =>
         JsonSerializer.Deserialize<List<string>>(order.IdentifiersJson) ?? [];
-
-    private static IEnumerable<string> SplitList(string? list) =>
-        (list ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private async Task<string?> EmailOfAsync(string? userId, CancellationToken ct) => userId is null
         ? null

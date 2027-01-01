@@ -14,8 +14,8 @@
 <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8;">
     The organizations people request certificates for. Give an organization the trust domains it may request from
     and put its people in it: on each request that waits for review, the reviewer is then told whether the person
-    asking belongs to an organization that may request from that trust domain. A disabled organization authorizes
-    nobody.
+    asking belongs to an organization that may request from that trust domain. List the domains it controls to
+    keep its ACME credentials to names in them. A disabled organization authorizes nobody.
 </FluentText>
 
 @if (_message is not null)
@@ -136,6 +136,37 @@ else
                 }
             </div>
 
+            <div class="app-grants" data-testid="organization-domains">
+                <h3>Domains it controls</h3>
+                @if (organization.Domains.Count == 0)
+                {
+                    <p class="panel-empty">None listed, so an ACME credential that acts for it is not kept to any domain.</p>
+                }
+                else
+                {
+                    <p class="panel-empty">An ACME credential that acts for it orders only these names and names under them.</p>
+                    <ul class="grant-profiles">
+                        @foreach (var held in organization.Domains.OrderBy(d => d.Domain, StringComparer.Ordinal))
+                        {
+                            var one = held;
+                            <li data-testid="organization-domain" title="@AddedLine(one)">
+                                <span style="word-break: break-all;">@one.Domain</span>
+                                <FluentButton Appearance="ButtonAppearance.Subtle" Disabled="@_busy"
+                                              Title="@($"Take {one.Domain} from {organization.Name}")"
+                                              OnClick="@(() => RemoveDomain(organization, one))">Remove</FluentButton>
+                            </li>
+                        }
+                    </ul>
+                }
+                <div style="display: flex; gap: .75rem; flex-wrap: wrap; align-items: end;">
+                    <FluentTextInput Value="@_domain.GetValueOrDefault(organization.Id)" ValueChanged="@((string? domain) => _domain[organization.Id] = domain ?? "")"
+                                     Immediate="true" Label="Domain you have confirmed it controls" Placeholder="example.org" AutoComplete="off"
+                                     MaxLength="@DnsDomain.MaxLength" Style="min-width: 16rem; flex: 1;" data-testid="organization-domain-input" />
+                    <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@(_busy || string.IsNullOrWhiteSpace(_domain.GetValueOrDefault(organization.Id)))"
+                                  OnClick="@(() => AddDomain(organization))">Add the domain</FluentButton>
+                </div>
+            </div>
+
             <div class="app-grants" data-testid="organization-members">
                 <h3>People</h3>
                 @if (listing.Members.Count == 0)
@@ -176,6 +207,9 @@ else
 
     /// <summary>For each organization, the id of the trust domain chosen to give it.</summary>
     private readonly Dictionary<int, string> _trustDomain = new();
+
+    /// <summary>For each organization, the domain typed to add.</summary>
+    private readonly Dictionary<int, string> _domain = new();
 
     /// <summary>For each organization, the email address typed to add a person.</summary>
     private readonly Dictionary<int, string> _email = new();
@@ -241,6 +275,25 @@ else
     {
         await Service.WithdrawTrustDomainAsync(me, organization.Id, held.Id);
         return $"'{organization.Name}' may no longer request from '{NameOf(held)}'.";
+    });
+
+    /// <summary>Who recorded a domain and when, for the row's tooltip.</summary>
+    private static string AddedLine(OrganizationDomain domain) =>
+        $"Added {domain.AddedAt:d MMM yyyy}{(domain.AddedBy is null ? "" : $" by {domain.AddedBy}")}";
+
+    private Task AddDomain(Organization organization) => Do(async me =>
+    {
+        var added = await Service.AddDomainAsync(me, organization.Id, _domain.GetValueOrDefault(organization.Id));
+        _domain.Remove(organization.Id);
+        return $"'{organization.Name}' now has '{added.Domain}'. Its ACME credentials order only names in its domains.";
+    });
+
+    private Task RemoveDomain(Organization organization, OrganizationDomain held) => Do(async me =>
+    {
+        await Service.RemoveDomainAsync(me, organization.Id, held.Id);
+        return organization.Domains.Count == 1
+            ? $"'{organization.Name}' no longer has '{held.Domain}'. It has no domains listed now, so its ACME credentials are not kept to any domain."
+            : $"'{organization.Name}' no longer has '{held.Domain}'.";
     });
 
     private Task AddMember(Organization organization) => Do(async me =>
