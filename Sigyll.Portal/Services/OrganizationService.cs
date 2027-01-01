@@ -20,7 +20,7 @@ namespace Sigyll.Portal.Services;
 /// <summary>One person in an organization, as the Organizations page lists them.</summary>
 public sealed record OrganizationMember(int MembershipId, string UserId, string Account);
 
-/// <summary>An organization with its trust domains, and its people by account name.</summary>
+/// <summary>An organization with its trust domains and domains, and its people by account name.</summary>
 public sealed record OrganizationListing(Organization Organization, List<OrganizationMember> Members);
 
 /// <summary>A change to an organization the portal refuses, with the reason to show.</summary>
@@ -28,8 +28,9 @@ public sealed class OrganizationException(string message) : Exception(message);
 
 /// <summary>
 /// The organizations people request certificates for, as staff keep them: which exist, who belongs to each, and
-/// which trust domains each may request from. A trust domain is held by its id, so the authorization stays with
-/// the trust domain whatever it is called later. Every change is in the audit trail.
+/// which trust domains each may request from, and which DNS domains each controls. A trust domain is held by its
+/// id, so the authorization stays with the trust domain whatever it is called later. Every change is in the audit
+/// trail.
 /// </summary>
 public class OrganizationService(IServiceScopeFactory scopes, StaffAuthority authority)
 {
@@ -43,7 +44,7 @@ public class OrganizationService(IServiceScopeFactory scopes, StaffAuthority aut
         var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
 
         var organizations = await db.Organizations.AsNoTracking()
-            .Include(o => o.TrustDomains).Include(o => o.Memberships).Include(o => o.ExchangePurposes)
+            .Include(o => o.TrustDomains).Include(o => o.Memberships).Include(o => o.ExchangePurposes).Include(o => o.Domains)
             .AsSplitQuery().OrderBy(o => o.Name).ToListAsync();
         var userIds = organizations.SelectMany(o => o.Memberships).Select(m => m.UserId).Distinct().ToList();
         var accounts = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
@@ -202,6 +203,55 @@ public class OrganizationService(IServiceScopeFactory scopes, StaffAuthority aut
         await db.SaveChangesAsync();
         await Audit(scope).RecordAsync(actor, PortalAuditActions.OrganizationMemberRemoved, account ?? membership.UserId,
             $"Removed from {Describe(organization)}.");
+    }
+
+    /// <summary>
+    /// Records that the organization controls a DNS domain. Staff confirm the control themselves; the portal does
+    /// not look the domain up. Its ACME credentials then order only names in its domains.
+    /// </summary>
+    public async Task<OrganizationDomain> AddDomainAsync(ClaimsPrincipal staff, int organizationId, string? domain)
+    {
+        var actor = await DemandStaffAsync(staff);
+        if (!DnsDomain.TryNormalize(domain, out var name, out var problem))
+            throw new OrganizationException(problem);
+
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var organization = await FindAsync(db, organizationId);
+        if (await db.OrganizationDomains.AnyAsync(d => d.OrganizationId == organizationId && d.Domain == name))
+            throw new OrganizationException($"{organization.Name} already has '{name}'.");
+
+        var added = new OrganizationDomain { OrganizationId = organizationId, Domain = name, AddedBy = actor };
+        db.OrganizationDomains.Add(added);
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            throw new OrganizationException($"{organization.Name} already has '{name}'.");
+        }
+        await Audit(scope).RecordAsync(actor, PortalAuditActions.OrganizationDomainAdded, null,
+            $"{Describe(organization)} controls the domain '{name}'.");
+        return added;
+    }
+
+    /// <summary>Takes a domain from the organization, by the row that holds it.</summary>
+    public async Task<OrganizationDomain> RemoveDomainAsync(ClaimsPrincipal staff, int organizationId, int organizationDomainId)
+    {
+        var actor = await DemandStaffAsync(staff);
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PortalDbContext>();
+        var organization = await FindAsync(db, organizationId);
+        var held = await db.OrganizationDomains
+            .FirstOrDefaultAsync(d => d.Id == organizationDomainId && d.OrganizationId == organizationId)
+            ?? throw new OrganizationException("The organization no longer has that domain.");
+
+        db.OrganizationDomains.Remove(held);
+        await db.SaveChangesAsync();
+        await Audit(scope).RecordAsync(actor, PortalAuditActions.OrganizationDomainRemoved, null,
+            $"{Describe(organization)} no longer has the domain '{held.Domain}'.");
+        return held;
     }
 
     private static async Task<Organization> FindAsync(PortalDbContext db, int organizationId) =>

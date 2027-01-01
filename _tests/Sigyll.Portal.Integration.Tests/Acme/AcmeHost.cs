@@ -111,9 +111,9 @@ public sealed class AcmeHost : IAsyncDisposable
     });
 
     /// <summary>An organization with <paramref name="email"/> as a member.</summary>
-    public Task<int> CreateOrganizationAsync(string name, string email, string? validatedDomains) => WithDbAsync(async db =>
+    public Task<int> CreateOrganizationAsync(string name, string email, params string[] domains) => WithDbAsync(async db =>
     {
-        var organization = new Organization { Name = name, ValidatedDomains = validatedDomains };
+        var organization = new Organization { Name = name, Domains = [.. domains.Select(d => new OrganizationDomain { Domain = d })] };
         organization.Memberships.Add(new OrganizationMembership { UserId = db.Users.Single(u => u.Email == email).Id });
         db.Organizations.Add(organization);
         await db.SaveChangesAsync();

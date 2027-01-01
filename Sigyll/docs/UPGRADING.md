@@ -9,6 +9,15 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.88.0
+
+- Upgrade the portal's database and the portal together: the list of an organization's domains moves from one
+  column of `Organizations`, which is dropped, to a table of its own (`OrganizationDomains`, portal V29). A portal
+  from before cannot read organizations once the database is upgraded
+- Each domain in an old list becomes a row in lower case, without a wildcard; nothing is lost, and the CA is not
+  affected
+- Staff now keep an organization's domains on the Organizations page
+
 ## 1.87.9
 
 - The CA and the portal can be upgraded in either order; the database does not change

@@ -66,6 +66,8 @@ public static class PortalAuditActions
     public const string OrganizationTrustDomainWithdrawn = "organization.trust-domain-withdrawn";
     public const string OrganizationMemberAdded = "organization.member-added";
     public const string OrganizationMemberRemoved = "organization.member-removed";
+    public const string OrganizationDomainAdded = "organization.domain-added";
+    public const string OrganizationDomainRemoved = "organization.domain-removed";
 }
 
 /// <summary>

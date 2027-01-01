@@ -276,11 +276,22 @@ public class PortalLookScreenshots(PortalApp app)
                     await Assertions.Expect(added.GetByTestId("organization-trust-domain")).ToContainTextAsync("Test Trust");
                     await Assertions.Expect(added.GetByTestId("organization-trust-domains")).ToContainTextAsync("It has every trust domain the CA offers.");
 
-                    await TypeIntoInputAsync(added.Locator("fluent-text-input"), newcomer);
+                    // A domain is kept as DNS has it, whatever way it was typed.
+                    var domains = added.GetByTestId("organization-domains");
+                    await Assertions.Expect(domains).ToContainTextAsync("None listed");
+                    await TypeIntoInputAsync(domains.Locator("fluent-text-input"), "*.Clinic.Example.ORG");
+                    await domains.Locator("fluent-button", new() { HasText = "Add the domain" }).ClickAsync();
+                    await Assertions.Expect(added.GetByTestId("organization-domain")).ToContainTextAsync("clinic.example.org");
+                    await TypeIntoInputAsync(domains.Locator("fluent-text-input"), "https://clinic.example.org");
+                    await domains.Locator("fluent-button", new() { HasText = "Add the domain" }).ClickAsync();
+                    await Assertions.Expect(member.GetByTestId("organization-error")).ToContainTextAsync("is not a domain name");
+
+                    var people = added.GetByTestId("organization-members");
+                    await TypeIntoInputAsync(people.Locator("fluent-text-input"), newcomer);
                     await added.Locator("fluent-button", new() { HasText = "Add the person" }).ClickAsync();
                     await Assertions.Expect(added.GetByTestId("organization-member")).ToContainTextAsync(newcomer);
                     // Adding the same person again is refused, and the page says why.
-                    await TypeIntoInputAsync(added.Locator("fluent-text-input"), newcomer);
+                    await TypeIntoInputAsync(people.Locator("fluent-text-input"), newcomer);
                     await added.Locator("fluent-button", new() { HasText = "Add the person" }).ClickAsync();
                     await Assertions.Expect(member.GetByTestId("organization-error")).ToContainTextAsync("is already in");
 

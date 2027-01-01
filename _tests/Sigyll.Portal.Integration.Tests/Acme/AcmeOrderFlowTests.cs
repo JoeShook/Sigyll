@@ -370,7 +370,7 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
     {
         var email = NewEmail();
         await app.CreateUserAsync(email);
-        var organizationId = await _host.CreateOrganizationAsync($"Scoped {Guid.NewGuid():N}", email, "scoped.example.org; *.second.example.net");
+        var organizationId = await _host.CreateOrganizationAsync($"Scoped {Guid.NewGuid():N}", email, "scoped.example.org", "second.example.net");
         var (client, _) = await BoundClientAsync(organizationId: organizationId, email: email);
         using var __ = client;
 

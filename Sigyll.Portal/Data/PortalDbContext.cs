@@ -31,6 +31,7 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
     public DbSet<Organization> Organizations => Set<Organization>();
     public DbSet<OrganizationMembership> OrganizationMemberships => Set<OrganizationMembership>();
     public DbSet<OrganizationTrustDomain> OrganizationTrustDomains => Set<OrganizationTrustDomain>();
+    public DbSet<OrganizationDomain> OrganizationDomains => Set<OrganizationDomain>();
     public DbSet<CertificateRequest> CertificateRequests => Set<CertificateRequest>();
     public DbSet<RequestEvent> RequestEvents => Set<RequestEvent>();
     public DbSet<DomainValidationChallenge> DomainValidationChallenges => Set<DomainValidationChallenge>();
@@ -108,6 +109,17 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
             e.HasIndex(x => new { x.OrganizationId, x.TrustDomainId }).IsUnique();
             e.Property(x => x.TrustDomainId).HasMaxLength(64);
             e.Property(x => x.TrustDomainName).HasMaxLength(256).IsRequired();
+        });
+
+        builder.Entity<OrganizationDomain>(e =>
+        {
+            e.HasOne(x => x.Organization)
+                .WithMany(o => o.Domains)
+                .HasForeignKey(x => x.OrganizationId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.OrganizationId, x.Domain }).IsUnique();
+            e.Property(x => x.Domain).HasMaxLength(Services.DnsDomain.MaxLength).IsRequired();
+            e.Property(x => x.AddedBy).HasMaxLength(256);
         });
 
         builder.Entity<CertificateRequest>(e =>
