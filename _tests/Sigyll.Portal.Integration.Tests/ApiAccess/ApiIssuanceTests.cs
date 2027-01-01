@@ -674,7 +674,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
     {
         // A portal of its own: what its CA's trust domain uses changes here.
         await using var host = new ApiIssuanceHost(app);
-        var client = await host.ClientAsync((SoftwareId, ClientProfileId));
+        var client = await host.ClientAsync(await host.OrganizationAsync(SoftwareId), (SoftwareId, ClientProfileId));
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var names = Sans("https://fhir.example.test/r4", "https://fhir.example.test/r4/T-TRTMNT");
         object[] orders =
@@ -688,8 +688,9 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
             new { trustDomainId = SoftwareId, profileId = ClientProfileId, subjectAltNames = names, keyAlgorithm = "ECDSA-P256", p12Password = Password },
         ];
 
-        // Where the trust domain adopted TEFCA: the app acts for no organization, so it is authorized for no purpose.
+        // Where the trust domain adopted TEFCA: the app's organization is authorized for no purpose, so neither is the app.
         host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).AdoptTefca();
+        await host.CatalogChangedAsync();
         foreach (var order in orders)
             ShouldSay(await client.OrderAsync(order), FakePurposeRule.NotAuthorized("T-TRTMNT"));
 
@@ -703,6 +704,7 @@ public class ApiIssuanceTests(PortalApp app) : IAsyncLifetime
 
         // Where it has not, the name is not read for a purpose, and the same orders are issued.
         host.Ca.TrustDomains.Single(t => t.Id == SoftwareId).StopUsingTefca();
+        await host.CatalogChangedAsync();
         foreach (var order in orders)
             (await client.OrderAsync(order)).Status.ShouldBe(HttpStatusCode.Created);
 

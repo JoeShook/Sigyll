@@ -41,8 +41,10 @@ public class ApiClient
     public string OwnerUserId { get; set; } = string.Empty;
 
     /// <summary>
-    /// The organization the app acts for, when staff have said so. The app is then authorized for the exchange
-    /// purposes that organization is authorized for; with none, for no exchange purpose.
+    /// The organization the app acts for, or none. Its owner says which when registering the app, from the
+    /// organizations they are a member of, and it is never changed afterwards: an app that should act for another
+    /// is registered again. The app is authorized for the exchange purposes that organization is authorized for,
+    /// and is given certificates only while <see cref="Services.ApiAccess.ApiClientOrganizationRule"/> holds.
     /// </summary>
     public int? OrganizationId { get; set; }
     public Organization? Organization { get; set; }

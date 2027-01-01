@@ -34,7 +34,9 @@ public sealed record ApiProblem
     /// know by its status. The codes: <c>invalid-request</c>, <c>issuance-refused</c>, <c>key-not-allowed</c>,
     /// <c>name-type-not-allowed</c>, <c>recipe-failed</c>, <c>revocation-refused</c> (400); <c>invalid-token</c>, <c>invalid-dpop-proof</c> (401);
     /// <c>client-not-approved</c>, <c>not-granted</c>,
-    /// <c>server-made-key-not-allowed</c>, <c>recipe-not-offered</c>, <c>recipe-refused</c> (403);
+    /// <c>server-made-key-not-allowed</c>, <c>recipe-not-offered</c>, <c>recipe-refused</c>,
+    /// <c>organization-required</c>, <c>organization-disabled</c>, <c>owner-not-member</c>,
+    /// <c>organization-not-authorized</c> (403);
     /// <c>not-found</c> (404); <c>request-in-progress</c>, <c>p12-not-retained</c>, <c>not-revocable</c>,
     /// <c>entry-gone</c> (409); <c>idempotency-key-reused</c> (422); <c>rate-limited</c> (429);
     /// <c>ca-unavailable</c> (502).

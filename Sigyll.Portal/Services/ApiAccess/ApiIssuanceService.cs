@@ -276,6 +276,8 @@ public class ApiIssuanceService(
             throw new ApiProblemException(403, "not-granted", "The client may not use this trust domain and profile.",
                 "GET /api/v1/profiles lists what the client may ask for, with the trustDomainId and profileId to send.");
 
+        await ApiClientOrganizationRule.DemandAsync(db, client, trustDomain, ct);
+
         var nameRule = ApiNameRule.Of(client.UriPrefixes);
         if (nameRule.FirstRefused(sans.Select(s => (s.Type, s.Value))) is { } refused)
             throw new ApiProblemException(403, ApiNameRule.ProblemCode, "The client may not ask for that name.", nameRule.Refusal(refused));

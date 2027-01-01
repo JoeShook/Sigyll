@@ -146,7 +146,7 @@ the issuing CAs, and the root too when `pkcs12IncludesRoot` is true.
 **This is the only time the P12 exists.** Neither the portal nor the CA keeps the key, the P12 or the password.
 If it is lost, revoke the certificate and ask for another.
 
-Common refusals: `not-granted`, `name-not-allowed`, `key-not-allowed`, `name-type-not-allowed`, `server-made-key-not-allowed`,
+Common refusals: `not-granted`, the four [organization codes](errors.md#the-apps-organization), `name-not-allowed`, `key-not-allowed`, `name-type-not-allowed`, `server-made-key-not-allowed`,
 `issuance-refused` (the CA's own reason is in `detail`), `rate-limited`. See [Errors](errors.md).
 
 ## List certificates
@@ -256,6 +256,7 @@ request** towards the app's limits, also for a certificate of a recipe's set.
 | 400 | `issuance-refused` | The CA would not issue it; its reason is in `detail`. Also when the CA behind the portal is too old to renew one certificate of a recipe |
 | 403 | `not-granted` | The app may no longer run that recipe, or use that profile, in that trust domain |
 | 403 | `recipe-not-offered` | The trust domain no longer offers the recipe |
+| 403 | `organization-required`, `organization-disabled`, `owner-not-member`, `organization-not-authorized` | What the app's organization must be no longer holds: see [The app's organization](errors.md#the-apps-organization) |
 | 403 | `name-not-allowed` | The app's name rule no longer covers the certificate's names |
 | 404 | `not-found` | The app has no certificate with that serial number |
 | 409 | `entry-gone` | The recipe no longer has the entry the certificate was made from, even if another entry has its label now |

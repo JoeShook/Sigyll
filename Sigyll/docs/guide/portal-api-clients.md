@@ -14,8 +14,8 @@ examples, errors, limits and a changelog.
 
 - A signed-in portal account opens **API Access** (`/api-access`): a list of its apps, each with its status and its
   nearest key expiry. **Register an app** (`/api-access/new`) lists the steps, with the OpenSSL command that makes
-  a key and its certificate; the account names the app and uploads its public key, and the portal makes the
-  `client_id` (`api-…`)
+  a key and its certificate; the account names the app, uploads its public key and chooses the organization the
+  app acts for, and the portal makes the `client_id` (`api-…`)
 - Each app has a page of its own (`/api-access/{id}`) with its keys, what was uploaded for each, and the trust
   domains and certificate profiles staff granted it. Another account's app is not shown
 - An account registers up to 10 apps
@@ -93,14 +93,32 @@ what it may issue from, listed by Trust Domain with that domain's Certificate Pr
 
 ### The organization an app acts for
 
-- **An app acts for an organization** (API Clients page, "Organization it acts for"; staff only, audited as
-  `api-client.organization-changed`). On an order, a renewal and a recipe run the portal tells the CA the exchange
-  purposes that organization is authorized for, while it is enabled
-- An app that acts for none is authorized for none, so in a trust domain that follows TEFCA a name of its that
-  carries an exchange purpose is refused (`issuance-refused`, with the CA's reason)
-- **A certificate stays with the organization the app acted for when it asked**, also when the app acts for another
-  now. When an exchange purpose is withdrawn from that organization, the app's certificates that carry it are
-  revoked with the rest: see [Exchange purposes](portal-staff.md#exchange-purposes)
+- **The organization comes first, then the app.** Staff add the organization and its people on the Organizations
+  page. A person then registers the app and chooses the organization on the Register an app page, from the enabled
+  organizations their account is a member of, or "No organization". The choice is in the audit entry of the
+  registration (`api-client.registered`)
+- **It is not changed afterwards**, by the owner or by staff. An app registered for no organization never gains
+  one. An app that should act for another organization is registered again
+- **Staff see it and cannot set it**: the API Clients page shows "Organization it acts for" with whether the
+  organization is enabled, whether the app's owner is still one of its people, and the exchange purposes it is
+  authorized for. It warns when the app holds a grant in a trust domain that follows TEFCA and would be refused
+  there all the same. The Organizations page lists the apps registered for each organization
+- **Checked on every order, renewal and recipe run**, before the CA is asked. Each refusal has a problem code of
+  its own and says in `detail` who has to do what:
+  - `organization-disabled`: the organization is disabled. Enable it on the Organizations page
+  - `owner-not-member`: the account that owns the app is not one of the organization's people. Add it on the
+    Organizations page; removing a person stops their apps
+  - `organization-not-authorized`: the trust domain follows TEFCA and the organization is not authorized for it.
+    Authorize it on the Organizations page. A grant on the API Clients page does not replace this
+  - `organization-required`: the trust domain follows TEFCA and the app acts for no organization. The owner
+    registers a new app for the organization
+- Outside a trust domain that follows TEFCA, an app that acts for no organization is not held to any of this
+- On an order, a renewal and a recipe run the portal tells the CA the exchange purposes the organization is
+  authorized for. A name that carries another is refused by the CA (`issuance-refused`, with the CA's reason)
+- **A certificate stays with the organization the app acts for.** When an exchange purpose is withdrawn from that
+  organization, the app's certificates that carry it are revoked with the rest: see
+  [Exchange purposes](portal-staff.md#exchange-purposes)
+- Deleting an organization leaves its apps acting for none
 
 ### Recipes an app may run
 

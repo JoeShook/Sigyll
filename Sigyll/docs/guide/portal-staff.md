@@ -50,8 +50,7 @@ Exchange purposes belong to the TEFCA framework a trust domain can adopt
 (see [Frameworks](trust-domains.md#frameworks)).
 
 - **The portal shows exchange purposes only where they are used**: the Exchange Purposes page, its menu item, the
-  exchange purposes of an organization and the organization an app acts for are shown while at least one enabled
-  trust domain follows TEFCA. Otherwise the page says that none does. What staff recorded is kept and counts again
+  exchange purposes of an organization are shown while at least one enabled trust domain follows TEFCA. Otherwise the page says that none does. What staff recorded is kept and counts again
   once a trust domain adopts TEFCA
 - **Staff authorize only the exchange purposes TEFCA lists**: on the Exchange Purposes page the code is chosen
   from TEFCA's list, less the ones the organization already has, and the service refuses any other. The CA
@@ -69,7 +68,8 @@ Exchange purposes belong to the TEFCA framework a trust domain can adopt
   record of that (some from before 1.87.6), it counts for the one the app acts for now
 - The CA checks every certificate again and leaves out one it has on record for another organization. The page and
   the audit trail (`certificate.bulk-revoked`) say which were left out and why
-- Which organization an app acts for is set on the API Clients page: see
+- Which organization an app acts for is chosen by its owner when the app is registered, and not changed
+  afterwards: see
   [API clients](portal-api-clients.md#the-organization-an-app-acts-for)
 
 ## System Status

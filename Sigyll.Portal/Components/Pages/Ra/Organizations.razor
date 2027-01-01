@@ -196,6 +196,35 @@ else
                                   OnClick="@(() => AddMember(organization))">Add the person</FluentButton>
                 </div>
             </div>
+
+            <div class="app-grants" data-testid="organization-apps">
+                <h3>Apps registered for it</h3>
+                @if (listing.Apps.Count == 0)
+                {
+                    <p class="panel-empty">
+                        None. One of its people chooses it when they register an app; an app's organization is not changed afterwards.
+                    </p>
+                }
+                else
+                {
+                    <p class="panel-empty">An app is given certificates only while the account that owns it is one of the people above.</p>
+                    <ul class="grant-profiles">
+                        @foreach (var registered in listing.Apps)
+                        {
+                            @* The mark goes under the words on a narrow screen and is not squeezed in beside them. *@
+                            <li data-testid="organization-app" style="flex-wrap: wrap;">
+                                <span style="flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere;">
+                                    <a href="ra/api-clients">@registered.Name</a> <code>@registered.ClientId</code>, owned by @registered.Owner
+                                </span>
+                                @if (!registered.OwnerIsMember)
+                                {
+                                    <span class="state state-bad" data-testid="organization-app-owner-gone">Owner is not a member: refused</span>
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
         </section>
     }
 }

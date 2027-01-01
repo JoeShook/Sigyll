@@ -180,7 +180,6 @@ public sealed class StaffAuthorityTests : IAsyncLifetime
         ("give a recipe", (s, me) => s.GetRequiredService<ApiClientService>().GrantRecipeAsync(me, 0, "td", "rcp")),
         ("take a recipe", (s, me) => s.GetRequiredService<ApiClientService>().RemoveRecipeGrantAsync(me, 0, 0)),
         ("set an app's names", (s, me) => s.GetRequiredService<ApiClientService>().SetNameRuleAsync(me, 0, "")),
-        ("set an app's organization", (s, me) => s.GetRequiredService<ApiClientService>().SetOrganizationAsync(me, 0, null)),
         ("revoke an app's certificate", (s, me) => s.GetRequiredService<ApiIssuanceService>().RevokeAsStaffAsync(me, 0, 0)),
         ("make an ACME credential", (s, me) => s.GetRequiredService<AcmeExternalAccountService>().CreateAsync(me, "")),
         ("revoke an ACME credential", (s, me) => s.GetRequiredService<AcmeExternalAccountService>().RevokeAsync(me, "")),

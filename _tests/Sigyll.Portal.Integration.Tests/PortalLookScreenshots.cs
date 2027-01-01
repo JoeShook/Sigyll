@@ -14,6 +14,7 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using Sigyll.Portal.Services.SignIn;
@@ -116,13 +117,12 @@ public class PortalLookScreenshots(PortalApp app)
         var email = $"look-{Guid.NewGuid():N}@example.test";
         var totpKey = (await app.CreateUserAsync(email, authenticator: true, passkeys: 0, "RA", "PortalAdmin"))!;
 
-        await RegisterAppsAsync(email);
         await SeedOwnAsync(email);
         // Someone who has asked for nothing yet: their home says how to start.
         var newcomer = $"new-{Guid.NewGuid():N}@example.test";
         await app.CreateUserAsync(newcomer);
-        await SeedOrganizationsAsync(email, newcomer);
-        await ActForClinicAsync();
+        var clinicId = await SeedOrganizationsAsync(email, newcomer);
+        await RegisterAppsAsync(email, clinicId);
         await MakeSignInKeyAsync(email);
         await MakeCaCallKeyAsync(email);
 
@@ -420,66 +420,91 @@ public class PortalLookScreenshots(PortalApp app)
                 }
                 if (Wanted($"{shape}-{theme}-api-client-organization"))
                 {
-                    // Staff say which organization an app acts for: taken away, chosen again, and what each gives.
-                    await member.GotoAsync("/ra/api-clients");
-                    ILocator Section() => member.Locator("section[aria-label='Test tool']").First.GetByTestId("api-client-organization");
-                    async Task ShootSectionAsync(string name)
+                    // The organization an app was registered for, as staff see it: nothing to change, and what stops
+                    // the app said where it does.
+                    ILocator Section(string name) => member.Locator($"section[aria-label='{name}']").First.GetByTestId("api-client-organization");
+                    async Task ShootAtAsync(ILocator what, string name)
                     {
-                        await Section().ScrollIntoViewIfNeededAsync();
+                        // The page is drawn again when its circuit starts; wait for that before the picture.
+                        await member.WaitForTimeoutAsync(1500);
+                        await what.ScrollIntoViewIfNeededAsync();
                         await member.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-{name}.png") });
                     }
-                    await Assertions.Expect(Section().GetByTestId("api-client-organization-name")).ToHaveTextAsync("Example Clinic");
-                    await Assertions.Expect(Section().GetByTestId("api-client-organization-purposes")).ToHaveTextAsync("Authorized for T-PYMNT, T-TRTMNT.");
-                    // The page is drawn again when its circuit starts; wait for that before touching it.
-                    await member.WaitForTimeoutAsync(1500);
-                    await ShootSectionAsync("api-client-organization");
+                    await member.GotoAsync("/ra/api-clients");
+                    await Assertions.Expect(Section("Test tool").GetByTestId("api-client-organization-name")).ToHaveTextAsync("Example Clinic");
+                    await Assertions.Expect(Section("Test tool").GetByTestId("api-client-organization-purposes")).ToHaveTextAsync("Authorized for T-PYMNT, T-TRTMNT.");
+                    await Assertions.Expect(Section("Test tool").GetByTestId("api-client-organization-closed")).ToHaveCountAsync(0);
+                    await Assertions.Expect(Section("Test tool").Locator("select, fluent-button, input")).ToHaveCountAsync(0);
+                    await ShootAtAsync(Section("Test tool"), "api-client-organization");
+                    await Assertions.Expect(Section("Nightly renewals").GetByTestId("api-client-organization-none")).ToBeVisibleAsync();
+                    await ShootAtAsync(Section("Nightly renewals"), "api-client-organization-none");
 
-                    await Section().GetByTestId("api-client-organization-edit").ClickAsync();
-                    var organizations = Section().GetByTestId("api-client-organization-choice");
-                    await Assertions.Expect(organizations.Locator("option:checked")).ToHaveTextAsync("Example Clinic");
-                    var clinicId = await organizations.InputValueAsync();
-                    // Saving what it already has changes nothing, and says so.
-                    await Section().GetByTestId("api-client-organization-save").ClickAsync();
-                    await Assertions.Expect(Section().GetByTestId("api-client-organization-error")).ToHaveTextAsync("That is what the app already has.");
-                    await ShootSectionAsync("api-client-organization-edit");
-
-                    await organizations.SelectOptionAsync(new SelectOptionValue { Label = "None" });
-                    await Section().GetByTestId("api-client-organization-save").ClickAsync();
-                    await Assertions.Expect(Section().GetByTestId("api-client-organization-none")).ToBeVisibleAsync();
-                    await Assertions.Expect(member.GetByText("'Test tool' no longer acts for an organization.")).ToBeVisibleAsync();
-                    await ShootSectionAsync("api-client-organization-none");
-
-                    await Section().GetByTestId("api-client-organization-edit").ClickAsync();
-                    await organizations.SelectOptionAsync(new SelectOptionValue { Value = clinicId });
-                    await Section().GetByTestId("api-client-organization-save").ClickAsync();
-                    await Assertions.Expect(Section().GetByTestId("api-client-organization-name")).ToHaveTextAsync("Example Clinic");
-                    await Assertions.Expect(member.GetByText("'Test tool' now acts for 'Example Clinic'.")).ToBeVisibleAsync();
-
-                    // Disabled, it gives nothing; it is still there to be seen, and can still be taken off the app.
-                    async Task EnableClinicAsync(bool enabled)
-                    {
-                        using var scope = app.Factory.Services.CreateScope();
-                        var db = scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Data.PortalDbContext>();
-                        (await db.Organizations.FindAsync(int.Parse(clinicId)))!.Enabled = enabled;
-                        await db.SaveChangesAsync();
-                    }
-                    await EnableClinicAsync(false);
+                    // Disabled, it gives nothing.
+                    await ChangeClinicAsync(clinicId, clinic => clinic.Enabled = false);
                     try
                     {
                         await member.ReloadAsync();
-                        await Assertions.Expect(Section().GetByTestId("api-client-organization-purposes"))
-                            .ToHaveTextAsync("While it is disabled the app is authorized for no exchange purpose.");
-                        await member.WaitForTimeoutAsync(1500);
-                        await ShootSectionAsync("api-client-organization-disabled");
-                        await Section().GetByTestId("api-client-organization-edit").ClickAsync();
-                        await Assertions.Expect(organizations.Locator("option:checked")).ToHaveTextAsync("Example Clinic (disabled)");
+                        await Assertions.Expect(Section("Test tool").GetByTestId("api-client-organization-standing"))
+                            .ToHaveTextAsync("While it is disabled the app is given no certificate.");
+                        await ShootAtAsync(Section("Test tool"), "api-client-organization-disabled");
                     }
                     finally
                     {
-                        await EnableClinicAsync(true);
+                        await ChangeClinicAsync(clinicId, clinic => clinic.Enabled = true);
                     }
+
+                    // Without its owner among the people, and without the trust domain the app was granted.
+                    var ownerId = (await app.FindUserAsync(email))!.Id;
+                    await ChangeClinicAsync(clinicId, clinic =>
+                    {
+                        clinic.Memberships.Remove(clinic.Memberships.Single(m => m.UserId == ownerId));
+                        clinic.TrustDomains.Remove(clinic.TrustDomains.Single(t => t.TrustDomainId == TestTrustId));
+                    });
+                    try
+                    {
+                        await member.ReloadAsync();
+                        await Assertions.Expect(Section("Test tool").GetByTestId("api-client-organization-owner-gone")).ToBeVisibleAsync();
+                        await Assertions.Expect(Section("Test tool").GetByTestId("api-client-organization-closed")).ToContainTextAsync("Test Trust");
+                        await ShootAtAsync(Section("Test tool"), "api-client-organization-closed");
+                        await member.GotoAsync("/ra/organizations");
+                        var gone = member.Locator("section[aria-label='Example Clinic']").First.GetByTestId("organization-apps");
+                        await Assertions.Expect(gone.GetByTestId("organization-app-owner-gone")).ToBeVisibleAsync();
+                        await ShootAtAsync(gone, "api-client-organization-listed-owner-gone");
+                    }
+                    finally
+                    {
+                        await ChangeClinicAsync(clinicId, clinic =>
+                        {
+                            clinic.Memberships.Add(new Sigyll.Portal.Data.Entities.OrganizationMembership { UserId = ownerId });
+                            clinic.TrustDomains.Add(new Sigyll.Portal.Data.Entities.OrganizationTrustDomain { TrustDomainId = TestTrustId, TrustDomainName = "Test Trust" });
+                        });
+                    }
+
+                    // The organization lists the apps registered for it.
+                    await member.GotoAsync("/ra/organizations");
+                    var apps = member.Locator("section[aria-label='Example Clinic']").First.GetByTestId("organization-apps");
+                    await Assertions.Expect(apps.GetByTestId("organization-app")).ToContainTextAsync("Test tool");
+                    await ShootAtAsync(apps, "api-client-organization-listed");
+
+                    // The owner chooses it while registering an app: the only one there is is chosen already.
+                    await member.GotoAsync("/api-access/new");
+                    var choice = member.GetByTestId("api-client-organization-choice");
+                    await Assertions.Expect(choice.Locator("option")).ToHaveTextAsync(["No organization", "Example Clinic"]);
+                    await Assertions.Expect(choice.Locator("option:checked")).ToHaveTextAsync("Example Clinic");
+                    await Assertions.Expect(member.GetByTestId("api-client-organization-note")).ToContainTextAsync("This cannot be changed once the app is registered");
+                    await ShootAtAsync(choice, "api-client-organization-choice");
+                    (await choice.EvaluateAsync<bool>("e => e.getBoundingClientRect().right <= window.innerWidth + 1")).ShouldBeTrue();
+
+                    // And sees it on the app's page.
+                    await member.GotoAsync("/api-access");
+                    await member.GetByTestId("api-client").Filter(new() { HasText = "Test tool" })
+                        .GetByRole(AriaRole.Link, new() { Name = "Test tool" }).ClickAsync();
+                    await Assertions.Expect(member.GetByTestId("api-client-organization")).ToContainTextAsync("Example Clinic");
+                    await ShootAtAsync(member.GetByTestId("api-client-organization"), "api-client-organization-owner");
+
+                    await member.GotoAsync("/ra/api-clients");
                     // Nothing in the section is wider than the screen.
-                    (await Section().EvaluateAsync<bool>("e => [e, ...e.querySelectorAll('*')].every(x => x.getBoundingClientRect().right <= window.innerWidth + 1)"))
+                    (await Section("Test tool").EvaluateAsync<bool>("e => [e, ...e.querySelectorAll('*')].every(x => x.getBoundingClientRect().right <= window.innerWidth + 1)"))
                         .ShouldBeTrue();
                 }
                 if (Wanted($"{shape}-{theme}-api-client-limits"))
@@ -753,30 +778,30 @@ public class PortalLookScreenshots(PortalApp app)
 
     /// <summary>
     /// Two organizations for the Organizations page: one with these people and two trust domains, one of which the
-    /// CA no longer has, and one with nothing yet.
+    /// CA no longer has, and one with nothing yet. The first is authorized for two exchange purposes; its id is the answer.
     /// </summary>
-    private async Task SeedOrganizationsAsync(params string[] people)
+    private async Task<int> SeedOrganizationsAsync(params string[] people)
     {
         var clinic = new Sigyll.Portal.Data.Entities.Organization { Name = "Example Clinic" };
         foreach (var person in people)
             clinic.Memberships.Add(new Sigyll.Portal.Data.Entities.OrganizationMembership { UserId = (await app.FindUserAsync(person))!.Id });
         foreach (var (id, name) in new[] { (TestTrustId, "Test Trust"), ("td_partner-sandbox", "Partner Sandbox") })
             clinic.TrustDomains.Add(new Sigyll.Portal.Data.Entities.OrganizationTrustDomain { TrustDomainId = id, TrustDomainName = name });
+        foreach (var code in new[] { "T-TRTMNT", "T-PYMNT" })
+            clinic.ExchangePurposes.Add(new Sigyll.Portal.Data.Entities.OrganizationExchangePurpose { Code = code, ApprovedBy = "look" });
         using var scope = app.Factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Data.PortalDbContext>();
         db.Organizations.AddRange(clinic, new Sigyll.Portal.Data.Entities.Organization { Name = "Example Laboratory" });
         await db.SaveChangesAsync();
+        return clinic.Id;
     }
 
-    /// <summary>Example Clinic is authorized for two exchange purposes, and the app named Test tool acts for it.</summary>
-    private async Task ActForClinicAsync()
+    /// <summary>Changes Example Clinic, with its people and trust domains at hand, as staff could on its page.</summary>
+    private async Task ChangeClinicAsync(int clinicId, Action<Sigyll.Portal.Data.Entities.Organization> change)
     {
         using var scope = app.Factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Data.PortalDbContext>();
-        var clinic = db.Organizations.Where(o => o.Name == "Example Clinic").OrderByDescending(o => o.Id).First();
-        foreach (var code in new[] { "T-TRTMNT", "T-PYMNT" })
-            clinic.ExchangePurposes.Add(new Sigyll.Portal.Data.Entities.OrganizationExchangePurpose { Code = code, ApprovedBy = "look" });
-        db.ApiClients.Where(c => c.Name == "Test tool").OrderByDescending(c => c.Id).First().Organization = clinic;
+        change(await db.Organizations.Include(o => o.Memberships).Include(o => o.TrustDomains).SingleAsync(o => o.Id == clinicId));
         await db.SaveChangesAsync();
     }
 
@@ -819,7 +844,6 @@ public class PortalLookScreenshots(PortalApp app)
         await db.SaveChangesAsync();
     }
 
-    /// <summary>Two apps for the API access pages to show: one approved, one waiting.</summary>
     /// <summary>A key for the portal's calls to the CA, waiting, so the CA Connection page is drawn with its public half to copy.</summary>
     private async Task MakeCaCallKeyAsync(string email)
     {
@@ -850,7 +874,11 @@ public class PortalLookScreenshots(PortalApp app)
         await scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Services.SignIn.SignInProviderService>().MakeKeyAsync(me);
     }
 
-    private async Task RegisterAppsAsync(string email)
+    /// <summary>
+    /// Two apps for the API access pages to show: one approved, which acts for the organization with this id, and one
+    /// waiting, which acts for none.
+    /// </summary>
+    private async Task RegisterAppsAsync(string email, int organizationId)
     {
         var user = (await app.FindUserAsync(email))!;
         var me = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
@@ -864,7 +892,7 @@ public class PortalLookScreenshots(PortalApp app)
         var clients = scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Services.ApiAccess.ApiClientService>();
         using var ec = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
         using var rsa = System.Security.Cryptography.RSA.Create(2048);
-        var approved = await clients.RegisterAsync(me, "Test tool", Sigyll.Portal.Integration.Tests.ApiAccess.TestKeys.Certificate(ec));
+        var approved = await clients.RegisterAsync(me, "Test tool", Sigyll.Portal.Integration.Tests.ApiAccess.TestKeys.Certificate(ec), organizationId);
         await clients.AddKeysAsync(me, approved.Id, Sigyll.Portal.Integration.Tests.ApiAccess.TestKeys.Certificate(rsa, DateTimeOffset.UtcNow.AddDays(12)));
         await clients.ApproveAsync(me, approved.Id);
         await clients.RegisterAsync(me, "Nightly renewals", Sigyll.Portal.Integration.Tests.ApiAccess.TestKeys.Certificate(rsa));

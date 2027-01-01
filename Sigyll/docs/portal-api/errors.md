@@ -47,6 +47,10 @@ The token endpoint is the exception: it answers with standard OAuth errors. See
 | 401 | `invalid-dpop-proof` | The DPoP proof was not accepted | Make a new proof for this exact request |
 | 403 | `client-not-approved` | The app is pending or suspended | Ask the portal's staff |
 | 403 | `not-granted` | The app holds no grant for that trust domain and profile (or that recipe in that trust domain), the ids are not ones the CA has, or the trust domain no longer offers the profile | Send a pair that `GET /api/v1/profiles` or `GET /api/v1/recipes` lists. For one that is missing, ask the portal's staff |
+| 403 | `organization-required` | The trust domain follows TEFCA and the app acts for no organization | Register a new app and choose the organization: an app's organization is set when it is registered and not afterwards |
+| 403 | `organization-disabled` | The portal's staff have disabled the organization the app acts for; `detail` names it | Ask the portal's staff |
+| 403 | `owner-not-member` | The account that registered the app is not a member of the organization the app acts for | Ask the portal's staff to add the account to the organization |
+| 403 | `organization-not-authorized` | The trust domain follows TEFCA and the app's organization is not authorized for it; `detail` names both | Ask the portal's staff to authorize the organization for the trust domain |
 | 403 | `recipe-not-offered` | The trust domain no longer offers the recipe | Read `GET /api/v1/recipes` again |
 | 403 | `recipe-refused` | The CA does not let the recipe be run there; `detail` is its reason | Ask the portal's staff |
 | 403 | `name-not-allowed` | A name is not a URI under one of the app's prefixes; `detail` names the prefixes and the name | Ask for a name under a prefix |
@@ -59,6 +63,23 @@ The token endpoint is the exception: it answers with standard OAuth errors. See
 | 422 | `idempotency-key-reused` | This `Idempotency-Key` was used for a different request | Send a new key with a new request |
 | 429 | `rate-limited` | The app reached a limit; `detail` names it | Wait `Retry-After` seconds |
 | 502 | `ca-unavailable` | The CA could not be reached | Try again later. See below |
+
+## The app's organization
+
+An app acts for the organization its owner chose when registering it, or for none. That never changes. What it
+must be is asked again on every order, renewal and recipe run, before the CA is asked, so a request that worked
+yesterday can be refused today:
+
+| `code` | What no longer holds | Who puts it right |
+|---|---|---|
+| `organization-disabled` | The organization is enabled | The portal's staff |
+| `owner-not-member` | The account that registered the app is a member of the organization | The portal's staff, by adding the account |
+| `organization-not-authorized` | In a trust domain that follows TEFCA: the organization is authorized for that trust domain | The portal's staff |
+| `organization-required` | In a trust domain that follows TEFCA: the app acts for an organization | The app's owner, by registering a new app for the organization |
+
+All four are `403`. Nothing was issued and nothing was recorded against the `Idempotency-Key`, so the same request
+can be sent again with the same key once the cause is put right. A grant for the trust domain does not replace
+any of them: `GET /api/v1/profiles` can list a pair that is refused this way.
 
 ## When the CA could not be reached
 
