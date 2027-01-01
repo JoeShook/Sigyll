@@ -174,7 +174,7 @@
         <FluentTextInput Value="@folderBrowserDisplayPath" ReadOnly="true" Label="Selected path"
                          Style="width: 100%; margin-bottom: 0.5rem;" />
         <div style="border: 1px solid var(--colorNeutralStroke1); border-radius: 4px; max-height: 400px; overflow-y: auto;">
-            @if (!string.IsNullOrEmpty(folderBrowserCurrentPath) && Directory.GetParent(folderBrowserCurrentPath) != null)
+            @if (folderBrowserParent != null)
             {
                 <div style="padding: 0.4rem 0.75rem; cursor: pointer; display: flex; align-items: center; gap: 0.5rem;"
                      @onclick="FolderBrowserNavigateUp"
@@ -191,7 +191,8 @@
                      @ondblclick="@(() => FolderBrowserNavigateInto(dir))"
                      class="hover-highlight">
                     <FluentIcon Value="@(new Icons.Regular.Size16.Folder())" Color="Color.Primary" />
-                    <span>@Path.GetFileName(dir)</span>
+                    @* In the list of allowed folders the whole path says which is which. *@
+                    <span style="word-break: break-all;">@(folderBrowserCurrentPath.Length == 0 ? dir : Path.GetFileName(dir))</span>
                 </div>
             }
             @if (folderBrowserSubdirectories.Count == 0)
@@ -203,7 +204,8 @@
         </div>
     </Body>
     <Footer>
-        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="FolderBrowserConfirm">
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="FolderBrowserConfirm"
+                      Disabled="@(string.IsNullOrEmpty(folderBrowserDisplayPath))">
             Select
         </FluentButton>
         <FluentButton Appearance="ButtonAppearance.Outline" OnClick="@(() => folderBrowserHidden = true)">
