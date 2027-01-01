@@ -402,9 +402,49 @@ public class TreeTransferUiTests
             (await confirm.Locator("#confirm-its-you-code").CountAsync()).ShouldBe(0);
             if (!string.IsNullOrEmpty(screenshots))
                 await page.ScreenshotAsync(new() { Path = Path.Combine(screenshots, "transfer-0c-confirm-with-passkey.png"), FullPage = true });
+
+            // A password manager's extension offers the passkey in a box of its own in the page, outside every
+            // dialog. While the browser waits for the passkey that box must take a click, with two dialogs open.
+            // Here the request for the passkey waits until the test lets it through.
+            await page.EvaluateAsync(
+                """
+                () => {
+                    const ask = navigator.credentials.get.bind(navigator.credentials);
+                    navigator.credentials.get = async options => {
+                        await new Promise(through => { window.letThePasskeyThrough = through; });
+                        return ask(options);
+                    };
+                    const box = document.createElement('button');
+                    box.id = 'passkey-box';
+                    box.textContent = 'Use this passkey';
+                    box.style.position = 'fixed';
+                    box.style.top = '8px';
+                    box.style.right = '8px';
+                    box.style.zIndex = '2147483647';
+                    box.onclick = () => { window.passkeyBoxClicked = true; };
+                    document.body.appendChild(box);
+                }
+                """);
+            const string modalDialogs = "() => [...document.querySelectorAll('fluent-dialog')].filter(d => d.shadowRoot.querySelector('dialog').matches(':modal')).length";
+            (await page.EvaluateAsync<int>(modalDialogs)).ShouldBe(2);
             await go.ClickAsync();
+            await page.Locator("#confirm-its-you-shade").WaitForAsync(new() { State = WaitForSelectorState.Attached });
+            await page.Locator("#passkey-box").ClickAsync(new() { Timeout = 10_000 });
+            (await page.EvaluateAsync<bool>("() => window.passkeyBoxClicked === true")).ShouldBeTrue();
+            // Both dialogs are still there to see, and the page behind them is still out of reach.
+            (await page.EvaluateAsync<int>(modalDialogs)).ShouldBe(0);
+            await Microsoft.Playwright.Assertions.Expect(confirm.GetByText("Confirm it's you")).ToBeVisibleAsync();
+            await Microsoft.Playwright.Assertions.Expect(exportDialog.GetByText("Include private keys (2)")).ToBeVisibleAsync();
+            (await page.EvaluateAsync<string>("() => document.elementFromPoint(20, 500).id")).ShouldBe("confirm-its-you-shade");
+            if (!string.IsNullOrEmpty(screenshots))
+                await page.ScreenshotAsync(new() { Path = Path.Combine(screenshots, "transfer-0d-passkey-asked.png"), FullPage = true });
+
+            await page.EvaluateAsync("() => window.letThePasskeyThrough()");
             await page.WaitForFunctionAsync("() => !document.getElementById('dialog-confirm-its-you').shadowRoot.querySelector('dialog').open");
 
+            // The dialog underneath is modal again, and the shade is gone.
+            (await page.EvaluateAsync<int>(modalDialogs)).ShouldBe(1);
+            (await page.Locator("#confirm-its-you-shade").CountAsync()).ShouldBe(0);
             page.Url.ShouldBe(urlBefore);
             await exportDialog.GetByText("Password for the keys in this file").WaitForAsync();
         }
