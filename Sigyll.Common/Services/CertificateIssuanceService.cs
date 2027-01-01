@@ -1081,6 +1081,8 @@ public class CertificateIssuanceService
                     IssuedThroughRa = request.Evidence.Route != IssuanceRoute.Operator,
                     ApiClientId = request.ApiClientId,
                     RaOrganizationId = RaOrganization.Of(request.RaOrganizationId),
+                    RaRequesterId = RaParties.IdOf(request.RaRequesterId),
+                    RaRequestedFor = RaParties.NoteOf(request.RaRequestedFor),
                 };
 
                 db.IssuedCertificates.Add(issuedEntity);

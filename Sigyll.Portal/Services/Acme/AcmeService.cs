@@ -359,6 +359,7 @@ public partial class AcmeService(
                 AuthorizedExchangePurposes = (await exchangePurposes.AuthorizedCodesAsync(scope.OrganizationId, ct))
                     .Order(StringComparer.Ordinal).ToList(),
                 OrganizationId = await db.OrganizationPublicIdAsync(scope.OrganizationId, ct),
+                Origin = await db.OrderOriginAsync(account.UserId, scope.OrganizationId, clientName: null, ct),
             }, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

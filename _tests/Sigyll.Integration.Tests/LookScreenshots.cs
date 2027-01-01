@@ -55,6 +55,7 @@ public class LookScreenshots
         ("dashboard", "/"),
         ("trust-domains", "/trust-domains"),
         ("trust-domain", "/trust-domains/{id}"),
+        ("certificates", "/certificates"),
         ("certificate-profiles", "/certificate-profiles"),
         ("recipes", "/recipes"),
         ("profile-check", "/profile-check"),
@@ -264,6 +265,39 @@ public class LookScreenshots
                         card.ShouldNotBeNull();
                         (last.X + last.Width).ShouldBeLessThanOrEqualTo(card.X + card.Width, $"{shape}-{theme}-{name}: Delete is outside its card at 1280");
                         await page.SetViewportSizeAsync(width, height);
+                    }
+                    if (name == "certificates")
+                    {
+                        async Task NothingSidewaysAsync(string at) =>
+                            (await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth <= window.innerWidth"
+                                + " && [...document.querySelectorAll('.sg-find-scroll, .sg-find-table td')].every(e => e.scrollWidth <= e.clientWidth + 1)"))
+                                .ShouldBeTrue($"{shape}-{theme}-{name}: something is wider than its place {at}");
+                        await NothingSidewaysAsync($"at {width}");
+                        if (shape == "phone")
+                        {
+                            // The certificates are below the choices.
+                            await page.EvaluateAsync("() => document.getElementById('certificate-search-count').scrollIntoView({ block: 'start' })");
+                            await page.WaitForTimeoutAsync(300);
+                            await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-rows.png") });
+                        }
+                        else
+                        {
+                            // A narrow window beside the menu: each certificate is a block, as on a phone.
+                            await page.SetViewportSizeAsync(800, height);
+                            await page.WaitForTimeoutAsync(800);
+                            await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-narrower.png") });
+                            await NothingSidewaysAsync("at 800");
+                            // The narrowest window that still shows the five columns.
+                            await page.SetViewportSizeAsync(1010, height);
+                            await page.WaitForTimeoutAsync(800);
+                            await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-columns.png") });
+                            await NothingSidewaysAsync("at 1010");
+                            await page.SetViewportSizeAsync(width, height);
+                        }
+                        await page.GotoAsync("/certificates?person=user-dana&status=revoked");
+                        await page.Locator("#certificate-search-none").WaitForAsync();
+                        await page.WaitForTimeoutAsync(1500);
+                        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-none.png") });
                     }
                     if (name == "allow-app" && shape == "desktop" && theme == "light")
                     {
@@ -655,11 +689,17 @@ public class LookScreenshots
             using var key = RSA.Create(2048);
             var leafRequest = new CertificateRequest($"CN={name}, O=Lakeside Health, C=US", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             if (name.StartsWith("fhir"))
+            {
                 leafRequest.CertificateExtensions.Add(CertificateExtensionHelpers.MakeCdp("http://crl.lakeside.test/CRL/issuing1.crl"));
+                var names = new SubjectAlternativeNameBuilder();
+                names.AddDnsName(name);
+                names.AddUri(new Uri("https://fhir.lakeside.test/r4/tenants/0f8b2c1e-77d5-4a3e-9a46-5d2f6c1b8e90/scheduling-and-referrals"));
+                leafRequest.CertificateExtensions.Add(names.Build());
+            }
             using var cert = leafRequest
                 .Create(intCert.SubjectName, X509SignatureGenerator.CreateForRSA(intKey, RSASignaturePadding.Pkcs1),
                     now.AddDays(Math.Min(days, 0) - 200), now.AddDays(days), RandomNumberGenerator.GetBytes(12));
-            db.IssuedCertificates.Add(new IssuedCertificate
+            var issued = new IssuedCertificate
             {
                 IssuingCaCertificate = intermediate,
                 Name = name,
@@ -674,8 +714,27 @@ public class LookScreenshots
                 IsRevoked = revoked,
                 RevokedAt = revoked ? DateTime.UtcNow.AddDays(-3) : null,
                 RevocationReason = revoked ? 4 : 0,
-            });
+            };
+            // Who asked: an app with all there is to say, a person, the portal before that was kept (with an app, and
+            // with nothing), and an operator.
+            (issued.IssuedThroughRa, issued.RaRequesterId, issued.ApiClientId, issued.RaOrganizationId, issued.RaRequestedFor) = name.Split('.')[0] switch
+            {
+                "fhir" => (true, "user-dana", "api-referrals", "org_lakeside", "Referral desk, tenant 0f8b2c1e, asked by j.rivera@lakeside-orthopedics.example"),
+                "portal" => (true, "user-sam", null, "org_lakeside", null),
+                "udap-client" => (true, null, "api-referrals", null, null),
+                "old-interface-engine" => (true, null, null, null, null),
+                _ => (false, null, null, null, (string?)null),
+            };
+            db.IssuedCertificates.Add(issued);
         }
+        foreach (var (kind, id, partyName, owner) in new (RaPartyKind, string, string, string?)[]
+                 {
+                     (RaPartyKind.Person, "user-dana", "dana.whitfield-okonkwo@lakeside-health.example", null),
+                     (RaPartyKind.Person, "user-sam", "sam@lakeside.example", null),
+                     (RaPartyKind.ApiClient, "api-referrals", "Referrals and Scheduling Gateway", "user-dana"),
+                     (RaPartyKind.Organization, "org_lakeside", "Lakeside Health Orthopedics and Sports Medicine", null),
+                 })
+            db.RaParties.Add(new RaParty { Kind = kind, PartyId = id, Name = partyName, OwnerPartyId = owner, UpdatedAt = DateTime.UtcNow });
         db.Crls.Add(Crl(root, 41, TimeSpan.FromDays(5)));
         db.Crls.Add(Crl(intermediate, 97, TimeSpan.FromHours(40)));
 

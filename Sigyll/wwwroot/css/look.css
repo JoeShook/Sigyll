@@ -1257,3 +1257,42 @@ fluent-option {
     .sg-list-filter-choice { flex: 1 1 9rem; }
     .sg-list-filter-count { margin-left: 0; }
 }
+
+/* Certificates: the search across every trust domain, and who asked for a certificate. */
+.sg-find-lede { font-size: 0.875rem; color: var(--colorNeutralForeground2); max-width: 46rem; margin: 0.25rem 0 1rem; }
+.sg-find { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: end; margin-bottom: 0.75rem; }
+.sg-find-narrow label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: 0.75rem;
+    color: var(--colorNeutralForeground3);
+    flex: 1 1 10rem;
+    min-width: 0;
+    max-width: 18rem;
+}
+.sg-find-narrow select { width: 100%; min-width: 0; }
+.sg-find-count { font-size: 0.8rem; color: var(--colorNeutralForeground3); margin-top: 0.5rem; }
+.sg-find-sub { display: flex; flex-wrap: wrap; gap: 0 0.75rem; font-size: 0.75rem; color: var(--colorNeutralForeground3); overflow-wrap: anywhere; }
+.sg-find-table td { vertical-align: top; }
+.sg-find-table td:first-child { width: 34%; }
+.sg-find-table td:last-child { width: 30%; }
+.sg-find-table td:nth-child(4) { min-width: 9rem; }
+.sg-find-table td > a { color: var(--sg-accent-line); }
+.sg-origin { font-size: 0.8125rem; line-height: 1.45; overflow-wrap: anywhere; }
+.sg-origin a { color: var(--sg-accent-line); text-decoration: none; }
+.sg-origin a:hover { text-decoration: underline; }
+.sg-origin a:focus-visible { outline: 2px solid var(--sg-focus); outline-offset: 1px; }
+.sg-origin .sg-row-note { white-space: nowrap; }
+.sg-origin-how { color: var(--colorNeutralForeground3); }
+.sg-origin-none { font-size: 0.8125rem; color: var(--colorNeutralForeground3); }
+@media (max-width: 1000px) {
+    /* Each certificate becomes a block: five columns do not fit a phone, nor a narrow window beside the menu. */
+    .sg-find-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .sg-find-table, .sg-find-table tbody, .sg-find-table tr, .sg-find-table td { display: block; width: auto; }
+    .sg-find-table td:first-child, .sg-find-table td:last-child { width: auto; }
+    .sg-find-table tr { padding: 0.5rem 0; border-bottom: 1px solid var(--sg-line); }
+    .sg-find-table td { border-bottom: 0; padding: 0.15rem 0; }
+    .sg-find-table td:nth-child(2), .sg-find-table td:nth-child(3) { display: inline-block; margin-right: 0.5rem; }
+    .sg-find-table td:nth-child(3)::before { content: "expires "; color: var(--colorNeutralForeground3); }
+}

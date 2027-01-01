@@ -48,6 +48,10 @@ public class RecipeRunApiRequest
     /// </summary>
     public string? OrganizationId { get; set; }
 
+    /// <summary>Who stands behind the run, for the CA to keep and show with each certificate. Null from a portal
+    /// that does not say; the certificates are then kept without a person.</summary>
+    public OrderOrigin? Origin { get; set; }
+
     /// <summary>The password for every returned P12. Always the client's own; the CA never makes one up or keeps it.</summary>
     public string? P12Password { get; set; }
 

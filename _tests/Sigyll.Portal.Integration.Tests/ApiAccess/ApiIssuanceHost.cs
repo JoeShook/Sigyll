@@ -526,6 +526,14 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     /// <summary>Every run of a recipe received, oldest first.</summary>
     public ConcurrentQueue<RecipeRunApiRequest> RecipeRuns { get; } = new();
 
+    /// <summary>
+    /// Every list of names of the portal's organizations, apps and people sent, oldest first, whatever became of it.
+    /// </summary>
+    public ConcurrentQueue<RaPartiesApiRequest> NameLists { get; } = new();
+
+    /// <summary>When set, the CA takes lists of names. Otherwise it is as one from before there were any: not found.</summary>
+    public bool TakesNames { get; set; }
+
     /// <summary>The labels whose certificate the CA fails to issue in a run.</summary>
     public HashSet<string> FailLabels { get; } = [];
 
@@ -544,6 +552,8 @@ public sealed class FakeIssuingCa : HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         var path = request.RequestUri!.AbsolutePath;
+        if (path == "/api/ra/parties")
+            NameLists.Enqueue((await request.Content!.ReadFromJsonAsync<RaPartiesApiRequest>(ct))!);
         if (path == "/api/ra/catalog" ? CatalogDown : Down)
             throw new HttpRequestException("The CA is down.");
 
@@ -619,6 +629,10 @@ public sealed class FakeIssuingCa : HttpMessageHandler
                         bulk.Revoked.Add(serial);
                 }
                 return Json(HttpStatusCode.OK, bulk);
+
+            case "/api/ra/parties" when TakesNames:
+                var list = NameLists.Last();
+                return Json(HttpStatusCode.OK, new RaPartiesApiResult { Changed = list.Organizations.Count + list.Clients.Count + list.People.Count });
 
             default:
                 return new HttpResponseMessage(HttpStatusCode.NotFound);

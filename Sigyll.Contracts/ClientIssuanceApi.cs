@@ -70,6 +70,10 @@ public class ClientIssuanceApiRequest
     /// withdrawing one of them revokes only certificates of the organization it was authorized for.
     /// </summary>
     public string? OrganizationId { get; set; }
+
+    /// <summary>Who stands behind the order, for the CA to keep and show with the certificate. Null from a portal
+    /// that does not say; the certificate is then kept without a person.</summary>
+    public OrderOrigin? Origin { get; set; }
 }
 
 /// <summary>The parts of a subject name an API client may set.</summary>

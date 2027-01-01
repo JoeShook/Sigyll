@@ -128,6 +128,7 @@ try
     builder.Services.AddScoped<CertificateProfileMergeService>();
     builder.Services.AddScoped<TrustDomainService>();
     builder.Services.AddScoped<CertificateManagementService>();
+    builder.Services.AddScoped<CertificateSearchService>();
     builder.Services.AddScoped<Sigyll.Common.Services.Audit.AuditTrail>();
     builder.Services.AddScoped<CertificatePublishingService>();
     // Publishing locations an Admin sets (folders, or gs://bucket/prefix) must sit under the deployment's allowed
@@ -706,7 +707,9 @@ try
             CsrPem = apiRequest.CsrPem,
             SubjectAltNames = subjectAltNames,
             RaOrganizationId = apiRequest.OrganizationId,
+            RaRequesterId = apiRequest.Origin?.RequesterId,
         };
+        await RaParties.NoteAsync(db, apiRequest.Origin, apiRequest.OrganizationId, clientId: null);
 
         var result = await issuanceService.IssueCertificateFromCsrAsync(csrRequest);
         if (!result.Success)
@@ -721,6 +724,18 @@ try
             SerialNumber = result.SerialNumber,
             Thumbprint = result.Thumbprint,
         });
+    });
+
+    // The portal says what its organizations, apps and people are called now; certificates name them by id.
+    app.MapPost("/api/ra/parties", async (
+        HttpContext http,
+        RaPartiesApiRequest apiRequest,
+        IDbContextFactory<SigyllDbContext> dbFactory) =>
+    {
+        if (!RaAuth.IsAuthorized(http, raOptions)) return Results.Unauthorized();
+
+        await using var db = await dbFactory.CreateDbContextAsync(http.RequestAborted);
+        return Results.Ok(new RaPartiesApiResult { Changed = await RaParties.TakeAllAsync(db, apiRequest, http.RequestAborted) });
     });
 
     // An approved API client of the portal asks for a certificate: with its own CSR, or, where the trust domain

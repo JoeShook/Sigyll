@@ -11,6 +11,7 @@ certificate request portal. Each page says what the product does now. What chang
 | Page | What it covers |
 |---|---|
 | [Trust domains and frameworks](trust-domains.md) | Making a trust domain, its settings, the certificate profiles it offers, frameworks (TEFCA), and its settings for orders from the portal |
+| [Finding certificates and who asked for them](finding-certificates.md) | The Certificates page: search across every trust domain, and the person, app and organization behind a certificate |
 | [The Trust Domains page](trust-domains-page.md) | The tree of CAs, a certificate's details, chain validation, and renaming, archiving, deleting and moving |
 | [Certificate profiles](certificate-profiles.md) | Preset profiles, what a profile holds, the keys it allows, merging two profiles, ids, and the Profile check page |
 | [Issuing and renewing certificates](issuing-certificates.md) | The issue dialog, the rules every certificate is held to, the hash a CA signs with, re-key and re-sign |

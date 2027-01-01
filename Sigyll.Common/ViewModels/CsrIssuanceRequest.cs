@@ -52,6 +52,12 @@ public class CsrIssuanceRequest
     /// <summary>The portal's permanent id of the organization the certificate is for; null when it is for none.</summary>
     public string? RaOrganizationId { get; set; }
 
+    /// <summary>The id of the portal account answerable for the order; null when the portal named none.</summary>
+    public string? RaRequesterId { get; set; }
+
+    /// <summary>Whom the app said it was asking for, as it wrote it; null when it said nothing or no app ordered.</summary>
+    public string? RaRequestedFor { get; set; }
+
     /// <summary>Friendly display name; defaults to the CSR subject CN when empty.</summary>
     public string CertificateName { get; set; } = string.Empty;
 

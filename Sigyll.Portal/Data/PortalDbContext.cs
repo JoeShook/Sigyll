@@ -69,6 +69,22 @@ public class PortalDbContext(DbContextOptions<PortalDbContext> options) : Identi
     public async Task<string?> OrganizationPublicIdAsync(int? organizationId, CancellationToken ct = default) =>
         organizationId is null ? null : await Organizations.Where(o => o.Id == organizationId).Select(o => o.PublicId).FirstOrDefaultAsync(ct);
 
+    /// <summary>
+    /// Who stands behind an order, for the CA to keep and show with the certificate: the account answerable for it
+    /// (the person who made the request, or the owner of the app that ordered) and what the organization and the
+    /// app are called now. The CA refers to each by its id; these names are only what to call them.
+    /// </summary>
+    public async Task<Sigyll.Contracts.OrderOrigin> OrderOriginAsync(
+        string? accountId, int? organizationId, string? clientName, CancellationToken ct = default) => new()
+        {
+            RequesterId = string.IsNullOrEmpty(accountId) ? null : accountId,
+            RequesterName = string.IsNullOrEmpty(accountId) ? null
+                : await Users.Where(u => u.Id == accountId).Select(u => u.Email ?? u.UserName).FirstOrDefaultAsync(ct),
+            OrganizationName = organizationId is null ? null
+                : await Organizations.Where(o => o.Id == organizationId).Select(o => o.Name).FirstOrDefaultAsync(ct),
+            ClientName = clientName,
+        };
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         builder.HasDefaultSchema(Schema);

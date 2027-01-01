@@ -127,6 +127,10 @@ shared key until a key is made on the page.
 
 ### The catalog
 
+- Each of the three orders may carry `origin`: the id and sign-in name of the account answerable, and what the
+  organization and the app are called. `POST /api/ra/parties` sends the names of all organizations, apps and
+  people at once. The CA keeps the ids with the certificate and the names once
+  ([Finding certificates and who asked for them](finding-certificates.md))
 - The catalog (`GET /api/ra/catalog`) lists every end-entity profile and, on each trust domain, the ids of the
   ones it offers (`profileIds`). The portal asks it whether a pair is offered, for the request pages, grants,
   `GET /api/v1/profiles` and ACME alike. The CA checks again when it issues, so a pair it has stopped offering is

@@ -922,6 +922,16 @@
                     <span>@selectedCert?.Subject</span>
                     <strong>Type</strong>
                     <span>@selectedNode.CertificateRole</span>
+                    @if (subjectAltNames.Count > 0)
+                    {
+                        <strong>Names</strong>
+                        <span data-testid="revoke-names" style="overflow-wrap: anywhere;">@string.Join(", ", subjectAltNames)</span>
+                    }
+                    @if (selectedNodeOrigin is not null)
+                    {
+                        <strong>Asked for by</strong>
+                        <span data-testid="revoke-origin"><CertificateOriginView Origin="@selectedNodeOrigin" /></span>
+                    }
                 </div>
             }
 
@@ -1600,6 +1610,11 @@ else if (TrustDomainId > 0 && trustDomainDetails != null)
                                                         title="Applies to every generation of this certificate's renewals, which share one secret"
                                                         Label="@(selectedNodeBackupExcluded ? "Left out of the trust domain backup" : "Included in the trust domain backup")" />
                                     </span>
+                                }
+                                @if (selectedNodeOrigin is not null)
+                                {
+                                    <strong>Asked for by</strong>
+                                    <span><CertificateOriginView Origin="@selectedNodeOrigin" /></span>
                                 }
                                 <strong>Certificate Profile</strong>
                                 <span data-testid="certificate-profile">

@@ -188,6 +188,8 @@ builder.Services.AddScoped<Sigyll.Portal.Services.CaCall.CaCallKeyService>();
 builder.Services.AddScoped<CatalogService>();
 // Rows written before the CA's ids get theirs from the catalog, once, when the portal starts.
 builder.Services.AddHostedService<Sigyll.Portal.Services.ReferenceIds>();
+// The CA shows who asked for a certificate by name; it is told the names here, and again when they change.
+builder.Services.AddHostedService<Sigyll.Portal.Services.PartyNames>();
 builder.Services.AddSingleton<IssuancePolicyService>();
 builder.Services.AddScoped<DomainValidationService>();
 builder.Services.AddScoped<ExchangePurposeService>();

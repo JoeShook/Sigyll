@@ -565,7 +565,12 @@ public partial class IssuanceRoutesTests
             nameof(ClientIssuanceApiRequest.RequesterRef), nameof(ClientIssuanceApiRequest.CsrPem), nameof(ClientIssuanceApiRequest.KeyAlgorithm),
             nameof(ClientIssuanceApiRequest.P12Password), nameof(ClientIssuanceApiRequest.Subject), nameof(ClientIssuanceApiRequest.RequestedSans),
             nameof(ClientIssuanceApiRequest.ValidityDays), nameof(ClientIssuanceApiRequest.Renewal), nameof(ClientIssuanceApiRequest.AuthorizedExchangePurposes),
-            nameof(ClientIssuanceApiRequest.OrganizationId),
+            nameof(ClientIssuanceApiRequest.OrganizationId), nameof(ClientIssuanceApiRequest.Origin),
+        ], ignoreOrder: true);
+        // Who asked is an id and what things are called, nothing more.
+        typeof(OrderOrigin).GetProperties().Select(p => p.Name).ShouldBe(
+        [
+            nameof(OrderOrigin.RequesterId), nameof(OrderOrigin.RequesterName), nameof(OrderOrigin.OrganizationName), nameof(OrderOrigin.ClientName),
         ], ignoreOrder: true);
     }
 

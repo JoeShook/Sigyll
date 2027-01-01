@@ -329,6 +329,7 @@ public class ApiIssuanceService(
                 RequesterRef = record.Requester,
                 AuthorizedExchangePurposes = await ApiClientService.AuthorizedExchangePurposesAsync(db, client.OrganizationId, CancellationToken.None),
                 OrganizationId = await db.OrganizationPublicIdAsync(client.OrganizationId, CancellationToken.None),
+                Origin = await db.OrderOriginAsync(client.OwnerUserId, client.OrganizationId, client.Name, CancellationToken.None),
                 CsrPem = serverMadeKey ? null : order.Csr,
                 KeyAlgorithm = serverMadeKey ? order.KeyAlgorithm : null,
                 P12Password = serverMadeKey ? order.P12Password : null,

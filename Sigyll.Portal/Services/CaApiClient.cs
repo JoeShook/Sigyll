@@ -83,6 +83,17 @@ public class CaApiClient(HttpClient http, IOptions<PortalOptions> options, CaCal
         return await ReadAsync<RecipeRunApiResult>(resp, ct);
     }
 
+    /// <summary>
+    /// Tells the CA what the portal's organizations, apps and people are called now. Returns how many names were
+    /// new to the CA or had changed. Throws <see cref="HttpRequestException"/> when the CA does not take them.
+    /// </summary>
+    public async Task<int> SendPartyNamesAsync(RaPartiesApiRequest request, CancellationToken ct = default)
+    {
+        using var resp = await SendAsync(HttpMethod.Post, "/api/ra/parties", request, ct);
+        resp.EnsureSuccessStatusCode();
+        return (await resp.Content.ReadFromJsonAsync<RaPartiesApiResult>(ct))?.Changed ?? 0;
+    }
+
     /// <summary>Asks the CA to revoke one end-entity certificate an API client was issued.</summary>
     public async Task<ClientRevocationApiResult> RevokeForClientAsync(ClientRevocationApiRequest request, CancellationToken ct = default)
     {
