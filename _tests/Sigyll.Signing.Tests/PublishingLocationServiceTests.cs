@@ -92,6 +92,67 @@ public sealed class PublishingLocationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Browsing_stays_inside_the_allowed_folders()
+    {
+        var root = Path.GetFullPath(_folder);
+        var lab = Directory.CreateDirectory(Path.Combine(root, "lab")).FullName;
+        Directory.CreateDirectory(Path.Combine(lab, "crls"));
+        Directory.CreateDirectory(Path.Combine(root, "another"));
+        var service = Service(null, root);
+
+        // Nothing named yet, somewhere outside, and a way out through "..": each starts at the allowed folder.
+        foreach (var outside in new[] { null, "", Path.GetTempPath(), Path.Combine(lab, "..", ".."), "gs://crl.example.test" })
+        {
+            var start = await service.BrowseAsync(outside, Path.GetTempPath());
+            start.Folder.ShouldBeNull();
+            start.Parent.ShouldBeNull();
+            start.Folders.ShouldBe([root]);
+        }
+
+        var top = await service.BrowseAsync(root, Path.GetTempPath());
+        top.Folder.ShouldBe(root);
+        top.Parent.ShouldBeNull();
+        top.Folders.ShouldBe([Path.Combine(root, "another"), lab]);
+
+        var inside = await service.BrowseAsync(lab, Path.GetTempPath());
+        inside.Parent.ShouldBe(root);
+        inside.Folders.ShouldBe([Path.Combine(lab, "crls")]);
+    }
+
+    [Fact]
+    public async Task With_several_allowed_folders_up_from_one_leads_to_the_list_of_them()
+    {
+        var first = Directory.CreateDirectory(Path.Combine(_folder, "first")).FullName;
+        var second = Directory.CreateDirectory(Path.Combine(_folder, "second")).FullName;
+        var service = Service(null, first, second, Path.Combine(_folder, "not-there"));
+
+        (await service.BrowseAsync(first, first)).Parent.ShouldBe(string.Empty);
+        var list = await service.BrowseAsync(string.Empty, first);
+        list.Folder.ShouldBeNull();
+        list.Folders.ShouldBe([first, second]);
+    }
+
+    [Fact]
+    public async Task Where_nothing_is_restricted_browsing_starts_at_the_folder_given_and_may_go_up()
+    {
+        var lab = Directory.CreateDirectory(Path.Combine(_folder, "lab")).FullName;
+        var service = new PublishingLocationService(
+            TestOperators.Full, PublishingPathPolicy.Unrestricted, PublishedFiles.Unrestricted);
+
+        var start = await service.BrowseAsync(null, lab);
+        start.Folder.ShouldBe(lab);
+        start.Parent.ShouldBe(Path.GetFullPath(_folder));
+    }
+
+    [Fact]
+    public async Task Browsing_needs_the_right_to_set_a_publishing_location()
+    {
+        Directory.CreateDirectory(_folder);
+        await Should.ThrowAsync<OperatorAccessDeniedException>(() =>
+            Service(TestOperators.With(Permission.View, Permission.Operate), _folder).BrowseAsync(_folder, _folder));
+    }
+
+    [Fact]
     public async Task Nothing_to_test_and_no_right_to_test()
     {
         (await Service().CheckAsync(null)).Succeeded.ShouldBeFalse();

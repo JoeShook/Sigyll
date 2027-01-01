@@ -20,7 +20,8 @@ domain's CAs and certificates, see [The Trust Domains page](trust-domains-page.m
 
 The trust domain's right-click menu has:
 
-- **Edit…**: name, description, CRL validity, base URLs and publishing paths with a folder browser, a list of the
+- **Edit…**: name, description, CRL validity, base URLs and publishing paths with a folder browser (Admin role; it
+  shows only the folders this deployment may publish to and the folders inside them), a list of the
   locations this deployment may publish to (click one to use it) and a **Test** button that writes a small file
   there, reads it back and removes it; a path outside those locations can't be saved; the HSM rule and the
   post-quantum chain policy. Saving needs the Admin role

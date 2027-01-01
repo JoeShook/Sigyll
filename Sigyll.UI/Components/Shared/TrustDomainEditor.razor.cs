@@ -104,8 +104,9 @@ public partial class TrustDomainEditor
     private bool folderBrowserHidden = true;
     private string appBasePath = Directory.GetCurrentDirectory();
     private string folderBrowserCurrentPath = string.Empty;
+    private string? folderBrowserParent;
     private string? folderBrowserSelectedSubdir;
-    private List<string> folderBrowserSubdirectories = new();
+    private IReadOnlyList<string> folderBrowserSubdirectories = [];
     private bool folderBrowserUseRelative = true;
     private BaseUrlEntry? folderBrowserTarget;
 
@@ -224,70 +225,42 @@ public partial class TrustDomainEditor
 
     // --- Folder Browser ---
 
-    private void ShowFolderBrowser(BaseUrlEntry target)
+    private async Task ShowFolderBrowser(BaseUrlEntry target)
     {
         folderBrowserTarget = target;
         folderBrowserUseRelative = true;
-
-        if (!string.IsNullOrWhiteSpace(target.PublishingBasePath))
-        {
-            var resolved = Path.IsPathRooted(target.PublishingBasePath)
-                ? target.PublishingBasePath
-                : Path.GetFullPath(Path.Combine(appBasePath, target.PublishingBasePath));
-            folderBrowserCurrentPath = Directory.Exists(resolved) ? resolved : appBasePath;
-        }
-        else
-        {
-            folderBrowserCurrentPath = appBasePath;
-        }
-
-        folderBrowserSelectedSubdir = null;
-        LoadSubdirectories();
+        await BrowseToAsync(target.PublishingBasePath);
         folderBrowserHidden = false;
     }
 
-    private void LoadSubdirectories()
+    /// <summary>Shows the folders in <paramref name="folder"/>, or where browsing starts when it can't be shown.</summary>
+    private async Task BrowseToAsync(string? folder)
     {
-        try
-        {
-            folderBrowserSubdirectories = Directory.GetDirectories(folderBrowserCurrentPath)
-                .OrderBy(d => Path.GetFileName(d), StringComparer.OrdinalIgnoreCase)
-                .ToList();
-        }
-        catch
-        {
-            folderBrowserSubdirectories = new();
-        }
+        // The service lists only folders a publishing location may be, and only for an Admin.
+        var listing = await PublishingLocations.BrowseAsync(folder, appBasePath);
+        folderBrowserCurrentPath = listing.Folder ?? string.Empty;
+        folderBrowserParent = listing.Parent;
+        folderBrowserSubdirectories = listing.Folders;
+        folderBrowserSelectedSubdir = null;
     }
 
-    private void FolderBrowserNavigateUp()
-    {
-        var parent = Directory.GetParent(folderBrowserCurrentPath);
-        if (parent != null)
-        {
-            folderBrowserCurrentPath = parent.FullName;
-            folderBrowserSelectedSubdir = null;
-            LoadSubdirectories();
-        }
-    }
+    private Task FolderBrowserNavigateUp() =>
+        folderBrowserParent == null ? Task.CompletedTask : BrowseToAsync(folderBrowserParent);
 
     private void FolderBrowserSelectDir(string dir)
     {
         folderBrowserSelectedSubdir = dir;
     }
 
-    private void FolderBrowserNavigateInto(string dir)
-    {
-        folderBrowserCurrentPath = dir;
-        folderBrowserSelectedSubdir = null;
-        LoadSubdirectories();
-    }
+    private Task FolderBrowserNavigateInto(string dir) => BrowseToAsync(dir);
 
     private void FolderBrowserConfirm()
     {
         if (folderBrowserTarget == null) return;
 
         var selected = folderBrowserSelectedSubdir ?? folderBrowserCurrentPath;
+        // Nothing to take: the list is the allowed folders and none is picked.
+        if (string.IsNullOrEmpty(selected)) return;
         folderBrowserTarget.PublishingBasePath = folderBrowserUseRelative
             ? Path.GetRelativePath(appBasePath, selected)
             : selected;

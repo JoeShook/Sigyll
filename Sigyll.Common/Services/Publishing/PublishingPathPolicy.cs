@@ -131,6 +131,29 @@ public sealed class PublishingPathPolicy
 
     public IReadOnlyList<string> AllowedRoots => [.. _roots, .. _bucketRoots.Select(b => b.ToString())];
 
+    /// <summary>The allowed locations that are folders on this server, as full paths.</summary>
+    public IReadOnlyList<string> FolderRoots => _roots;
+
+    /// <summary>
+    /// The full path of <paramref name="folder"/> when it is one a publishing location may be (inside an allowed
+    /// folder, or anywhere when nothing is restricted); null when it is not, or is not a folder path at all.
+    /// </summary>
+    public string? AllowedFolder(string? folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || IsBucket(folder)) return null;
+        string full;
+        try
+        {
+            full = Path.GetFullPath(MapFolder(folder.Trim()));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+
+        return !IsRestricted || _roots.Any(root => IsUnder(full, root)) ? full : null;
+    }
+
     /// <summary>True when a publishing location names a Cloud Storage bucket (<c>gs://bucket/prefix</c>), not a folder.</summary>
     public static bool IsBucket(string? basePath) =>
         basePath != null && basePath.TrimStart().StartsWith(BucketScheme, StringComparison.OrdinalIgnoreCase);

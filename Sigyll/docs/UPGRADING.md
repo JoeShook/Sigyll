@@ -9,6 +9,12 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.87.8
+
+- The CA and the portal can be upgraded in either order; the database does not change
+- The folder browser beside a trust domain's publishing path now opens at the folders named in
+  `Publishing:AllowedRoots` and stays inside them. Nothing to set
+
 ## 1.87.7
 
 - The CA and the portal can be upgraded in either order; the database does not change

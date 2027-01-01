@@ -22,9 +22,17 @@ public sealed record PublishingCheckResult(bool Succeeded, string Message, strin
 /// <param name="BucketsOnly">Every allowed location is a bucket, so there is no folder on this server to browse to.</param>
 public sealed record PublishingLocations(bool IsRestricted, IReadOnlyList<string> AllowedRoots, bool BucketsOnly);
 
+/// <summary>The folders an operator can pick from at one step of browsing for a publishing location.</summary>
+/// <param name="Folder">The folder being looked in; null when the list is the allowed folders themselves.</param>
+/// <param name="Parent">
+/// What "up" leads to: a folder, an empty string for the list of allowed folders, or null when there is nothing above.
+/// </param>
+/// <param name="Folders">Full paths of the folders to choose from, in name order.</param>
+public sealed record FolderListing(string? Folder, string? Parent, IReadOnlyList<string> Folders);
+
 /// <summary>
-/// Helps an operator choose a trust domain's publishing location: says which locations the deployment allows, and
-/// tries one out before it is saved.
+/// Helps an operator choose a trust domain's publishing location: says which locations the deployment allows,
+/// lists the folders inside them, and tries one out before it is saved.
 /// </summary>
 public class PublishingLocationService
 {
@@ -45,6 +53,47 @@ public class PublishingLocationService
         var roots = _policy.AllowedRoots;
         return new PublishingLocations(_policy.IsRestricted, roots,
             roots.Count > 0 && roots.All(PublishingPathPolicy.IsBucket));
+    }
+
+    /// <summary>
+    /// The folders inside <paramref name="folder"/>, for picking a publishing location. Only folders a publishing
+    /// location may be are listed: a folder outside them (or none, or one that is gone) gives the allowed folders
+    /// themselves to start from. Where nothing is restricted, the start is <paramref name="startFolder"/>.
+    /// </summary>
+    public async Task<FolderListing> BrowseAsync(string? folder, string startFolder)
+    {
+        // Folder names on the server are shown only to whoever may set where a trust domain publishes.
+        await _operator.DemandAsync(Permission.Administer);
+
+        var current = _policy.AllowedFolder(folder);
+        if (current == null || !Directory.Exists(current))
+        {
+            if (_policy.IsRestricted)
+                return new FolderListing(null, null, [.. _policy.FolderRoots.Where(Directory.Exists)]);
+            current = Path.GetFullPath(startFolder);
+        }
+
+        return new FolderListing(current, ParentOf(current), Subfolders(current));
+    }
+
+    private string? ParentOf(string folder)
+    {
+        var parent = Directory.GetParent(folder)?.FullName;
+        if (parent != null && _policy.AllowedFolder(parent) != null) return parent;
+        // Above an allowed folder there is only the list of them, worth showing when there is another to go to.
+        return _policy.IsRestricted && _policy.FolderRoots.Count > 1 ? string.Empty : null;
+    }
+
+    private static List<string> Subfolders(string folder)
+    {
+        try
+        {
+            return [.. Directory.GetDirectories(folder).OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     /// <summary>
