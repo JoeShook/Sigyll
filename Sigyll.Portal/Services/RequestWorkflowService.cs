@@ -286,6 +286,10 @@ public class RequestWorkflowService(
         return request;
     }
 
+    /// <summary>What a request says when the call to the CA failed; the cause is in the portal's log.</summary>
+    public const string CaNotReached =
+        "The certificate authority could not be reached, so nothing was issued. The portal's log has the cause.";
+
     private async Task IssueAsync(
         CertificateRequest request, List<string> validatedIdentifiers, string? raApprovalRef, string actor, CancellationToken ct)
     {
@@ -320,8 +324,9 @@ public class RequestWorkflowService(
         }
         catch (Exception ex)
         {
+            // The requester reads the reason on the request's page; the error itself can name the CA's address.
             logger.LogError(ex, "CA issuance call failed for request {Id}", request.Id);
-            result = IssuanceApiResult.Failure($"CA call failed: {ex.Message}");
+            result = IssuanceApiResult.Failure(CaNotReached);
         }
 
         if (result.Success)

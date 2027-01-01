@@ -427,6 +427,23 @@ public class AcmeOrderFlowTests(PortalApp app, AcmeHostFixture fixture) : IClass
         order.Text("detail").ShouldBe(NotAutomatic);
     }
 
+    [Fact]
+    public async Task RefusedOrders_AreRecordedOnlySoManyTimesAnHour()
+    {
+        await using var host = new AcmeHost(app, options =>
+        {
+            options.ProfileId = AcmeHost.ClientProfileId;
+            options.MaxRefusalRecordsPerAccountPerHour = 2;
+        });
+        var (client, email) = await BoundClientAsync(host);
+        using var __ = client;
+
+        for (var i = 0; i < 4; i++)
+            (await client.NewOrderAsync($"again{i}.example.org")).Text("detail").ShouldBe(NotAutomatic);
+
+        (await app.AuditEventsAsync(email)).Count(e => e.Action == PortalAuditActions.AcmeCertificateRefused).ShouldBe(2);
+    }
+
     /// <summary>What a client is told when the portal's policy sends the names to a person; why is the audit trail's.</summary>
     private const string NotAutomatic =
         "A certificate for these names is not issued through ACME: a person has to review it. Ask for it on the registration authority's portal.";
