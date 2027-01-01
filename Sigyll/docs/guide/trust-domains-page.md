@@ -99,6 +99,8 @@ the details of a certificate, chain validation, and renaming, archiving, deletin
     nothing could revoke it any more. Delete is greyed out with the reason; revoke it first, or archive it
   - A revoked certificate that has not expired can be deleted once its CA's current CRL lists it, and the newest CRL
     cannot be deleted while it is the only record of a revocation. Every later CRL keeps the entry
+  - A revoked CA certificate that has not expired can be deleted once its issuer's current CRL lists it, where
+    Sigyll makes that CRL
   - Deleting a CA that issued nothing here does not ask for it to be revoked first, and deleting a trust domain
     takes everything in it, certificates in use included
   - Deleting a certificate leaves its key in the key store while another certificate uses the same key

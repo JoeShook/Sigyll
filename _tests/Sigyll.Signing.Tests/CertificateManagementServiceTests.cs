@@ -164,6 +164,54 @@ public class CertificateManagementServiceTests
     }
 
     [Fact]
+    public async Task DeleteAsync_ARevokedCaCertificate_StaysUntilItsIssuersCrlListsIt()
+    {
+        var rootId = await SeedCaCertificateAsync("Issuer", hasPrivateKey: true);
+        var subId = await SeedCaCertificateAsync("Revoked Sub");
+        string serial;
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var sub = (await db.CaCertificates.FindAsync(subId))!;
+            (sub.ParentId, sub.IsRevoked, sub.RevokedAt) = (rootId, true, DateTime.UtcNow);
+            serial = sub.SerialNumber;
+            await db.SaveChangesAsync();
+        }
+        var service = CreateService();
+
+        var refused = await service.DeleteAsync(subId, "CaCertificate");
+        refused.Success.ShouldBeFalse();
+        refused.Error.ShouldContain("issuer's current CRL does not list it");
+
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.Crls.Add(new Crl
+            {
+                CaCertificateId = rootId, CrlNumber = 1, SignatureValid = true, RawBytes = [1],
+                ThisUpdate = DateTime.UtcNow, NextUpdate = DateTime.UtcNow.AddDays(7),
+                Revocations = [new CertificateRevocation { RevokedCertSerialNumber = serial.ToLowerInvariant(), RevocationDate = DateTime.UtcNow }],
+            });
+            await db.SaveChangesAsync();
+        }
+
+        (await service.DeleteAsync(subId, "CaCertificate")).Success.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task DeleteAsync_ARevokedCaCertificate_WhoseIssuersCrlsAreNotMadeHere_Goes()
+    {
+        var rootId = await SeedCaCertificateAsync("Issuer Elsewhere");
+        var subId = await SeedCaCertificateAsync("Revoked Elsewhere");
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            var sub = (await db.CaCertificates.FindAsync(subId))!;
+            (sub.ParentId, sub.IsRevoked, sub.RevokedAt) = (rootId, true, DateTime.UtcNow);
+            await db.SaveChangesAsync();
+        }
+
+        (await CreateService().DeleteAsync(subId, "CaCertificate")).Success.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task DeleteAsync_ARemoteKeyAnotherCertificateUses_IsKeptUntilTheLastOneGoes()
     {
         var firstId = await SeedCaCertificateAsync("First");

@@ -9,6 +9,15 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.87.9
+
+- The CA and the portal can be upgraded in either order; the database does not change
+- A revoked CA certificate can no longer be deleted until its issuer's current CRL lists it (where Sigyll makes that
+  CRL). Generate the issuer's CRL first
+- A request that failed because the CA could not be reached now says only that; the cause is in the portal's log
+- The portal's audit trail takes at most 20 refused ACME orders an hour for one ACME account
+  (`Acme__MaxRefusalRecordsPerAccountPerHour`); further ones are refused the same way and go to the log
+
 ## 1.87.8
 
 - The CA and the portal can be upgraded in either order; the database does not change

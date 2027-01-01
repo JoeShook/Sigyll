@@ -53,6 +53,12 @@ public class AcmeOptions
     /// <summary>Most unfinished (pending, ready or processing) orders one account may hold.</summary>
     public int MaxOpenOrdersPerAccount { get; set; } = 50;
 
+    /// <summary>
+    /// Most refusals recorded in the audit trail for one account in an hour. Further ones in that hour are refused
+    /// the same way and go to the log only, so an account cannot fill the trail by asking again and again.
+    /// </summary>
+    public int MaxRefusalRecordsPerAccountPerHour { get; set; } = 20;
+
     /// <summary>Largest request body read, in bytes.</summary>
     public int MaxRequestBytes { get; set; } = 64 * 1024;
 

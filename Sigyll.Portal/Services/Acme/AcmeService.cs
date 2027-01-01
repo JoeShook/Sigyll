@@ -424,7 +424,13 @@ public partial class AcmeService(
     private async Task RecordRefusalAsync(AcmeAccount account, string detail, CancellationToken ct)
     {
         logger.LogWarning("ACME account {AccountId}: {Detail}", account.Id, detail);
-        await audit.RecordAsync($"acme:{account.Id:N}", PortalAuditActions.AcmeCertificateRefused,
+        var actor = $"acme:{account.Id:N}";
+        var since = DateTime.UtcNow.AddHours(-1);
+        var recorded = await db.AuditEvents.CountAsync(e => e.Actor == actor
+            && e.Action == PortalAuditActions.AcmeCertificateRefused && e.OccurredAt > since, ct);
+        // A refused order costs the account nothing, so it can be repeated without end: the trail takes so many an hour.
+        if (recorded >= options.CurrentValue.MaxRefusalRecordsPerAccountPerHour) return;
+        await audit.RecordAsync(actor, PortalAuditActions.AcmeCertificateRefused,
             await EmailOfAsync(account.UserId, ct), detail, succeeded: false);
     }
 

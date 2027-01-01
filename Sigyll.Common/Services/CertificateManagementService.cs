@@ -260,8 +260,9 @@ public partial class CertificateManagementService
     /// certificate row that points at a destroyed key.
     /// <para>
     /// Nothing is deleted that would leave a certificate trusted with no way to revoke it, or lose a revocation:
-    /// an end-entity certificate goes only once it is revoked and on its CA's CRL, or expired, and a CRL that is the
-    /// only record of a revocation goes only once a newer one lists it.
+    /// an end-entity certificate goes only once it is revoked and on its CA's CRL, or expired, a revoked CA
+    /// certificate only once its issuer's CRL lists it, and a CRL that is the only record of a revocation only once
+    /// a newer one lists it.
     /// </para>
     /// </summary>
     public async Task<DeleteResult> DeleteAsync(
@@ -289,6 +290,11 @@ public partial class CertificateManagementService
                 if (ca.Children.Count > 0 || ca.IssuedCertificates.Count > 0)
                     return new DeleteResult(false,
                         $"Cannot delete: it has {ca.Children.Count} child CA(s) and {ca.IssuedCertificates.Count} issued cert(s). Delete or move them first.");
+                // Its issuer's next CRL lists it from this row, so the row stays until a CRL has it.
+                if (ca is { IsRevoked: true, ParentId: { } issuerId } && ca.NotAfter > DateTime.UtcNow
+                    && await CanSignCrlsAsync(db, issuerId, ct) && !await IsOnCurrentCrlAsync(db, issuerId, ca.SerialNumber, ct))
+                    return new DeleteResult(false,
+                        "This CA certificate is revoked, and its issuer's current CRL does not list it yet. Generate a new CRL for the issuer first, or the revocation would be lost.");
                 remoteKeyHint = ca.StoreProviderHint;
                 target = AuditTarget.Of(ca);
                 hadKey = ca.EncryptedPfxBytes != null;
@@ -306,7 +312,8 @@ public partial class CertificateManagementService
                 if (IssuedDeletionRefusal(issued.IsRevoked, issued.NotAfter) is { } stillGood)
                     return new DeleteResult(false, stillGood);
                 if (issued.IsRevoked && issued.NotAfter > DateTime.UtcNow
-                    && await CanSignCrlsAsync(db, issued.IssuingCaCertificateId, ct) && !await IsOnCurrentCrlAsync(db, issued, ct))
+                    && await CanSignCrlsAsync(db, issued.IssuingCaCertificateId, ct)
+                    && !await IsOnCurrentCrlAsync(db, issued.IssuingCaCertificateId, issued.SerialNumber, ct))
                     return new DeleteResult(false,
                         "This certificate is revoked, and its CA's current CRL does not list it yet. Generate a new CRL first, or the revocation would be lost.");
                 remoteKeyHint = issued.StoreProviderHint;
@@ -731,7 +738,7 @@ public partial class CertificateManagementService
         {
             // Asked again, perhaps because the CRL failed the first time: relying parties only see the CRL.
             var again = new ClientRevocationApiResult { Success = true, AlreadyRevoked = true, RevokedAt = issued.RevokedAt };
-            if (!await IsOnCurrentCrlAsync(db, issued, ct))
+            if (!await IsOnCurrentCrlAsync(db, issued.IssuingCaCertificateId, issued.SerialNumber, ct))
             {
                 var missed = await _crlGenService.GenerateCrlAsync(issued.IssuingCaCertificateId, ct: ct);
                 if (!missed.IsSuccess)
@@ -789,13 +796,14 @@ public partial class CertificateManagementService
     private static partial Regex ApiClientInAudit();
 
     /// <summary>Whether the latest CRL of the certificate's issuing CA lists it.</summary>
-    private static async Task<bool> IsOnCurrentCrlAsync(SigyllDbContext db, IssuedCertificate issued, CancellationToken ct)
+    /// <summary>Whether the issuer's current CRL lists the serial number.</summary>
+    private static async Task<bool> IsOnCurrentCrlAsync(SigyllDbContext db, int issuerCaId, string serialNumber, CancellationToken ct)
     {
         var currentCrlId = await db.Crls
-            .Where(c => c.CaCertificateId == issued.IssuingCaCertificateId && !c.IsArchived && c.SignatureValid)
+            .Where(c => c.CaCertificateId == issuerCaId && !c.IsArchived && c.SignatureValid)
             .OrderByDescending(c => c.CrlNumber).Select(c => (int?)c.Id).FirstOrDefaultAsync(ct);
         return currentCrlId != null && await db.CertificateRevocations
-            .AnyAsync(r => r.CrlId == currentCrlId && r.RevokedCertSerialNumber.ToUpper() == issued.SerialNumber.ToUpper(), ct);
+            .AnyAsync(r => r.CrlId == currentCrlId && r.RevokedCertSerialNumber.ToUpper() == serialNumber.ToUpper(), ct);
     }
 
     public async Task<int?> FindCaBySkiAsync(int trustDomainId, string authorityKeyIdentifier, CancellationToken ct = default)

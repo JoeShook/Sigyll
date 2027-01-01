@@ -79,6 +79,8 @@ is not built yet.
 - newOrder does the same: an order that needs a person's review is `rejectedIdentifier` and one the server's
   settings stand in the way of is `serverInternal`. Which profile, trust domain or setting it was is in the audit
   trail and the log
+- The audit trail takes at most 20 refusals an hour for one ACME account (`Acme:MaxRefusalRecordsPerAccountPerHour`).
+  Further ones in that hour are refused the same way and are in the log only
 - An external account credential the portal can no longer read is refused like one it does not have. The log says
   which it was; create another for the portal account
 

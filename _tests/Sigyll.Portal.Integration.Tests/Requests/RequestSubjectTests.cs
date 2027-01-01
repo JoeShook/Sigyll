@@ -259,6 +259,21 @@ public sealed class RequestSubjectTests : IAsyncLifetime
         asked.ValidatedIdentifiers.ShouldBe([Host]);
     }
 
+    [Fact]
+    public async Task WhenTheCaCannotBeReached_TheRequestDoesNotSayWhereItIs()
+    {
+        var request = await SubmitAsync(Csr(null));
+        _ca.Unreachable = true;
+
+        var failed = await VerifyAsync(request);
+
+        failed.Status.ShouldBe(RequestStatus.Failed);
+        failed.FailureReason.ShouldBe(RequestWorkflowService.CaNotReached);
+        var events = await WithAsync<PortalDbContext, List<string?>>(db => db.CertificateRequests
+            .Where(r => r.Id == request.Id).SelectMany(r => r.Events).Select(e => e.Detail).ToListAsync());
+        events.ShouldNotContain(detail => detail != null && detail.Contains("ca.internal.example"));
+    }
+
     [Theory]
     [InlineData("CN=app, O=Clinic")]
     [InlineData("")]
