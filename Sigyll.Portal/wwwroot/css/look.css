@@ -1290,3 +1290,57 @@ fluent-option {
     height: auto;
     min-height: 32px;
 }
+
+/* Certificates (staff): the search across everything the portal had issued. */
+.pc-narrow {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: 0.8rem;
+    color: var(--colorNeutralForeground3);
+    flex: 1 1 11rem;
+    min-width: 0;
+    max-width: 20rem;
+}
+.pc-narrow select {
+    font: inherit;
+    width: 100%;
+    min-width: 0;
+    min-height: 32px;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--colorNeutralStroke1);
+    border-radius: 4px;
+    background: var(--colorNeutralBackground1);
+    color: var(--colorNeutralForeground1);
+}
+.pc-narrow select:focus-visible { outline: 2px solid var(--colorBrandStroke1); outline-offset: 1px; }
+.pc-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.pc-table th {
+    text-align: left;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--colorNeutralForeground3);
+    padding: 0.4rem 0.6rem;
+    white-space: nowrap;
+}
+.pc-table td { padding: 0.6rem; border-top: 1px solid var(--colorNeutralStroke2); vertical-align: top; overflow-wrap: anywhere; }
+.pc-table th:first-child, .pc-table td:first-child { padding-left: 0; width: 34%; }
+/* Room for an email address. */
+.pc-table td:nth-child(3) { min-width: 11rem; }
+.pc-sub { display: block; font-size: 0.8rem; color: var(--colorNeutralForeground3); overflow-wrap: anywhere; }
+@media (max-width: 1100px) {
+    /* Each certificate becomes a block with its labels: five columns do not fit a phone, nor a narrow window beside the menu. */
+    .pc-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .pc-table, .pc-table tbody, .pc-table tr, .pc-table td { display: block; width: auto; }
+    .pc-table th:first-child, .pc-table td:first-child { width: auto; }
+    .pc-table td:nth-child(3) { min-width: 0; }
+    .pc-table tr { padding: 0.6rem 0; border-top: 1px solid var(--colorNeutralStroke2); }
+    .pc-table td { border-top: 0; padding: 0.15rem 0; }
+    .pc-table td:not(:first-child)::before {
+        content: attr(data-label);
+        display: block;
+        font-size: 0.75rem;
+        color: var(--colorNeutralForeground3);
+        margin-top: 0.3rem;
+    }
+}

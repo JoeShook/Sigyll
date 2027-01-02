@@ -67,6 +67,7 @@ public class PortalLookScreenshots(PortalApp app)
         ("sign-in-provider", "/ra/sign-in-provider"),
         ("ca-connection", "/ra/ca-connection"),
         ("api-certificates", "/ra/api-certificates"),
+        ("all-certificates", "/ra/certificates"),
         ("account", "/Account/Manage"),
     ];
 
@@ -123,6 +124,7 @@ public class PortalLookScreenshots(PortalApp app)
         await app.CreateUserAsync(newcomer);
         var clinicId = await SeedOrganizationsAsync(email, newcomer);
         await RegisterAppsAsync(email, clinicId);
+        await SeedAllWaysAsync(email, clinicId);
         await MakeSignInKeyAsync(email);
         await MakeCaCallKeyAsync(email);
 
@@ -172,6 +174,39 @@ public class PortalLookScreenshots(PortalApp app)
                     if (name == "system-status")
                         await page.GetByTestId("status-tls").WaitForAsync();
                     await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-{name}.png") });
+                    if (name == "all-certificates")
+                    {
+                        async Task NothingSidewaysAsync(string at) =>
+                            (await page.EvaluateAsync<string[]>(
+                                """
+                                () => [...document.querySelectorAll('main *')]
+                                    .filter(e => !e.closest('thead'))   // kept for a screen reader where each certificate is a block
+                                    .filter(e => e.getBoundingClientRect().right > window.innerWidth + 1
+                                        || (e.matches('.pc-table td') || e.querySelector(':scope > .pc-table')) && e.scrollWidth > e.clientWidth + 1)
+                                    .map(e => `${e.tagName} ${e.textContent.trim().slice(0, 40)}`)
+                                """)).ShouldBeEmpty($"{shape}-{theme}-{name}: wider than its place {at}");
+                        async Task RowsAsync(string picture)
+                        {
+                            // The certificates are below the choices.
+                            await page.GetByTestId("certificates-count").EvaluateAsync("e => e.scrollIntoView({ block: 'start' })");
+                            await page.WaitForTimeoutAsync(300);
+                            await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"portal-{shape}-{theme}-{name}-{picture}.png") });
+                        }
+                        await NothingSidewaysAsync($"at {width}");
+                        await RowsAsync("rows");
+                        if (shape == "desktop")
+                        {
+                            // The narrowest window that still shows the five columns, and one where each certificate is a block.
+                            foreach (var (narrower, picture) in new[] { (1110, "columns"), (800, "narrower") })
+                            {
+                                await page.SetViewportSizeAsync(narrower, height);
+                                await page.WaitForTimeoutAsync(800);
+                                await NothingSidewaysAsync($"at {narrower}");
+                                await RowsAsync(picture);
+                            }
+                            await page.SetViewportSizeAsync(width, height);
+                        }
+                    }
                     if (name == "ca-connection")
                     {
                         // The later steps are below the first screen.
@@ -841,6 +876,57 @@ public class PortalLookScreenshots(PortalApp app)
             Issued("CN=retired.example.test", "mTLS Client", 150, revoked: true),
             Asked("CN=portal.example.test", "TLS Server", Sigyll.Portal.Data.Entities.RequestStatus.PendingValidation),
             Asked("CN=https://app.example.test/udap, O=Example Clinic", "UDAP Client", Sigyll.Portal.Data.Entities.RequestStatus.PendingRaApproval));
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Certificates asked for in each of the three ways, for the staff's Certificates page: with long names, revoked,
+    /// expired, for no organization, and one whose ACME account is bound to no one.
+    /// </summary>
+    private async Task SeedAllWaysAsync(string email, int clinicId)
+    {
+        var longNamed = $"dana.whitfield-okonkwo.{Guid.NewGuid():N}@lakeside-health.example";
+        await app.CreateUserAsync(longNamed);
+        var (mine, dana) = ((await app.FindUserAsync(email))!.Id, (await app.FindUserAsync(longNamed))!.Id);
+        using var scope = app.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Sigyll.Portal.Data.PortalDbContext>();
+        static string Serial() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        var lakeside = new Sigyll.Portal.Data.Entities.Organization { Name = "Lakeside Health Orthopedics and Sports Medicine" };
+        db.Organizations.Add(lakeside);
+        await db.SaveChangesAsync();
+
+        var client = new Sigyll.Portal.Data.Entities.ApiClient
+        {
+            ClientId = $"api-{Guid.NewGuid():N}", Name = "Referrals and Scheduling Gateway", OwnerUserId = dana, OrganizationId = lakeside.Id,
+            Status = Sigyll.Portal.Data.Entities.ApiClientStatus.Approved,
+        };
+        var minutes = 0;
+        Sigyll.Portal.Data.Entities.ApiCertificate Ordered(int? organizationId, int daysLeft, bool revoked = false) => new()
+        {
+            ApiClient = client, OrganizationId = organizationId, TrustDomainName = "Test Trust", ProfileName = "UDAP Client",
+            Requester = "Referral desk, tenant 0f8b2c1e, asked by j.rivera@lakeside-orthopedics.example",
+            Subject = "CN=https://fhir.lakeside-orthopedics.example/r4/tenants/0f8b2c1e, O=Lakeside Health, C=US",
+            SubjectAltNames = """[{"type":"uri","value":"https://fhir.lakeside-orthopedics.example/r4/tenants/0f8b2c1e"}]""",
+            Status = revoked ? Sigyll.Portal.Data.Entities.ApiCertificateStatus.Revoked : Sigyll.Portal.Data.Entities.ApiCertificateStatus.Issued,
+            SerialNumber = Serial(), NotAfter = DateTime.UtcNow.AddDays(daysLeft), CreatedAt = DateTime.UtcNow.AddMinutes(10 - minutes++),
+        };
+        Sigyll.Portal.Data.Entities.CertificateRequest Asked(int? organizationId, string subject, int daysLeft) => new()
+        {
+            RequesterId = mine, OrganizationId = organizationId, TrustDomainName = "Test Trust", ProfileName = "TLS Server", SubjectDn = subject, CsrPem = "csr",
+            RequestedSansJson = """[{"type":"Dns","value":"fhir.example.test"},{"type":"Dns","value":"www.fhir.example.test"}]""",
+            Status = Sigyll.Portal.Data.Entities.RequestStatus.Issued, SerialNumber = Serial(), IssuedAt = DateTime.UtcNow.AddMinutes(10 - minutes++),
+            CertificatePem = Staff.CertificateSearchRecords.Pem(DateTimeOffset.UtcNow.AddDays(daysLeft)),
+        };
+        Sigyll.Portal.Data.Entities.AcmeOrder Acme(string? userId, int? organizationId, string name) => new()
+        {
+            Id = Guid.NewGuid(), TrustDomainName = "Test Trust", ProfileName = "TLS Server", IdentifiersJson = $"[\"{name}\"]",
+            Account = new() { Id = Guid.NewGuid(), KeyThumbprint = Guid.NewGuid().ToString("N"), KeyJson = "{}", UserId = userId, OrganizationId = organizationId },
+            Status = Sigyll.Portal.Data.Entities.AcmeOrderStatus.Valid, SerialNumber = Serial(), IssuedAt = DateTime.UtcNow.AddMinutes(10 - minutes++),
+            ExpiresAt = DateTime.UtcNow.AddDays(7), CertificatePem = Staff.CertificateSearchRecords.Pem(DateTimeOffset.UtcNow.AddDays(60)),
+        };
+        db.AddRange(
+            Ordered(lakeside.Id, 300), Asked(clinicId, "CN=fhir.example.test", 90), Acme(dana, lakeside.Id, "gateway.lakeside-orthopedics.example"),
+            Ordered(null, 200, revoked: true), Asked(null, "CN=old.example.test", -3), Acme(null, null, "nobody.example.test"));
         await db.SaveChangesAsync();
     }
 

@@ -32,12 +32,17 @@ For a certificate the portal asked for, the CA keeps:
 | The organization | The organization the request or the app was for, by the portal's permanent id for it |
 | Whom the app said it asked for | What the app wrote in its order, as a note. The CA does not check it |
 
-It shows under **Asked for by** in a certificate's details, in each row of the Certificates page, and in the Revoke
-dialog beside the certificate's names, so you can see whose certificate it is before it is revoked. Each part is a
-link to every certificate of that person, app or organization.
+The Certificates page has a column each for the **Organization**, the **Person** (their sign-in name, an email
+address) and what it was **Asked for through** (the app, the portal's pages, or an operator here). A certificate's
+details show the same under **Asked for by**, and so does the Revoke dialog beside the certificate's names, so you
+can see whose certificate it is before it is revoked. Each is a link to every certificate of that person, app or
+organization.
+
+Staff of the portal have a page of their own for the same question, over the portal's records:
+[The portal for staff](portal-staff.md#all-certificates).
 
 - "An operator, here" means the certificate was issued or imported on the CA's own pages
-- "The portal; who is not on record" means the portal asked for it before the CA kept this (before 1.91.0). The
+- "The portal; who is not on record" (on the Certificates page: "Not on record" under Person) means the portal asked for it before the CA kept this (before 1.91.0). The
   audit trail's entry for the order still says who asked
 - "owns the app" after a person means the certificate itself names no person (it was issued to an app before
   1.91.0) and the person shown is the app's owner now

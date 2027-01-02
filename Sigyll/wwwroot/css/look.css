@@ -1275,9 +1275,10 @@ fluent-option {
 .sg-find-count { font-size: 0.8rem; color: var(--colorNeutralForeground3); margin-top: 0.5rem; }
 .sg-find-sub { display: flex; flex-wrap: wrap; gap: 0 0.75rem; font-size: 0.75rem; color: var(--colorNeutralForeground3); overflow-wrap: anywhere; }
 .sg-find-table td { vertical-align: top; }
-.sg-find-table td:first-child { width: 34%; }
-.sg-find-table td:last-child { width: 30%; }
-.sg-find-table td:nth-child(4) { min-width: 9rem; }
+.sg-find-table td:first-child { width: 28%; }
+.sg-find-table td:not(:first-child) { min-width: 7rem; }
+/* Room for an email address. */
+.sg-find-table td:not(:first-child):nth-child(5) { min-width: 10rem; }
 .sg-find-table td > a { color: var(--sg-accent-line); }
 .sg-origin { font-size: 0.8125rem; line-height: 1.45; overflow-wrap: anywhere; }
 .sg-origin a { color: var(--sg-accent-line); text-decoration: none; }
@@ -1286,13 +1287,21 @@ fluent-option {
 .sg-origin .sg-row-note { white-space: nowrap; }
 .sg-origin-how { color: var(--colorNeutralForeground3); }
 .sg-origin-none { font-size: 0.8125rem; color: var(--colorNeutralForeground3); }
-@media (max-width: 1000px) {
-    /* Each certificate becomes a block: five columns do not fit a phone, nor a narrow window beside the menu. */
+@media (max-width: 1200px) {
+    /* Each certificate becomes a block: six columns do not fit a phone, nor a narrow window beside the menu. */
     .sg-find-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .sg-find-table, .sg-find-table tbody, .sg-find-table tr, .sg-find-table td { display: block; width: auto; }
     .sg-find-table td:first-child, .sg-find-table td:last-child { width: auto; }
+    /* On a phone other tables leave their third column out; here it is the trust domain. */
+    .sg-table.sg-find-table td:nth-child(3) { display: block; }
     .sg-find-table tr { padding: 0.5rem 0; border-bottom: 1px solid var(--sg-line); }
     .sg-find-table td { border-bottom: 0; padding: 0.15rem 0; }
-    .sg-find-table td:nth-child(2), .sg-find-table td:nth-child(3) { display: inline-block; margin-right: 0.5rem; }
-    .sg-find-table td:nth-child(3)::before { content: "expires "; color: var(--colorNeutralForeground3); }
+    .sg-find-table td:not(:first-child), .sg-find-table td:not(:first-child):nth-child(5) { min-width: 0; }
+    .sg-find-table td:not(:first-child)::before {
+        content: attr(data-label);
+        display: block;
+        font-size: 0.72rem;
+        color: var(--colorNeutralForeground3);
+        margin-top: 0.3rem;
+    }
 }
