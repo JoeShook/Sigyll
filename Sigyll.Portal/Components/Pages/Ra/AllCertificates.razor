@@ -1,0 +1,253 @@
+@* (c) 2026 Joseph Shook. See LICENSE in the project root. *@
+@page "/ra/certificates"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "RA,PortalAdmin")]
+@using Microsoft.AspNetCore.Authorization
+@using Sigyll.Portal.Services
+@inject PortalCertificateSearchService Search
+@inject AuthenticationStateProvider AuthState
+@inject NavigationManager Navigation
+
+<PageTitle>All Certificates</PageTitle>
+<FluentText As="TextTag.H2" Block="true" Class="sg-typo-page-title" Style="margin-bottom: .5rem;">All Certificates</FluentText>
+<FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" Style="margin-bottom: 1rem; opacity: .8; max-width: 46rem;">
+    Every certificate the portal had issued, whoever asked and however: an app through the API, a person on these
+    pages, or an ACME client. Search by subject, name, serial number, trust domain or profile, or by the
+    organization, the person or the app.
+</FluentText>
+
+<form @onsubmit="Apply" @onsubmit:preventDefault="true" style="display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: end; margin-bottom: .75rem;">
+    <FluentTextInput @bind-Value="_text" Label="Search" Placeholder="Subject, serial, organization, email or app"
+                     AutoComplete="off" Style="flex: 2 1 20rem; min-width: 0;" data-testid="certificates-search" />
+    <FluentButton Type="ButtonType.Submit" Appearance="ButtonAppearance.Primary" Disabled="@_busy" data-testid="certificates-search-go">Search</FluentButton>
+    @if (IsNarrowed)
+    {
+        <FluentButton Appearance="ButtonAppearance.Outline" Disabled="@_busy" OnClick="@(() => Navigation.NavigateTo("ra/certificates"))" data-testid="certificates-search-clear">Clear</FluentButton>
+    }
+</form>
+
+@if (_choices is not null)
+{
+    <div style="display: flex; flex-wrap: wrap; gap: .5rem .75rem; margin-bottom: 1rem;">
+        <label class="pc-narrow">Organization
+            <select value="@(_organization?.ToString() ?? "")" data-testid="certificates-organization"
+                    @onchange="@(e => Set(() => _organization = int.TryParse(e.Value?.ToString(), out var id) ? id : null))">
+                <option value="">Any</option>
+                @foreach (var choice in _choices.Organizations)
+                {
+                    <option value="@choice.Id">@choice.Name</option>
+                }
+            </select>
+        </label>
+        <label class="pc-narrow">Person
+            <select value="@(_person ?? "")" data-testid="certificates-person"
+                    @onchange="@(e => Set(() => _person = string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value!.ToString()))">
+                <option value="">Anyone</option>
+                @foreach (var choice in _choices.People)
+                {
+                    <option value="@choice.Id">@choice.Name</option>
+                }
+            </select>
+        </label>
+        <label class="pc-narrow">Asked for
+            <select value="@_source.ToString()" data-testid="certificates-source"
+                    @onchange="@(e => Set(() => _source = Enum.Parse<PortalCertificateSource>(e.Value!.ToString()!)))">
+                <option value="@PortalCertificateSource.Any">Any way</option>
+                <option value="@PortalCertificateSource.Api">By an app (API)</option>
+                <option value="@PortalCertificateSource.Request">On these pages</option>
+                <option value="@PortalCertificateSource.Acme">By ACME</option>
+            </select>
+        </label>
+        <label class="pc-narrow">Revoked
+            <select value="@_state.ToString()" data-testid="certificates-state"
+                    @onchange="@(e => Set(() => _state = Enum.Parse<PortalCertificateState>(e.Value!.ToString()!)))">
+                <option value="@PortalCertificateState.Any">Either</option>
+                <option value="@PortalCertificateState.NotRevoked">Not revoked</option>
+                <option value="@PortalCertificateState.Revoked">Revoked</option>
+            </select>
+        </label>
+    </div>
+}
+
+@if (_result is null)
+{
+    <FluentSpinner />
+}
+else if (_result.Total == 0)
+{
+    <FluentText As="TextTag.Paragraph" Block="true" Class="sg-typo-body" data-testid="certificates-none">
+        @(IsNarrowed ? "No certificate matches." : "The portal has had no certificate issued yet.")
+    </FluentText>
+}
+else
+{
+    <div style="font-size: .85rem; opacity: .8; margin-bottom: .25rem;" aria-live="polite" data-testid="certificates-count">
+        @if (_result.Rows.Count < _result.Total)
+        {
+            <span>The newest @_result.Rows.Count of @_result.Total certificates. Narrow the search to see the rest.</span>
+        }
+        else
+        {
+            <span>@_result.Total @(_result.Total == 1 ? "certificate" : "certificates"), newest first.</span>
+        }
+    </div>
+    <div style="overflow-x: auto;">
+        <table class="pc-table">
+            <thead>
+                <tr>
+                    <th scope="col">Certificate</th>
+                    <th scope="col">Organization</th>
+                    <th scope="col">Person</th>
+                    <th scope="col">Asked for</th>
+                    <th scope="col">Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var row in _result.Rows)
+                {
+                    <tr @key="row.Key" data-testid="certificates-row">
+                        <td data-label="Certificate">
+                            <div style="font-weight: 600; overflow-wrap: anywhere;">@(row.Subject ?? row.Names.FirstOrDefault() ?? row.SerialNumber)</div>
+                            @if (row.Names.Count > (row.Subject is null ? 1 : 0))
+                            {
+                                <div class="pc-sub">@string.Join(", ", row.Names)</div>
+                            }
+                            <code class="pc-sub">@row.SerialNumber</code>
+                            <div class="pc-sub">@row.ProfileName in @row.TrustDomainName</div>
+                        </td>
+                        <td data-label="Organization">
+                            @if (row.OrganizationId is { } organization)
+                            {
+                                <a href="@Link(organization: organization)" title="Every certificate for this organization"
+                                   data-testid="certificates-row-organization">@(row.Organization ?? "(deleted organization)")</a>
+                            }
+                            else
+                            {
+                                <span class="pc-sub">None</span>
+                            }
+                        </td>
+                        <td data-label="Person">
+                            @if (row.PersonId is { } person)
+                            {
+                                <a href="@Link(person: person)" title="Every certificate this person answers for" style="overflow-wrap: anywhere;"
+                                   data-testid="certificates-row-person">@(row.Person ?? "(deleted account)")</a>
+                                @if (row.Source == PortalCertificateSource.Api)
+                                {
+                                    <div class="pc-sub">owns the app</div>
+                                }
+                            }
+                            else
+                            {
+                                <span class="pc-sub">No one</span>
+                            }
+                        </td>
+                        <td data-label="Asked for">
+                            @switch (row.Source)
+                            {
+                                case PortalCertificateSource.Api:
+                                    <div>By app <a href="@($"ra/api-certificates?q={Uri.EscapeDataString(row.SerialNumber)}")"
+                                                   title="Open it on API Certificates, where it can be revoked">@row.AppName</a></div>
+                                    @if (row.RequestedFor is not null)
+                                    {
+                                        <div class="pc-sub" title="What the app wrote about whom it was asking for. Not checked.">for @row.RequestedFor</div>
+                                    }
+                                    break;
+                                case PortalCertificateSource.Request:
+                                    <div>On these pages</div>
+                                    break;
+                                default:
+                                    <div>By ACME</div>
+                                    break;
+                            }
+                            <div class="pc-sub">@row.IssuedAt.ToString("yyyy-MM-dd")</div>
+                        </td>
+                        <td data-label="Status">
+                            @if (row.Revoked)
+                            {
+                                <FluentBadge BackgroundColor="var(--error, #c62828)" Style="color: white;">Revoked</FluentBadge>
+                            }
+                            else if (row.NotAfter is { } expired && expired <= DateTime.UtcNow)
+                            {
+                                <FluentBadge BackgroundColor="var(--colorNeutralForeground3, #616161)" Style="color: white;">Expired</FluentBadge>
+                            }
+                            else
+                            {
+                                <FluentBadge BackgroundColor="var(--success, #2e7d32)" Style="color: white;">Issued</FluentBadge>
+                            }
+                            @if (row.NotAfter is { } expires)
+                            {
+                                <div class="pc-sub" style="white-space: nowrap;">expires @expires.ToString("yyyy-MM-dd")</div>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "q")] public string? QueryText { get; set; }
+    // Read as text: an address that says anything but a number would otherwise be an error page.
+    [SupplyParameterFromQuery(Name = "org")] public string? QueryOrganization { get; set; }
+    [SupplyParameterFromQuery(Name = "person")] public string? QueryPerson { get; set; }
+    [SupplyParameterFromQuery(Name = "how")] public string? QuerySource { get; set; }
+    [SupplyParameterFromQuery(Name = "revoked")] public string? QueryState { get; set; }
+
+    private PortalCertificateChoices? _choices;
+    private PortalCertificateResult? _result;
+    private bool _busy;
+
+    private string? _text;
+    private int? _organization;
+    private string? _person;
+    private PortalCertificateSource _source;
+    private PortalCertificateState _state;
+
+    private bool IsNarrowed => !string.IsNullOrWhiteSpace(_text) || _organization is not null || _person is not null
+        || _source != PortalCertificateSource.Any || _state != PortalCertificateState.Any;
+
+    // The address holds the search, so it can be linked to and the back button returns to the search before.
+    protected override async Task OnParametersSetAsync()
+    {
+        _text = QueryText;
+        _organization = int.TryParse(QueryOrganization, out var id) ? id : null;
+        _person = string.IsNullOrWhiteSpace(QueryPerson) ? null : QueryPerson;
+        _source = Enum.TryParse<PortalCertificateSource>(QuerySource, ignoreCase: true, out var how) && Enum.IsDefined(how) ? how : PortalCertificateSource.Any;
+        _state = Enum.TryParse<PortalCertificateState>(QueryState, ignoreCase: true, out var state) && Enum.IsDefined(state) ? state : PortalCertificateState.Any;
+
+        _busy = true;
+        try
+        {
+            var me = (await AuthState.GetAuthenticationStateAsync()).User;
+            _choices ??= await Search.ChoicesAsync(me);
+            _result = await Search.SearchAsync(me, new PortalCertificateQuery
+            {
+                Text = _text, OrganizationId = _organization, PersonId = _person, Source = _source, State = _state,
+            });
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Set(Action change)
+    {
+        change();
+        Apply();
+    }
+
+    private void Apply() => Navigation.NavigateTo(Link(_text, _organization, _person, _source, _state));
+
+    private string Link(string? text = null, int? organization = null, string? person = null,
+        PortalCertificateSource source = PortalCertificateSource.Any, PortalCertificateState state = PortalCertificateState.Any) =>
+        Navigation.GetUriWithQueryParameters(Navigation.ToAbsoluteUri("ra/certificates").GetLeftPart(UriPartial.Path), new Dictionary<string, object?>
+        {
+            ["q"] = string.IsNullOrWhiteSpace(text) ? null : text.Trim(),
+            ["org"] = organization,
+            ["person"] = person,
+            ["how"] = source == PortalCertificateSource.Any ? null : source.ToString().ToLowerInvariant(),
+            ["revoked"] = state == PortalCertificateState.Any ? null : state.ToString().ToLowerInvariant(),
+        });
+}

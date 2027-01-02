@@ -194,6 +194,7 @@ builder.Services.AddSingleton<IssuancePolicyService>();
 builder.Services.AddScoped<DomainValidationService>();
 builder.Services.AddScoped<ExchangePurposeService>();
 builder.Services.AddScoped<OrganizationService>();
+builder.Services.AddScoped<Sigyll.Portal.Services.PortalCertificateSearchService>();
 builder.Services.AddScoped<RequestWorkflowService>();
 builder.Services.AddScoped<RequesterOverviewService>();
 

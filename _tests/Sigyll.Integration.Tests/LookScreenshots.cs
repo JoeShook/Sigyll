@@ -273,6 +273,8 @@ public class LookScreenshots
                                 + " && [...document.querySelectorAll('.sg-find-scroll, .sg-find-table td')].every(e => e.scrollWidth <= e.clientWidth + 1)"))
                                 .ShouldBeTrue($"{shape}-{theme}-{name}: something is wider than its place {at}");
                         await NothingSidewaysAsync($"at {width}");
+                        (await page.EvaluateAsync<bool>("() => [...document.querySelectorAll('.sg-find-table td')].every(e => e.getClientRects().length > 0)"))
+                            .ShouldBeTrue($"{shape}-{theme}-{name}: a part of a certificate's row is hidden");
                         if (shape == "phone")
                         {
                             // The certificates are below the choices.
@@ -287,11 +289,11 @@ public class LookScreenshots
                             await page.WaitForTimeoutAsync(800);
                             await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-narrower.png") });
                             await NothingSidewaysAsync("at 800");
-                            // The narrowest window that still shows the five columns.
-                            await page.SetViewportSizeAsync(1010, height);
+                            // The narrowest window that still shows the six columns.
+                            await page.SetViewportSizeAsync(1210, height);
                             await page.WaitForTimeoutAsync(800);
                             await page.ScreenshotAsync(new() { Path = Path.Combine(folder, $"{shape}-{theme}-{name}-columns.png") });
-                            await NothingSidewaysAsync("at 1010");
+                            await NothingSidewaysAsync("at 1210");
                             await page.SetViewportSizeAsync(width, height);
                         }
                         await page.GotoAsync("/certificates?person=user-dana&status=revoked");

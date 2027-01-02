@@ -9,6 +9,13 @@ are Flyway migrations; see [dist/AlloyDB/README.md](../../dist/AlloyDB/README.md
 What changed for apps that call the portal's API is in the API's own
 [changelog](portal-api/changelog.md).
 
+## 1.92.0
+
+- No database change; the CA and the portal can be upgraded in either order
+- The portal has an **All Certificates** page for staff: every certificate it had issued, searched by organization,
+  person, app or what the certificate is. See [The portal for staff](guide/portal-staff.md#all-certificates)
+- The CA's Certificates page shows the organization and the person in columns of their own
+
 ## 1.91.0
 
 - Upgrade the CA's database and the CA first, then the portal (sigil V45). A portal deployed before its CA keeps

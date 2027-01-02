@@ -1,7 +1,7 @@
 # The portal for staff
 
 The portal's staff are its RA staff (the RA role) and its portal admins (the PortalAdmin role). This page covers
-who is staff, organizations, exchange purposes, the System Status page, the portal's own address and its account
+who is staff, organizations, exchange purposes, the All Certificates page, the System Status page, the portal's own address and its account
 mail. Other staff pages have guide pages of their own: [sign-in](portal-sign-in.md),
 [API clients](portal-api-clients.md) and the [CA connection](portal-ca-connection.md).
 
@@ -71,6 +71,26 @@ Exchange purposes belong to the TEFCA framework a trust domain can adopt
 - Which organization an app acts for is chosen by its owner when the app is registered, and not changed
   afterwards: see
   [API clients](portal-api-clients.md#the-organization-an-app-acts-for)
+
+## All Certificates
+
+The **All Certificates** page, for RA staff and portal admins, lists every certificate the portal had issued, newest
+first, however it was asked for: by an app through the API, by a person on the portal's pages, or by an ACME
+client.
+
+- **Search** takes part of a subject, a name on the certificate, a serial number, a trust domain or profile, an
+  app's name or client id, what an app said of whom it asked for, an organization's name, or a person's email
+  address. Case does not matter
+- The choices narrow the list to one organization, one person, one way of asking, and revoked or not
+- Each row has a column for the **Organization** and one for the **Person** answerable: who made the request,
+  who owns the app, or who the ACME account is bound to. Both are links to everything of theirs
+- A certificate an app ordered links to **API Certificates**, opened on that certificate, where staff revoke it
+- The page shows the newest 200 that match and says how many match in all. The address holds the search
+- The organization shown for an app's certificate is the one the app acted for when it ordered; "None" when
+  there was none or it has since been deleted
+
+The CA has a page for the same question over every certificate it holds, including those its operators issued:
+[Finding certificates and who asked for them](finding-certificates.md).
 
 ## System Status
 

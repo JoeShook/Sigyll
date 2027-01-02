@@ -28,7 +28,7 @@ certificate request portal. Each page says what the product does now. What chang
 
 | Page | What it covers |
 |---|---|
-| [The portal for staff](portal-staff.md) | Staff roles, organizations, exchange purposes, System Status, the portal's own address and account mail |
+| [The portal for staff](portal-staff.md) | Staff roles, organizations, exchange purposes, the search across every certificate, System Status, the portal's own address and account mail |
 | [Signing in to the portal](portal-sign-in.md) | An OpenID Connect sign-in provider, emergency sign-in, second factors, session limits and the emailed code |
 | [API clients of the portal](portal-api-clients.md) | Registering and approving an app, its keys, grants, name rule, limits, and the records staff see |
 | [The portal's connection to the CA](portal-ca-connection.md) | Signed calls: the CA Connection and Portal Keys pages, their settings, and what the portal asks the CA |

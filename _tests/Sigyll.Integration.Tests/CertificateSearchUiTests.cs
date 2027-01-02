@@ -155,9 +155,18 @@ public class CertificateSearchUiTests
             await Assertions.Expect(page.Locator("#certificate-search-person")).ToHaveValueAsync("");
 
             // ---- A name leads to everything of theirs, and the row to the certificate ----
-            await rows.Filter(new() { HasText = "ada.clinic.test" }).GetByTestId("certificate-origin-person").ClickAsync();
-            await page.WaitForURLAsync(url => new Uri(url).PathAndQuery == "/certificates?person=user-ada");
-            await ShouldListAsync("ada.clinic.test");
+            foreach (var (part, label, search) in new[]
+                     {
+                         ("organization", "Lakeside Clinic", "org=org_lakeside"), ("app", "Scheduling App", "app=api-scheduling"), ("person", "ada@example.test", "person=user-ada"),
+                     })
+            {
+                await OpenAsync("/certificates");
+                var link = rows.Filter(new() { HasText = "ada.clinic.test" }).GetByTestId($"certificate-search-row-{part}");
+                (await link.InnerTextAsync()).ShouldBe(label);
+                await link.ClickAsync();
+                await page.WaitForURLAsync(url => new Uri(url).PathAndQuery == $"/certificates?{search}");
+                await ShouldListAsync("ada.clinic.test");
+            }
             await rows.Locator(".sg-row-open").ClickAsync();
             await page.WaitForURLAsync(url => url.Contains($"/trust-domains/{clinicTrust}?thumbprint="));
 

@@ -148,6 +148,9 @@ else
         _ => fault,
     };
 
+    /// <summary>What to search for when the page opens, so another page can link to one certificate here.</summary>
+    [SupplyParameterFromQuery(Name = "q")] public string? QueryText { get; set; }
+
     private List<ApiCertificateListing>? _records;
     private string? _search;
     private string? _message;
@@ -156,7 +159,11 @@ else
     private long? _revoking;
     private int _reason;
 
-    protected override async Task OnInitializedAsync() => await Load();
+    protected override async Task OnInitializedAsync()
+    {
+        _search = QueryText;
+        await Load();
+    }
 
     private async Task<System.Security.Claims.ClaimsPrincipal> Me() =>
         (await AuthState.GetAuthenticationStateAsync()).User;

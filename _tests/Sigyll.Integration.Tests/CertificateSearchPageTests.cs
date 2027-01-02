@@ -40,15 +40,15 @@ public partial class CertificateSearchPageTests(SigyllApp app)
         static string NameIn(string row) => Names().Match(row).Groups[1].Value;
         async Task<string[]> NamesAsync(string query) => [.. (await RowsAsync(query)).Select(NameIn)];
 
-        (await NamesAsync($"q={tag}")).ShouldBe([$"revoked-{tag}", $"before-{tag}", $"operator-{tag}", $"portal-{tag}"]);
-        (await NamesAsync($"td={trustDomainId}")).ShouldBe([$"before-{tag}", $"operator-{tag}", $"portal-{tag}"]);
+        (await NamesAsync($"q={tag}")).ShouldBe([$"revoked-{tag}", $"owned-{tag}", $"before-{tag}", $"operator-{tag}", $"portal-{tag}"]);
+        (await NamesAsync($"td={trustDomainId}")).ShouldBe([$"owned-{tag}", $"before-{tag}", $"operator-{tag}", $"portal-{tag}"]);
         (await NamesAsync($"td={otherId}&status=revoked")).ShouldBe([$"revoked-{tag}"]);
         (await NamesAsync($"q={tag}&by=operator")).ShouldBe([$"revoked-{tag}", $"operator-{tag}"]);
         (await NamesAsync($"org=org_{tag}")).ShouldBe([$"portal-{tag}"]);
         (await NamesAsync($"app=api-{tag}")).ShouldBe([$"portal-{tag}"]);
-        (await NamesAsync($"person=user-{tag}")).ShouldBe([$"portal-{tag}"]);
+        (await NamesAsync($"person=user-{tag}")).ShouldBe([$"owned-{tag}", $"portal-{tag}"]);
         // A word that is none of the choices is no choice made.
-        (await NamesAsync($"q={tag}&by=nobody&status=odd")).Length.ShouldBe(4);
+        (await NamesAsync($"q={tag}&by=nobody&status=odd")).Length.ShouldBe(5);
 
         var rows = (await RowsAsync($"q={tag}")).ToDictionary(NameIn);
         var portal = rows[$"portal-{tag}"];
@@ -58,8 +58,29 @@ public partial class CertificateSearchPageTests(SigyllApp app)
         portal.ShouldContain($"href=\"/certificates?org=org_{tag}\"");
         portal.ShouldContain($">ada-{tag}@example.test</a>");
         portal.ShouldContain("the team &lt;b&gt;that asked&lt;/b&gt;");
-        rows[$"operator-{tag}"].ShouldContain("An operator, here");
-        rows[$"before-{tag}"].ShouldContain("The portal; who is not on record");
+        // Each has a column of its own, and a caption for where the row is drawn as a block.
+        static string[] Cells(string row) => [.. CellsIn().Matches(row).Select(m => CellText().Replace(m.Groups[1].Value, " ").Trim())];
+        var page = (await Browser.GetAsync(browser, $"/certificates?q={tag}")).Html;
+        Headings().Matches(page).Select(m => m.Groups[1].Value).ShouldBe(["Certificate", "Status", "Trust domain", "Organization", "Person", "Asked for through"]);
+        foreach (var (name, organization, person, through) in new[]
+                 {
+                     ($"portal-{tag}", $"org_{tag}", $"ada-{tag}@example.test", $"app api-{tag} for the team &lt;b&gt;that asked&lt;/b&gt;"),
+                     ($"owned-{tag}", "None", $"ada-{tag}@example.test owns the app", $"app Scheduler {tag}"),
+                     ($"operator-{tag}", "None", "None", "An operator, here"), ($"before-{tag}", "None", "Not on record", "The portal"),
+                 })
+        {
+            CaptionsIn().Matches(rows[name]).Select(m => m.Groups[1].Value).ShouldBe(["Status", "Trust domain", "Organization", "Person", "Asked for through"]);
+            var cells = Cells(rows[name]);
+            (cells[3], cells[4], cells[5]).ShouldBe((organization, person, through), name);
+            cells[1].ShouldEndWith($"expires {DateTime.UtcNow.AddYears(1):yyyy-MM-dd}");
+        }
+        foreach (var part in new[] { "organization", "person", "app" })
+        {
+            portal.ShouldContain($"data-testid=\"certificate-search-row-{part}\"");
+            rows[$"operator-{tag}"].ShouldNotContain($"certificate-search-row-{part}");
+            rows[$"before-{tag}"].ShouldNotContain($"certificate-search-row-{part}");
+        }
+        rows[$"operator-{tag}"].ShouldContain("certificate-origin-operator");
 
         var none = await Browser.GetAsync(browser, $"/certificates?q=none-{tag}");
         none.Html.ShouldContain("certificate-search-none");
@@ -95,10 +116,14 @@ public partial class CertificateSearchPageTests(SigyllApp app)
         var byOperator = Certificate(ca, "operator");
         var before = Certificate(ca, "before");
         before.IssuedThroughRa = true;
+        // It names its app and no person; the app's owner answers for it.
+        var owned = Certificate(ca, "owned");
+        (owned.IssuedThroughRa, owned.ApiClientId) = (true, $"api-owned-{tag}");
         var revoked = Certificate(Ca(other, "Other CA"), "revoked");
         revoked.IsRevoked = true;
-        db.IssuedCertificates.AddRange(portal, byOperator, before, revoked);
+        db.IssuedCertificates.AddRange(portal, byOperator, before, owned, revoked);
         db.RaParties.Add(new RaParty { Kind = RaPartyKind.Person, PartyId = $"user-{tag}", Name = $"ada-{tag}@example.test", UpdatedAt = DateTime.UtcNow });
+        db.RaParties.Add(new RaParty { Kind = RaPartyKind.ApiClient, PartyId = $"api-owned-{tag}", Name = $"Scheduler {tag}", OwnerPartyId = $"user-{tag}", UpdatedAt = DateTime.UtcNow });
         await db.SaveChangesAsync();
         return (trustDomain.Id, other.Id);
     });
@@ -124,4 +149,17 @@ public partial class CertificateSearchPageTests(SigyllApp app)
 
     [GeneratedRegex("class=\"sg-row-open\"[^>]*>(.*?)</a>", RegexOptions.Singleline)]
     private static partial Regex Names();
+
+    [GeneratedRegex("<th scope=\"col\">([^<]*)</th>")]
+    private static partial Regex Headings();
+
+    [GeneratedRegex("<td[^>]*>(.*?)</td>", RegexOptions.Singleline)]
+    private static partial Regex CellsIn();
+
+    [GeneratedRegex("<td[^>]*data-label=\"([^\"]*)\"")]
+    private static partial Regex CaptionsIn();
+
+    /// <summary>Tags, comments and the blanks around them: what is left is what a person reads.</summary>
+    [GeneratedRegex("(\\s|<!--.*?-->|<[^>]+>)+", RegexOptions.Singleline)]
+    private static partial Regex CellText();
 }

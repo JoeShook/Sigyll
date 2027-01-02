@@ -126,9 +126,10 @@ else
                 <tr>
                     <th scope="col">Certificate</th>
                     <th scope="col">Status</th>
-                    <th scope="col">Expires</th>
                     <th scope="col">Trust domain</th>
-                    <th scope="col">Asked for by</th>
+                    <th scope="col">Organization</th>
+                    <th scope="col">Person</th>
+                    <th scope="col">Asked for through</th>
                 </tr>
             </thead>
             <tbody>
@@ -146,13 +147,60 @@ else
                                 }
                             </div>
                         </td>
-                        <td><CertBadge Status="@row.Status" /></td>
-                        <td class="sg-row-date">@row.NotAfter.ToString("yyyy-MM-dd")</td>
-                        <td>
+                        <td data-label="Status">
+                            <CertBadge Status="@row.Status" />
+                            <div class="sg-find-sub sg-row-date">expires @row.NotAfter.ToString("yyyy-MM-dd")</div>
+                        </td>
+                        <td data-label="Trust domain">
                             <a href="@($"/trust-domains/{row.TrustDomainId}")">@row.TrustDomainName</a>
                             <div class="sg-find-sub"><span title="Issuing CA">@row.IssuerName</span></div>
                         </td>
-                        <td><CertificateOriginView Origin="@row.Origin" /></td>
+                        <td data-label="Organization" class="sg-origin">
+                            @if (row.Origin.Organization is { } organization)
+                            {
+                                <a href="@($"/certificates?org={Uri.EscapeDataString(organization.Id)}")" data-testid="certificate-search-row-organization"
+                                   title="@($"Every certificate issued for this organization. Id {organization.Id}")">@organization.Label</a>
+                            }
+                            else
+                            {
+                                <span class="sg-origin-none">None</span>
+                            }
+                        </td>
+                        <td data-label="Person" class="sg-origin">
+                            @if (row.Origin.Person is { } person)
+                            {
+                                <a href="@($"/certificates?person={Uri.EscapeDataString(person.Id)}")" data-testid="certificate-search-row-person"
+                                   title="@($"Every certificate {person.Label} answers for. Account {person.Id}")">@person.Label</a>
+                                @if (row.Origin.PersonIsAppOwner)
+                                {
+                                    <div class="sg-find-sub" title="The certificate names no person; this is the owner of the app it was issued to.">owns the app</div>
+                                }
+                            }
+                            else
+                            {
+                                <span class="sg-origin-none">@(row.Origin.ThroughPortal ? "Not on record" : "None")</span>
+                            }
+                        </td>
+                        <td data-label="Asked for through" class="sg-origin">
+                            @if (!row.Origin.ThroughPortal)
+                            {
+                                <span class="sg-origin-none" data-testid="certificate-origin-operator">An operator, here</span>
+                            }
+                            else if (row.Origin.App is { } app)
+                            {
+                                <span class="sg-origin-how">app</span>
+                                <a href="@($"/certificates?app={Uri.EscapeDataString(app.Id)}")" data-testid="certificate-search-row-app"
+                                   title="@($"Every certificate issued to this app. Client id {app.Id}")">@app.Label</a>
+                                @if (row.Origin.RequestedFor is { } requestedFor)
+                                {
+                                    <div class="sg-find-sub" title="What the app wrote about whom it was asking for. The CA does not check it.">for @requestedFor</div>
+                                }
+                            }
+                            else
+                            {
+                                <span class="sg-origin-none">The portal</span>
+                            }
+                        </td>
                     </tr>
                 }
             </tbody>
