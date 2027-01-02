@@ -21,7 +21,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
-    <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.25.0" />
+    <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.26.0" />
     <PackageReference Include="OpenIddict.AspNetCore" Version="7.10.1" />
     <PackageReference Include="OpenIddict.EntityFrameworkCore" Version="7.10.1" />
     <!-- Microsoft.IdentityModel brings Microsoft.Bcl.Cryptography 10.0.2, which has a known flaw; 10.0.16 fixes it. -->
